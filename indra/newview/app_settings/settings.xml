@@ -432,6 +432,8 @@
     <string>Boolean</string>
     <key>Value</key>
     <integer>1</integer>
+    <key>Backup</key>
+    <integer>0</integer>
   </map>
   <key>WolfNvidiaDriverCrashChecked</key>
   <map>
@@ -10644,6 +10646,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>Boolean</string>
       <key>Value</key>
       <integer>1</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>NvAPICreateApplicationProfile</key>
     <map>
@@ -19034,6 +19038,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>Boolean</string>
       <key>Value</key>
       <integer>0</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>MinWindowHeight</key>
     <map>
@@ -19056,6 +19062,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>U32</string>
       <key>Value</key>
       <integer>738</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>WindowMaximized</key>
     <map>
@@ -19066,6 +19074,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Type</key>
       <string>Boolean</string>
       <key>Value</key>
+      <integer>0</integer>
+      <key>Backup</key>
       <integer>0</integer>
     </map>
     <key>MinWindowWidth</key>
@@ -19089,6 +19099,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>U32</string>
       <key>Value</key>
       <integer>1024</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>WindowX</key>
     <map>
@@ -19100,6 +19112,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>S32</string>
       <key>Value</key>
       <integer>10</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>WindowY</key>
     <map>
@@ -19111,6 +19125,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>S32</string>
       <key>Value</key>
       <integer>10</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>XferThrottle</key>
     <map>
@@ -20607,6 +20623,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>String</string>
 			<key>Value</key>
 			<string>vulkan</string>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanStartOK</key>
 		<map>
@@ -20620,6 +20638,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>Boolean</string>
 			<key>Value</key>
 			<integer>1</integer>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanValidation</key>
 		<map>
@@ -20642,6 +20662,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>String</string>
 			<key>Value</key>
 			<string></string>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfBackgroundFrameLimit</key>
 		<map>
@@ -20935,6 +20957,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>Boolean</string>
 			<key>Value</key>
 			<integer>0</integer>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfNativeVkIGpuClassRepairDone</key>
 		<map>
@@ -20947,6 +20971,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugSharedWindow</key>
@@ -21022,6 +21048,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>U32</string>
 			<key>Value</key>
 			<integer>0</integer>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanAutoFailStamp</key>
 		<map>
@@ -21035,6 +21063,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>String</string>
 			<key>Value</key>
 			<string></string>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanLayerSelfTestRun</key>
 		<map>
@@ -21048,6 +21078,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>String</string>
 			<key>Value</key>
 			<string />
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanLastGLDriver</key>
 		<map>
@@ -21061,6 +21093,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>String</string>
 			<key>Value</key>
 			<string></string>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugBlackLogin</key>
 		<map>
@@ -21100,6 +21134,8 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>String</string>
 			<key>Value</key>
 			<string />
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugHangNow</key>
 		<map>
@@ -31586,6 +31622,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>Boolean</string>
       <key>Value</key>
       <integer>0</integer>
+      <key>Backup</key>
+      <integer>0</integer>
     </map>
     <key>WolfNativeWayland</key>
     <map>
@@ -31596,6 +31634,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Type</key>
       <string>Boolean</string>
       <key>Value</key>
+      <integer>0</integer>
+      <key>Backup</key>
       <integer>0</integer>
     </map>
     <key>WolfParcelMusicOn</key>

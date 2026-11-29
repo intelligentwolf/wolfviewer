@@ -184,6 +184,68 @@ def settings_scenarios():
                         probe_level=0, terrain_detail=-4, terrain_mapping=1, emissive=False, ssao=False,
                         glow_noise=False, gltf=False, terrain_paint=False, native_sky=False,
                         avatar_cloth=False, transparent_water=False, light_max_level=1))
+    # Every graphics quality preset across featuretable.txt / featuretable_linux.txt / featuretable_mac.txt
+    # (including macOS TexUnit16orLess and Intel Mac NonAppleGPU hardware masks from LLFeatureManager::applyBaseMasks),
+    # plus common Graphics Preferences toggles combined with each preset (ticket 1126).
+    preset_low = replace(d, name="preset-Low", shadow_detail=0, ssao=False, reflections_enabled=False,
+                         probe_level=0, terrain_detail=-4, terrain_mapping=1, transparent_water=False,
+                         ssr=False, mirrors=False)
+    preset_lowmid = replace(d, name="preset-LowMid", shadow_detail=0, ssao=False, reflections_enabled=True,
+                            probe_level=0, terrain_detail=-1, terrain_mapping=1, transparent_water=False,
+                            ssr=False, mirrors=False)
+    preset_mid = replace(d, name="preset-Mid", shadow_detail=0, ssao=False, reflections_enabled=True,
+                         probe_level=1, terrain_detail=0, terrain_mapping=1, transparent_water=False,
+                         ssr=False, mirrors=False)
+    preset_mid_mac = replace(preset_mid, name="preset-Mid-mac", probe_level=0)
+    preset_high = replace(d, name="preset-High", shadow_detail=1, ssao=True, reflections_enabled=True,
+                          probe_level=2, terrain_detail=0, terrain_mapping=3, transparent_water=True,
+                          ssr=False, mirrors=False)
+    preset_high_mac = replace(preset_high, name="preset-High-mac", probe_level=1)
+    preset_highultra_mac = replace(d, name="preset-HighUltra-mac", shadow_detail=2, ssao=True,
+                                   reflections_enabled=True, probe_level=2, terrain_detail=0,
+                                   terrain_mapping=3, transparent_water=True, ssr=False, mirrors=False)
+    presets = [
+        preset_low,
+        preset_lowmid,
+        preset_mid,
+        preset_mid_mac,
+        preset_high,
+        preset_high_mac,
+        preset_highultra_mac,
+        replace(preset_high_mac, name="preset-High-mac-tex16", terrain_detail=-1),
+        replace(preset_highultra_mac, name="preset-HighUltra-mac-tex16", terrain_detail=-1),
+        replace(d, name="preset-Ultra-mac-tex16", terrain_detail=-1),
+        replace(preset_high_mac, name="preset-High-intelmac", ssao=False, terrain_detail=-1),
+        replace(preset_highultra_mac, name="preset-HighUltra-intelmac", ssao=False, terrain_detail=-1),
+        replace(d, name="preset-Ultra-intelmac", ssao=False, terrain_detail=-1),
+        replace(d, name="preset-safe", shadow_detail=0, ssao=False, reflections_enabled=True,
+                probe_level=3, terrain_detail=0, terrain_mapping=3, transparent_water=False,
+                ssr=False, mirrors=False),
+        replace(d, name="preset-safe-mac", shadow_detail=0, ssao=False, reflections_enabled=True,
+                probe_level=3, terrain_detail=0, terrain_mapping=3, transparent_water=True,
+                ssr=False, mirrors=False),
+    ]
+    out.extend(presets)
+    for p in [d] + presets:
+        out.append(replace(p, name=p.name + "-features", gltf=True, terrain_paint=True,
+                           avatar_cloth=True, transparent_water=True))
+        out.append(replace(p, name=p.name + "-no-native-sky", native_sky=False))
+        if p.shadow_detail > 0:
+            out.append(replace(p, name=p.name + "-no-shadows", shadow_detail=0))
+            out.append(replace(p, name=p.name + "-ssr-mirrors", ssr=True, mirrors=True))
+    # Manual slider/toggle combinations on top of High / Mid / HighUltra.
+    out += [
+        replace(preset_high, name="preset-High-no-ssao", ssao=False),
+        replace(preset_high, name="preset-High-no-water", transparent_water=False),
+        replace(preset_high, name="preset-High-ssr", ssr=True),
+        replace(preset_mid, name="preset-Mid-water", transparent_water=True),
+        replace(preset_mid, name="preset-Mid-ssao", ssao=True),
+        replace(d, name="shadow1-probe0", shadow_detail=1, probe_level=0),
+        replace(d, name="shadow1-norefl", shadow_detail=1, reflections_enabled=False),
+        replace(d, name="shadow0-probe2", shadow_detail=0, probe_level=2),
+        replace(d, name="shadow0-probe1", shadow_detail=0, probe_level=1),
+        replace(d, name="shadow0-probe0", shadow_detail=0, probe_level=0),
+    ]
     # Each setting on its own, away from the defaults.
     singles = [
         dict(shadow_detail=1), dict(shadow_detail=0), dict(ssr=True), dict(mirrors=True),
@@ -196,7 +258,15 @@ def settings_scenarios():
     ]
     for ch in singles:
         out.append(replace(d, name="one-" + "-".join(f"{k}={v}" for k, v in ch.items()), **ch))
-    return out
+    # Deduplicate identical Settings value tuples while keeping the first name.
+    deduped = []
+    seen = set()
+    for sc in out:
+        key = replace(sc, name="")
+        if key not in seen:
+            seen.add(key)
+            deduped.append(sc)
+    return deduped
 
 
 QUICK_SETTINGS = ["defaults", "max", "all-off", "min"]

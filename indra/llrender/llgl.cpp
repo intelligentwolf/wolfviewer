@@ -1355,6 +1355,12 @@ std::string LLGLManager::getGLInfoString()
         info_str += std::string("GL_RENDERER    ") + HEADLESS_RENDERER_STRING + std::string("\n");
         info_str += std::string("GL_VERSION     ") + HEADLESS_VERSION_STRING + std::string("\n");
     }
+    else if (mIsNativeVulkan)
+    {
+        info_str += std::string("GL_VENDOR      ") + mGLVendor + std::string("\n");
+        info_str += std::string("GL_RENDERER    ") + mGLRenderer + std::string("\n");
+        info_str += std::string("GL_VERSION     ") + mGLVersionString + std::string("\n");
+    }
     else
     {
         info_str += std::string("GL_VENDOR      ") + ll_safe_string((const char *)glGetString(GL_VENDOR)) + std::string("\n");
@@ -1379,6 +1385,12 @@ void LLGLManager::printGLInfoString()
         LL_INFOS("RenderInit") << "GL_RENDERER:   " << HEADLESS_RENDERER_STRING << LL_ENDL;
         LL_INFOS("RenderInit") << "GL_VERSION:    " << HEADLESS_VERSION_STRING << LL_ENDL;
     }
+    else if (mIsNativeVulkan)
+    {
+        LL_INFOS("RenderInit") << "GL_VENDOR:     " << mGLVendor << LL_ENDL;
+        LL_INFOS("RenderInit") << "GL_RENDERER:   " << mGLRenderer << LL_ENDL;
+        LL_INFOS("RenderInit") << "GL_VERSION:    " << mGLVersionString << LL_ENDL;
+    }
     else
     {
         LL_INFOS("RenderInit") << "GL_VENDOR:     " << ll_safe_string((const char *)glGetString(GL_VENDOR)) << LL_ENDL;
@@ -1399,6 +1411,10 @@ std::string LLGLManager::getRawGLString()
     if (gHeadlessClient)
     {
         gl_string = HEADLESS_VENDOR_STRING + " " + HEADLESS_RENDERER_STRING;
+    }
+    else if (mIsNativeVulkan)
+    {
+        gl_string = mGLVendor + " " + mGLRenderer;
     }
     else
     {

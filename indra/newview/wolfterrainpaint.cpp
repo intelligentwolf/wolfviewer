@@ -911,15 +911,19 @@ bool WolfTerrainPaint::rasterSegment(Layer& L, F32 x0, F32 y0, F32 x1, F32 y1, F
     const F32 dx = x1 - x0, dy = y1 - y0;
     const F32 len2 = dx * dx + dy * dy;
     const F32 len = sqrtf(len2);
+    const F32 px = 1.f / ppm;
     const F32 R = w * 0.5f;
+    // Narrow strokes: ensure at least a half-texel effective radius plus a half-texel outer AA border so any stroke hits texel centres cleanly.
+    const F32 R_eff = llmax(R, 0.5f * px);
+    const F32 R_out = R_eff + 0.5f * px;
     for (S32 j = out.y0; j < out.y1; ++j)
     {
         const F32 py = ((F32)j + 0.5f) / ppm + L.mWinY;
         const F32 ry = py - y0;
         for (S32 i = out.x0; i < out.x1; ++i)
         {
-            const F32 px = ((F32)i + 0.5f) / ppm + L.mWinX;
-            const F32 rx = px - x0;
+            const F32 px_m = ((F32)i + 0.5f) / ppm + L.mWinX;
+            const F32 rx = px_m - x0;
             F32 t = 0.f, nx = rx, ny = ry, lateral;
             if (len2 > 1e-9f)
             {
@@ -932,7 +936,7 @@ bool WolfTerrainPaint::rasterSegment(Layer& L, F32 x0, F32 y0, F32 x1, F32 y1, F
                 lateral = ry;                           // a dab: no direction, face north
             }
             const F32 dist = square ? square_seg_dist(rx, ry, dx, dy) : sqrtf(nx * nx + ny * ny);
-            if (dist > R) continue;
+            if (dist >= R_out) continue;
             const size_t p = (size_t)j * W + i;
             // Ties stay with the segment processed first (the earlier one along the stroke).
             if (dist >= L.mSDist[p]) continue;
@@ -967,8 +971,12 @@ void WolfTerrainPaint::composite(Layer& L, const Box& bb, const Stroke& s, const
     const S32 W = L.mW;
     const F32 w = clampWidth(s.mWidth);
     const F32 o = clampOpacity(s.mOpacity);
+    const F32 px = 1.f / L.mPpm;
     const F32 R = w * 0.5f;
-    const F32 fe = llmax(FEATHER_MIN_PX / L.mPpm, R * FEATHER_FRAC);
+    const F32 R_eff = llmax(R, 0.5f * px);
+    const F32 R_out = R_eff + 0.5f * px;
+    // Clamp the feather against R_out - 0.5*px so narrow strokes keep a full-opacity core on the centreline.
+    const F32 fe = llmin(llmax(FEATHER_MIN_PX * px, R_eff * FEATHER_FRAC + 0.5f * px), R_out - 0.5f * px);
     const bool erase = s.mSlot < 0;
     const F32 tile = erase ? 4.f : L.mScales[s.mSlot];
     const bool world = !erase && L.mWorld[s.mSlot];
@@ -985,9 +993,9 @@ void WolfTerrainPaint::composite(Layer& L, const Box& bb, const Stroke& s, const
             }
             const F32 dist = L.mSDist[p];
             F32 f = 0.f;                        // geometric coverage: 1 in the body, feathered at the edge
-            if (dist <= R)
+            if (dist < R_out)
             {
-                f = llmin((R - dist) / fe, 1.f);
+                f = llmin((R_out - dist) / fe, 1.f);
                 f = f * f * (3.f - 2.f * f);    // smoothstep
             }
             const F32 c = f * o;                // what this stroke lays down
@@ -1004,7 +1012,7 @@ void WolfTerrainPaint::composite(Layer& L, const Box& bb, const Stroke& s, const
             {
                 const F32 along = L.mSAlong[p] / tile;
                 dst[d0]     = f32_to_f16(along - floorf(along));   // fract: the shader unwraps it
-                dst[d0 + 1] = f32_to_f16((R - L.mSLat[p]) / tile); // left edge of travel 0, right edge w/tile
+                dst[d0 + 1] = f32_to_f16((R_eff - L.mSLat[p]) / tile); // left edge of travel 0, right edge w/tile
             }
         }
     }

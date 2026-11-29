@@ -5843,6 +5843,49 @@ void FSPanelPreferenceBackup:: doRestoreSettings(const LLSD& notification, const
         std::string backup_global_name = gDirUtilp->getExpandedFilename(LL_PATH_NONE, dir_name,
                     LLAppViewer::instance()->getSettingsFilename("Default", "Global"));
 
+        // Preserve this machine's window/display/backend settings and backup location across restores
+        // (including older backup XMLs saved before these keys had Backup=0 in settings.xml).
+        static const char* const sLocalMachineKeys[] = {
+            "FullScreen",
+            "WindowHeight",
+            "WindowMaximized",
+            "WindowWidth",
+            "WindowX",
+            "WindowY",
+            "ProbeHardwareOnStartup",
+            "LastGPUString",
+            "LastFeatureVersion",
+            "SettingsBackupPath",
+            "WolfNativeWayland",
+            "WolfSpanAllScreens",
+            "WolfNvidiaThreadedOptimization",
+            "WolfRenderBackend",
+            "WolfRenderBackendUserChosen",
+            "WolfVulkanDevice",
+            "WolfVulkanStartOK",
+            "WolfVulkanAutoFailures",
+            "WolfVulkanAutoFailStamp",
+            "WolfVulkanLastGLDriver",
+            "WolfVulkanSessionRun",
+            "WolfVulkanLayerSelfTestRun",
+            "WolfNativeVkIGpuClassRepairDone"
+        };
+        struct SavedLocalSetting
+        {
+            std::string name;
+            bool was_default = true;
+            LLSD value;
+        };
+        std::vector<SavedLocalSetting> local_settings;
+        local_settings.reserve(sizeof(sLocalMachineKeys) / sizeof(sLocalMachineKeys[0]));
+        for (const char* key : sLocalMachineKeys)
+        {
+            if (LLControlVariable* ctrl = gSavedSettings.getControl(key))
+            {
+                local_settings.push_back({ key, ctrl->isDefault(), ctrl->getValue() });
+            }
+        }
+
         // start clean
         LL_INFOS("SettingsBackup") << "clearing global settings" << LL_ENDL;
         gSavedSettings.resetToDefaults();
@@ -5850,7 +5893,19 @@ void FSPanelPreferenceBackup:: doRestoreSettings(const LLSD& notification, const
 
         // run restore on global controls
         LL_INFOS("SettingsBackup") << "restoring global settings from backup" << LL_ENDL;
-        gSavedSettings.loadFromFile(backup_global_name);
+        gSavedSettings.loadFromFile(backup_global_name, false, true, true, true);
+
+        for (const SavedLocalSetting& saved : local_settings)
+        {
+            if (!saved.was_default)
+            {
+                if (LLControlVariable* ctrl = gSavedSettings.getControl(saved.name))
+                {
+                    ctrl->setValue(saved.value);
+                }
+            }
+        }
+
         LL_INFOS("SettingsBackup") << "saving global settings" << LL_ENDL;
         gSavedSettings.saveToFile(global_name, true);
     }
@@ -5895,7 +5950,7 @@ void FSPanelPreferenceBackup:: doRestoreSettings(const LLSD& notification, const
         {
             // run restore on per-account controls
             LL_INFOS("SettingsBackup") << "restoring per account settings" << LL_ENDL;
-            gSavedPerAccountSettings.loadFromFile(backup_per_account_name);
+            gSavedPerAccountSettings.loadFromFile(backup_per_account_name, false, true, true, true);
             LL_INFOS("SettingsBackup") << "saving per account settings" << LL_ENDL;
             gSavedPerAccountSettings.saveToFile(per_account_name, true);
         }

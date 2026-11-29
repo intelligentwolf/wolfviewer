@@ -1111,7 +1111,7 @@ U32 LLControlGroup::saveToFile(const std::string& filename, bool nondefault_only
     return num_saved;
 }
 
-U32 LLControlGroup::loadFromFile(const std::string& filename, bool set_default_values, bool save_values, bool error_when_no_comment)
+U32 LLControlGroup::loadFromFile(const std::string& filename, bool set_default_values, bool save_values, bool error_when_no_comment, bool backup_only)
 {
     LL_PROFILE_ZONE_SCOPED;
     LLSD settings;
@@ -1191,8 +1191,13 @@ U32 LLControlGroup::loadFromFile(const std::string& filename, bool set_default_v
                            << filename << "'." << LL_ENDL;
                 }
             }
-            else if(existing_control->isPersisted())
+            else if (existing_control->isPersisted())
             {
+                if (backup_only && !existing_control->isBackupable())
+                {
+                    LL_INFOS("SettingsBackup") << "Skipping non-backupable control '" << name << "' while restoring backup" << LL_ENDL;
+                    continue;
+                }
                 // save_values is specifically false for (e.g.)
                 // SessionSettingsFile and UserSessionSettingsFile -- in other
                 // words, for a file that's supposed to be transient.

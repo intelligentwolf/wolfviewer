@@ -44,6 +44,10 @@ macro (wolfvk_compile_shaders _target)
       # The running viewer compares this fingerprint with stamp.json before it accepts the
       # generated store. Keep it derived from shader_vulkan.py itself so its input list and
       # line-ending normalisation exactly match the store writer.
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+          "${SCRIPTS_DIR}/shader_check.py"
+          "${SCRIPTS_DIR}/shader_vulkan.py"
+          "${SCRIPTS_DIR}/spv_reflect.py")
       execute_process(
           COMMAND "${PYTHON_EXECUTABLE}" "${SCRIPTS_DIR}/shader_vulkan.py" --transform-md5
           RESULT_VARIABLE WOLFVK_TRANSFORM_MD5_RESULT

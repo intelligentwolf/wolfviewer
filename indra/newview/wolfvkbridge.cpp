@@ -2936,6 +2936,10 @@ std::string rendererLine()
 
 std::string vulkanLine()
 {
+    if (WolfVkNative::isActive() && !WolfVkNative::vulkanLine().empty())
+    {
+        return WolfVkNative::vulkanLine();
+    }
     if (!sVulkanDeviceLine.empty())
     {
         return sVulkanDeviceLine;
@@ -2945,6 +2949,26 @@ std::string vulkanLine()
 
 LLSD reportFields()
 {
+    if (WolfVkNative::isActive())
+    {
+        const LLSD nv = WolfVkNative::reportFields();
+        LLSD f;
+        f["renderer"] = "vulkan";
+        f["vulkan_native"] = true;
+        f["vulkan_available"] = true;
+        f["vulkan_device"] = nv["vulkan_device"].asString();
+        f["vulkan_driver"] = nv["vulkan_driver"].asString();
+        f["vulkan_api"] = nv["vulkan_api"].asString();
+        f["vulkan_loader"] = sLoaderName;
+        f["vulkan_device_count"] = LLSD::Integer(std::max<uint32_t>(1u, sDeviceCount));
+        f["vulkan_last_error"] = sLastError;
+        f["vulkan_hand_over"] = "native";
+        f["vulkan_gbuffer"] = "native";
+        f["vulkan_self_test"] = "native";
+        f["vulkan_world_check"] = "native";
+        f["vulkan_spirv"] = "native";
+        return f;
+    }
     LLSD f;
     f["renderer"] = (sState == State::VULKAN_ACTIVE) ? "vulkan" : "opengl";
     f["vulkan_available"] = !sVulkanDeviceLine.empty();
@@ -2967,7 +2991,7 @@ LLSD reportFields()
 
 bool vulkanAvailable()
 {
-    return !sVulkanDeviceLine.empty();
+    return WolfVkNative::isActive() || !sVulkanDeviceLine.empty();
 }
 
 std::string shownBackend()
@@ -3043,11 +3067,13 @@ F32 presentMillis()
 
 U32 sceneDrawsLastFrame()
 {
+    if (WolfVkNative::isActive()) return WolfVkNative::drawsLastFrame();
     return sScene ? sScene->drawsLastFrame() : 0;
 }
 
 std::string handOverLine()
 {
+    if (WolfVkNative::isActive()) return "native";
     return sScene ? sScene->handOverLine() : std::string();
 }
 
@@ -3063,6 +3089,7 @@ bool gbufferShared()
 
 U32 validationMessageCount()
 {
+    if (WolfVkNative::isActive()) return WolfVkNative::validationMessageCount();
     return gWolfVkDevice.validationMessageCount();
 }
 

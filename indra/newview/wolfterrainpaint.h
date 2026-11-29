@@ -92,9 +92,10 @@ public:
     static constexpr S32 MAP_MAX_PX = 2048;
     static constexpr S32 MAP_MAX_PX_NEIGHBOUR = 1024;
     // <WolfViewer 2026-09-18> Source: terrain_paint.js MAP_MIN_PX_PER_M / MAP_WINDOW_PX_PER_M /
-    // WINDOW_FADE_PX / WINDOW_CHECK_MS. Below 1 px/m a whole-region map cannot hold a track, so
-    // the map becomes a camera-following window at 2 px/m (ensureBuffers).
-    static constexpr F32 MAP_MIN_PX_PER_M = 1.f;
+    // WINDOW_FADE_PX / WINDOW_CHECK_MS. Below 2 px/m (any region over 1024 m, e.g. 1536 m or 2048 m)
+    // a whole-region map cannot hold a 0.5-1 m path, so the map becomes a camera-following window at
+    // 2 px/m (ensureBuffers).
+    static constexpr F32 MAP_MIN_PX_PER_M = 2.f;
     static constexpr F32 MAP_WINDOW_PX_PER_M = 2.f;
     static constexpr S32 WINDOW_FADE_PX = 48;
     static constexpr F64 WINDOW_CHECK_SECS = 0.5;

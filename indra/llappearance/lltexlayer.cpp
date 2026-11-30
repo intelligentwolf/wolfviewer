@@ -437,6 +437,18 @@ bool LLTexLayerSet::isBodyRegion(const std::string& region) const
     return mInfo->mBodyRegion == region;
 }
 
+bool LLTexLayerSet::hasInvisibleAlphaMask() const
+{
+    for (const LLTexLayerInterface* layer : mMaskLayerList)
+    {
+        if (layer && layer->isInvisibleAlphaMask())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 const std::string LLTexLayerSet::getBodyRegionName() const
 {
     return mInfo->mBodyRegion;
@@ -1442,7 +1454,36 @@ void LLTexLayer::renderMorphMasks(S32 x, S32 y, S32 width, S32 height, const LLC
 
             if (!skip_readback)
             {
-                if (gGLManager.mIsIntel)
+                if (gGLManager.mIsNativeVulkan)
+                {
+                    const size_t tight_pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+                    static const size_t TEMP_BYTES_PER_PIXEL = 4;
+                    U8* temp_data = (U8*)ll_aligned_malloc_32(tight_pixels * TEMP_BYTES_PER_PIXEL);
+                    if (!temp_data)
+                    {
+                        ll_aligned_free_32(alpha_data);
+                        alpha_data = nullptr;
+                        LLError::LLUserWarningMsg::showOutOfMemory();
+                        LL_ERRS() << "Failed to allocate temporary memory for morph texture: " << (S32)(tight_pixels * TEMP_BYTES_PER_PIXEL) << LL_ENDL;
+                        return;
+                    }
+                    memset(temp_data, 0, tight_pixels * TEMP_BYTES_PER_PIXEL);
+                    LLRenderTarget* rt = bound_target ? bound_target : LLRenderTarget::getCurrentBoundTarget();
+                    if (LLRenderTarget::sWolfVkNativeOwner)
+                    {
+                        LLRenderTarget::sWolfVkNativeOwner->readPixelsRect(rt, x, y, width, height, temp_data);
+                    }
+                    for (S32 r = 0; r < height; ++r)
+                    {
+                        for (S32 c = 0; c < width; ++c)
+                        {
+                            alpha_data[static_cast<size_t>(r) * row_size + c] =
+                                temp_data[(static_cast<size_t>(r) * width + c) * TEMP_BYTES_PER_PIXEL + 3];
+                        }
+                    }
+                    ll_aligned_free_32(temp_data);
+                }
+                else if (gGLManager.mIsIntel)
                 { // work-around for broken intel drivers which cannot do glReadPixels on an RGBA FBO
                     // returning only the alpha portion without locking up downstream
 

@@ -729,7 +729,9 @@ namespace
     NativeBufferStore sBufferStore;
 
     bool ensureFrameOpen();
+    bool ensureRenderPassOpen();
     void endActivePass();
+    WolfVkRenderTarget* currentTarget();
     VkCommandBuffer pickTransferCmdForImage(WolfVkImage* img);
     void finishActiveOcclusionQuery();
     void invalidateShadowBatchRenderPass(VkRenderPass pass);
@@ -1394,6 +1396,95 @@ namespace
             return sDevice.endOneTimeAndWait(cmd, err);
         }
 
+        bool copyFromBoundTarget(U32 dst_name, S32 dst_x, S32 dst_y, S32 src_x, S32 src_y, S32 width, S32 height) override
+        {
+            if (!sActive || !sDevice.hasDevice() || sDevice.hung() ||
+                dst_name == 0 || width <= 0 || height <= 0 ||
+                dst_x < 0 || dst_y < 0 || src_x < 0 || src_y < 0)
+            {
+                return false;
+            }
+            if (!ensureFrameOpen()) return false;
+
+            WolfVkRenderTarget* src_rt = currentTarget();
+            WolfVkImage* src_img = src_rt ? src_rt->image(0) : nullptr;
+            WolfVkImage* dst_img = find(dst_name);
+            if (!src_img || !src_img->isValid() || !dst_img || !dst_img->isValid() || src_img == dst_img)
+            {
+                return false;
+            }
+            if (src_img->format().mDepth || src_img->format().mBlockBytes ||
+                dst_img->format().mDepth || dst_img->format().mBlockBytes)
+            {
+                return false;
+            }
+
+            const uint32_t sx = static_cast<uint32_t>(src_x);
+            const uint32_t sy = static_cast<uint32_t>(src_y);
+            const uint32_t dx = static_cast<uint32_t>(dst_x);
+            const uint32_t dy = static_cast<uint32_t>(dst_y);
+            const uint32_t w = static_cast<uint32_t>(width);
+            const uint32_t h = static_cast<uint32_t>(height);
+            if (sx >= src_img->width() || sy >= src_img->height() ||
+                dx >= dst_img->width() || dy >= dst_img->height())
+            {
+                return false;
+            }
+            const uint32_t cw = std::min(w, std::min(src_img->width() - sx, dst_img->width() - dx));
+            const uint32_t ch = std::min(h, std::min(src_img->height() - sy, dst_img->height() - dy));
+            if (cw == 0 || ch == 0) return false;
+
+            // Flush any pending clear on the source target so an empty/cleared target copies its clear color.
+            if ((sPendingClearColor || sPendingClearDepth) && !sActiveTarget)
+            {
+                ensureRenderPassOpen();
+            }
+            endActivePass();
+
+            if (Slot* slot = ensureSlot(dst_name))
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                slot->mLastUploadEpoch = sUniforms.epoch();
+                slot->mCpuMip0.clear();
+                slot->mCpuMip0.shrink_to_fit();
+                slot->mCpuW = slot->mCpuH = 0;
+                slot->mCpuCh = 0;
+                mInFlightFrameMip0.erase(dst_name);
+            }
+
+            sFrameCmdImages.insert(src_img->image());
+            sFrameCmdImages.insert(dst_img->image());
+
+            src_img->transition(sFrameCmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            dst_img->transition(sFrameCmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+
+            VkImageBlit blit{};
+            blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            blit.srcOffsets[0] = { static_cast<int32_t>(sx), static_cast<int32_t>(sy), 0 };
+            blit.srcOffsets[1] = { static_cast<int32_t>(sx + cw), static_cast<int32_t>(sy + ch), 1 };
+            blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            blit.dstOffsets[0] = { static_cast<int32_t>(dx), static_cast<int32_t>(dy), 0 };
+            blit.dstOffsets[1] = { static_cast<int32_t>(dx + cw), static_cast<int32_t>(dy + ch), 1 };
+            gVk.vkCmdBlitImage(sFrameCmd,
+                               src_img->image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               dst_img->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               1, &blit, VK_FILTER_NEAREST);
+
+            const VkImageLayout src_layout = src_rt->colorLayout();
+            const VkPipelineStageFlags src_stage = (src_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+            const VkAccessFlags src_access = (src_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+                : VK_ACCESS_SHADER_READ_BIT;
+            src_img->transition(sFrameCmd, src_layout, src_stage, src_access);
+            dst_img->transition(sFrameCmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            return true;
+        }
+
         WolfVkImage* find(U32 name) const
         {
             const Slot* slot = findSlot(name);
@@ -1706,6 +1797,75 @@ namespace
                 mTargets.erase(it);
             }
             mSharedDepth.erase(&target);
+        }
+
+        bool readPixelsRect(LLRenderTarget* target, S32 x, S32 y, S32 width, S32 height, U8* out_rgba) override
+        {
+            if (!sActive || !sDevice.hasDevice() || sDevice.hung() ||
+                !out_rgba || width <= 0 || height <= 0 || x < 0 || y < 0)
+            {
+                return false;
+            }
+            if (sFrameOpen)
+            {
+                if ((sPendingClearColor || sPendingClearDepth) && !sActiveTarget)
+                {
+                    ensureRenderPassOpen();
+                }
+                WolfVkNative::endUnshownFrame();
+            }
+            if (sDevice.hung()) return false;
+
+            WolfVkRenderTarget* rt = target ? getOrBuild(*target) : currentTarget();
+            if (!rt || !rt->isComplete()) return false;
+            WolfVkImage* cimg = rt->image(0);
+            if (!cimg || !cimg->isValid() || cimg->format().mBlockBytes || cimg->format().mTexelBytes != 4u)
+            {
+                return false;
+            }
+
+            std::vector<uint8_t> px;
+            std::string err;
+            if (!rt->readPixels(0, px, err))
+            {
+                warnOnce("rt_readpixels_rect", "render target readback failed: " + err);
+                return false;
+            }
+
+            const uint32_t tw = rt->getWidth();
+            const uint32_t th = rt->getHeight();
+            if (px.size() < static_cast<size_t>(tw) * th * 4u) return false;
+
+            const bool bgra = (cimg->format().mFormat == VK_FORMAT_B8G8R8A8_UNORM);
+            const size_t row_bytes = static_cast<size_t>(width) * 4u;
+            memset(out_rgba, 0, row_bytes * static_cast<size_t>(height));
+
+            const uint32_t ux = static_cast<uint32_t>(x);
+            const uint32_t uy = static_cast<uint32_t>(y);
+            if (ux >= tw || uy >= th) return true;
+
+            const uint32_t copy_w = std::min<uint32_t>(static_cast<uint32_t>(width), tw - ux);
+            const uint32_t copy_h = std::min<uint32_t>(static_cast<uint32_t>(height), th - uy);
+            for (uint32_t r = 0; r < copy_h; ++r)
+            {
+                const uint8_t* src = px.data() + ((static_cast<size_t>(uy + r) * tw + ux) * 4u);
+                U8* dst = out_rgba + static_cast<size_t>(r) * row_bytes;
+                if (!bgra)
+                {
+                    memcpy(dst, src, static_cast<size_t>(copy_w) * 4u);
+                }
+                else
+                {
+                    for (uint32_t c = 0; c < copy_w; ++c)
+                    {
+                        dst[c * 4u + 0u] = src[c * 4u + 2u];
+                        dst[c * 4u + 1u] = src[c * 4u + 1u];
+                        dst[c * 4u + 2u] = src[c * 4u + 0u];
+                        dst[c * 4u + 3u] = src[c * 4u + 3u];
+                    }
+                }
+            }
+            return true;
         }
 
         void invalidateUsingTexture(U32 tex_name)

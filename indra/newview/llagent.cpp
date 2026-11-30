@@ -6556,6 +6556,7 @@ void LLAgent::processAgentCachedTextureResponse(LLMessageSystem *mesgsys, void *
         // RN: not sure why composites are disabled at this point
         gAgentAvatarp->setCompositeUpdatesEnabled(true);
         gAgent.sendAgentSetAppearance();
+        gAgentAvatarp->checkVulkanZeroBakeRepair();
     }
 }
 

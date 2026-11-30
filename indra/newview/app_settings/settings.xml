@@ -20975,6 +20975,21 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Backup</key>
 			<integer>0</integer>
 		</map>
+		<key>WolfVkZeroBakeCacheRepaired</key>
+		<map>
+			<key>Comment</key>
+			<string>[W118 2026-11-30] Internal: pipe-delimited grid:avatar tokens whose OpenSim server bake cache has been force-rebaked once after W114-W117 Native Vulkan uploaded zeroed bakes (ticket 1138).</string>
+			<key>HideFromEditor</key>
+			<integer>1</integer>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>String</string>
+			<key>Value</key>
+			<string/>
+			<key>Backup</key>
+			<integer>0</integer>
+		</map>
 		<key>WolfVulkanDebugSharedWindow</key>
 		<map>
 			<key>Comment</key>

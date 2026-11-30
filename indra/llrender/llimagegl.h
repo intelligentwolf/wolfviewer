@@ -122,6 +122,7 @@ public:
         virtual void setSamplerOptions(U32 name, S32 filter, S32 address) = 0;
         virtual bool getSamplerOptions(U32 name, S32& filter, S32& address) = 0;
         virtual bool readBackImage2D(U32 name, S32 gl_discard, S32 width, S32 height, S32 ncomponents, U8* out_data) = 0;
+        virtual bool copyFromBoundTarget(U32 dst_name, S32 dst_x, S32 dst_y, S32 src_x, S32 src_y, S32 width, S32 height) = 0;
     };
     static WolfVkNativeTextureStore* sWolfVkNativeStore;
     static U32 wolfVkCreateStorage(U32 target, S32 levels, U32 internal_format, S32 width, S32 height, S32 depth, bool gl_renders)

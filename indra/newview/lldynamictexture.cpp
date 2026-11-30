@@ -42,6 +42,7 @@
 #include "llrender.h"
 #include "pipeline.h"
 #include "llglslshader.h"
+#include "vk/wolfvkstate.h"
 
 // static
 LLViewerDynamicTexture::instance_list_t LLViewerDynamicTexture::sInstances[ LLViewerDynamicTexture::ORDER_COUNT ];
@@ -132,10 +133,10 @@ void LLViewerDynamicTexture::preRender(bool clear_depth)
     mCamera.setView(camera->getView());
     mCamera.setNear(camera->getNear());
 
-    glViewport(mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight);
+    WolfVkState::viewport(mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight);
     if (clear_depth)
     {
-        glClear(GL_DEPTH_BUFFER_BIT);
+        LLGLState::wolfClear(GL_DEPTH_BUFFER_BIT);
     }
 }
 
@@ -164,6 +165,10 @@ void LLViewerDynamicTexture::postRender(bool success)
         }
     }
 
+    if (gGLManager.mIsNativeVulkan)
+    {
+        WolfVkState::clearViewportOverride();
+    }
     // restore viewport
     gViewerWindow->setup2DViewport();
 
@@ -222,7 +227,7 @@ bool LLViewerDynamicTexture::updateAllInstances()
                 llassert(dynamicTexture->getFullWidth() <= width);
                 llassert(dynamicTexture->getFullHeight() <= height);
 
-                glClear(GL_DEPTH_BUFFER_BIT);
+                LLGLState::wolfClear(GL_DEPTH_BUFFER_BIT);
 
                 gGL.color4f(1.f, 1.f, 1.f, 1.f);
                 dynamicTexture->setBoundTarget(&renderTarget);

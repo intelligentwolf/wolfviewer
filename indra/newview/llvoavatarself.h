@@ -250,6 +250,8 @@ public:
     void                setNewBakedTexture(LLAvatarAppearanceDefines::EBakedTextureIndex i, const LLUUID &uuid);
     void                setNewBakedTexture(LLAvatarAppearanceDefines::ETextureIndex i, const LLUUID& uuid);
     void                setCachedBakedTexture(LLAvatarAppearanceDefines::ETextureIndex i, const LLUUID& uuid);
+    void                checkVulkanZeroBakeRepair();
+    static void         onCachedBakeLoadedCheckZero(bool success, LLViewerFetchedTexture* src_vi, LLImageRaw* src, LLImageRaw* aux_src, S32 discard_level, bool final, void* userdata);
     static void         processRebakeAvatarTextures(LLMessageSystem* msg, void**);
     // </FS:Ansariel> [Legacy Bake]
 protected:

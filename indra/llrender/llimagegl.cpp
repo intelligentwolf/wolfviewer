@@ -1377,7 +1377,17 @@ bool LLImageGL::setSubImageFromFrameBuffer(S32 fb_x, S32 fb_y, S32 x_pos, S32 y_
 {
     if (gGLManager.mIsNativeVulkan)
     {
-        return false;
+        if (mTexName == 0 || !sWolfVkNativeStore)
+        {
+            return false;
+        }
+        if (!sWolfVkNativeStore->copyFromBoundTarget(mTexName, fb_x, fb_y, x_pos, y_pos, width, height))
+        {
+            return false;
+        }
+        mGLTextureCreated = true;
+        wolfVkTexelsChanged();
+        return true;
     }
     if (gGL.getTexUnit(0)->bind(this, false, true))
     {

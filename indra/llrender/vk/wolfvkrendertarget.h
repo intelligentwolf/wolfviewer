@@ -68,6 +68,7 @@ public:
     uint32_t getWidth() const { return mResX; }
     uint32_t getHeight() const { return mResY; }
     uint32_t getNumTextures() const { return static_cast<uint32_t>(mColorRefs.size()); }
+    VkImageLayout colorLayout() const { return mColorLayout; }
     WolfVkImage* image(uint32_t i) { return i < mColorRefs.size() ? mColorRefs[i] : nullptr; }
     // [VULKAN G-BUFFER 2026-11-08] A colour attachment owned elsewhere (a G-buffer image shared with OpenGL); not destroyed here.
     bool addExternalColorAttachment(WolfVkImage* image, std::string& error);

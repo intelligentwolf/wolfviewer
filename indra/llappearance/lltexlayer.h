@@ -217,6 +217,7 @@ public:
     LLAvatarAppearanceDefines::EBakedTextureIndex getBakedTexIndex() const { return mBakedTexIndex; }
     void                        setBakedTexIndex(LLAvatarAppearanceDefines::EBakedTextureIndex index) { mBakedTexIndex = index; }
     bool                        isVisible() const           { return mIsVisible; }
+    bool                        hasInvisibleAlphaMask() const;
 
     static bool                 sHasCaches;
 

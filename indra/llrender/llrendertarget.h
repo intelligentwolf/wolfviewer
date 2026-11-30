@@ -94,6 +94,7 @@ public:
         virtual void onBindTarget(LLRenderTarget& target) = 0;
         virtual void onFlushTarget(LLRenderTarget& target, LLRenderTarget* previous) = 0;
         virtual void onReleaseTarget(LLRenderTarget& target) = 0;
+        virtual bool readPixelsRect(LLRenderTarget* target, S32 x, S32 y, S32 width, S32 height, U8* out_rgba) = 0;
     };
     static WolfVkNativeOwner* sWolfVkNativeOwner;
     void setWolfVkShared(bool shared) { mWolfVkShared = shared; }

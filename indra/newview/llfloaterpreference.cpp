@@ -5868,7 +5868,8 @@ void FSPanelPreferenceBackup:: doRestoreSettings(const LLSD& notification, const
             "WolfVulkanLastGLDriver",
             "WolfVulkanSessionRun",
             "WolfVulkanLayerSelfTestRun",
-            "WolfNativeVkIGpuClassRepairDone"
+            "WolfNativeVkIGpuClassRepairDone",
+            "WolfVkZeroBakeCacheRepaired"
         };
         struct SavedLocalSetting
         {

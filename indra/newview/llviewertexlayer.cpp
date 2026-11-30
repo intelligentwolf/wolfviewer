@@ -623,8 +623,20 @@ void LLViewerTexLayerSetBuffer::doUpload(LLRenderTarget* bound_target)
 
     // Get the COLOR information from our texture
     U8* baked_color_data = new U8[ mFullWidth * mFullHeight * 4 ];
-    glReadPixels(mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight, GL_RGBA, GL_UNSIGNED_BYTE, baked_color_data );
-    stop_glerror();
+    if (gGLManager.mIsNativeVulkan)
+    {
+        LLRenderTarget* rt = bound_target ? bound_target : LLRenderTarget::getCurrentBoundTarget();
+        if (!LLRenderTarget::sWolfVkNativeOwner ||
+            !LLRenderTarget::sWolfVkNativeOwner->readPixelsRect(rt, mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight, baked_color_data))
+        {
+            memset(baked_color_data, 0, static_cast<size_t>(mFullWidth) * mFullHeight * 4);
+        }
+    }
+    else
+    {
+        glReadPixels(mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight, GL_RGBA, GL_UNSIGNED_BYTE, baked_color_data );
+        stop_glerror();
+    }
 
     // Get the MASK information from our texture
     LLGLSUIDefault gls_ui;

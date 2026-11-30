@@ -80,6 +80,7 @@
 // </FS:Ansariel> [Legacy Bake]
 
 #include <boost/lexical_cast.hpp>
+#include <set>
 
 LLPointer<LLVOAvatarSelf> gAgentAvatarp = NULL;
 
@@ -3749,6 +3750,96 @@ void LLVOAvatarSelf::setCachedBakedTexture( ETextureIndex te, const LLUUID& uuid
         if ( mBakedTextureDatas[i].mTextureIndex == te && layerset)
         {
             layerset->cancelUpload();
+        }
+    }
+
+    if (!LLGridManager::instance().isInSecondLife() &&
+        (te == TEX_HEAD_BAKED || te == TEX_UPPER_BAKED || te == TEX_LOWER_BAKED || te == TEX_EYES_BAKED) &&
+        uuid.notNull() && uuid != IMG_DEFAULT_AVATAR && uuid != IMG_DEFAULT && uuid != IMG_INVISIBLE)
+    {
+        static std::set<LLUUID> sCheckedCachedBakes;
+        if (sCheckedCachedBakes.insert(uuid).second)
+        {
+            LLViewerFetchedTexture* fetched = LLViewerTextureManager::staticCastToFetchedTexture(getTEImage(te), false);
+            if (fetched)
+            {
+                fetched->setLoadedCallback(&LLVOAvatarSelf::onCachedBakeLoadedCheckZero,
+                                           MAX_DISCARD_LEVEL,
+                                           false,
+                                           false,
+                                           reinterpret_cast<void*>(static_cast<intptr_t>(te)),
+                                           &mCallbackTextureList,
+                                           false);
+            }
+        }
+    }
+}
+
+void LLVOAvatarSelf::checkVulkanZeroBakeRepair()
+{
+    if (LLGridManager::instance().isInSecondLife() || getID().isNull())
+    {
+        return;
+    }
+    const std::string token = "|" + LLGridManager::instance().getGrid() + ":" + getID().asString() + "|";
+    std::string repaired = gSavedSettings.getString("WolfVkZeroBakeCacheRepaired");
+    if (repaired.find(token) != std::string::npos)
+    {
+        return;
+    }
+    if (repaired.size() > 4096)
+    {
+        repaired.erase(0, repaired.size() - 2048);
+    }
+    repaired += token;
+    gSavedSettings.setString("WolfVkZeroBakeCacheRepaired", repaired);
+    LL_INFOS("Avatar") << "Scheduling one-time post-W117 bake cache repair rebake for " << token << LL_ENDL;
+    doAfterInterval([]()
+    {
+        if (isAgentAvatarValid())
+        {
+            gAgentAvatarp->forceBakeAllTextures(true);
+        }
+    }, 5.0);
+}
+
+// static
+void LLVOAvatarSelf::onCachedBakeLoadedCheckZero(bool success, LLViewerFetchedTexture* src_vi, LLImageRaw* /*src*/, LLImageRaw* /*aux_src*/, S32 discard_level, bool final, void* userdata)
+{
+    if (!success || !final || !src_vi || !src_vi->getGLTexture() || !isAgentAvatarValid() || LLGridManager::instance().isInSecondLife())
+    {
+        return;
+    }
+    LLPointer<LLImageRaw> raw = new LLImageRaw;
+    if (!src_vi->getGLTexture()->readBackRaw(discard_level, raw, false))
+    {
+        return;
+    }
+    const U8* bytes = raw->getData();
+    const S32 byte_count = raw->getDataSize();
+    if (!bytes || byte_count <= 0)
+    {
+        return;
+    }
+    for (S32 i = 0; i < byte_count; ++i)
+    {
+        if (bytes[i] != 0)
+        {
+            return;
+        }
+    }
+    const ETextureIndex te = static_cast<ETextureIndex>(reinterpret_cast<intptr_t>(userdata));
+    LLViewerTexLayerSet* layerset = gAgentAvatarp->getLayerSet(te);
+    if (layerset && !layerset->hasInvisibleAlphaMask())
+    {
+        LL_INFOS("Avatar") << "Cached baked texture " << src_vi->getID() << " (TE " << (S32)te
+                           << ") is all-zero; rebaking layer set." << LL_ENDL;
+        layerset->setUpdatesEnabled(true);
+        gAgentAvatarp->invalidateComposite(layerset, true);
+        gAgentAvatarp->updateMeshTextures();
+        if (gAgentAvatarp->getRegion() && !gAgentAvatarp->getRegion()->getCentralBakeVersion())
+        {
+            gAgentAvatarp->requestLayerSetUploads();
         }
     }
 }

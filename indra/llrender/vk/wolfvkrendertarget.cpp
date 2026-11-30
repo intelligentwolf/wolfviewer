@@ -357,6 +357,22 @@ void WolfVkRenderTarget::begin(VkCommandBuffer cmd, bool clear_color, bool clear
     // A never-drawn attachment is in VK_IMAGE_LAYOUT_UNDEFINED and the LOAD passes expect the post-end() layouts: clear it then.
     bool color_fresh = false;
     for (WolfVkImage* img : mColorRefs) if (img->layout() == VK_IMAGE_LAYOUT_UNDEFINED) color_fresh = true;
+    if (!color_fresh && !clear_color)
+    {
+        const VkPipelineStageFlags stage = (mColorLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+            : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        const VkAccessFlags access = (mColorLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            ? (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+            : VK_ACCESS_SHADER_READ_BIT;
+        for (WolfVkImage* img : mColorRefs)
+        {
+            if (img->layout() != mColorLayout)
+            {
+                img->transition(cmd, mColorLayout, stage, access);
+            }
+        }
+    }
     WolfVkImage* depth = depthImage();
     const bool depth_fresh = depth && depth->layout() == VK_IMAGE_LAYOUT_UNDEFINED;
     if (depth && !depth_fresh && !clear_depth && depth->layout() != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)

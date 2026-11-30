@@ -27,6 +27,7 @@
 #ifndef LL_MESH_REPOSITORY_H
 #define LL_MESH_REPOSITORY_H
 
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
 #include "llassettype.h"
@@ -193,12 +194,12 @@ class RequestStats
 {
 public:
 
-    RequestStats() :mRetries(0) {};
+    RequestStats(U32 retries = 0U) : mRetries(retries) {};
 
     void updateTime();
     bool canRetry() const;
     bool isDelayed() const;
-    U32 getRetries() { return mRetries; }
+    U32 getRetries() const { return mRetries; }
 
 private:
     U32 mRetries;
@@ -460,8 +461,8 @@ public:
     public:
         const LLVolumeParams mMeshParams;
 
-        HeaderRequest(const LLVolumeParams&  mesh_params)
-            : RequestStats(), mMeshParams(mesh_params)
+        HeaderRequest(const LLVolumeParams& mesh_params, U32 retries = 0U)
+            : RequestStats(retries), mMeshParams(mesh_params)
         {
         }
 
@@ -477,8 +478,8 @@ public:
         LLVolumeParams  mMeshParams;
         S32 mLOD;
 
-        LODRequest(const LLVolumeParams&  mesh_params, S32 lod)
-            : RequestStats(), mMeshParams(mesh_params), mLOD(lod)
+        LODRequest(const LLVolumeParams& mesh_params, S32 lod, U32 retries = 0U)
+            : RequestStats(retries), mMeshParams(mesh_params), mLOD(lod)
         {
         }
     };
@@ -590,8 +591,15 @@ public:
     void lockAndLoadMeshLOD(const LLVolumeParams& mesh_params, S32 lod);
     void loadMeshLOD(const LLVolumeParams& mesh_params, S32 lod);
 
-    bool fetchMeshHeader(const LLVolumeParams& mesh_params);
-    bool fetchMeshLOD(const LLVolumeParams& mesh_params, S32 lod);
+    bool fetchMeshHeader(const LLVolumeParams& mesh_params, U32 retry_count = 0U);
+    bool fetchMeshLOD(const LLVolumeParams& mesh_params, S32 lod, U32 retry_count = 0U);
+    U32 effectiveRequestHighWater() const;
+    void recordAdaptiveHttpOutcome(F32 elapsed_sec, const LLCore::HttpStatus& status, U32 retries, U32 retries_503);
+    void setStreamingConfig(U32 initial_mesh_bytes, bool adaptive_concurrency)
+    {
+        mInitialMeshBytes.store(initial_mesh_bytes, std::memory_order_relaxed);
+        mAdaptiveConcurrency.store(adaptive_concurrency, std::memory_order_relaxed);
+    }
     EMeshProcessingResult headerReceived(const LLVolumeParams& mesh_params, U8* data, S32 data_size, U32 flags = 0);
     EMeshProcessingResult lodReceived(const LLVolumeParams& mesh_params, S32 lod, U8* data, S32 data_size);
     bool skinInfoReceived(const LLUUID& mesh_id, U8* data, S32 data_size);
@@ -667,6 +675,11 @@ private:
     S32 mDiskCacheBufferSize = 0;
     U8* mDiskCacheBuffer = nullptr;
     bool mShuttingDown = false;
+    std::atomic<U32> mInitialMeshBytes{16384U};
+    std::atomic<bool> mAdaptiveConcurrency{true};
+    F32 mAdaptiveScale = 1.0f;
+    F32 mSmoothedRttSec = 0.25f;
+    U64 mLastBackoffUs = 0U;
 };
 
 

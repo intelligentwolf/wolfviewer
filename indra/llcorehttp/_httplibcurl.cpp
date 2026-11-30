@@ -432,13 +432,17 @@ bool HttpLibcurl::completeRequest(CURLM * multi_handle, CURL * handle, CURLcode 
     }
     if (!bFailed && (op->mReqOffset || op->mReqLength))
     {
-        // We should only check the offset and length if we are handling a partial content request.
-        if (op->mStatus == HttpStatus(HTTP_PARTIAL_CONTENT) && (op->mReqOffset != op->mReplyOffset || (op->mReqLength && op->mReqLength < op->mReplyLength)))
+        // We should only check the offset and length if we are handling a partial content
+        // response that actually included a Content-Range header (mReplyOffset or mReplyLength != 0;
+        // httpresponse.h:131-136 notes capability services may omit Content-Range).
+        if (op->mStatus == HttpStatus(HTTP_PARTIAL_CONTENT)
+            && (op->mReplyOffset || op->mReplyLength)
+            && (op->mReqOffset != op->mReplyOffset || (op->mReqLength && op->mReqLength < op->mReplyLength)))
         {
             std::stringstream strm;
             strm << "HTTP pipelining possibly out of sync, request wanted: " << op->mReqOffset << "-";
             if (op->mReqLength)
-                strm << op->mReqLength + op->mReqLength -1;
+                strm << op->mReqOffset + op->mReqLength - 1;
             strm << " got: " << op->mReplyOffset << "-" << op->mReplyOffset+op->mReplyLength-1;
             strm << " url: " << op->mReqURL;
             LL_WARNS() << strm.str() << LL_ENDL;
@@ -544,13 +548,10 @@ void HttpLibcurl::policyUpdated(unsigned int policy_class)
 
         if (options.mPipelining > 1)
         {
-            // We'll try to do pipelining on this multihandle
+            // Enable HTTP/2 stream multiplexing (CURLPIPE_HTTP1 was removed in libcurl >= 7.62).
             check_curl_multi_setopt(multi_handle,
                                      CURLMOPT_PIPELINING,
-                                     1L);
-            check_curl_multi_setopt(multi_handle,
-                                     CURLMOPT_MAX_PIPELINE_LENGTH,
-                                     long(options.mPipelining));
+                                     long(CURLPIPE_MULTIPLEX));
             check_curl_multi_setopt(multi_handle,
                                      CURLMOPT_MAX_HOST_CONNECTIONS,
                                      long(options.mPerHostConnectionLimit));

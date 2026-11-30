@@ -283,6 +283,35 @@ static const char* e_state_name[] =
     "DONE"
 };
 
+// Maximum bounded first-pass HTTP range request for progressive texture streaming
+// (Range: bytes=0-262143) so servers that track full-asset transfers do not count
+// speculative initial headers/MIPS as whole-file downloads.
+static constexpr S32 WOLF_HTTP_PROBE_MAX_BYTES = 262144;
+
+static S32 calcInitialTextureHttpBytes(S32 desired_size, F32 image_priority, U32 configured_base)
+{
+    if (configured_base <= static_cast<U32>(TEXTURE_CACHE_ENTRY_SIZE)
+        || desired_size > TEXTURE_CACHE_ENTRY_SIZE)
+    {
+        return desired_size;
+    }
+
+    const S32 base = llclamp<S32>(static_cast<S32>(configured_base),
+                                  TEXTURE_CACHE_ENTRY_SIZE,
+                                  WOLF_HTTP_PROBE_MAX_BYTES);
+    S32 probe = base;
+    if (image_priority >= 262144.f) // >= 512x512 screen texels^2
+    {
+        probe = llmax(base, llmin(base * 4, 65536));
+    }
+    else if (image_priority >= 65536.f) // >= 256x256 screen texels^2
+    {
+        probe = llmax(base, llmin(base * 2, 32768));
+    }
+
+    return llclamp(probe, desired_size, WOLF_HTTP_PROBE_MAX_BYTES);
+}
+
 // Log scope
 static const char * const LOG_TXT = "Texture";
 
@@ -638,6 +667,8 @@ private:
     U32                     mHttpReplySize,             // Actual received data size
                             mHttpReplyOffset;           // Actual received data offset
     bool                    mHttpHasResource;           // Counts against Fetcher's mHttpSemaphore
+    bool                    mWidenedInitialProbe{false};
+    U64                     mHttpSendTimeUs{0U};
 
     // State history
     U32                     mCacheReadCount,
@@ -1243,6 +1274,8 @@ bool LLTextureFetchWorker::doWork(S32 param)
         mHttpReplySize = 0;
         mHttpReplyOffset = 0;
         mHaveAllData = false;
+        mWidenedInitialProbe = false;
+        mHttpSendTimeUs = 0U;
         clearPackets(); // <FS:Ansariel> OpenSim compatibility
         mCacheReadHandle = LLTextureCache::nullHandle();
         mCacheWriteHandle = LLTextureCache::nullHandle();
@@ -1609,8 +1642,20 @@ bool LLTextureFetchWorker::doWork(S32 param)
                 }
             }
         }
+        mWidenedInitialProbe = false;
         mRequestedSize = mDesiredSize;
         mRequestedDiscard = mDesiredDiscard;
+        if (cur_size == 0 && !disable_range_req && mDesiredSize <= TEXTURE_CACHE_ENTRY_SIZE)
+        {
+            const S32 probe = calcInitialTextureHttpBytes(mDesiredSize,
+                                                          mImagePriority,
+                                                          mFetcher->getInitialHttpBytes());
+            if (probe > mRequestedSize)
+            {
+                mRequestedSize = probe;
+                mWidenedInitialProbe = true;
+            }
+        }
         mRequestedSize -= cur_size;
         mRequestedOffset = cur_size;
         if (mRequestedOffset)
@@ -1642,6 +1687,7 @@ bool LLTextureFetchWorker::doWork(S32 param)
         }
 
         mRequestedDeltaTimer.reset();
+        mHttpSendTimeUs = LLTimer::getTotalTime();
         mLoaded = false;
         mGetStatus = LLCore::HttpStatus();
         mGetReason.clear();
@@ -2007,7 +2053,9 @@ bool LLTextureFetchWorker::doWork(S32 param)
         mDecodeHandle = LLAppViewer::getImageDecodeThread()->decodeImage(mFormattedImage,
                                                                        discard,
                                                                        mNeedsAux,
-                                                                       new DecodeResponder(mFetcher, mID, this));
+                                                                       new DecodeResponder(mFetcher, mID, this),
+                                                                       mWidenedInitialProbe ? mImagePriority : 0.f,
+                                                                       mHaveAllData);
         if (mDecodeHandle == 0)
         {
             // Abort, failed to put into queue.
@@ -2196,7 +2244,15 @@ void LLTextureFetchWorker::onCompleted(LLCore::HttpHandle handle, LLCore::HttpRe
     bool success = true;
     bool partial = false;
     LLCore::HttpStatus status(response->getStatus());
-    if (!status && (mFTType == FTT_SERVER_BAKE))
+    const F32 elapsed_sec = (mHttpSendTimeUs > 0U)
+        ? static_cast<F32>(LLTimer::getTotalTime() - mHttpSendTimeUs) * 1e-6f
+        : 0.f;
+    unsigned int retries = 0U;
+    unsigned int retries_503 = 0U;
+    response->getRetries(&retries, &retries_503);
+    mFetcher->recordAdaptiveHttpOutcome(elapsed_sec, status, retries, retries_503);
+
+    if (!status && (mFTType == FTT_SERVER_BAKE || status == LLCore::HttpStatus(HTTP_TOO_MANY_REQUESTS)))
     {
         LL_INFOS(LOG_TXT) << mID << " state " << e_state_name[mState] << LL_ENDL;
         mFetchRetryPolicy.onFailure(response);
@@ -2647,7 +2703,7 @@ void LLTextureFetchWorker::callbackDecoded(bool success, const std::string &erro
         mRawImage = raw;
         mAuxImage = aux;
         mDecodedDiscard = mFormattedImage->getDiscardLevel();
-        if (mDecodedDiscard < mDesiredDiscard)
+        if (!mWidenedInitialProbe && mDecodedDiscard < mDesiredDiscard)
         {
             LL_WARNS_ONCE(LOG_TXT) << "Decoded higher resolution than requested" << LL_ENDL;
         }
@@ -2767,6 +2823,7 @@ LLTextureFetch::LLTextureFetch(LLTextureCache* cache, bool threaded, bool qa_mod
     LLAppCoreHttp & app_core_http(LLAppViewer::instance()->getAppCoreHttp());
     mHttpRequest = new LLCore::HttpRequest;
     mHttpOptions  = std::make_shared<LLCore::HttpOptions>();
+    mHttpOptions->setUseRetryAfter(true);
     mHttpOptionsWithHeaders = std::make_shared<LLCore::HttpOptions>();
     mHttpOptionsWithHeaders->setWantHeaders(true);
     mHttpHeaders = std::make_shared<LLCore::HttpHeaders>();
@@ -3281,13 +3338,55 @@ bool LLTextureFetch::runCondition()
 //////////////////////////////////////////////////////////////////////////////
 
 // Threads:  Ttf
+void LLTextureFetch::recordAdaptiveHttpOutcome(F32 elapsed_sec, const LLCore::HttpStatus& status, U32 retries, U32 retries_503)
+{
+    const bool is_pipelined = LLAppViewer::instance()->getAppCoreHttp().isPipelined(LLAppCoreHttp::AP_TEXTURE);
+    const F32 min_hw = 6.f;
+    const F32 max_hw = is_pipelined ? 128.f : 48.f;
+    const U64 now_us = LLTimer::getTotalTime();
+
+    if ((!status && (status == LLCore::HttpStatus(HTTP_TOO_MANY_REQUESTS)
+                     || status == LLCore::HttpStatus(HTTP_SERVICE_UNAVAILABLE)
+                     || status.isRetryable()))
+        || retries_503 > 0U)
+    {
+        // Cooldown prevents simultaneous in-flight completions from halving the window repeatedly.
+        if (now_us >= mLastBackoffUs + U64L(250000))
+        {
+            mAdaptiveHighWater = llmax(min_hw, mAdaptiveHighWater * 0.5f);
+            mLastBackoffUs = now_us;
+        }
+        return;
+    }
+
+    if (status)
+    {
+        mSmoothedHttpRttSec = 0.85f * mSmoothedHttpRttSec + 0.15f * llclamp(elapsed_sec, 0.005f, 30.f);
+        if (retries > 0U || mSmoothedHttpRttSec > 1.5f)
+        {
+            mAdaptiveHighWater = llmax(8.f, mAdaptiveHighWater * 0.95f);
+        }
+        else if (mSmoothedHttpRttSec < 0.45f
+                 && (mHttpSemaphore >= static_cast<S32>(mAdaptiveHighWater * 0.75f) || getHttpWaitersCount() > 0))
+        {
+            mAdaptiveHighWater = llmin(max_hw, mAdaptiveHighWater + 0.5f);
+        }
+    }
+}
+
+// Threads:  Ttf
 void LLTextureFetch::commonUpdate()
 {
     LL_PROFILE_ZONE_SCOPED;
-    // Update low/high water levels based on pipelining.  We pick
-    // up setting eventually, so the semaphore/request level can
-    // fall outside the [0..HIGH_WATER] range.  Expect that.
-    if (LLAppViewer::instance()->getAppCoreHttp().isPipelined(LLAppCoreHttp::AP_TEXTURE))
+    // Update low/high water levels based on pipelining and adaptive AIMD controller.
+    const bool is_pipelined = LLAppViewer::instance()->getAppCoreHttp().isPipelined(LLAppCoreHttp::AP_TEXTURE);
+    if (mAdaptiveConcurrency.load(std::memory_order_relaxed))
+    {
+        const S32 max_hw = is_pipelined ? 128 : 48;
+        mHttpHighWater = llclamp(static_cast<S32>(ll_round(mAdaptiveHighWater)), 6, max_hw);
+        mHttpLowWater = llmax(4, (mHttpHighWater * 3) / 4);
+    }
+    else if (is_pipelined)
     {
         mHttpHighWater = HTTP_PIPE_REQUESTS_HIGH_WATER;
         mHttpLowWater = HTTP_PIPE_REQUESTS_LOW_WATER;
@@ -3321,6 +3420,11 @@ void LLTextureFetch::commonUpdate()
 size_t LLTextureFetch::update(F32 max_time_ms)
 {
     LL_PROFILE_ZONE_SCOPED;
+
+    static LLCachedControl<U32> sInitialHttpBytes(gSavedSettings, "WolfHttpInitialTextureBytes", 16384U);
+    static LLCachedControl<bool> sAdaptiveHttp(gSavedSettings, "WolfHttpAdaptiveConcurrency", true);
+    mInitialHttpBytes.store(sInitialHttpBytes(), std::memory_order_relaxed);
+    mAdaptiveConcurrency.store(sAdaptiveHttp(), std::memory_order_relaxed);
 
     {
         mNetworkQueueMutex.lock();                                      // +Mfnq

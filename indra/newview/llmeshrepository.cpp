@@ -361,9 +361,32 @@ const S32 REQUEST_LOW_WATER_MAX = 75;
 // </FS:Ansariel> [UDP Assets]
 
 constexpr S32 REQUEST2_HIGH_WATER_MIN = 32;                 // Limits for GetMesh2 regions
-constexpr S32 REQUEST2_HIGH_WATER_MAX = 100;
+constexpr S32 REQUEST2_HIGH_WATER_MAX = 128;
 constexpr S32 REQUEST2_LOW_WATER_MIN = 16;
-constexpr S32 REQUEST2_LOW_WATER_MAX = 50;
+constexpr S32 REQUEST2_LOW_WATER_MAX = 96;
+
+constexpr U32 WOLF_MESH_PROBE_MAX_BYTES = 262144U; // Keep initial probes <= 256 KiB (Range: bytes=0-262143)
+
+static U32 calcInitialMeshHttpBytes(S32 max_pending_lod, U32 configured_base)
+{
+    if (configured_base <= static_cast<U32>(MESH_HEADER_SIZE))
+    {
+        return static_cast<U32>(MESH_HEADER_SIZE);
+    }
+
+    const U32 base = llclamp(configured_base, static_cast<U32>(MESH_HEADER_SIZE), WOLF_MESH_PROBE_MAX_BYTES);
+    U32 probe = base;
+    if (max_pending_lod >= LLModel::LOD_HIGH)
+    {
+        probe = llmax(base, 131072U); // High LOD immediately wanted: 128 KiB covers full small meshes + header/lower LODs in 1 RTT
+    }
+    else if (max_pending_lod == LLModel::LOD_MEDIUM)
+    {
+        probe = llmax(base, 32768U);
+    }
+
+    return llmin(probe, WOLF_MESH_PROBE_MAX_BYTES);
+}
 
 constexpr U32 LARGE_MESH_FETCH_THRESHOLD = 1U << 21;        // Size at which requests goes to narrow/slow queue
 constexpr long SMALL_MESH_XFER_TIMEOUT = 120L;              // Seconds to complete xfer, small mesh downloads
@@ -667,7 +690,8 @@ public:
           mHasDataOwnership(true),
           mHttpHandle(LLCORE_HTTP_HANDLE_INVALID),
           mOffset(offset),
-          mRequestedBytes(requested_bytes)
+          mRequestedBytes(requested_bytes),
+          mRequestStartUs(LLTimer::getTotalTime())
         {}
 
     virtual ~LLMeshHandlerBase() = default;
@@ -686,6 +710,7 @@ public:
     LLCore::HttpHandle mHttpHandle;
     U32 mOffset;
     U32 mRequestedBytes;
+    U64 mRequestStartUs;
 
 protected:
     bool mHasDataOwnership = true;
@@ -699,8 +724,9 @@ class LLMeshHeaderHandler : public LLMeshHandlerBase
 {
 public:
     LOG_CLASS(LLMeshHeaderHandler);
-    LLMeshHeaderHandler(const LLVolumeParams & mesh_params, U32 offset, U32 requested_bytes)
-        : LLMeshHandlerBase(offset, requested_bytes)
+    LLMeshHeaderHandler(const LLVolumeParams & mesh_params, U32 offset, U32 requested_bytes, U32 retry_count = 0U)
+        : LLMeshHandlerBase(offset, requested_bytes),
+          mRetryCount(retry_count)
     {
         mMeshParams = mesh_params;
         LLMeshRepoThread::incActiveHeaderRequests();
@@ -713,6 +739,9 @@ public:
 public:
     virtual void processData(LLCore::BufferArray * body, S32 body_offset, U8 * data, S32 data_size);
     virtual void processFailure(LLCore::HttpStatus status);
+
+public:
+    U32 mRetryCount;
 };
 
 
@@ -723,9 +752,10 @@ class LLMeshLODHandler : public LLMeshHandlerBase
 {
 public:
     LOG_CLASS(LLMeshLODHandler);
-    LLMeshLODHandler(const LLVolumeParams & mesh_params, S32 lod, U32 offset, U32 requested_bytes)
+    LLMeshLODHandler(const LLVolumeParams & mesh_params, S32 lod, U32 offset, U32 requested_bytes, U32 retry_count = 0U)
         : LLMeshHandlerBase(offset, requested_bytes),
-          mLOD(lod)
+          mLOD(lod),
+          mRetryCount(retry_count)
     {
             mMeshParams = mesh_params;
             LLMeshRepoThread::incActiveLODRequests();
@@ -744,6 +774,7 @@ private:
 
 public:
     S32 mLOD;
+    U32 mRetryCount;
 };
 
 
@@ -1079,13 +1110,14 @@ void LLMeshRepoThread::run()
         // in relatively similar manners, remake code to simplify/unify the process,
         // like processRequests(&requestQ, fetchFunction); which does same thing for each element
 
-        if (mHttpRequestSet.size() < sRequestHighWater
+        const size_t high_water = effectiveRequestHighWater();
+        if (mHttpRequestSet.size() < high_water
             && !mSkinRequests.empty())
         {
             if (!mSkinRequests.empty())
             {
                 std::list<UUIDBasedRequest> incomplete;
-                while (!mSkinRequests.empty() && mHttpRequestSet.size() < sRequestHighWater)
+                while (!mSkinRequests.empty() && mHttpRequestSet.size() < high_water)
                 {
 
                     mMutex->lock();
@@ -1123,10 +1155,10 @@ void LLMeshRepoThread::run()
             }
         }
 
-        if (!mLODReqQ.empty() && mHttpRequestSet.size() < sRequestHighWater)
+        if (!mLODReqQ.empty() && mHttpRequestSet.size() < high_water)
         {
             std::list<LODRequest> incomplete;
-            while (!mLODReqQ.empty() && mHttpRequestSet.size() < sRequestHighWater)
+            while (!mLODReqQ.empty() && mHttpRequestSet.size() < high_water)
             {
                 if (!mMutex)
                 {
@@ -1143,7 +1175,7 @@ void LLMeshRepoThread::run()
                     // failed to load before, wait a bit
                     incomplete.push_front(req);
                 }
-                else if (!fetchMeshLOD(req.mMeshParams, req.mLOD))
+                else if (!fetchMeshLOD(req.mMeshParams, req.mLOD, req.getRetries()))
                 {
                     if (req.canRetry())
                     {
@@ -1172,10 +1204,10 @@ void LLMeshRepoThread::run()
             }
         }
 
-        if (!mHeaderReqQ.empty() && mHttpRequestSet.size() < sRequestHighWater)
+        if (!mHeaderReqQ.empty() && mHttpRequestSet.size() < high_water)
         {
             std::list<HeaderRequest> incomplete;
-            while (!mHeaderReqQ.empty() && mHttpRequestSet.size() < sRequestHighWater)
+            while (!mHeaderReqQ.empty() && mHttpRequestSet.size() < high_water)
             {
                 if (!mMutex)
                 {
@@ -1191,7 +1223,7 @@ void LLMeshRepoThread::run()
                     // failed to load before, wait a bit
                     incomplete.push_front(req);
                 }
-                else if (!fetchMeshHeader(req.mMeshParams))
+                else if (!fetchMeshHeader(req.mMeshParams, req.getRetries()))
                 {
                     if (req.canRetry())
                     {
@@ -1220,7 +1252,7 @@ void LLMeshRepoThread::run()
         // slightly different queue structures.  Stay off the mutex when
         // performing long-duration actions.
 
-        if (mHttpRequestSet.size() < sRequestHighWater
+        if (mHttpRequestSet.size() < high_water
             && (!mDecompositionRequests.empty()
             || !mPhysicsShapeRequests.empty()))
         {
@@ -1235,7 +1267,7 @@ void LLMeshRepoThread::run()
             if (!mDecompositionRequests.empty())
             {
                 std::set<UUIDBasedRequest> incomplete;
-                while (!mDecompositionRequests.empty() && mHttpRequestSet.size() < sRequestHighWater)
+                while (!mDecompositionRequests.empty() && mHttpRequestSet.size() < high_water)
                 {
                     mMutex->lock();
                     std::set<UUIDBasedRequest>::iterator iter = mDecompositionRequests.begin();
@@ -1271,7 +1303,7 @@ void LLMeshRepoThread::run()
             if (!mPhysicsShapeRequests.empty())
             {
                 std::set<UUIDBasedRequest> incomplete;
-                while (!mPhysicsShapeRequests.empty() && mHttpRequestSet.size() < sRequestHighWater)
+                while (!mPhysicsShapeRequests.empty() && mHttpRequestSet.size() < high_water)
                 {
                     mMutex->lock();
                     std::set<UUIDBasedRequest>::iterator iter = mPhysicsShapeRequests.begin();
@@ -2013,8 +2045,48 @@ void LLMeshRepoThread::decActiveSkinRequests()
     --LLMeshRepoThread::sActiveSkinRequests;
 }
 
+U32 LLMeshRepoThread::effectiveRequestHighWater() const
+{
+    const S32 hw = llmax(sRequestHighWater, 8);
+    if (!mAdaptiveConcurrency.load(std::memory_order_relaxed))
+    {
+        return static_cast<U32>(hw);
+    }
+    return static_cast<U32>(llclamp<S32>(ll_round(static_cast<F32>(hw) * mAdaptiveScale), 8, hw));
+}
+
+void LLMeshRepoThread::recordAdaptiveHttpOutcome(F32 elapsed_sec, const LLCore::HttpStatus& status, U32 retries, U32 retries_503)
+{
+    const U64 now_us = LLTimer::getTotalTime();
+    if ((!status && (status == LLCore::HttpStatus(HTTP_TOO_MANY_REQUESTS)
+                     || status == LLCore::HttpStatus(HTTP_SERVICE_UNAVAILABLE)
+                     || status.isRetryable()))
+        || retries_503 > 0U)
+    {
+        if (now_us >= mLastBackoffUs + U64L(250000))
+        {
+            mAdaptiveScale = llmax(0.15f, mAdaptiveScale * 0.5f);
+            mLastBackoffUs = now_us;
+        }
+        return;
+    }
+
+    if (status)
+    {
+        mSmoothedRttSec = 0.85f * mSmoothedRttSec + 0.15f * llclamp(elapsed_sec, 0.005f, 30.f);
+        if (retries > 0U || mSmoothedRttSec > 1.5f)
+        {
+            mAdaptiveScale = llmax(0.20f, mAdaptiveScale * 0.95f);
+        }
+        else if (mSmoothedRttSec < 0.45f)
+        {
+            mAdaptiveScale = llmin(1.0f, mAdaptiveScale + 0.02f);
+        }
+    }
+}
+
 //return false if failed to get header
-bool LLMeshRepoThread::fetchMeshHeader(const LLVolumeParams& mesh_params)
+bool LLMeshRepoThread::fetchMeshHeader(const LLVolumeParams& mesh_params, U32 retry_count)
 {
     LL_PROFILE_ZONE_SCOPED;
     ++LLMeshRepository::sMeshRequestCount;
@@ -2074,14 +2146,26 @@ bool LLMeshRepoThread::fetchMeshHeader(const LLVolumeParams& mesh_params)
     {
         LL_DEBUGS(LOG_MESH) << "Mesh/Cache: Mesh header for ID " << mesh_params.getSculptID() << " - was retrieved from the simulator." << LL_ENDL;
 
-        //grab first 4KB if we're going to bother with a fetch.  Cache will prevent future fetches if a full mesh fits
-        //within the first 4KB
-        //NOTE -- this will break of headers ever exceed 4KB
+        S32 max_pending_lod = -1;
+        {
+            LLMutexLock lock(mPendingMutex);
+            pending_lod_map::const_iterator pending_it = mPendingLOD.find(mesh_params.getSculptID());
+            if (pending_it != mPendingLOD.end())
+            {
+                for (S32 i = 0; i < LLVolumeLODGroup::NUM_LODS; ++i)
+                {
+                    if (pending_it->second[i] > 0)
+                    {
+                        max_pending_lod = i;
+                    }
+                }
+            }
+        }
+        const U32 initial_bytes = calcInitialMeshHttpBytes(max_pending_lod, mInitialMeshBytes.load(std::memory_order_relaxed));
 
-        LLMeshHandlerBase::ptr_t handler = std::make_shared<LLMeshHeaderHandler>(mesh_params, 0, MESH_HEADER_SIZE);
+        LLMeshHandlerBase::ptr_t handler = std::make_shared<LLMeshHeaderHandler>(mesh_params, 0, initial_bytes, retry_count);
         // <FS:Ansariel> [UDP Assets]
-        //LLCore::HttpHandle handle = getByteRange(http_url, 0, MESH_HEADER_SIZE, handler);
-        LLCore::HttpHandle handle = getByteRange(http_url, legacy_cap_version, 0, MESH_HEADER_SIZE, handler);
+        LLCore::HttpHandle handle = getByteRange(http_url, legacy_cap_version, 0, initial_bytes, handler);
         // </FS:Ansariel> [UDP Assets]
         if (LLCORE_HTTP_HANDLE_INVALID == handle)
         {
@@ -2102,7 +2186,7 @@ bool LLMeshRepoThread::fetchMeshHeader(const LLVolumeParams& mesh_params)
 }
 
 //return false if failed to get mesh lod.
-bool LLMeshRepoThread::fetchMeshLOD(const LLVolumeParams& mesh_params, S32 lod)
+bool LLMeshRepoThread::fetchMeshLOD(const LLVolumeParams& mesh_params, S32 lod, U32 retry_count)
 {
     LL_PROFILE_ZONE_SCOPED;
     if (!mHeaderMutex)
@@ -2261,7 +2345,7 @@ bool LLMeshRepoThread::fetchMeshLOD(const LLVolumeParams& mesh_params, S32 lod)
             {
                 LL_DEBUGS(LOG_MESH) << "Mesh/Cache: Mesh body for ID " << mesh_id << " - was retrieved from the simulator." << LL_ENDL;
 
-                LLMeshHandlerBase::ptr_t handler = std::make_shared<LLMeshLODHandler>(mesh_params, lod, offset, size);
+                LLMeshHandlerBase::ptr_t handler = std::make_shared<LLMeshLODHandler>(mesh_params, lod, offset, size, retry_count);
                 // <FS:Ansariel> [UDP Assets]
                 //LLCore::HttpHandle handle = getByteRange(http_url, offset, size, handler);
                 LLCore::HttpHandle handle = getByteRange(http_url, legacy_cap_version, offset, size, handler);
@@ -2360,21 +2444,21 @@ EMeshProcessingResult LLMeshRepoThread::headerReceived(const LLVolumeParams& mes
             }
             else
             {
-                if (header.mSkinSize > 0 && header_size + header.mSkinOffset + header.mSkinSize < data_size)
+                if (header.mSkinSize > 0 && header_size + header.mSkinOffset + header.mSkinSize <= data_size)
                 {
                     header.mSkinInCache = true;
                 }
-                if (header.mPhysicsConvexSize > 0 && header_size + header.mPhysicsConvexOffset + header.mPhysicsConvexSize < data_size)
+                if (header.mPhysicsConvexSize > 0 && header_size + header.mPhysicsConvexOffset + header.mPhysicsConvexSize <= data_size)
                 {
                     header.mPhysicsConvexInCache = true;
                 }
-                if (header.mPhysicsMeshSize > 0 && header_size + header.mPhysicsMeshOffset + header.mPhysicsMeshSize < data_size)
+                if (header.mPhysicsMeshSize > 0 && header_size + header.mPhysicsMeshOffset + header.mPhysicsMeshSize <= data_size)
                 {
                     header.mPhysicsMeshInCache = true;
                 }
                 for (S32 i = 0; i < LLModel::NUM_LODS; ++i)
                 {
-                    if (lod_size[i] > 0 && header_size + lod_offset[i] + lod_size[i] < data_size)
+                    if (lod_size[i] > 0 && header_size + lod_offset[i] + lod_size[i] <= data_size)
                     {
                         header.mLodInCache[i] = true;
                     }
@@ -2411,7 +2495,7 @@ EMeshProcessingResult LLMeshRepoThread::headerReceived(const LLVolumeParams& mes
 
             S32 offset = (S32)header_size + skin_offset;
             bool request_skin = true;
-            if (offset + skin_size < data_size)
+            if (offset + skin_size <= data_size)
             {
                 request_skin = !skinInfoReceived(mesh_id, data + offset, skin_size);
             }
@@ -3759,10 +3843,16 @@ void LLMeshHandlerBase::onCompleted(LLCore::HttpHandle handle, LLCore::HttpRespo
     mProcessed = true;
 
     unsigned int retries(0U);
-    response->getRetries(NULL, &retries);
+    unsigned int retries_503(0U);
+    response->getRetries(&retries, &retries_503);
     LLMeshRepository::sHTTPRetryCount += retries;
 
     LLCore::HttpStatus status(response->getStatus());
+    const F32 elapsed_sec = (mRequestStartUs > 0U)
+        ? static_cast<F32>(LLTimer::getTotalTime() - mRequestStartUs) * 1e-6f
+        : 0.f;
+    gMeshRepo.mThread->recordAdaptiveHttpOutcome(elapsed_sec, status, retries, retries_503);
+
     if (! status || MESH_HTTP_RESPONSE_FAILED)
     {
         processFailure(status);
@@ -3887,6 +3977,17 @@ LLMeshHeaderHandler::~LLMeshHeaderHandler()
 
 void LLMeshHeaderHandler::processFailure(LLCore::HttpStatus status)
 {
+    if (status == LLCore::HttpStatus(HTTP_TOO_MANY_REQUESTS) && mRetryCount < DOWNLOAD_RETRY_LIMIT)
+    {
+        LL_DEBUGS(LOG_MESH) << "Mesh header rate-limited (429), scheduling backoff retry " << (mRetryCount + 1)
+                            << " for " << mMeshParams.getSculptID() << LL_ENDL;
+        LLMeshRepoThread::HeaderRequest req(mMeshParams, mRetryCount);
+        req.updateTime();
+        LLMutexLock lock(gMeshRepo.mThread->mMutex);
+        gMeshRepo.mThread->mHeaderReqQ.push(req);
+        return;
+    }
+
     LL_WARNS(LOG_MESH) << "Error during mesh header handling.  ID:  " << mMeshParams.getSculptID()
                        << ", Reason:  " << status.toString()
                        << " (" << status.toTerseString() << ").  Not retrying."
@@ -4029,6 +4130,18 @@ LLMeshLODHandler::~LLMeshLODHandler()
 
 void LLMeshLODHandler::processFailure(LLCore::HttpStatus status)
 {
+    if (status == LLCore::HttpStatus(HTTP_TOO_MANY_REQUESTS) && mRetryCount < DOWNLOAD_RETRY_LIMIT)
+    {
+        LL_DEBUGS(LOG_MESH) << "Mesh LOD rate-limited (429), scheduling backoff retry " << (mRetryCount + 1)
+                            << " for " << mMeshParams.getSculptID() << " LOD " << mLOD << LL_ENDL;
+        LLMeshRepoThread::LODRequest req(mMeshParams, mLOD, mRetryCount);
+        req.updateTime();
+        LLMutexLock lock(gMeshRepo.mThread->mMutex);
+        gMeshRepo.mThread->mLODReqQ.push(req);
+        ++LLMeshRepository::sLODProcessing;
+        return;
+    }
+
     LL_WARNS(LOG_MESH) << "Error during mesh LOD handling.  ID:  " << mMeshParams.getSculptID()
                        << ", Reason:  " << status.toString()
                        << " (" << status.toTerseString() << ").  Not retrying."
@@ -4733,6 +4846,13 @@ void LLMeshRepository::notifyLoadedMeshes()
                                                      REQUEST2_LOW_WATER_MAX);
     }
     // </FS:Ansariel> [UDP Assets]
+
+    if (mThread)
+    {
+        static LLCachedControl<U32> sInitialMeshBytes(gSavedSettings, "WolfHttpInitialMeshBytes", 16384U);
+        static LLCachedControl<bool> sAdaptiveHttp(gSavedSettings, "WolfHttpAdaptiveConcurrency", true);
+        mThread->setStreamingConfig(sInitialMeshBytes(), sAdaptiveHttp());
+    }
 
     //clean up completed upload threads
     for (std::vector<LLMeshUploadThread*>::iterator iter = mUploads.begin(); iter != mUploads.end(); )

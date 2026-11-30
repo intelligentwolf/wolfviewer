@@ -783,12 +783,9 @@ HttpStatus HttpOpRequest::prepareRequest(HttpService * service)
         // xfer_timeout *= cpolicy.mPipelining;
         xfer_timeout *= 2L;
 
-        // Also try requesting HTTP/2.
-/******************************/
-        // but for test purposes, only if overriding VIEWERASSET
-        if (getenv("VIEWERASSET"))
-/******************************/
-        check_curl_easy_setopt(mCurlHandle, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2_0);
+        // Negotiate HTTP/2 via TLS ALPN on HTTPS endpoints while keeping clean HTTP/1.1
+        // keep-alive (without wasted Upgrade: h2c headers) on plain HTTP simulator caps.
+        check_curl_easy_setopt(mCurlHandle, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_2TLS));
     }
     // *DEBUG:  Enable following override for timeout handling and "[curl:bugs] #1420" tests
     //if (cpolicy.mPipelining)

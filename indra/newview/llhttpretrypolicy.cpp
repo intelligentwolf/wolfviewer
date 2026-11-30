@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "llhttpconstants.h"
 #include "llhttpretrypolicy.h"
 
 namespace
@@ -128,7 +129,7 @@ void LLAdaptiveRetryPolicy::onFailureCommon(S32 status, bool has_retry_header_ti
         LL_INFOS() << "Too many retries " << mRetryCount << ", will not retry" << LL_ENDL;
         mShouldRetry = false;
     }
-    if (!mRetryOn4xx && !isHttpServerErrorStatus(status))
+    if (!mRetryOn4xx && status != HTTP_TOO_MANY_REQUESTS && !isHttpServerErrorStatus(status))
     {
         LL_INFOS() << "Non-server error " << status << ", will not retry" << LL_ENDL;
         mShouldRetry = false;

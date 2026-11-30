@@ -29,6 +29,7 @@
 #include "llimageworker.h"
 #include "llimagedxt.h"
 #include "threadpool.h"
+#include <cmath>
 
 /*--------------------------------------------------------------------------*/
 class ImageRequest
@@ -38,7 +39,9 @@ public:
                  S32 discard,
                  bool needs_aux,
                  const LLPointer<LLImageDecodeThread::Responder>& responder,
-                 U32 request_id);
+                 U32 request_id,
+                 F32 max_virtual_size = 0.f,
+                 bool have_all_data = false);
     virtual ~ImageRequest();
 
     /*virtual*/ bool processRequest();
@@ -52,6 +55,8 @@ private:
     S32 mDiscardLevel;
     U32 mRequestId;
     bool mNeedsAux;
+    F32 mMaxVirtualSize;
+    bool mHaveAllData;
     // output
     LLPointer<LLImageRaw> mDecodedImageRaw;
     LLPointer<LLImageRaw> mDecodedImageAux;
@@ -92,7 +97,9 @@ LLImageDecodeThread::handle_t LLImageDecodeThread::decodeImage(
     const LLPointer<LLImageFormatted>& image,
     S32 discard,
     bool needs_aux,
-    const LLPointer<LLImageDecodeThread::Responder>& responder)
+    const LLPointer<LLImageDecodeThread::Responder>& responder,
+    F32 max_virtual_size,
+    bool have_all_data)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
 
@@ -102,7 +109,7 @@ LLImageDecodeThread::handle_t LLImageDecodeThread::decodeImage(
 
     // Instantiate the ImageRequest right in the lambda, why not?
     bool posted = mThreadPool->getQueue().post(
-        [req = ImageRequest(image, discard, needs_aux, responder, decode_id)]
+        [req = ImageRequest(image, discard, needs_aux, responder, decode_id, max_virtual_size, have_all_data)]
         () mutable
         {
             auto done = req.processRequest();
@@ -132,10 +139,14 @@ ImageRequest::ImageRequest(const LLPointer<LLImageFormatted>& image,
                            S32 discard,
                            bool needs_aux,
                            const LLPointer<LLImageDecodeThread::Responder>& responder,
-                           U32 request_id)
+                           U32 request_id,
+                           F32 max_virtual_size,
+                           bool have_all_data)
     : mFormattedImage(image),
       mDiscardLevel(discard),
       mNeedsAux(needs_aux),
+      mMaxVirtualSize(max_virtual_size),
+      mHaveAllData(have_all_data),
       mDecodedRaw(false),
       mDecodedAux(false),
       mResponder(responder),
@@ -184,7 +195,23 @@ bool ImageRequest::processRequest()
             }
             if (mDiscardLevel >= 0)
             {
-                mFormattedImage->setDiscardLevel(mDiscardLevel);
+                S32 target_discard = mDiscardLevel;
+                if (mMaxVirtualSize > 0.f && mFormattedImage->getCodec() == IMG_CODEC_J2C)
+                {
+                    constexpr S32 DEFAULT_MAX_TEX_DIM = 2048; // llviewertexture.h MAX_IMAGE_SIZE_DEFAULT
+                    const S32 available_discard = mHaveAllData ? 0 : (S32)mFormattedImage->getDiscardLevel();
+                    const F64 texels = static_cast<F64>(mFormattedImage->getWidth()) * static_cast<F64>(mFormattedImage->getHeight());
+                    if (texels > 0.0)
+                    {
+                        static const F64 log_4 = std::log(4.0);
+                        S32 screen_discard = static_cast<S32>(std::floor(std::log(texels / static_cast<F64>(mMaxVirtualSize)) / log_4));
+                        const S32 min_discard = (mFormattedImage->getWidth() > DEFAULT_MAX_TEX_DIM
+                                                 || mFormattedImage->getHeight() > DEFAULT_MAX_TEX_DIM) ? 1 : 0;
+                        screen_discard = llclamp(screen_discard, min_discard, MAX_DISCARD_LEVEL);
+                        target_discard = llclamp(llmax(screen_discard, available_discard), 0, mDiscardLevel);
+                    }
+                }
+                mFormattedImage->setDiscardLevel(target_discard);
             }
             mDecodedImageRaw = new LLImageRaw(mFormattedImage->getWidth(),
                                               mFormattedImage->getHeight(),

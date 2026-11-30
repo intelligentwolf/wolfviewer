@@ -27,6 +27,7 @@
 #ifndef LL_LLTEXTUREFETCH_H
 #define LL_LLTEXTUREFETCH_H
 
+#include <atomic>
 #include <vector>
 #include <map>
 
@@ -204,6 +205,11 @@ public:
     LLCore::HttpRequest::policy_t getMetricsPolicyClass() const { return mHttpMetricsPolicyClass; }
 
     bool isQAMode() const               { return mQAMode; }
+
+    U32 getInitialHttpBytes() const     { return mInitialHttpBytes.load(std::memory_order_relaxed); }
+
+    // Threads:  Ttf
+    void recordAdaptiveHttpOutcome(F32 elapsed_sec, const LLCore::HttpStatus& status, U32 retries, U32 retries_503);
 
     // ----------------------------------
     // HTTP resource waiting methods
@@ -394,6 +400,11 @@ private:
     LLCore::HttpRequest::policy_t       mHttpMetricsPolicyClass;        // T*
     S32                                 mHttpHighWater;                 // Ttf
     S32                                 mHttpLowWater;                  // Ttf
+    std::atomic<U32>                    mInitialHttpBytes{16384U};      // Tmain -> Ttf
+    std::atomic<bool>                   mAdaptiveConcurrency{true};     // Tmain -> Ttf
+    F32                                 mAdaptiveHighWater{48.f};       // Ttf
+    F32                                 mSmoothedHttpRttSec{0.25f};     // Ttf
+    U64                                 mLastBackoffUs{0U};             // Ttf
 
     // We use a resource semaphore to keep HTTP requests in
     // WAIT_HTTP_RESOURCE2 if there aren't sufficient slots in the

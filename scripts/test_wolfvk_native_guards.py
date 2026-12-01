@@ -54,6 +54,31 @@ def main() -> None:
     cap = bridge[bridge.index("void captureWorld()"):bridge.index("void captureWorld()") + 200]
     assert "if (WolfVkNative::isActive()) return;" in cap
 
+    assert vb.count("if (!gGLManager.mIsApple || gGLManager.mIsNativeVulkan)") >= 2
+    assert vb.count("if (gGLManager.mIsApple && !gGLManager.mIsNativeVulkan)") >= 2
+
+    ren_create_vb = ren[ren.index("LLVertexBuffer* LLRender::genBuffer"):ren.index("void LLRender::drawBuffer")]
+    assert "if (!gGLManager.mIsApple || gGLManager.mIsNativeVulkan)" in ren_create_vb
+
+    macwin = read("indra/llwindow/llwindowmacosx.cpp")
+    assert "createOpenGLView(mWindow, mFSAASamples, enable_vsync, false)" in macwin
+    assert "mDummyVulkanGLContext" in macwin
+    mac_mult_start = macwin.index("void LLWindowMacOSX::setUseMultGL")
+    mac_mult_end = macwin.index("bool check_for_card(const char* RENDERER, const char* bad_card)\n{", mac_mult_start)
+    mac_mult = macwin[mac_mult_start:mac_mult_end]
+    assert "if (LLWindow::sWolfNativeVulkan || gGLManager.mIsNativeVulkan)" in mac_mult
+
+    state_keys = bridge[bridge.index("VULKAN_STATE_KEYS[]"):bridge.index("restoreVulkanKeysFromFile")]
+    assert "WolfVulkanMacEnableDone" in state_keys
+    decide = bridge[bridge.index("void decideBackend()"):bridge.index("bool vulkanRequested()")]
+    assert "macos_major > 0 && macos_major < 12" in decide
+    assert "WolfVulkanMacEnableDone" in decide
+
+    native_src = read("indra/newview/wolfvknative.cpp")
+    assert "WolfVkSurface::resize(" in native_src
+    assert "gGLManager.mGLVersion = 4.1f;" in native_src
+    assert "std::min<uint32_t>(16u, info.mProperties.limits.maxPerStageDescriptorSamplers)" in native_src
+
     print("PASS: all native Vulkan source-level guards verified")
 
 

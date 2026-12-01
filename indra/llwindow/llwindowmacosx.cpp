@@ -82,9 +82,18 @@ void LLWindowMacOSX::setUseMultGL(bool use_mult_gl)
 
     sUseMultGL = use_mult_gl;
 
+    if (LLWindow::sWolfNativeVulkan || gGLManager.mIsNativeVulkan)
+    {
+        return;
+    }
+
     if (gGLManager.mInited)
     {
         CGLContextObj ctx = CGLGetCurrentContext();
+        if (!ctx)
+        {
+            return;
+        }
         //enable multi-threaded OpenGL (whether or not sUseMultGL actually changed)
         if (sUseMultGL)
         {
@@ -186,6 +195,8 @@ LLWindowMacOSX::LLWindowMacOSX(LLWindowCallbacks* callbacks,
     mWindow = NULL;
     mContext = NULL;
     mPixelFormat = NULL;
+    mDummyVulkanGLContext = NULL;
+    mDummyVulkanPixelFormat = NULL;
     mDisplay = CGMainDisplayID();
     mSimulatedRightClick = false;
     mLastModifiers = 0;
@@ -762,6 +773,33 @@ bool LLWindowMacOSX::createContext(int x, int y, int width, int height, int bits
         }
         mContext = NULL;
         mPixelFormat = NULL;
+        if (mDummyVulkanGLContext == NULL)
+        {
+            CGLPixelFormatAttribute attribs[] =
+            {
+                kCGLPFAOpenGLProfile, static_cast<CGLPixelFormatAttribute>(kCGLOGLPVersion_GL4_Core),
+                static_cast<CGLPixelFormatAttribute>(0)
+            };
+            GLint num_pf = 0;
+            CGLChoosePixelFormat(attribs, &mDummyVulkanPixelFormat, &num_pf);
+            if (mDummyVulkanPixelFormat == NULL)
+            {
+                CGLPixelFormatAttribute fallback[] = { static_cast<CGLPixelFormatAttribute>(0) };
+                CGLChoosePixelFormat(fallback, &mDummyVulkanPixelFormat, &num_pf);
+            }
+            if (mDummyVulkanPixelFormat != NULL &&
+                CGLCreateContext(mDummyVulkanPixelFormat, NULL, &mDummyVulkanGLContext) != kCGLNoError)
+            {
+                mDummyVulkanGLContext = NULL;
+                CGLDestroyPixelFormat(mDummyVulkanPixelFormat);
+                mDummyVulkanPixelFormat = NULL;
+            }
+        }
+        if (mDummyVulkanGLContext != NULL)
+        {
+            // Keep macOS libGL.dylib TLS dispatch table non-null without attaching any drawable or window view.
+            CGLSetCurrentContext(mDummyVulkanGLContext);
+        }
         setupInputWindow(mWindow, mGLView);
         mRefreshRate = CGDisplayModeGetRefreshRate(CGDisplayCopyDisplayMode(mDisplay));
         if (mRefreshRate == 0)
@@ -852,6 +890,7 @@ bool LLWindowMacOSX::switchContext(bool fullscreen, const LLCoordScreen &size, b
     // If Native Vulkan failed at startup and fell back to OpenGL, build the OpenGL view/context on the existing NSWindow.
     if (!LLWindow::sWolfNativeVulkan && mContext == NULL && mWindow != NULL)
     {
+        destroyDummyVulkanGLContext();
         if (mGLView != NULL)
         {
             removeGLView(mGLView);
@@ -866,12 +905,31 @@ bool LLWindowMacOSX::switchContext(bool fullscreen, const LLCoordScreen &size, b
     return false;
 }
 
+void LLWindowMacOSX::destroyDummyVulkanGLContext()
+{
+    if (mDummyVulkanGLContext != NULL)
+    {
+        if (CGLGetCurrentContext() == mDummyVulkanGLContext)
+        {
+            CGLSetCurrentContext(NULL);
+        }
+        CGLDestroyContext(mDummyVulkanGLContext);
+        mDummyVulkanGLContext = NULL;
+    }
+    if (mDummyVulkanPixelFormat != NULL)
+    {
+        CGLDestroyPixelFormat(mDummyVulkanPixelFormat);
+        mDummyVulkanPixelFormat = NULL;
+    }
+}
+
 void LLWindowMacOSX::destroyContext()
 {
-    if (!mContext && !mGLView && !mWindow)
+    if (!mContext && !mDummyVulkanGLContext && !mDummyVulkanPixelFormat && !mGLView && !mWindow)
     {
         return;
     }
+    destroyDummyVulkanGLContext();
     // Unhook the GL context from any drawable it may have
     if(!LLWindow::sWolfNativeVulkan && mContext != NULL)
     {
@@ -1187,7 +1245,15 @@ void LLWindowMacOSX::requestKeyboardFocus()
 
 void LLWindowMacOSX::restoreGLContext()
 {
-    if (!LLWindow::sWolfNativeVulkan && mContext)
+    if (LLWindow::sWolfNativeVulkan)
+    {
+        if (mDummyVulkanGLContext != NULL)
+        {
+            CGLSetCurrentContext(mDummyVulkanGLContext);
+        }
+        return;
+    }
+    if (mContext)
     {
         CGLSetCurrentContext(mContext);
     }

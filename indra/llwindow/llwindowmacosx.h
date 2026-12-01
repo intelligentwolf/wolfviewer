@@ -194,6 +194,7 @@ protected:
     // create or re-create the GL context/window.  Called from the constructor and switchContext().
     bool createContext(int x, int y, int width, int height, int bits, bool fullscreen, bool enable_vsync);
     void destroyContext();
+    void destroyDummyVulkanGLContext();
     void setupFailure(const std::string& text, const std::string& caption, U32 type);
     void adjustCursorDecouple(bool warpingMouse = false);
     static MASK modifiersToMask(S16 modifiers);
@@ -215,6 +216,8 @@ protected:
     GLViewRef           mGLView;
     CGLContextObj       mContext;
     CGLPixelFormatObj   mPixelFormat;
+    CGLContextObj       mDummyVulkanGLContext;
+    CGLPixelFormatObj   mDummyVulkanPixelFormat;
     CGDirectDisplayID   mDisplay;
 
     LLRect      mOldMouseClip;  // Screen rect to which the mouse cursor was globally constrained before we changed it in clipMouse()

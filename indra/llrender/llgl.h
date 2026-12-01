@@ -117,7 +117,7 @@ public:
 
 #if LL_DARWIN
     // Needed to distinguish problem cards on older Macs that break with Materials
-    bool mIsMobileGF;
+    bool mIsMobileGF = false;
 #endif
 
     // Whether this version of GL is good enough for SL to use

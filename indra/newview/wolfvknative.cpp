@@ -2293,6 +2293,7 @@ namespace
             error = "waitIdle failed before swapchain recreate";
             return false;
         }
+        WolfVkSurface::resize(w, h);
         if (!sSwapchain.recreate(w, h, vsync, error))
         {
             return false;
@@ -4130,23 +4131,41 @@ namespace
         gGLManager.mIsNativeVulkan = true;
         gGLManager.initNativeVulkanNoopGLPointers();
         gGLManager.mHasRequirements = true;
+        gGLManager.mGLRenderer = info.name();
+        const bool vk_nvidia = (info.mProperties.vendorID == WolfVkDevice::VENDOR_NVIDIA);
+        const bool vk_amd    = (info.mProperties.vendorID == WolfVkDevice::VENDOR_AMD);
+        const bool vk_intel  = (info.mProperties.vendorID == WolfVkDevice::VENDOR_INTEL);
+        const bool vk_apple  = (info.mProperties.vendorID == WolfVkDevice::VENDOR_APPLE);
+        gGLManager.mGLVendor = vk_nvidia ? "NVIDIA CORPORATION"
+                             : vk_amd    ? "AMD"
+                             : vk_intel  ? "INTEL"
+                             : vk_apple  ? "APPLE" : "VULKAN";
+        gGLManager.mGLVendorShort = vk_nvidia ? "NVIDIA"
+                                  : vk_amd    ? "ATI"
+                                  : vk_intel  ? "INTEL"
+                                  : vk_apple  ? "APPLE" : "VULKAN";
+#if LL_DARWIN
+        // [W121 MARK MAC 2026-12-01] Match macOS SPIR-V store profiles (apple-gl41 and intelmac-gl41:
+        // GL 4.1 / GLSL 4.10, 16 texture units, is_amd = false).
+        gGLManager.mGLVersion = 4.1f;
+        gGLManager.mGLSLVersionMajor = 4;
+        gGLManager.mGLSLVersionMinor = 10;
+        gGLManager.mGLVersionString = "4.1 (Native Vulkan / Metal " + info.apiVersionString() + ")";
+        gGLManager.mIsNVIDIA = vk_nvidia;
+        gGLManager.mIsAMD = false; // MoltenVK uses SPIRV-Cross/MSL; macOS SPIR-V store has apple-gl41 + intelmac-gl41 (no amd|oldselect)
+        gGLManager.mIsIntel = vk_intel;
+        gGLManager.mIsApple = vk_apple;
+        gGLManager.mIsMobileGF = false;
+#else
         gGLManager.mGLVersion = 4.6f;
         gGLManager.mGLSLVersionMajor = 4;
         gGLManager.mGLSLVersionMinor = 60;
         gGLManager.mGLVersionString = "4.6 (Native Vulkan " + info.apiVersionString() + ")";
-        gGLManager.mGLRenderer = info.name();
-        gGLManager.mIsNVIDIA = (info.mProperties.vendorID == WolfVkDevice::VENDOR_NVIDIA);
-        gGLManager.mIsAMD = (info.mProperties.vendorID == WolfVkDevice::VENDOR_AMD);
-        gGLManager.mIsIntel = (info.mProperties.vendorID == WolfVkDevice::VENDOR_INTEL);
-        gGLManager.mIsApple = (info.mProperties.vendorID == WolfVkDevice::VENDOR_APPLE);
-        gGLManager.mGLVendor = gGLManager.mIsNVIDIA ? "NVIDIA CORPORATION"
-                             : gGLManager.mIsAMD    ? "AMD"
-                             : gGLManager.mIsIntel  ? "INTEL"
-                             : gGLManager.mIsApple  ? "APPLE" : "VULKAN";
-        gGLManager.mGLVendorShort = gGLManager.mIsNVIDIA ? "NVIDIA"
-                                  : gGLManager.mIsAMD    ? "ATI"
-                                  : gGLManager.mIsIntel  ? "INTEL"
-                                  : gGLManager.mIsApple  ? "APPLE" : "VULKAN";
+        gGLManager.mIsNVIDIA = vk_nvidia;
+        gGLManager.mIsAMD = vk_amd;
+        gGLManager.mIsIntel = vk_intel;
+        gGLManager.mIsApple = vk_apple;
+#endif
 
         // Compute VRAM in MB from device-local heaps. On unified-memory integrated GPUs (VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
         // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT is backed by shared system RAM (e.g. 8 GB of a 16 GB laptop); cap the reported
@@ -4160,7 +4179,11 @@ namespace
             }
         }
         U32 detected_mb = static_cast<U32>(std::max<VkDeviceSize>(512, vram_bytes / (1024ull * 1024ull)));
-        if (info.isIntegrated())
+        if (vk_apple)
+        {
+            detected_mb = std::min<U32>(4096u, std::max<U32>(1024u, detected_mb / 2u));
+        }
+        else if (info.isIntegrated())
         {
             const U32 cap_mb = info.isLegacyIntelIntegrated() ? 1024u : 2048u;
             detected_mb = std::min<U32>(cap_mb, std::max<U32>(512u, detected_mb / 4u));
@@ -4170,7 +4193,11 @@ namespace
 
         // Capability limits from VkPhysicalDeviceLimits
         gGLManager.mGLMaxTextureSize = static_cast<S32>(std::min<uint32_t>(16384u, info.mProperties.limits.maxImageDimension2D));
+#if LL_DARWIN
+        gGLManager.mNumTextureImageUnits = static_cast<S32>(std::min<uint32_t>(16u, info.mProperties.limits.maxPerStageDescriptorSamplers));
+#else
         gGLManager.mNumTextureImageUnits = static_cast<S32>(std::min<uint32_t>(32u, info.mProperties.limits.maxPerStageDescriptorSamplers));
+#endif
         gGLManager.mMaxVaryingVectors = static_cast<S32>(std::max<uint32_t>(16u, info.mProperties.limits.maxVertexOutputComponents / 4u));
         gGLManager.mMaxUniformBlockSize = static_cast<S32>(std::min<uint32_t>(65536u, info.mProperties.limits.maxUniformBufferRange));
         gGLManager.mGLMaxVertexRange = 1048576;
@@ -4254,6 +4281,7 @@ bool init(LLWindow* window, std::string& error)
     const uint32_t h = static_cast<uint32_t>(std::max<S32>(1, sz.mY));
     const bool vsync = gSavedSettings.getBOOL("RenderVSyncEnable");
 
+    WolfVkSurface::resize(w, h);
     if (!sSwapchain.create(sDevice, sSurface, w, h, vsync, error))
     {
         shutdown();
@@ -4391,6 +4419,10 @@ F32 estimatedMemoryBandwidthGBps()
             return 96.0f;   // Class 2 (Mid)
         }
         return 36.0f;       // Class 1 (LowMid: reflection probe level 0 on HD/UHD, featuretable.txt Class1)
+    }
+    if (info.mProperties.vendorID == WolfVkDevice::VENDOR_APPLE)
+    {
+        return 384.0f;      // Lands on GPU_CLASS_3 (Apple Silicon cap in llfeaturemanager.cpp:510) even when ARM64 CPU MHz reads 0 (cpu_bias 0.5)
     }
     // LLFeatureManager::loadGPUClass multiplies this by a CPU bias in [0.5, 1] and bins it against RenderClass1MemoryBandwidth
     // (48): <=48 C1, <=96 C2, <=192 C3, <=384 C4, else C5. Each value is the top of its class, so a full-speed CPU lands on the

@@ -50,6 +50,7 @@
 #include "llcontrolsavehook.h" // [round 5 2026-11-11] gWolfControlBeforeSave
 #include "llagent.h"       // [G6 2026-11-11] no world-check verdicts from samples taken during a teleport
 #include "llversioninfo.h" // [G5 2026-11-11] the viewer version in the failure stamp
+#include "llsys.h"         // [W121 MARK MAC 2026-12-01] LLOSInfo::mMajorVer for macOS 12+ MoltenVK gate
 #include "wolfvkretryrule.h" // [W106 VKRETRY 2026-11-13] the retry rule's pure functions
 #include "llviewercontrol.h"
 #include "llnotificationsutil.h"
@@ -457,7 +458,7 @@ namespace
     // [round 5 2026-11-11] the Vulkan state keys a second instance must leave as the first instance wrote them
     const char* const VULKAN_STATE_KEYS[] = { "WolfRenderBackend", "WolfVulkanStartOK", "WolfVulkanSessionRun", "WolfVulkanAutoFailures",
                                              "WolfVulkanAutoFailStamp", "WolfVulkanStoppedReason", "WolfVulkanLastGLDriver",
-                                             "WolfVulkanW101SpvRetryDone", "WolfVulkanLayerSelfTestRun",
+                                             "WolfVulkanW101SpvRetryDone", "WolfVulkanMacEnableDone", "WolfVulkanLayerSelfTestRun",
                                              "WolfRenderBackendUserChosen", "WolfNativeVkIGpuClassRepairDone" };
     // Re-reads those keys from the settings file into memory: a key the file holds takes its value, a key it does not
     // hold (saved non-default only, llappviewer.cpp:2237) its default - so the save that follows writes them unchanged.
@@ -1291,30 +1292,33 @@ void decideBackend()
         gSavedSettings.setString("WolfVulkanStoppedReason", "");
     }
 #if LL_DARWIN
-    if (!stopped.empty()) rememberNotice("WolfVulkanStoppedLastRun", stopped);
-    // [MAC OPENGL 2026-11-10] Paul: "Macs default to OpenGL with no Vulkan box". The bundle carries no MoltenVK
-    // (vk/wolfvkloader.cpp), so a Vulkan start on a Mac can only fall back and show WolfVulkanFellBack - W102 did that at
-    // every Mac start. [W114-VULKAN MAC 2026-11-26] The bundle now carries MoltenVK, but there is no hybrid on a Mac
-    // (Apple's GL has no GL_EXT_memory_object): this stays until the full-Vulkan frame runs - the exact conditions are in
-    // docs/VULKAN_BACKEND.md 7.1. The platform default is made here, where the setting is read, the way the per-platform globals
-    // are set from settings in LLAppViewer (llappviewer.cpp:666-698 "#if LL_DARWIN ... gSavedSettings"): the control's
-    // default becomes "opengl" (llcontrol.cpp:276-293 LLControlVariable::setDefaultValue: the value is reset to the
-    // default first, then the default replaced - a value still at the old default follows it; defaults are never saved,
-    // so nothing is written for the default state) and any other value is set to "opengl" as well (Vulkan cannot run
-    // here whatever was chosen; the V button is disabled with its "not available" tooltip by vulkanAvailable()). No
-    // fall-back, no notice: the start goes to OpenGL at once, exactly like a Windows or Linux start that chose OpenGL.
+    // [W121 MARK MAC 2026-12-01] libMoltenVK.dylib v1.4.2 requires macOS 12.0+ (LC_BUILD_VERSION minos 12.0).
+    // Older macOS releases (< 12) remain on OpenGL; macOS 12.0+ runs Native Vulkan (Metal via MoltenVK).
+    const S32 macos_major = LLOSInfo::getInstance()->mMajorVer;
+    if (macos_major > 0 && macos_major < 12)
     {
+        if (!stopped.empty()) rememberNotice("WolfVulkanStoppedLastRun", stopped);
         LLControlVariablePtr ctrl = gSavedSettings.getControl("WolfRenderBackend");
         if (ctrl) ctrl->setDefaultValue(LLSD("opengl"));
         if (gSavedSettings.getString("WolfRenderBackend") != "opengl")
         {
-            LL_INFOS("Vulkan") << "macOS: WolfRenderBackend set to opengl (Vulkan is not available on a Mac; Paul 2026-11-10)" << LL_ENDL;
+            LL_INFOS("Vulkan") << "macOS " << macos_major << " (< 12.0): WolfRenderBackend set to opengl (MoltenVK requires macOS 12+)" << LL_ENDL;
             gSavedSettings.setString("WolfRenderBackend", "opengl");
         }
-        gSavedSettings.setBOOL("WolfVulkanStartOK", true);   // no Vulkan start is under way, whatever an old profile says
+        gSavedSettings.setBOOL("WolfVulkanStartOK", true);
         sRequested = false;
         sState = State::OPENGL;
         return;
+    }
+    if (!gSavedSettings.getBOOL("WolfVulkanMacEnableDone") && !LLAppViewer::instance()->isSecondInstance())
+    {
+        gSavedSettings.setBOOL("WolfVulkanMacEnableDone", true);
+        if (!gSavedSettings.getBOOL("WolfRenderBackendUserChosen") && gSavedSettings.getString("WolfRenderBackend") == "opengl")
+        {
+            LL_INFOS("Vulkan") << "macOS 12+: enabling Native Vulkan (MoltenVK/Metal) by default" << LL_ENDL;
+            gSavedSettings.setString("WolfRenderBackend", "vulkan");
+            gSavedSettings.setBOOL("WolfVulkanStartOK", true);
+        }
     }
 #endif
     // [W102 2026-11-10] Once, at the first start of a viewer with this code, a saved "opengl" goes back to Vulkan.

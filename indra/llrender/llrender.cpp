@@ -1966,7 +1966,7 @@ LLVertexBuffer* LLRender::genBuffer(U32 attribute_mask, S32 count)
     // mGLBuffer == 0 and then setupVertexBuffer would issue
     // glVertexAttribIPointer with a non-null offset against no bound
     // GL_ARRAY_BUFFER -> GL_INVALID_OPERATION in core profile.
-    if (!gGLManager.mIsApple)
+    if (!gGLManager.mIsApple || gGLManager.mIsNativeVulkan)
     {
         vb->setBuffer();
     }

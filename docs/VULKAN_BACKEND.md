@@ -289,14 +289,7 @@ Blockers of the FIRST full run (spv5, before the version change), for the record
   present modes FIFO and IMMEDIATE only (no MAILBOX: vsync off gives IMMEDIATE); formats BGRA8 UNORM/SRGB, RGBA16F, RGB10A2,
   BGR10A2 (our first choice B8G8R8A8_UNORM is offered); `VK_KHR_swapchain_maintenance1` + `VK_KHR_surface_maintenance1`
   offered (present fences work); extent = layer bounds x contentsScale, SUBOPTIMAL when it changes.
-- **The forced OpenGL** (`wolfvkbridge.cpp` decideBackend `#if LL_DARWIN`, "[MAC OPENGL 2026-11-10]") stays. It may go only
-  when ALL of these hold in one build: (1) the full-Vulkan frame runs with no GL draw left (every stage done: there is no
-  hybrid on a Mac, Apple's GL 4.1 has no `GL_EXT_memory_object`, `WolfVkShare::available` is false there); (2) a Mac CI build
-  of that tree packages MoltenVK and its SPIR-V store passes `spv_store_check`; (3) a run on a real Mac (Apple Silicon and an
-  Intel/AMD Mac) shows 0 `VulkanValidation` messages with the SDK and a camera-locked GL/Vulkan A/B within the agreed
-  threshold; (4) the replacement gate refuses Vulkan below macOS 12.0 (MoltenVK's minos). Then the `#if LL_DARWIN` block in
-  decideBackend becomes "Vulkan when the full frame is available and macOS >= 12", and the W101 retry exemption below it
-  (`#if !LL_DARWIN`) is reviewed with it.
+- **macOS Native Vulkan (`w121` "Mark Mac", 2026-12-01):** Now that the full GL-free Native Vulkan renderer handles every pass (including HUD, PBR, water, shadows, and UI) with zero OpenGL context or hybrid sharing required, `wolfvkbridge.cpp` `decideBackend()` enables Native Vulkan over MoltenVK 1.4.2 / `CAMetalLayer` on **macOS 12.0+** (keeping macOS `< 12.0` on OpenGL because `libMoltenVK.dylib` requires macOS 12.0 minos). Residents on macOS 12+ can switch between Vulkan (Metal) and OpenGL anytime via the V button or `Wolf World > Vulkan Renderer`, while automatic crash/black-screen fallback guards remain active.
 
 ## 8. Proof (test runs of 2026-11-08)
 

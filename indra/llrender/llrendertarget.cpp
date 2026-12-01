@@ -590,12 +590,12 @@ void LLRenderTarget::bindTarget()
 
     if (gGLManager.mIsNativeVulkan)
     {
+        if (sWolfVkNativeOwner) sWolfVkNativeOwner->onBindTarget(*this);
         sCurFBO = mFBO;
         sCurResX = mResX;
         sCurResY = mResY;
         mPreviousRT = sBoundTarget;
         sBoundTarget = this;
-        if (sWolfVkNativeOwner) sWolfVkNativeOwner->onBindTarget(*this);
         return;
     }
 

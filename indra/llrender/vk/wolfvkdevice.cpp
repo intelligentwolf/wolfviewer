@@ -1248,6 +1248,65 @@ bool WolfVkDevice::endFrame(bool wait_acquire, VkSemaphore render_done, const Ex
     return true;
 }
 
+bool WolfVkDevice::checkOrWaitFrameSubmit(uint64_t submit_frame_counter, uint64_t timeline_value, uint32_t frame_slot, uint64_t timeout_ns, bool& out_done)
+{
+    out_done = false;
+    if (mDevice == VK_NULL_HANDLE || mHung) return false;
+
+    if (mTimeline != VK_NULL_HANDLE && timeline_value > 0 && gVk.vkGetSemaphoreCounterValue && gVk.vkWaitSemaphores)
+    {
+        uint64_t cur = 0;
+        VkResult res = gVk.vkGetSemaphoreCounterValue(mDevice, mTimeline, &cur);
+        if (lost(res, "checkOrWaitFrameSubmit (poll)")) return false;
+        if (res == VK_SUCCESS && cur >= timeline_value)
+        {
+            out_done = true;
+            return true;
+        }
+        if (timeout_ns == 0) return true;
+
+        VkSemaphoreWaitInfo wait{};
+        wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        wait.semaphoreCount = 1;
+        wait.pSemaphores = &mTimeline;
+        wait.pValues = &timeline_value;
+        res = gVk.vkWaitSemaphores(mDevice, &wait, timeout_ns);
+        if (res == VK_SUCCESS)
+        {
+            out_done = true;
+            return true;
+        }
+        if (res == VK_TIMEOUT) return true;
+        if (lost(res, "checkOrWaitFrameSubmit (wait)")) return false;
+        return false;
+    }
+
+    if (mFrames.empty() || submit_frame_counter == 0 || submit_frame_counter > mFrameCounter) return true;
+    if ((mFrameCounter - submit_frame_counter) >= mFrames.size() || frame_slot >= mFrames.size() || !mFrames[frame_slot].mFenceSubmitted)
+    {
+        // beginFrame() already waited for this slot's fence before reusing it.
+        out_done = true;
+        return true;
+    }
+
+    VkFence fence = mFrames[frame_slot].mFence;
+    if (fence == VK_NULL_HANDLE) return false;
+    if (timeout_ns == 0)
+    {
+        VkResult res = gVk.vkGetFenceStatus(mDevice, fence);
+        if (res == VK_SUCCESS) { out_done = true; return true; }
+        if (res == VK_NOT_READY) return true;
+        if (lost(res, "checkOrWaitFrameSubmit (fence status)")) return false;
+        return false;
+    }
+
+    VkResult res = gVk.vkWaitForFences(mDevice, 1, &fence, VK_TRUE, timeout_ns);
+    if (res == VK_SUCCESS) { out_done = true; return true; }
+    if (res == VK_TIMEOUT) return true;
+    if (lost(res, "checkOrWaitFrameSubmit (fence wait)")) return false;
+    return false;
+}
+
 VkCommandBuffer WolfVkDevice::prePassTransferCmd()
 {
     if (!mRecording || mFrames.empty() || mHung) return VK_NULL_HANDLE;

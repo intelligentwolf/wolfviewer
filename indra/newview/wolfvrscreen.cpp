@@ -61,10 +61,12 @@
 #include "wolfvrui.h"
 #include "pipeline.h"
 #include "wolfvkbridge.h"   // [VR BIG SCREEN VULKAN 2026-11-09] WolfVkBridge::isActive
+#include "wolfvknative.h"   // [NATIVE VULKAN VR] Native Vulkan capture & layer readback
 #include "llframetimer.h"
 
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 extern bool gSnapshot;       // llviewerdisplay.cpp:190
@@ -96,7 +98,8 @@ namespace
         S32 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         S32 win_w = 0, win_h = 0;
         F64 last = 0;
-        bool world = false;        // the GL objects are set up for 3D mode (square window crop) or big screen
+        bool world = false;        // the GL/Vulkan objects are set up for 3D mode (square window crop) or big screen
+        bool vk_ready = false;     // Native Vulkan capture targets/buffers are ready
         bool eye0 = false;         // [VR STEREO] this frame's left eye is in the left half; the right eye reads it back
         // [VR DEPTH 2026-11-04] the eyes' depth, 1/8 of the picture each way: blitted from the scene's own depth buffer
         // (LLPipeline mRT->deferredScreen, GL_DEPTH_COMPONENT24) into a renderbuffer of the same format (a depth blit
@@ -114,6 +117,7 @@ namespace
         std::vector<float> dbuf;
     };
     Capture gCap;
+    bool captureReady() { return gGLManager.mIsNativeVulkan ? gCap.vk_ready : (gCap.fbo != 0); }
 
     // [VR BIG SCREEN VULKAN 2026-11-09] Big Screen in Vulkan mode (docs/VULKAN_BACKEND.md 8.2i, 8.2p). There the window's
     // picture is not in GL's back buffer at swap: WolfVkBridge::captureWorld blits the finished world into the shared
@@ -225,7 +229,14 @@ namespace
         if (gEyeTarget.isComplete() && (S32)gEyeTarget.getWidth() == side && (S32)gEyeTarget.getHeight() == side) return true;
         gEyeTarget.release();
         GLint dims[2] = {0, 0};
-        glGetIntegerv(GL_MAX_VIEWPORT_DIMS, dims);
+        if (gGLManager.mIsNativeVulkan)
+        {
+            dims[0] = dims[1] = (GLint)WolfVkNative::maxViewportDimension();
+        }
+        else
+        {
+            glGetIntegerv(GL_MAX_VIEWPORT_DIMS, dims);
+        }
         if (side > dims[0] || side > dims[1] || side > gGLManager.mGLMaxTextureSize ||
             !gEyeTarget.allocate((U32)side, (U32)side, GL_RGBA8, true))
         {
@@ -499,6 +510,8 @@ namespace
         LLRenderTarget ui;   // [VR LAYER ORDER 2026-11-04] the 2D UI on its own, cleared of junk, then laid over the HUDs
         GLuint pbo[kSlots] = {0, 0, 0};
         GLsync fence[kSlots] = {nullptr, nullptr, nullptr};
+        bool slot_live[kSlots] = {false, false, false};
+        bool vk_ready = false;
         F64 issued[kSlots] = {0, 0, 0};
         U32 ww = 0, wh = 0;              // the window size the target is made for
         U32 w = 0, h = 0;                // the picture size (the window, scaled to fit 1600 x 900) the buffers are for
@@ -597,18 +610,51 @@ namespace
     }
     bool gLayerDownIgnored[3] = {false, false, false};   // a press on an empty part of the layer, and its release
 
+    void finishLayerRead(const uint8_t* src_bytes, bool top_row_first, F64 capture_ms)
+    {
+        const size_t row = (size_t)gLayer.w * 4, bytes = row * gLayer.h;
+        gLayer.buf.resize(bytes);
+        gLayer.alpha.resize((size_t)gLayer.w * gLayer.h);
+        for (U32 y = 0; y < gLayer.h; ++y)
+        {
+            const uint8_t* src = src_bytes + (size_t)(top_row_first ? y : (gLayer.h - 1 - y)) * row;
+            uint8_t* d = &gLayer.buf[(size_t)y * row];
+            if (d != src) std::memcpy(d, src, row);
+            uint8_t* a = &gLayer.alpha[(size_t)y * gLayer.w];
+            for (U32 x = 0; x < gLayer.w; ++x)
+            {
+                // [VR HUD ALPHA] a pixel with colour but no alpha is a HUD attachment's (drawn with alpha writes off
+                // by the pipeline): opaque, as it is on the desktop
+                uint8_t al = d[4 * x + 3];
+                if (!al && (d[4 * x] | d[4 * x + 1] | d[4 * x + 2]) > 3) { al = 255; d[4 * x + 3] = 255; }
+                a[x] = al;
+            }
+        }
+        gLayer.aw = gLayer.w;
+        gLayer.ah = gLayer.h;
+        WolfVRStream::submitLayer(gLayer.buf, gLayer.w, gLayer.h, capture_ms);
+    }
+
     void freeLayer()
     {
-        for (int i = 0; i < kSlots; ++i)
+        if (gGLManager.mIsNativeVulkan)
         {
-            if (gLayer.fence[i]) glDeleteSync(gLayer.fence[i]);
-            gLayer.fence[i] = nullptr;
+            WolfVkNative::vrReleaseLayer();
         }
-        if (gLayer.pbo[0]) glDeleteBuffers(kSlots, gLayer.pbo);
-        for (GLuint& b : gLayer.pbo) b = 0;
-        if (gLayer.sfbo) glDeleteFramebuffers(1, &gLayer.sfbo);
-        if (gLayer.stex) glDeleteTextures(1, &gLayer.stex);
+        else
+        {
+            for (int i = 0; i < kSlots; ++i)
+            {
+                if (gLayer.fence[i]) glDeleteSync(gLayer.fence[i]);
+                gLayer.fence[i] = nullptr;
+            }
+            if (gLayer.pbo[0]) glDeleteBuffers(kSlots, gLayer.pbo);
+            if (gLayer.sfbo) glDeleteFramebuffers(1, &gLayer.sfbo);
+            if (gLayer.stex) glDeleteTextures(1, &gLayer.stex);
+        }
+        for (int i = 0; i < kSlots; ++i) { gLayer.fence[i] = nullptr; gLayer.pbo[i] = 0; gLayer.slot_live[i] = false; }
         gLayer.sfbo = gLayer.stex = 0;
+        gLayer.vk_ready = false;
         gLayer.rt.release();
         gLayer.ui.release();
         gLayer.w = gLayer.h = gLayer.ww = gLayer.wh = 0;
@@ -637,17 +683,24 @@ namespace
 
     void freeGl()
     {
-        for (int i = 0; i < kSlots; ++i)
+        if (gGLManager.mIsNativeVulkan)
         {
-            if (gCap.fence[i]) glDeleteSync(gCap.fence[i]);
-            gCap.fence[i] = nullptr;
+            WolfVkNative::vrReleaseCapture();
         }
-        if (gCap.pbo[0]) glDeleteBuffers(kSlots, gCap.pbo);
-        if (gCap.fbo) glDeleteFramebuffers(1, &gCap.fbo);
-        if (gCap.tex) glDeleteTextures(1, &gCap.tex);
-        if (gCap.dpbo[0]) glDeleteBuffers(kSlots, gCap.dpbo);
-        if (gCap.dfbo) glDeleteFramebuffers(1, &gCap.dfbo);
-        if (gCap.drb) glDeleteRenderbuffers(1, &gCap.drb);
+        else
+        {
+            for (int i = 0; i < kSlots; ++i)
+            {
+                if (gCap.fence[i]) glDeleteSync(gCap.fence[i]);
+                gCap.fence[i] = nullptr;
+            }
+            if (gCap.pbo[0]) glDeleteBuffers(kSlots, gCap.pbo);
+            if (gCap.fbo) glDeleteFramebuffers(1, &gCap.fbo);
+            if (gCap.tex) glDeleteTextures(1, &gCap.tex);
+            if (gCap.dpbo[0]) glDeleteBuffers(kSlots, gCap.dpbo);
+            if (gCap.dfbo) glDeleteFramebuffers(1, &gCap.dfbo);
+            if (gCap.drb) glDeleteRenderbuffers(1, &gCap.drb);
+        }
         gCap = Capture();
     }
 
@@ -840,8 +893,24 @@ namespace
 
     bool makeGl(U32 w, U32 h)
     {
-        if (gGLManager.mIsNativeVulkan) return false;
         freeGl();
+        if (gGLManager.mIsNativeVulkan)
+        {
+            U32 dw = 0, dh = 0;
+            if (!WolfVkNative::vrEnsureCapture(w, h, w >= 64 && h >= 64, dw, dh))
+            {
+                LL_WARNS("WolfVR") << "VR: could not make Vulkan capture target " << w << "x" << h << LL_ENDL;
+                return false;
+            }
+            gCap.w = w;
+            gCap.h = h;
+            gCap.dw = dw;
+            gCap.dh = dh;
+            gCap.depth_checked = true;
+            gCap.depth_ok = (dw > 0 && dh > 0);
+            gCap.vk_ready = true;
+            return true;
+        }
         glGenTextures(1, &gCap.tex);
         glBindTexture(GL_TEXTURE_2D, gCap.tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)w, (GLsizei)h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -1098,7 +1167,7 @@ void release()
 // headset with no code of its own.
 void captureLayer()
 {
-    if (gGLManager.mIsNativeVulkan || gSnapshot || gCubeSnapshot || gEye == 0 || !gViewerWindow) return;
+    if (gSnapshot || gCubeSnapshot || gEye == 0 || !gViewerWindow) return;
     if (!WolfVRStream::layerWanted())
     {
         if (gLayer.w) freeLayer();
@@ -1107,7 +1176,19 @@ void captureLayer()
     const F64 now = LLTimer::getTotalSeconds();
     // collect the oldest finished read first (every frame, so the fences never pile up)
     const int old = (gLayer.next + 1) % kSlots;
-    if (gLayer.fence[old] && glClientWaitSync(gLayer.fence[old], 0, 0) != GL_TIMEOUT_EXPIRED)
+    if (gGLManager.mIsNativeVulkan)
+    {
+        if (gLayer.slot_live[old] && WolfVkNative::vrPollLayerSlot(old))
+        {
+            gLayer.slot_live[old] = false;
+            if (WolfVkNative::vrReadLayerSlot(old, gLayer.buf) &&
+                gLayer.buf.size() == (size_t)gLayer.w * gLayer.h * 4)
+            {
+                finishLayerRead(gLayer.buf.data(), /*top_row_first=*/true, (now - gLayer.issued[old]) * 1000.0);
+            }
+        }
+    }
+    else if (gLayer.fence[old] && glClientWaitSync(gLayer.fence[old], 0, 0) != GL_TIMEOUT_EXPIRED)
     {
         glDeleteSync(gLayer.fence[old]);
         gLayer.fence[old] = nullptr;
@@ -1117,27 +1198,8 @@ void captureLayer()
         const size_t row = (size_t)gLayer.w * 4, bytes = row * gLayer.h;
         if (const uint8_t* p = (const uint8_t*)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, GL_MAP_READ_BIT))
         {
-            gLayer.buf.resize(bytes);
-            gLayer.alpha.resize((size_t)gLayer.w * gLayer.h);
-            for (U32 y = 0; y < gLayer.h; ++y)   // GL rows are bottom first; the stream wants top first
-            {
-                const uint8_t* src = p + (size_t)(gLayer.h - 1 - y) * row;
-                std::memcpy(&gLayer.buf[(size_t)y * row], src, row);
-                uint8_t* a = &gLayer.alpha[(size_t)y * gLayer.w];
-                uint8_t* d = &gLayer.buf[(size_t)y * row];
-                for (U32 x = 0; x < gLayer.w; ++x)
-                {
-                    // [VR HUD ALPHA] a pixel with colour but no alpha is a HUD attachment's (drawn with alpha writes off
-                    // by the pipeline): opaque, as it is on the desktop
-                    uint8_t al = src[4 * x + 3];
-                    if (!al && (src[4 * x] | src[4 * x + 1] | src[4 * x + 2]) > 3) { al = 255; d[4 * x + 3] = 255; }
-                    a[x] = al;
-                }
-            }
+            finishLayerRead(p, /*top_row_first=*/false, (now - gLayer.issued[old]) * 1000.0);
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-            gLayer.aw = gLayer.w;
-            gLayer.ah = gLayer.h;
-            WolfVRStream::submitLayer(gLayer.buf, gLayer.w, gLayer.h, (now - gLayer.issued[old]) * 1000.0);
         }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
     }
@@ -1148,7 +1210,7 @@ void captureLayer()
 
     const U32 ww = (U32)gViewerWindow->getWindowWidthRaw(), wh = (U32)gViewerWindow->getWindowHeightRaw();
     if (ww < 16 || wh < 16) return;
-    if (ww != gLayer.ww || wh != gLayer.wh || !gLayer.rt.isComplete())
+    if (ww != gLayer.ww || wh != gLayer.wh || !gLayer.rt.isComplete() || (gGLManager.mIsNativeVulkan && !gLayer.vk_ready))
     {
         freeLayer();
         if (!gLayer.rt.allocate(ww, wh, GL_RGBA8, true) || !gLayer.ui.allocate(ww, wh, GL_RGBA8, false))
@@ -1162,32 +1224,45 @@ void captureLayer()
         // 3's own 25, as a JPEG picture of a few hundred KB when the UI changes
         const F64 sc = llmin(1.0, llmin(1600.0 / ww, 900.0 / wh));
         const U32 lw = llmax(16u, (U32)(ww * sc) / 16 * 16), lh = llmax(16u, (U32)(wh * sc) / 16 * 16);
-        glGenTextures(1, &gLayer.stex);
-        glBindTexture(GL_TEXTURE_2D, gLayer.stex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)lw, (GLsizei)lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        GLint prev = 0;
-        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev);
-        glGenFramebuffers(1, &gLayer.sfbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gLayer.sfbo);
-        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gLayer.stex, 0);
-        const bool ok = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev);
-        if (!ok)
+        if (gGLManager.mIsNativeVulkan)
         {
-            LL_WARNS("WolfVR") << "UI layer: could not make the scaled copy " << lw << "x" << lh << LL_ENDL;
-            freeLayer();
-            return;
+            if (!WolfVkNative::vrEnsureLayer(lw, lh))
+            {
+                LL_WARNS("WolfVR") << "UI layer: could not make Vulkan layer copy " << lw << "x" << lh << LL_ENDL;
+                freeLayer();
+                return;
+            }
+            gLayer.vk_ready = true;
         }
-        glGenBuffers(kSlots, gLayer.pbo);
-        for (int i = 0; i < kSlots; ++i)
+        else
         {
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, gLayer.pbo[i]);
-            glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)lw * lh * 4, nullptr, GL_STREAM_READ);
+            glGenTextures(1, &gLayer.stex);
+            glBindTexture(GL_TEXTURE_2D, gLayer.stex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)lw, (GLsizei)lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            GLint prev = 0;
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev);
+            glGenFramebuffers(1, &gLayer.sfbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gLayer.sfbo);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gLayer.stex, 0);
+            const bool ok = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev);
+            if (!ok)
+            {
+                LL_WARNS("WolfVR") << "UI layer: could not make the scaled copy " << lw << "x" << lh << LL_ENDL;
+                freeLayer();
+                return;
+            }
+            glGenBuffers(kSlots, gLayer.pbo);
+            for (int i = 0; i < kSlots; ++i)
+            {
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, gLayer.pbo[i]);
+                glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)lw * lh * 4, nullptr, GL_STREAM_READ);
+            }
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         }
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         gLayer.ww = ww;
         gLayer.wh = wh;
         gLayer.w = lw;
@@ -1197,12 +1272,18 @@ void captureLayer()
     const F64 t0 = LLTimer::getTotalSeconds();
     const bool eye_rect = gEyeRect.active;
     if (eye_rect) useEyeRect(false);   // [VR RENDER SIZE] the HUDs and windows are laid out on the whole window
+    F32 saved_cc[4] = { 0.f, 0.f, 0.f, 1.f };
+    if (gGLManager.mIsNativeVulkan)
+    {
+        std::memcpy(saved_cc, LLGLState::sWolfClearColor, sizeof(saved_cc));
+        LLGLState::wolfClearColor(0.f, 0.f, 0.f, 0.f);
+    }
     // [VR LAYER ORDER 2026-11-04] Paul: "if i open a floater that is over the top of a hud the hud masks it". As on the
     // desktop: the HUD attachments first (their own target), the 2D UI over them. The UI is drawn into a target of its
     // own, cleared of what is not wanted in the headset (below), then laid over the HUDs.
     gLayer.rt.bindTarget();
     gGL.setColorMask(true, true);
-    glClearColor(0.f, 0.f, 0.f, 0.f);
+    if (!gGLManager.mIsNativeVulkan) glClearColor(0.f, 0.f, 0.f, 0.f);
     gLayer.rt.clear();
     // [VR HUD ALPHA 2026-11-04] render_hud_attachments ends in LLPipeline::renderGeomPostDeferred, which leaves alpha writes
     // OFF (gGL.setColorMask(true, false), pipeline.cpp) when HUD attachments are worn (Paul wears one): their pixels have
@@ -1213,7 +1294,8 @@ void captureLayer()
     gLayer.rt.flush();
     gLayer.ui.bindTarget();
     gGL.setColorMask(true, true);
-    glClearColor(0.f, 0.f, 0.f, 0.f);
+    if (!gGLManager.mIsNativeVulkan) glClearColor(0.f, 0.f, 0.f, 0.f);
+    else LLGLState::wolfClearColor(0.f, 0.f, 0.f, 0.f);
     gLayer.ui.clear();
     gGL.setColorMask(true, true);
     // [VR HUD ALPHA] test only (WolfVRDebugUIAlphaOff): the 2D UI drawn with alpha writes off, as the pipeline leaves HUD
@@ -1292,9 +1374,19 @@ void captureLayer()
         }
         std::sort(xs.begin(), xs.end()); xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
         std::sort(ys.begin(), ys.end()); ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-        const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
-        glEnable(GL_SCISSOR_TEST);
-        glClearColor(0.f, 0.f, 0.f, 0.f);
+        const GLboolean sc = gGLManager.mIsNativeVulkan ? GL_FALSE : glIsEnabled(GL_SCISSOR_TEST);
+        const S32 saved_sc[4] = { LLGLState::sWolfScissor[0], LLGLState::sWolfScissor[1], LLGLState::sWolfScissor[2], LLGLState::sWolfScissor[3] };
+        std::unique_ptr<LLGLEnable> vk_scissor;
+        if (gGLManager.mIsNativeVulkan)
+        {
+            vk_scissor = std::make_unique<LLGLEnable>(GL_SCISSOR_TEST);
+            LLGLState::wolfClearColor(0.f, 0.f, 0.f, 0.f);
+        }
+        else
+        {
+            glEnable(GL_SCISSOR_TEST);
+            glClearColor(0.f, 0.f, 0.f, 0.f);
+        }
         for (size_t j = 0; j + 1 < ys.size(); ++j)
         {
             const S32 cy = (ys[j] + ys[j + 1]) / 2;
@@ -1311,13 +1403,30 @@ void captureLayer()
                 if (!covered && run < 0) run = (S32)i;
                 if (covered && run >= 0)
                 {
-                    glScissor(xs[run], ys[j], xs[i] - xs[run], ys[j + 1] - ys[j]);
-                    glClear(GL_COLOR_BUFFER_BIT);
+                    if (gGLManager.mIsNativeVulkan)
+                    {
+                        LLGLState::wolfSetScissor(xs[run], ys[j], xs[i] - xs[run], ys[j + 1] - ys[j]);
+                        LLGLState::wolfClear(GL_COLOR_BUFFER_BIT);
+                    }
+                    else
+                    {
+                        glScissor(xs[run], ys[j], xs[i] - xs[run], ys[j + 1] - ys[j]);
+                        glClear(GL_COLOR_BUFFER_BIT);
+                    }
                     run = -1;
                 }
             }
         }
-        if (!sc) glDisable(GL_SCISSOR_TEST);
+        if (gGLManager.mIsNativeVulkan)
+        {
+            vk_scissor.reset();
+            LLGLState::wolfSetScissor(saved_sc[0], saved_sc[1], saved_sc[2], saved_sc[3]);
+            LLGLState::wolfClearColor(saved_cc[0], saved_cc[1], saved_cc[2], saved_cc[3]);
+        }
+        else if (!sc)
+        {
+            glDisable(GL_SCISSOR_TEST);
+        }
     }
     // [VR WOLF SCREENS 2026-11-04] Paul: "none of the huds are working - so flight, cars gaming i just cant see them". The
     // Wolf instruments are views as big as the window that draw themselves (no children to keep), so the clear above
@@ -1361,33 +1470,52 @@ void captureLayer()
     }
     gGL.setColorMask(true, true);
     gGL.flush();
-    // scale it down into the copy that is read (still bottom row first)
-    GLint read_fb = 0, draw_fb = 0;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb);
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
-    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
-    if (scissor) glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, gLayer.rt.getFBO());
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gLayer.sfbo);
-    glBlitFramebuffer(0, 0, (GLint)gLayer.ww, (GLint)gLayer.wh, 0, 0, (GLint)gLayer.w, (GLint)gLayer.h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, gLayer.sfbo);
-    // the read, without waiting: into the slot after the one just collected
-    const int slot = gLayer.next;
-    gLayer.next = (gLayer.next + 1) % kSlots;
-    if (gLayer.fence[slot]) { glDeleteSync(gLayer.fence[slot]); gLayer.fence[slot] = nullptr; }
-    GLint pack = 0;
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, gLayer.pbo[slot]);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
-    glReadPixels(0, 0, (GLsizei)gLayer.w, (GLsizei)gLayer.h, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    gLayer.fence[slot] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gLayer.issued[slot] = now;
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fb);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fb);
-    if (scissor) glEnable(GL_SCISSOR_TEST);
-    gLayer.rt.flush();
+    if (gGLManager.mIsNativeVulkan)
+    {
+        gLayer.rt.flush();
+        const int slot = gLayer.next;
+        gLayer.next = (gLayer.next + 1) % kSlots;
+        if (gLayer.slot_live[slot])
+        {
+            WolfVkNative::vrDropLayerSlot(slot);
+            gLayer.slot_live[slot] = false;
+        }
+        if (WolfVkNative::vrQueueLayer(&gLayer.rt, slot))
+        {
+            gLayer.slot_live[slot] = true;
+            gLayer.issued[slot] = now;
+        }
+    }
+    else
+    {
+        // scale it down into the copy that is read (still bottom row first)
+        GLint read_fb = 0, draw_fb = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
+        const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        if (scissor) glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, gLayer.rt.getFBO());
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, gLayer.sfbo);
+        glBlitFramebuffer(0, 0, (GLint)gLayer.ww, (GLint)gLayer.wh, 0, 0, (GLint)gLayer.w, (GLint)gLayer.h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, gLayer.sfbo);
+        // the read, without waiting: into the slot after the one just collected
+        const int slot = gLayer.next;
+        gLayer.next = (gLayer.next + 1) % kSlots;
+        if (gLayer.fence[slot]) { glDeleteSync(gLayer.fence[slot]); gLayer.fence[slot] = nullptr; }
+        GLint pack = 0;
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, gLayer.pbo[slot]);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glReadPixels(0, 0, (GLsizei)gLayer.w, (GLsizei)gLayer.h, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        gLayer.fence[slot] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gLayer.issued[slot] = now;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fb);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fb);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        gLayer.rt.flush();
+    }
     gGL.setColorMask(true, false);
     if (eye_rect) useEyeRect(true);
     sendPanels();   // [VR PANELS]
@@ -1463,7 +1591,67 @@ void maybeDumpEyes(const std::vector<uint8_t>& rgba, U32 w, U32 h, const wolfvr:
 // frame (pumpInput, the idle loop), by when the GPU has finished it. An older one still in flight is dropped for it.
 void collectCapture(F64 wait_ms = 0.0)
 {
-    if (!gCap.fbo || !gCap.w || !gCap.h) return;
+    if (!captureReady() || !gCap.w || !gCap.h) return;
+    if (gGLManager.mIsNativeVulkan)
+    {
+        if (wait_ms > 0.0)
+        {
+            int newest = -1;
+            for (int i = 0; i < kSlots; ++i)
+                if (gCap.order[i] > 0 && (newest < 0 || gCap.order[i] > gCap.order[newest])) newest = i;
+            if (newest >= 0)
+            {
+                const F64 w0 = LLTimer::getTotalSeconds();
+                const bool done = WolfVkNative::vrWaitCaptureSlot(newest, wait_ms);
+                static F64 s_logged = 0;
+                if (gDebugStats && w0 - s_logged > 2.0)
+                {
+                    s_logged = w0;
+                    LL_INFOS("WolfVR") << llformat("VR readback wait: %.1f ms, %s, picture issued %.1f ms before",
+                                                   (LLTimer::getTotalSeconds() - w0) * 1000.0,
+                                                   done ? "done" : "not done",
+                                                   (w0 - gCap.issued[newest]) * 1000.0) << LL_ENDL;
+                }
+            }
+        }
+        int best = -1;
+        for (int i = 0; i < kSlots; ++i)
+        {
+            if (gCap.order[i] == 0) continue;
+            bool failed = false;
+            if (!WolfVkNative::vrPollCaptureSlot(i, failed))
+            {
+                if (failed) gCap.order[i] = 0;
+                continue;
+            }
+            if (best < 0 || gCap.order[i] > gCap.order[best]) best = i;
+        }
+        if (best < 0) return;
+        for (int i = 0; i < kSlots; ++i)
+        {
+            if (i != best && gCap.order[i] > 0 && gCap.order[i] < gCap.order[best])
+            {
+                WolfVkNative::vrDropCaptureSlot(i);
+                gCap.order[i] = 0;
+            }
+        }
+        const int old = best;
+        const bool world = gCap.world;
+        gCap.order[old] = 0;
+        if (WolfVkNative::vrReadCaptureSlot(old, gCap.buf, gCap.dbuf))
+        {
+            const F64 ms = (LLTimer::getTotalSeconds() - gCap.issued[old]) * 1000.0;
+            gCap.pose[old].t_collect = wolfvr::clockMs();
+            if (world) maybeDumpEyes(gCap.buf, gCap.w, gCap.h, gCap.pose[old]);
+            if (!world || !gCap.has_depth[old]) gCap.dbuf.clear();
+            if (world) WolfVRStream::submitWorldFrame(gCap.buf, gCap.pose[old], ms, gCap.dbuf,
+                                                      gCap.dbuf.empty() ? 0 : gCap.dw,
+                                                      gCap.dbuf.empty() ? 0 : gCap.dh,
+                                                      gCap.znear[old], gCap.zfar[old]);
+            else WolfVRStream::submitFrame(gCap.buf, ms);
+        }
+        return;
+    }
     if (wait_ms > 0.0)
     {
         // [VR READBACK WAIT 2026-11-09] wait (at most wait_ms) for the newest picture's copy; see displayFrame
@@ -1569,6 +1757,64 @@ void captureInto(bool world)
     const bool refit = ww != gCap.win_w || wh != gCap.win_h;
     if (refit || world) fitWindow(ww, wh);   // 3D: the world view can change without the window changing (docking)
 
+    static LLCachedControl<bool> send_depth(gSavedSettings, "WolfVRDepth", true);
+    if (gGLManager.mIsNativeVulkan)
+    {
+        const bool want_depth = world && gCrop.on && gCap.dw && gCap.depth_ok && send_depth && gPipeline.mRT;
+        S32 ds_src[4] = { 0, 0, 0, 0 };
+        S32 depth_half = 0, depth_eye_x = 0;
+        LLRenderTarget* ds_rt = nullptr;
+        if (want_depth)
+        {
+            ds_rt = &gPipeline.mRT->deferredScreen;
+            const LLRect wv = gViewerWindow->getWorldViewRectRaw();
+            const F32 sx = (F32)ds_rt->getWidth() / (F32)llmax(1, wv.getWidth());
+            const F32 sy = (F32)ds_rt->getHeight() / (F32)llmax(1, wv.getHeight());
+            depth_half = stereo ? (S32)gCap.dw / 2 : (S32)gCap.dw;
+            depth_eye_x = stereo ? gEye * depth_half : 0;
+            ds_src[0] = ll_round((gSrc[0] - wv.mLeft) * sx);
+            ds_src[1] = ll_round((gSrc[1] - wv.mBottom) * sy);
+            ds_src[2] = ll_round((gSrc[2] - wv.mLeft) * sx);
+            ds_src[3] = ll_round((gSrc[3] - wv.mBottom) * sy);
+        }
+        if (stereo && gEye == 0)
+        {
+            bool unused_depth = false;
+            gCap.eye0 = WolfVkNative::vrBlitCapture(from_eye ? &gEyeTarget : nullptr, gSrc,
+                                                    gCap.x0, gCap.y0, gCap.x1, gCap.y1, refit,
+                                                    ds_rt, ds_src, depth_eye_x, depth_half,
+                                                    /*queue_readback=*/false, -1, unused_depth);
+            return;
+        }
+        gCap.eye0 = false;
+        const int slot = gCap.next;
+        gCap.next = (gCap.next + 1) % kSlots;
+        if (gCap.order[slot] > 0)
+        {
+            WolfVkNative::vrDropCaptureSlot(slot);
+            gCap.order[slot] = 0;
+        }
+        bool has_depth = false;
+        if (!WolfVkNative::vrBlitCapture(from_eye ? &gEyeTarget : nullptr, gSrc,
+                                         gCap.x0, gCap.y0, gCap.x1, gCap.y1, refit,
+                                         ds_rt, ds_src, depth_eye_x, depth_half,
+                                         /*queue_readback=*/true, slot, has_depth))
+        {
+            return;
+        }
+        gCap.has_depth[slot] = has_depth;
+        gCap.znear[slot] = gCrop.zn;
+        gCap.zfar[slot] = gCrop.zf;
+        gCap.issued[slot] = now;
+        gCap.order[slot] = ++gCap.issues;
+        gCap.pose[slot] = gFramePose;
+        gCap.pose[slot].t_frame = gStamp.frame;
+        gCap.pose[slot].t_eye0 = stereo ? gStamp.eye0 : 0.0;
+        gCap.pose[slot].t_issue = wolfvr::clockMs();
+        collectCapture();
+        return;
+    }
+
     // Keep the viewer's GL state as we found it.
     GLint read_fb = 0, draw_fb = 0, pack = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb);
@@ -1599,7 +1845,6 @@ void captureInto(bool world)
     // [VR DEPTH 2026-11-04] this eye's depth into its half of the depth grid (bottom row first, as GL keeps it; the
     // stream flips it). The scene's depth buffer is the same size as the window here (deferredScreen is allocated at
     // the window's size, LLPipeline::allocateScreenBuffer), scaled in case it is not.
-    static LLCachedControl<bool> send_depth(gSavedSettings, "WolfVRDepth", true);
     if (world && gCrop.on && gCap.dw && gCap.dfbo && send_depth)
     {
         LLRenderTarget& ds = gPipeline.mRT->deferredScreen;
@@ -2138,9 +2383,10 @@ void displayFrame()
         bindEyeTarget();     // [VR EYE OFFSCREEN] (only while offscreen)
         display();
         unbindEyeTarget();   // [VR EYE OFFSCREEN] a pass that returned before captureWorld
+        if (WolfVkNative::isActive() && gPaused) WolfVkNative::endUnshownFrame();
         gDisplaySwapBuffers = true;
         if (gParts.since > 0) gParts.eye0 += LLTimer::getTotalSeconds() - t0;   // [W114-VULKAN 2026-11-27] the desktop's one display()
-        if (world && gCap.fbo) collectCapture();   // [VR READBACK POLL 2026-11-09] (see the stereo pass below)
+        if (world && captureReady()) collectCapture();   // [VR READBACK POLL 2026-11-09] (see the stereo pass below)
     }
     else
     {
@@ -2149,6 +2395,9 @@ void displayFrame()
         bindEyeTarget();     // [VR EYE OFFSCREEN]
         display();
         unbindEyeTarget();
+        // Submit the left eye's command buffer immediately so the GPU starts executing while the CPU records the
+        // right eye, and so the right eye gets a fresh per-frame ring budget.
+        if (WolfVkNative::isActive()) WolfVkNative::endUnshownFrame();
         // [VR READBACK WAIT 2026-11-09] the last picture, waited for here up to kReadbackWaitMs. Measured in the emulator
         // (os-vk1, Vulkan mode, 1360 px eyes): readback 44 ms of a 119 ms total, the graphics card finishing 20-21 ms after
         // the processor ("GPU done after the CPU by 20 ms") - so the picture was not done at any look before the next
@@ -2156,7 +2405,7 @@ void displayFrame()
         // anyway (LLPipeline's sky composite reads the sky back: "wolfsky composite R 22 ms" in the same log), so
         // waiting for the picture here first costs the frame nothing and sends the picture about one frame sooner;
         // when the card keeps up (OpenGL mode there: 3 ms behind) the copy is done already and nothing waits.
-        if (gCap.fbo) collectCapture(kReadbackWaitMs);
+        if (captureReady()) collectCapture(kReadbackWaitMs);
         t1 = LLTimer::getTotalSeconds();
         gStamp.eye0 = wolfvr::clockMs();   // [VR STAGES]
         gEye = 1;
@@ -2166,6 +2415,7 @@ void displayFrame()
         bindEyeTarget();     // [VR EYE OFFSCREEN]
         display();
         unbindEyeTarget();
+        if (WolfVkNative::isActive()) WolfVkNative::endUnshownFrame();
         gEye = -1;
         gDisplaySwapBuffers = true;
         // [VR READBACK POLL 2026-11-09] Paul (Quest 3): "When I turn my head to the left and right there's a tiny bit of
@@ -2175,7 +2425,7 @@ void displayFrame()
         // card had not finished it by the next frame's start ("GPU done after the CPU by 18 ms" in his log), it waited a
         // whole frame. Looked for here too, after the right eye's UI and swap, and between the next frame's eyes (above;
         // about 20 ms after the read, past the card's 17-21 ms lag) - never waited for: the same copy, made sooner.
-        if (gCap.fbo) collectCapture();
+        if (captureReady()) collectCapture();
         if (gParts.since > 0)   // [VR FRAME PARTS] counting this frame
         {
             const F64 t2 = LLTimer::getTotalSeconds();
@@ -2219,7 +2469,7 @@ void captureFrame() { captureInto(false); }
 // [W111 VIDEO 2026-11-24] see wolfvrscreen.h
 U32 wholeWindowFramebuffer()
 {
-    if (!gViewerWindow) return 0;
+    if (!gViewerWindow || gGLManager.mIsNativeVulkan) return 0;
     if (!WolfVkBridge::isActive()) return 0;   // OpenGL mode: the back buffer is the whole window
     const S32 ww = gViewerWindow->getWindowWidthRaw(), wh = gViewerWindow->getWindowHeightRaw();
     if (ww <= 0 || wh <= 0) return 0;
@@ -2244,7 +2494,7 @@ void keepWorldForBigScreen()
     // [VR BIG SCREEN VULKAN 2026-11-09] see VkBigScreen. Only what captureInto(false) would use this frame: Vulkan mode,
     // Big Screen streaming, a real frame (not a snapshot or reflection-probe pass)
     // [W111 VIDEO 2026-11-24] ...or the video recorder recording with the interface shown (WolfRecorder::wantsWholeWindow)
-    if (!WolfVkBridge::isActive() || gSnapshot || gCubeSnapshot || !gViewerWindow
+    if (gGLManager.mIsNativeVulkan || !WolfVkBridge::isActive() || gSnapshot || gCubeSnapshot || !gViewerWindow
         || !(WolfVRStream::bigScreenWanted() || WolfRecorder::wantsWholeWindow())) return;
     const S32 ww = gViewerWindow->getWindowWidthRaw(), wh = gViewerWindow->getWindowHeightRaw();
     if (!ensureVkBigTextures(ww, wh)) return;
@@ -2284,6 +2534,11 @@ void captureWorld()
     const LLRect& r = gEyeRect.real;
     const S32 s = llmin(r.getWidth(), r.getHeight());
     if (s <= 0) return;
+    if (gGLManager.mIsNativeVulkan)
+    {
+        WolfVkNative::vrBlitTargetToWindow(&gEyeTarget, r.mLeft, r.mBottom, r.mLeft + s, r.mBottom + s);
+        return;
+    }
     LLGLDisable scissor(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, gEyeTarget.getFBO());
     glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -2879,7 +3134,7 @@ void pumpInput()
                                << LL_ENDL;
         }
     }
-    if (gCap.fbo) collectCapture();   // [VR READBACK 2026-11-04] last frame's picture, as soon as its copy is done
+    if (captureReady()) collectCapture();   // [VR READBACK 2026-11-04] last frame's picture, as soon as its copy is done
     const std::vector<wolfvr::InputEvent> events = WolfVRStream::takeInput();
     applyEvents(events);
     updatePointer(false);   // [VR WORLD POINTER] every frame while the ray is heard (and to let go when it is not)

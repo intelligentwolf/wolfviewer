@@ -32,6 +32,7 @@
 
 class LLWindow;
 class LLGLSLShader;
+class LLRenderTarget;
 
 namespace WolfVkNative
 {
@@ -118,6 +119,27 @@ namespace WolfVkNative
 
     // GPU timestamp marker after sun shadow cascades finish.
     void markPhaseShadowsDone();
+
+    // WolfVR Native Vulkan capture, depth readback, desktop eye preview blit, and HUD/UI layer readback.
+    U32 maxViewportDimension();
+    bool vrEnsureCapture(U32 width, U32 height, bool want_depth, U32& out_dw, U32& out_dh);
+    void vrReleaseCapture();
+    bool vrBlitCapture(const LLRenderTarget* eye_rt, const S32 src_rect[4],
+                       S32 dst_x0, S32 dst_y0, S32 dst_x1, S32 dst_y1, bool clear_bars,
+                       const LLRenderTarget* depth_rt, const S32 depth_src_rect[4],
+                       S32 depth_dst_x0, S32 depth_dst_w,
+                       bool queue_readback, S32 slot_idx, bool& out_has_depth);
+    bool vrWaitCaptureSlot(S32 slot_idx, F64 wait_ms);
+    bool vrPollCaptureSlot(S32 slot_idx, bool& out_failed);
+    void vrDropCaptureSlot(S32 slot_idx);
+    bool vrReadCaptureSlot(S32 slot_idx, std::vector<U8>& out_rgba, std::vector<F32>& out_depth);
+    void vrBlitTargetToWindow(const LLRenderTarget* src_target, S32 dst_x0, S32 dst_y0, S32 dst_x1, S32 dst_y1);
+    bool vrEnsureLayer(U32 width, U32 height);
+    void vrReleaseLayer();
+    bool vrQueueLayer(const LLRenderTarget* src_target, S32 slot_idx);
+    bool vrPollLayerSlot(S32 slot_idx);
+    void vrDropLayerSlot(S32 slot_idx);
+    bool vrReadLayerSlot(S32 slot_idx, std::vector<U8>& out_rgba);
 
     // Cleanly waits for GPU idle, destroys every Vulkan child object (buffers, textures, targets, mirrors,
     // pipelines, samplers, swapchain, surface), then destroys the device.

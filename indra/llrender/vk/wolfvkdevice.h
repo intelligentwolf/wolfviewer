@@ -208,6 +208,10 @@ public:
     Frame& currentFrame() { return mFrames[mFrameIndex]; }
     uint32_t frameIndex() const { return mFrameIndex; }   // [AMD PERF] the slot being recorded / next to be begun
     uint64_t frameCounter() const { return mFrameCounter; }
+    uint64_t lastTimelineValue() const { return mTimelineNext; }
+    // Non-blocking poll (timeout_ns == 0) or bounded wait for a previously submitted frame's completion;
+    // never marks the device hung on a short timeout. Returns false only if the device is invalid/hung/lost.
+    bool checkOrWaitFrameSubmit(uint64_t submit_frame_counter, uint64_t timeline_value, uint32_t frame_slot, uint64_t timeout_ns, bool& out_done);
 
     // Destroys something frames-in-flight later, when no submitted command buffer can still use it.
     void deferDestroy(std::function<void()> destroy);

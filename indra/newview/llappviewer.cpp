@@ -2135,16 +2135,15 @@ bool LLAppViewer::doFrame()
                 //S32 milliseconds_to_sleep = llclamp((S32)s_background_yield_time, 0, 1000);
                 S32 milliseconds_to_sleep = llclamp((S32)s_background_yield_time, (gViewerWindow && gViewerWindow->getWindow()->getMinimized()) ? 1 : 0, 1000);
                 // </FS:Ansariel>
-                // [W114 FRAME RATE 2026-11-26] behind other windows the frame also waits out WolfBackgroundFrameLimit (15 fps):
-                // the 40 ms yield alone still let a light scene run at about 20 fps, drawing for nobody (the Aurora review,
-                // 26 Nov: Aurora's background_fps_limit 15). frameTimer holds this frame's time so far (reset at the frame's end
-                // below); 0 = off. The yield stays the least it sleeps.
-                // Not on the login screen, while teleporting or after logout was asked for: the same states the
-                // FSLimitFramerate limiter below leaves alone (Source: llappviewer.cpp:2191 FIRE-22297 limiter:
-                // getStartupState() == STATE_STARTED && !gTeleportDisplay && !logoutRequestSent()).
-                static LLCachedControl<U32> s_background_fps(gSavedSettings, "WolfBackgroundFrameLimit", 15);
-                if (s_background_fps > 0 && LLStartUp::getStartupState() == STATE_STARTED && !gTeleportDisplay
-                    && !logoutRequestSent())
+                // [W114 FRAME RATE 2026-11-26] optional WolfBackgroundFrameLimit cap on top of BackgroundYieldTime
+                // (0 = off by default so Preferences > Advanced > BackgroundYieldTime stays in charge and multi-monitor
+                // users are not unexpectedly capped to 15 fps). Also stand aside when the window is visible and the user
+                // explicitly set BackgroundYieldTime to 0.
+                static LLCachedControl<U32> s_background_fps(gSavedSettings, "WolfBackgroundFrameLimit", 0);
+                const bool allow_bg_cap = (S32)s_background_yield_time > 0
+                    || (gViewerWindow && gViewerWindow->getWindow()->getMinimized());
+                if (s_background_fps > 0 && allow_bg_cap && LLStartUp::getStartupState() == STATE_STARTED
+                    && !gTeleportDisplay && !logoutRequestSent())
                 {
                     const S32 cap_ms = llclamp((S32)((1.0 / (F64)s_background_fps - frameTimer.getElapsedTimeF64()) * 1000.0), 0, 1000);
                     milliseconds_to_sleep = llmax(milliseconds_to_sleep, cap_ms);

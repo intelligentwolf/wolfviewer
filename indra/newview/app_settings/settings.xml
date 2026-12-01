@@ -20668,13 +20668,13 @@ Change of this parameter will affect the layout of buttons in notification toast
 		<key>WolfBackgroundFrameLimit</key>
 		<map>
 			<key>Comment</key>
-			<string>[W114 2026-11-26] Frames a second at most while the viewer is behind other windows (not focused, or minimised), on top of BackgroundYieldTime. 0 = no limit beyond that yield. Not while a VR headset is in use or a video is being recorded, and not on the login screen, while teleporting or logging out.</string>
+			<string>[W114 2026-11-26] Optional frames-a-second cap while the viewer is behind other windows (not focused, or minimised), on top of BackgroundYieldTime. 0 = off by default (Preferences -&gt; Advanced -&gt; BackgroundYieldTime controls background yielding so multi-monitor users are not unexpectedly capped to 15 fps). Not while a VR headset is in use or a video is being recorded, and not on the login screen, while teleporting or logging out.</string>
 			<key>Persist</key>
 			<integer>1</integer>
 			<key>Type</key>
 			<string>U32</string>
 			<key>Value</key>
-			<integer>15</integer>
+			<integer>0</integer>
 		</map>
 		<key>WolfLogFrameRate</key>
 		<map>

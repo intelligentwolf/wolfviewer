@@ -254,6 +254,10 @@ void WolfRegionWeather::onRegionChanged()
     mRegionName.clear();
     mVersion = 0;
     mAllowParcel = true;
+    mHasTemp = false;
+    mTempC = 0.f;
+    mFeelsLikeC = 0.f;
+    mSnowPersist = false;
     mFetchedFor.clear();
     mAttemptedFor.clear();
     mAwaitingParcel = true;
@@ -618,6 +622,19 @@ void WolfRegionWeather::readAutoEnv(const LLSD& row)
     mAutoEnvSkyShift = ae.isMap() ? ae["skyShift"].asReal() : 0.0;
     // [FALLING LEAVES 2026-11-10] weather.php region_payload autoEnv.wolfEnvironment (!empty($cfg['wolfEnvironment']))
     mAutoEnvWolfEnv = ae.isMap() && ae["wolfEnvironment"].asBoolean();
+    // <WolfViewer 2026-12-02> #1078 Cold-temp snow persistence
+    auto read_num = [](const LLSD& v, F32& out) -> bool {
+        if (v.isReal()) { out = (F32)v.asReal(); return true; }
+        if (v.isInteger()) { out = (F32)v.asInteger(); return true; }
+        return false;
+    };
+    F32 tc = 0.f, fl = 0.f;
+    mHasTemp = row.isMap() && read_num(row["temperature"], tc);
+    mTempC = mHasTemp ? tc : 0.f;
+    mFeelsLikeC = (mHasTemp && read_num(row["feelsLike"], fl)) ? fl : mTempC;
+    mSnowPersist = (row.isMap() && row["snowPersist"].isBoolean())
+                 ? row["snowPersist"].asBoolean()
+                 : (mHasTemp && llmin(mTempC, mFeelsLikeC) <= 0.5f);
 }
 
 // [FALLING LEAVES 2026-11-10] ticket 718. Source: wolfstorm/php/wolf_ambient_lib.php wa_place_lat:

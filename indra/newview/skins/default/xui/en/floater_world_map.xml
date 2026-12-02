@@ -713,9 +713,19 @@
        name="wolf_region_category_heading"
        text_color="White"
        top="3"
-       width="215">
+       width="142">
         Find places by type
       </text>
+      <button
+       follows="top|right"
+       height="17"
+       label="Busy Now"
+       layout="topleft"
+       left="170"
+       name="wolf_map_busy_btn"
+       tool_tip="Show public regions where people are gathered right now, busiest first."
+       top="1"
+       width="73" />
       <combo_box
        allow_text_entry="false"
        follows="top|left"

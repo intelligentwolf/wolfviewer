@@ -512,6 +512,11 @@ bool LLFloaterWorldMap::postBuild()
         {
             mWolfCatHeading = mWolfCatBand->findChild<LLTextBox>("wolf_region_category_heading");
             mWolfCatIcon = mWolfCatBand->findChild<LLIconCtrl>("wolf_region_category_icon");
+            mWolfBusyBtn = mWolfCatBand->findChild<LLButton>("wolf_map_busy_btn");
+            if (mWolfBusyBtn)
+            {
+                mWolfBusyBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { wolfCatShowBusy(); });
+            }
         }
         LLView* cat_top = mWolfCatBand ? static_cast<LLView*>(mWolfCatBand) : static_cast<LLView*>(mWolfCatCombo);
         mWolfCatCombo->setCommitCallback([this](LLUICtrl*, const LLSD&) { wolfCatOnCommit(); });
@@ -839,6 +844,9 @@ void LLFloaterWorldMap::wolfCatFetchList()
         }
         std::stable_sort(cats.begin(), cats.end(), [](const Cat& a, const Cat& b)
         {
+            const bool a_busy = (a.id == 900);
+            const bool b_busy = (b.id == 900);
+            if (a_busy != b_busy) return a_busy;
             const S32 d = LLStringUtil::compareDict(a.name, b.name);
             return d != 0 ? d < 0 : a.id < b.id;
         });
@@ -884,9 +892,10 @@ void LLFloaterWorldMap::wolfCatOnCommit()
     args["[CATEGORY]"] = name;
     wolfCatShowComment(LLTrans::getString("worldmap_category_loading", args));
 
+    const bool is_busy = (id == 900);
     const LLHandle<LLFloater> handle = getHandle();
-    const std::string url = std::string(WOLF_REGION_CATS_API) + "?cat=" + llformat("%d", id);
-    LLCoros::instance().launch("WolfRegionCatsRegions", [handle, seq, url, name]()
+    const std::string url = std::string(WOLF_REGION_CATS_API) + (is_busy ? "?busy=1" : ("?cat=" + llformat("%d", id)));
+    LLCoros::instance().launch("WolfRegionCatsRegions", [handle, seq, url, name, is_busy]()
     {
         const LLSD reply = wolf_cat_get(url, "category regions");
         LLFloaterWorldMap* self = dynamic_cast<LLFloaterWorldMap*>(handle.get());
@@ -899,11 +908,52 @@ void LLFloaterWorldMap::wolfCatOnCommit()
             self->wolfCatShowComment(LLTrans::getString("worldmap_category_failed", failed));
             return;
         }
-        self->wolfCatFill(reply, name);
+        self->wolfCatFill(reply, name, is_busy);
     });
 }
 
-void LLFloaterWorldMap::wolfCatFill(const LLSD& reply, const std::string& cat_name)
+void LLFloaterWorldMap::wolfCatShowBusy()
+{
+    if (!mWolfCatShown) return;
+    if (!WolfGrid::isOnWolfTerritoriesConfirmed())
+    {
+        wolfCatUpdateVisibility();
+        return;
+    }
+    if (mWolfCatCombo)
+    {
+        mWolfCatCombo->selectByValue(LLSD(900));
+    }
+    const std::string name = "Busy Right Now";
+    const U32 seq = ++mWolfCatSeq;
+    mCompletingRegionName = "";
+    mProcessingSearchUpdate = false;
+    wolfCatForget();
+    wolfCatClearPins();
+    LLStringUtil::format_map_t args;
+    args["[CATEGORY]"] = name;
+    wolfCatShowComment(LLTrans::getString("worldmap_category_loading", args));
+
+    const LLHandle<LLFloater> handle = getHandle();
+    const std::string url = std::string(WOLF_REGION_CATS_API) + "?busy=1";
+    LLCoros::instance().launch("WolfRegionBusyRegions", [handle, seq, url, name]()
+    {
+        const LLSD reply = wolf_cat_get(url, "busy regions");
+        LLFloaterWorldMap* self = dynamic_cast<LLFloaterWorldMap*>(handle.get());
+        if (!self || seq != self->mWolfCatSeq) return;
+        if (!WolfGrid::isOnWolfTerritoriesConfirmed()) { self->wolfCatUpdateVisibility(); return; }
+        if (!reply["regions"].isArray())
+        {
+            LLStringUtil::format_map_t failed;
+            failed["[CATEGORY]"] = name;
+            self->wolfCatShowComment(LLTrans::getString("worldmap_category_failed", failed));
+            return;
+        }
+        self->wolfCatFill(reply, name, true);
+    });
+}
+
+void LLFloaterWorldMap::wolfCatFill(const LLSD& reply, const std::string& cat_name, bool preserve_order)
 {
     mWolfCatListShowing = true;   // [WOLF ONLY 2026-10-31/]
     mSearchResults->operateOnAll(LLCtrlListInterface::OP_DELETE);
@@ -933,7 +983,8 @@ void LLFloaterWorldMap::wolfCatFill(const LLSD& reply, const std::string& cat_na
                                                                      WolfAdultContent::isAdultContentAt(region_handle));
         value["columns"][0]["type"] = "icon";
         value["columns"][1]["column"] = "sim_name";
-        value["columns"][1]["value"] = name;
+        const S32 avatars = r["avatars"].isInteger() ? r["avatars"].asInteger() : 0;
+        value["columns"][1]["value"] = (avatars > 0) ? llformat("%s (%d)", name.c_str(), avatars) : name;
         std::string tip = r["shop"].asString();
         const std::string desc = r["desc"].asString();
         if (!desc.empty()) tip += (tip.empty() ? "" : " - ") + desc;
@@ -975,7 +1026,14 @@ void LLFloaterWorldMap::wolfCatFill(const LLSD& reply, const std::string& cat_na
         mSearchResults->setCommentText(LLTrans::getString("worldmap_category_none", args));
         return;
     }
-    mSearchResults->sortByColumn("sim_name", true);
+    if (!preserve_order)
+    {
+        mSearchResults->sortByColumn("sim_name", true);
+    }
+    else
+    {
+        mSearchResults->clearSortOrder();
+    }
 }
 
 void LLFloaterWorldMap::wolfCatShowComment(const std::string& text)

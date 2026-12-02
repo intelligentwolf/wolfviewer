@@ -1609,10 +1609,15 @@ void WolfBirds::moveDown(Bird& b, Flock& f, F32 dt)
     case ACT_MOVE:
         if (b.mSpot == SPOT_WATER)
         {
-            const LLVector3 next = p + fwd * (PADDLE_MS * dt);
+            const F32 step = PADDLE_MS * dt;
+            auto can_paddle = [&](const LLVector3& q) {
+                return overWater(q) && !built(q) && inRegion(gAgent.getRegion(), q, -4.f);
+            };
+            const LLVector3 next = p + fwd * step;
             b.mYaw += b.mTurn * dt;
-            if (!overWater(next) || built(next) || !inRegion(gAgent.getRegion(), next, -4.f)) b.mYaw += F_PI;
-            else p = next;
+            if (can_paddle(next)) p = next;
+            else if (can_paddle(p - fwd * step)) b.mYaw += F_PI;
+            else { b.mAct = ACT_REST; b.mActFor = frand_range(2.f, 5.f); }
         }
         else if (b.mSpot == SPOT_SHORE)
         {
@@ -1629,10 +1634,22 @@ void WolfBirds::moveDown(Bird& b, Flock& f, F32 dt)
                 // a new hop: now and then a turn (chosen up to 35 degrees)
                 b.mYaw += frand_range(-0.6f, 0.6f);
             }
-            const LLVector3 next = p + fwd * (HOP_M / HOP_S * dt);
-            if (!grassAt(next)) b.mYaw += F_PI;
-            else p = next;
-            b.mLift = HOP_H * sinf(F_PI * (b.mStep - floorf(b.mStep)));
+            const F32 step = HOP_M / HOP_S * dt;
+            const LLVector3 next = p + fwd * step;
+            if (grassAt(next))
+            {
+                p = next;
+                b.mLift = HOP_H * sinf(F_PI * (b.mStep - floorf(b.mStep)));
+            }
+            else if (grassAt(p - fwd * step))
+            {
+                b.mYaw += F_PI;
+            }
+            else
+            {
+                b.mAct = ACT_REST;
+                b.mActFor = frand_range(2.f, 5.f);
+            }
         }
         break;
     case ACT_PECK:
@@ -1911,7 +1928,8 @@ void WolfBirds::moveFlocking(Bird& b, Flock& f, S32 index, F32 dt)
     if (f.mFlyBy) aim.mV[VZ] = surfaceZ(b.mPos) + b.mAlt;
     LLVector3 to = aim - b.mPos;
     const F32 dist = to.length();
-    const F32 pull = starling ? llclamp((dist - 25.f) / 40.f, 0.05f, 1.f) : 0.6f;
+    const F32 pull = starling ? llclamp((dist - 25.f) / 40.f, 0.05f, 1.f)
+                              : (f.mLeaving ? 0.6f : llclamp((dist - 8.f) / 20.f, 0.08f, 0.8f));
     if (dist > 1e-3f) want += to / dist * b.mSpeed * pull;
     // cruise at its own speed
     const F32 sp = want.length();
@@ -2019,8 +2037,9 @@ void WolfBirds::move(F32 dt, F64 now)
             if (b.mLand == DOWN) continue;
             b.mPos += b.mVel * dt;
             // never through the ground or water on the way in (over water the drawn wave, as its goal: review 2026-11-02)
-            const F32 base = (b.mSpot == SPOT_WATER && overWater(b.mPos)) ? llmax(surfaceZ(b.mPos), floatZ(b, b.mPos))
-                                                                       : surfaceZ(b.mPos);
+            const F32 base = (b.mSpot == SPOT_WATER && overWater(b.mPos))
+                                 ? llmax(LLWorld::getInstance()->resolveLandHeightAgent(b.mPos), floatZ(b, b.mPos))
+                                 : surfaceZ(b.mPos);
             const F32 floor_z = base + standHeight(b, f.mKind);
             if (b.mPos.mV[VZ] < floor_z) b.mPos.mV[VZ] = floor_z;
         }
@@ -2057,6 +2076,7 @@ void WolfBirds::move(F32 dt, F64 now)
             b.mPos += b.mVel * dt;
             if (!(f.mRoosting)) keepClear(b, dt, !f.mFlyBy);   // [WILDLIFE SHOWS 2026-11-21/] a fly-by keeps its line
         }
+        if (flat(b.mVel).lengthSquared() > 0.04f) b.mYaw = atan2f(b.mVel.mV[VY], b.mVel.mV[VX]);
         const Species& sp = species(f.mZone, f.mKind);
         const F32 beat = (b.mFlapFor > 0.f) ? sp.mBeatHz : 0.f;
         b.mPhase += F_TWO_PI * beat * dt;   // a glide holds the phase; buildMesh sets the gliding wings itself
@@ -2396,9 +2416,16 @@ void WolfBirds::buildMesh(S32& verts)
         if (fwd.isExactlyZero()) fwd.setVec(1.f, 0.f, 0.f);
         fwd.normVec();
         LLVector3 left = LLVector3(0.f, 0.f, 1.f) % fwd;
-        if (left.isExactlyZero()) left.setVec(0.f, 1.f, 0.f);
-        left.normVec();
+        if (flat(fwd).lengthSquared() < 1e-4f || left.isExactlyZero())
+        {
+            // Keep heading from last horizontal flight direction when hovering or descending almost vertically.
+            left.setVec(-sinf(b.mYaw), cosf(b.mYaw), 0.f);
+        }
         LLVector3 up = fwd % left;
+        if (up.isExactlyZero()) up.setVec(0.f, 0.f, 1.f);
+        up.normVec();
+        left = up % fwd;
+        left.normVec();
         const F32 cb = cosf(b.mBank), sb = sinf(b.mBank);
         const LLVector3 left_b = left * cb + up * sb;
         const LLVector3 up_b = up * cb - left * sb;

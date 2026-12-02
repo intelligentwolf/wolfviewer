@@ -500,7 +500,12 @@ namespace WolfTerraformMath
         return t;
     }
 
-    // ---- routes (Road / River): a line of clicked points ------------------------------------------------------------------
+    // ---- routes (Road / River / Curved Ramp): a line of clicked points ----------------------------------------------------
+
+    inline float slopeDegrees(float grade_ratio)
+    {
+        return std::atan(std::max(0.f, grade_ratio)) * (180.f / 3.14159265f);
+    }
 
     struct RouteLine
     {
@@ -682,6 +687,26 @@ namespace WolfTerraformMath
                 line.nearest((float)x, (float)y, d, s);
                 if (d > reach) continue;
                 const float z = prof.at(s);
+                t.ref(x, y) = d <= half ? z : g + (z - g) * fall((d - half) / shoulder);
+            }
+        return t;
+    }
+
+    /** [#817] Curved or multi-segment ramp along `line` from `za` at start to `zb` at end. */
+    inline Grid rampRoute(const Grid& ground, const RouteLine& line, float za, float zb, float width, float shoulder, int region_w)
+    {
+        const float half = width * 0.5f, reach = half + std::max(0.f, shoulder);
+        Grid t = areaGrid(line.bounds(reach), 0, region_w);
+        for (int y = t.y0; y < t.y0 + t.h; ++y)
+            for (int x = t.x0; x < t.x0 + t.w; ++x)
+            {
+                const float g = ground.at(x, y);
+                if (!has(g)) continue;
+                float d, s;
+                line.nearest((float)x, (float)y, d, s);
+                if (d > reach) continue;
+                const float u = line.len > 0.f ? std::min(std::max(s / line.len, 0.f), 1.f) : 0.f;
+                const float z = za + (zb - za) * u;
                 t.ref(x, y) = d <= half ? z : g + (z - g) * fall((d - half) / shoulder);
             }
         return t;

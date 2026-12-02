@@ -23,6 +23,7 @@
 
 #include "llbutton.h"
 #include "llfloater.h"
+#include "lltabcontainer.h"
 #include "lluicolortable.h"
 #include "wolfpaint.h"
 
@@ -233,6 +234,101 @@ void WolfBurrow::drawBuildHeader(const LLRect& band)
     fillRounded(band, allCorners(5.f), top.get(), bottom.get());
     strokeRounded(band, allCorners(5.f), 0.f, 1.f, rule.get(), rule.get());
     box((F32)band.mLeft + 6.f, (F32)band.mBottom + 3.f, (F32)band.mRight - 6.f, (F32)band.mBottom + 1.f, accent.get(), withAlpha(accent.get(), 0.4f));
+}
+
+void WolfBurrow::drawBuildTabBar(LLTabContainer* tabs, const LLView* owner)
+{
+    if (!tabs || !owner || !tabs->isInVisibleChain()) return;
+    const LLView::child_list_t* children = tabs->getChildList();
+    if (!children || children->empty()) return;
+
+    const LLRect tabsR = rectIn(tabs, owner);
+    std::vector<std::pair<LLButton*, LLRect>> tabBtns;
+    S32 footY = tabsR.mTop;
+    bool foundAny = false;
+    LLRect selRect;
+    bool hasSel = false;
+
+    for (LLView* v : *children)
+    {
+        if (!v || !v->getVisible()) continue;
+        if (v->getName().rfind("htab_", 0) != 0) continue;
+        LLButton* b = dynamic_cast<LLButton*>(v);
+        if (!b) continue;
+        LLRect r = rectIn(b, owner);
+        if (r.isEmpty() || r.mRight <= tabsR.mLeft || r.mLeft >= tabsR.mRight) continue;
+        r.mLeft = llmax(r.mLeft, tabsR.mLeft);
+        r.mRight = llmin(r.mRight, tabsR.mRight);
+        if (!foundAny)
+        {
+            footY = r.mBottom;
+            foundAny = true;
+        }
+        else
+        {
+            footY = llmin(footY, r.mBottom);
+        }
+        if (b->getToggleState())
+        {
+            selRect = r;
+            hasSel = true;
+        }
+        tabBtns.emplace_back(b, r);
+    }
+    if (!foundAny) return;
+
+    static LLUIColor labelCol = LLUIColorTable::instance().getColor("ButtonLabelColor", LLColor4::white);
+    static LLUIColor edgeCol = LLUIColorTable::instance().getColor("WolfBuildPlateEdge", LLColor4(0.55f, 0.55f, 0.62f, 0.85f));
+    static LLUIColor accentCol = LLUIColorTable::instance().getColor("WolfBuildAccent", LLColor4(0.61f, 0.54f, 0.78f, 1.f));
+
+    const LLColor4 lbl = labelCol.get();
+    const F32 lblLum = 0.2126f * lbl.mV[VRED] + 0.7152f * lbl.mV[VGREEN] + 0.0722f * lbl.mV[VBLUE];
+    const bool lightText = (lblLum > 0.45f);
+    const Radii tabRad{ 4.f, 4.f, 0.f, 0.f };
+
+    untextured();
+    for (const auto& entry : tabBtns)
+    {
+        LLButton* b = entry.first;
+        const LLRect& r = entry.second;
+        if (b->getToggleState()) continue;
+
+        LLRect cap(r.mLeft, r.mTop - 1, llmax(r.mLeft + 2, r.mRight - 1), r.mBottom + 1);
+        const bool hover = b->isInEnabledChain() && mouseOver(b);
+        LLColor4 top, bot, border;
+        if (lightText)
+        {
+            const F32 lift = hover ? 0.055f : 0.f;
+            top = LLColor4(0.18f + lift, 0.17f + lift, 0.22f + lift, 0.88f);
+            bot = LLColor4(0.12f + lift, 0.11f + lift, 0.15f + lift, 0.88f);
+            border = withAlpha(edgeCol.get(), hover ? 1.0f : 0.90f);
+        }
+        else
+        {
+            const F32 lift = hover ? -0.05f : 0.f;
+            top = LLColor4(0.86f + lift, 0.88f + lift, 0.92f + lift, 0.88f);
+            bot = LLColor4(0.77f + lift, 0.80f + lift, 0.85f + lift, 0.88f);
+            border = LLColor4(0.36f, 0.38f, 0.44f, 0.85f);
+        }
+        fillRounded(cap, tabRad, top, bot);
+        strokeRounded(cap, tabRad, 0.f, 1.f, border, border);
+    }
+
+    // Horizontal tab-strip rule along the base of the tabs, opening cleanly under the active tab
+    const F32 w = (F32)owner->getRect().getWidth();
+    const F32 ruleY = (F32)(footY + 1);
+    const LLColor4 ruleCol = withAlpha(accentCol.get(), 0.72f);
+    if (hasSel)
+    {
+        if (selRect.mLeft > 2) box(2.f, ruleY, (F32)selRect.mLeft, ruleY - 1.f, ruleCol, ruleCol);
+        if (selRect.mRight < w - 2.f) box((F32)selRect.mRight, ruleY, w - 2.f, ruleY - 1.f, ruleCol, ruleCol);
+        box((F32)selRect.mLeft + 2.f, (F32)selRect.mTop, (F32)selRect.mRight - 2.f, (F32)selRect.mTop - 1.5f,
+            withAlpha(accentCol.get(), 0.90f), withAlpha(accentCol.get(), 0.90f));
+    }
+    else
+    {
+        box(2.f, ruleY, w - 2.f, ruleY - 1.f, ruleCol, ruleCol);
+    }
 }
 
 LLRect WolfBurrow::around(const std::vector<LLView*>& views, const LLView* owner, S32 pad, S32 heading_room)

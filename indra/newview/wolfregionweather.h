@@ -145,6 +145,12 @@ public:
      */
     bool autoEnvSky() const { return mHaveRow && mAutoEnvOn && mAutoEnvSky; }
     bool autoEnvWeather() const { return mHaveRow && mAutoEnvOn && mAutoEnvWeather; }
+    // <WolfViewer 2026-12-02> #1078 Cold-temp snow persistence from weather.php
+    bool hasTemp() const { return mHaveRow && mHasTemp; }
+    F32  tempC() const { return mTempC; }
+    F32  feelsLikeC() const { return mFeelsLikeC; }
+    bool effectiveTempC(F32& out_c) const { if (!hasTemp()) return false; out_c = llmin(mTempC, mFeelsLikeC); return true; }
+    bool snowPersist() const { return mHaveRow && mSnowPersist; }
     const std::string& autoEnvPlace() const { return mAutoEnvPlace; }
     F64 autoEnvLat() const { return mAutoEnvLat; }
     F64 autoEnvLon() const { return mAutoEnvLon; }
@@ -308,6 +314,10 @@ private:
     F64                mAutoEnvLon = 0.0;
     bool               mAutoEnvWolfEnv = false;  // [FALLING LEAVES 2026-11-10/] weather.php autoEnv.wolfEnvironment
     F64                mAutoEnvSkyShift = 0.0;   // [GRID TIME 2026-10-03] weather.php autoEnv.skyShift
+    bool               mHasTemp = false;
+    F32                mTempC = 0.f;
+    F32                mFeelsLikeC = 0.f;
+    bool               mSnowPersist = false;
     bool               mAutoEnvPreviewOn = false;
     bool               mHaveHurricane = false;   // [HURRICANE 2026-10-29/] readHurricane
     WolfHurricane      mHurricane;

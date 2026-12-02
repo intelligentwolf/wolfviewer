@@ -1911,6 +1911,7 @@ void LLFloaterTools::paintBuild()
     }
     // [2026-10-24] Paul, after the W77 report (Timmy 8822 macOS, Brock Windows: "the parts of the menu don't line up") and
     // two rounds of fixing the overlaps: "still a mess get rid of those panels". The painted plates behind each group are
-    // gone (and the group lists that fed them); only the tool header band above is painted.
+    // gone (and the group lists that fed them); only the tool header band above and the Object Info tab caps are painted.
+    WolfBurrow::drawBuildTabBar(mTab, this);
 }
 // </WolfViewer>

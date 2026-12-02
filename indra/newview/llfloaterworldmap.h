@@ -206,7 +206,8 @@ protected:
     void            wolfCatUpdateVisibility();
     void            wolfCatFetchList();
     void            wolfCatOnCommit();
-    void            wolfCatFill(const LLSD& reply, const std::string& cat_name);
+    void            wolfCatShowBusy();
+    void            wolfCatFill(const LLSD& reply, const std::string& cat_name, bool preserve_order = false);
     void            wolfCatShowComment(const std::string& text);
     void            wolfCatForget();
     void            wolfCatResolvePending();
@@ -225,6 +226,7 @@ private:
     LLPanel*        mWolfCatBand = nullptr;
     LLTextBox*      mWolfCatHeading = nullptr;
     LLIconCtrl*     mWolfCatIcon = nullptr;
+    LLButton*       mWolfBusyBtn = nullptr;          // [BUSY REGIONS 2026-12-02] ticket #1147
     LLButton*       mWolfExperiencesBtn = nullptr;   // [MAP EXPERIENCES 2026-10-31/] top of the map, Wolf only
     LLCheckBoxCtrl* mWolfChartArtCheck = nullptr;   // [CHART ART 2026-10-31/] "Chart illustrations", Wolf only
     bool            mWolfCatShown = true;       // as laid out in floater_world_map.xml

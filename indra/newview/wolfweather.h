@@ -24,6 +24,7 @@
 #include "llsingleton.h"
 #include "v3color.h"   // <WolfViewer 2026-10-04/> indoorAmbient()
 #include "llviewerpartsource.h"
+#include "llviewertexture.h"
 #include "wolfweatherprofile.h"
 #include "wolfweatherstate.h"
 #include "wolfobjectsweep.h"   // [FAR DRAW PERF 2026-11-14/] the parcel sweep is a client of the shared object pass
@@ -48,6 +49,8 @@
 // particle simulation (LLViewerPartSim) and its particle cap, so a heavy scene sheds weather
 // before anything else.
 class LLGLSLShader;   // <WolfViewer 2026-09-18/> bindSnowCover
+class LLImageRaw;
+class LLViewerTexture;
 class LLViewerRegion;
 
 /**
@@ -267,11 +270,11 @@ public:
     // WHERE NOT: a roof grid of SHELTER_N x SHELTER_N cells round the camera, each rayed from
     // above (the precipitation's own roof test, kept here so it lives on while the cover melts);
     // ground with something above it gets none. Beyond the grid the ground counts as open.
-    static constexpr S32 SHELTER_N = 16;
+    static constexpr S32 SHELTER_N = 32;
     static constexpr F32 SHELTER_HALF_M = 70.f;      // the snow box: 140 m round the camera
-    static constexpr S32 SHELTER_RAYS_PER_FRAME = 6;
+    static constexpr S32 SHELTER_RAYS_PER_FRAME = 12;
     static constexpr F32 SHELTER_HEADROOM_M = 0.6f;  // a hit this far above the ground is a roof
-    static F32  snowCoverStep(F32 cover, bool snowing, S32 level, F32 dt);   // pure, for tests
+    static F32  snowCoverStep(F32 cover, bool snowing, S32 level, F32 dt, bool hold_cold = false, F32 melt_scale = 1.f);   // pure, for tests
     static bool sheltered(F32 landing_z, F32 ground_z);
     F32  snowCover() const { return mSnowCover; }
     /** Terrain draw pools: the cover, the roof grid and where it sits, region metres. */
@@ -386,8 +389,10 @@ private:
     F64  mIndoorLast = 0.0;
     WolfRoofGrid mShelter;                 // <WolfViewer 2026-10-02/> was mShelterZ / mShelterNext / mShelterCam
     bool mShelterInit = false;
-    std::vector<U8> mShelterData;          // SHELTER_N^2, 255 open sky / 0 sheltered (or not rayed yet)
-    U32  mShelterTex = 0;
+    std::vector<U8> mShelterData;          // SHELTER_N^2 * 4 RGBA8 (RG encodes 16-bit roof height / open / unknown)
+    LLPointer<LLImageRaw> mShelterRaw;
+    LLPointer<LLViewerTexture> mShelterImage;
+    F32  mShelterRegionOriginZ = 0.f;
     bool mShelterDirty = false;
     bool mBindLogged = false;
     // </WolfViewer>

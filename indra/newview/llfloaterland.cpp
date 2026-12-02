@@ -34,6 +34,9 @@
 #include "wolfregionweather.h"   // <WolfViewer 2026-09-12> About Land > Weather   // <WolfViewer 2026-09-07>
 #include "wolflandsandbox.h"      // <WolfViewer 2026-10-13> About Land > Sandbox
 #include "wolfadultcontent.h"      // [ADULT CONTENT 2026-10-26] About Land maturity: "Adult Content"
+#include "lldispatcher.h"          // <WolfViewer 2026-12-02> #1084 Sky privacy GenericMessage
+#include "lltextvalidate.h"
+#include "llviewergenericmessage.h"
 
 #include "llavatarnamecache.h"
 #include "llfocusmgr.h"
@@ -2086,6 +2089,27 @@ void LLPanelLandObjects::onCommitClean(LLUICtrl *caller, void* user_data)
 // LLPanelLandOptions
 //---------------------------------------------------------------------------
 
+namespace
+{
+    const std::string WOLF_PRIVACY_METHOD_OUT("wolfprivacy");
+    const std::string WOLF_PRIVACY_METHOD_IN("WolfPrivacy");
+    constexpr F32 WOLF_PRIVACY_TIMEOUT_S = 8.f;
+    LLPanelLandOptions* sOptionsInstance = nullptr;
+
+    class WolfPrivacyDispatchHandler final : public LLDispatchHandler
+    {
+    public:
+        bool operator()(const LLDispatcher*, const std::string&, const LLUUID& invoice,
+                        const sparam_t& strings) override
+        {
+            LLPanelLandOptions::receiveSkyPrivacy(invoice, strings);
+            return true;
+        }
+    };
+
+    WolfPrivacyDispatchHandler sWolfPrivacyHandler;
+}
+
 LLPanelLandOptions::LLPanelLandOptions(LLParcelSelectionHandle& parcel)
 :   LLPanel(),
     mCheckEditObjects(NULL),
@@ -2110,6 +2134,11 @@ LLPanelLandOptions::LLPanelLandOptions(LLParcelSelectionHandle& parcel)
     mSeeAvatarsCtrl(NULL),
     mParcel(parcel)
 {
+    if (!gGenericDispatcher.isHandlerPresent(WOLF_PRIVACY_METHOD_IN))
+    {
+        gGenericDispatcher.addHandler(WOLF_PRIVACY_METHOD_IN, &sWolfPrivacyHandler);
+    }
+    sOptionsInstance = this;
 }
 
 
@@ -2213,13 +2242,49 @@ bool LLPanelLandOptions::postBuild()
     mTeleportToLandingPointBtn->setCommitCallback(boost::bind(&LLPanelLandOptions::onClickTeleport, this));
     // </FS:Ansariel>
 
+    // <WolfViewer 2026-12-02> #1084 Skybox height-band privacy
+    mSkyPrivacyCheck      = findChild<LLCheckBoxCtrl>("SkyPrivacyCheck");
+    mSkyPrivacyMinEdit    = findChild<LLLineEditor>("SkyPrivacyMinEdit");
+    mSkyPrivacyMaxEdit    = findChild<LLLineEditor>("SkyPrivacyMaxEdit");
+    mSkyPrivacyApplyBtn   = findChild<LLButton>("SkyPrivacyApplyBtn");
+    mSkyPrivacyStatusText = findChild<LLTextBox>("SkyPrivacyStatusText");
+    if (mSkyPrivacyMinEdit)
+    {
+        mSkyPrivacyMinEdit->setPrevalidate(LLTextValidate::validateNonNegativeS32);
+    }
+    if (mSkyPrivacyMaxEdit)
+    {
+        mSkyPrivacyMaxEdit->setPrevalidate(LLTextValidate::validateNonNegativeS32);
+    }
+    if (mSkyPrivacyCheck)
+    {
+        mSkyPrivacyCheck->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSkyPrivacyEdited(); });
+    }
+    if (mSkyPrivacyMinEdit)
+    {
+        mSkyPrivacyMinEdit->setKeystrokeCallback([this](LLLineEditor*, void*) { onSkyPrivacyEdited(); }, nullptr);
+    }
+    if (mSkyPrivacyMaxEdit)
+    {
+        mSkyPrivacyMaxEdit->setKeystrokeCallback([this](LLLineEditor*, void*) { onSkyPrivacyEdited(); }, nullptr);
+    }
+    if (mSkyPrivacyApplyBtn)
+    {
+        mSkyPrivacyApplyBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSkyPrivacyApply(); });
+    }
+
     return true;
 }
 
 
 // virtual
 LLPanelLandOptions::~LLPanelLandOptions()
-{ }
+{
+    if (sOptionsInstance == this)
+    {
+        sOptionsInstance = nullptr;
+    }
+}
 
 
 // virtual
@@ -2268,6 +2333,17 @@ void LLPanelLandOptions::refresh()
         mSeeAvatarsCtrl->set(true);
         mSeeAvatarsCtrl->setEnabled(false);
         mSeeAvatarsText->setEnabled(false);
+
+        mPrivacyRegionId.setNull();
+        mPrivacyLocalId = -1;
+        mPrivacyKnown = false;
+        mPrivacyDirty = false;
+        mPrivacyGetPending = false;
+        mPrivacySetPending = false;
+        mPrivacyUnsupported = false;
+        mPrivacyAwaitingGrid = false;
+        setSkyPrivacyStatus(LLStringUtil::null, false);
+        updateSkyPrivacyControls(true);
 
         mLandingTypeCombo->setCurrentByIndex(0);
         mLandingTypeCombo->setEnabled(false);
@@ -2338,6 +2414,37 @@ void LLPanelLandOptions::refresh()
         mSeeAvatarsCtrl->set(parcel->getSeeAVs());
         mSeeAvatarsCtrl->setEnabled(can_change_options && parcel->getHaveNewParcelLimitData());
         mSeeAvatarsText->setEnabled(can_change_options && parcel->getHaveNewParcelLimitData());
+
+        {
+            LLViewerRegion* sel_region = LLViewerParcelMgr::getInstance()->getSelectionRegion();
+            const LLUUID rid = sel_region ? sel_region->getRegionID() : LLUUID::null;
+            const S32 lid = parcel->getLocalID();
+            if (rid != mPrivacyRegionId || lid != mPrivacyLocalId)
+            {
+                mPrivacyRegionId = rid;
+                mPrivacyLocalId = lid;
+                mPrivacyKnown = false;
+                mPrivacyOn = false;
+                mPrivacyMinZ = 1000;
+                mPrivacyMaxZ = 2000;
+                mPrivacyCanEdit = false;
+                mPrivacyDirty = false;
+                mPrivacyGetPending = false;
+                mPrivacySetPending = false;
+                mPrivacyUnsupported = false;
+                mPrivacyAwaitingGrid = false;
+                setSkyPrivacyStatus(LLStringUtil::null, false);
+                updateSkyPrivacyControls(true);
+                if (isInVisibleChain())
+                {
+                    requestSkyPrivacy();
+                }
+            }
+            else
+            {
+                updateSkyPrivacyControls(false);
+            }
+        }
 
         bool can_change_landing_point = LLViewerParcelMgr::isParcelModifiableByAgent(parcel,
                                                         GP_LAND_SET_LANDING_POINT);
@@ -2455,7 +2562,258 @@ S32 LLPanelLandOptions::getDirectoryFee()
 // virtual
 void LLPanelLandOptions::draw()
 {
+    if (mPrivacyAwaitingGrid && WolfGrid::isOnWolfTerritoriesConfirmed())
+    {
+        mPrivacyUnsupported = false;
+        requestSkyPrivacy();
+    }
+    if ((mPrivacyGetPending || mPrivacySetPending) && mPrivacyTimer.getElapsedTimeF32() > WOLF_PRIVACY_TIMEOUT_S)
+    {
+        const bool was_set = mPrivacySetPending;
+        mPrivacyGetPending = false;
+        mPrivacySetPending = false;
+        if (was_set)
+        {
+            setSkyPrivacyStatus("Region did not reply; check if saved.", true);
+        }
+        else if (!mPrivacyKnown)
+        {
+            mPrivacyUnsupported = true;
+            setSkyPrivacyStatus("Sky privacy requires an updated WolfSim region.", true);
+        }
+        updateSkyPrivacyControls(false);
+    }
     LLPanel::draw();
+}
+
+void LLPanelLandOptions::onVisibilityChange(bool visible)
+{
+    LLPanel::onVisibilityChange(visible);
+    if (visible && mSkyPrivacyCheck && !mPrivacyDirty && !mPrivacySetPending && !mPrivacyKnown && !mPrivacyUnsupported)
+    {
+        requestSkyPrivacy();
+    }
+}
+
+void LLPanelLandOptions::requestSkyPrivacy()
+{
+    if (!mSkyPrivacyCheck || mPrivacyLocalId < 0 || mPrivacyRegionId.isNull())
+    {
+        return;
+    }
+    if (!WolfGrid::isOnWolfTerritoriesConfirmed())
+    {
+        mPrivacyUnsupported = true;
+        mPrivacyAwaitingGrid = true;
+        setSkyPrivacyStatus("Available on Wolf Territories regions.", true);
+        updateSkyPrivacyControls(false);
+        return;
+    }
+    LLViewerRegion* region = LLViewerParcelMgr::getInstance()->getSelectionRegion();
+    if (!region || region->getRegionID() != mPrivacyRegionId)
+    {
+        return;
+    }
+    mPrivacyAwaitingGrid = false;
+    LLMessageSystem* msg = gMessageSystem;
+    msg->newMessage("GenericMessage");
+    msg->nextBlockFast(_PREHASH_AgentData);
+    msg->addUUIDFast(_PREHASH_AgentID, gAgent.getID());
+    msg->addUUIDFast(_PREHASH_SessionID, gAgent.getSessionID());
+    msg->addUUIDFast(_PREHASH_TransactionID, LLUUID::null);
+    msg->nextBlock("MethodData");
+    msg->addString("Method", WOLF_PRIVACY_METHOD_OUT);
+    msg->addUUID("Invoice", LLUUID::null);
+    msg->nextBlock("ParamList");
+    msg->addString("Parameter", "get");
+    msg->nextBlock("ParamList");
+    msg->addString("Parameter", llformat("%d", mPrivacyLocalId));
+    msg->sendReliable(region->getHost());
+    mPrivacyGetPending = true;
+    mPrivacyTimer.reset();
+}
+
+void LLPanelLandOptions::onSkyPrivacyEdited()
+{
+    if (mPrivacyWriting)
+    {
+        return;
+    }
+    mPrivacyDirty = true;
+    updateSkyPrivacyControls(false);
+}
+
+void LLPanelLandOptions::onSkyPrivacyApply()
+{
+    if (!mPrivacyKnown || !mPrivacyCanEdit || mPrivacySetPending || !mSkyPrivacyCheck)
+    {
+        return;
+    }
+    const bool on = mSkyPrivacyCheck->get();
+    S32 min_z = 1000;
+    S32 max_z = 2000;
+    if (mSkyPrivacyMinEdit && (!LLStringUtil::convertToS32(mSkyPrivacyMinEdit->getText(), min_z) || min_z < 0 || min_z > 100000))
+    {
+        if (on)
+        {
+            setSkyPrivacyStatus("Enter a valid minimum altitude (0 - 100000 m).", true);
+            mSkyPrivacyMinEdit->setFocus(true);
+            return;
+        }
+        min_z = 1000;
+    }
+    if (mSkyPrivacyMaxEdit && (!LLStringUtil::convertToS32(mSkyPrivacyMaxEdit->getText(), max_z) || max_z < 0 || max_z > 100000))
+    {
+        if (on)
+        {
+            setSkyPrivacyStatus("Enter a valid maximum altitude (0 - 100000 m).", true);
+            mSkyPrivacyMaxEdit->setFocus(true);
+            return;
+        }
+        max_z = 2000;
+    }
+    if (on && (max_z - min_z) < 4)
+    {
+        setSkyPrivacyStatus("Maximum altitude must be at least 4 m above minimum.", true);
+        if (mSkyPrivacyMaxEdit) mSkyPrivacyMaxEdit->setFocus(true);
+        return;
+    }
+    LLViewerRegion* region = LLViewerParcelMgr::getInstance()->getSelectionRegion();
+    if (!region || region->getRegionID() != mPrivacyRegionId)
+    {
+        setSkyPrivacyStatus("Parcel region is unreachable.", true);
+        return;
+    }
+    LLMessageSystem* msg = gMessageSystem;
+    msg->newMessage("GenericMessage");
+    msg->nextBlockFast(_PREHASH_AgentData);
+    msg->addUUIDFast(_PREHASH_AgentID, gAgent.getID());
+    msg->addUUIDFast(_PREHASH_SessionID, gAgent.getSessionID());
+    msg->addUUIDFast(_PREHASH_TransactionID, LLUUID::null);
+    msg->nextBlock("MethodData");
+    msg->addString("Method", WOLF_PRIVACY_METHOD_OUT);
+    msg->addUUID("Invoice", LLUUID::null);
+    const std::string params[] = { "set", llformat("%d", mPrivacyLocalId), on ? "1" : "0", llformat("%d", min_z), llformat("%d", max_z) };
+    for (const auto& p : params)
+    {
+        msg->nextBlock("ParamList");
+        msg->addString("Parameter", p);
+    }
+    msg->sendReliable(region->getHost());
+    mPrivacySetPending = true;
+    mPrivacyTimer.reset();
+    setSkyPrivacyStatus("Saving sky privacy...", false);
+    updateSkyPrivacyControls(false);
+}
+
+// static
+void LLPanelLandOptions::receiveSkyPrivacy(const LLUUID& region_id, const std::vector<std::string>& strings)
+{
+    if (!WolfGrid::isOnWolfTerritoriesConfirmed() || !sOptionsInstance)
+    {
+        return;
+    }
+    sOptionsInstance->handleSkyPrivacyReply(region_id, strings);
+}
+
+void LLPanelLandOptions::handleSkyPrivacyReply(const LLUUID& region_id, const std::vector<std::string>& strings)
+{
+    if (strings.size() < 8)
+    {
+        return;
+    }
+    S32 lid = -1;
+    LLStringUtil::convertToS32(strings[0], lid);
+    if (region_id != mPrivacyRegionId || lid != mPrivacyLocalId)
+    {
+        return;
+    }
+    mPrivacyGetPending = false;
+    mPrivacySetPending = false;
+    const std::string& result = strings[5];
+    const std::string& message = strings[6];
+    const std::string& verb = strings[7];
+    if (result == "ok")
+    {
+        mPrivacyKnown = true;
+        mPrivacyUnsupported = false;
+        mPrivacyOn = (strings[1] == "1");
+        S32 z0 = 1000, z1 = 2000;
+        if (LLStringUtil::convertToS32(strings[2], z0)) mPrivacyMinZ = z0;
+        if (LLStringUtil::convertToS32(strings[3], z1)) mPrivacyMaxZ = z1;
+        mPrivacyCanEdit = (strings[4] == "1");
+        if (verb == "set")
+        {
+            mPrivacyDirty = false;
+            setSkyPrivacyStatus(mPrivacyOn ? llformat("Saved (%d-%d m private).", mPrivacyMinZ, mPrivacyMaxZ) : "Saved (sky privacy off).", false);
+        }
+        else if (!mPrivacyDirty)
+        {
+            setSkyPrivacyStatus(LLStringUtil::null, false);
+        }
+        if (!mPrivacyDirty)
+        {
+            updateSkyPrivacyControls(true);
+        }
+    }
+    else
+    {
+        setSkyPrivacyStatus(message.empty() ? "Could not update sky privacy." : message, true);
+    }
+    updateSkyPrivacyControls(false);
+}
+
+void LLPanelLandOptions::updateSkyPrivacyControls(bool write_values)
+{
+    if (!mSkyPrivacyCheck)
+    {
+        return;
+    }
+    if (write_values)
+    {
+        mPrivacyWriting = true;
+        mSkyPrivacyCheck->set(mPrivacyOn);
+        if (mSkyPrivacyMinEdit) mSkyPrivacyMinEdit->setText(llformat("%d", mPrivacyMinZ));
+        if (mSkyPrivacyMaxEdit) mSkyPrivacyMaxEdit->setText(llformat("%d", mPrivacyMaxZ));
+        mPrivacyWriting = false;
+    }
+    const bool wolf = WolfGrid::isOnWolfTerritoriesConfirmed();
+    const bool editable = wolf && mPrivacyKnown && mPrivacyCanEdit && !mPrivacySetPending;
+    mSkyPrivacyCheck->setVisible(wolf);
+    mSkyPrivacyCheck->setEnabled(editable);
+    if (mSkyPrivacyMinEdit)
+    {
+        mSkyPrivacyMinEdit->setVisible(wolf);
+        mSkyPrivacyMinEdit->setEnabled(editable);
+    }
+    if (LLView* to_lbl = findChildView("sky_privacy_to_label"))
+    {
+        to_lbl->setVisible(wolf);
+    }
+    if (mSkyPrivacyMaxEdit)
+    {
+        mSkyPrivacyMaxEdit->setVisible(wolf);
+        mSkyPrivacyMaxEdit->setEnabled(editable);
+    }
+    if (mSkyPrivacyApplyBtn)
+    {
+        mSkyPrivacyApplyBtn->setVisible(wolf);
+        mSkyPrivacyApplyBtn->setEnabled(editable && mPrivacyDirty);
+    }
+    if (mSkyPrivacyStatusText)
+    {
+        mSkyPrivacyStatusText->setVisible(wolf);
+    }
+}
+
+void LLPanelLandOptions::setSkyPrivacyStatus(const std::string& msg, bool error)
+{
+    if (!mSkyPrivacyStatusText)
+    {
+        return;
+    }
+    mSkyPrivacyStatusText->setText(msg);
+    mSkyPrivacyStatusText->setColor(error ? LLColor4(1.f, 0.45f, 0.40f, 1.f) : LLColor4(0.79f, 0.64f, 0.15f, 1.f));
 }
 
 

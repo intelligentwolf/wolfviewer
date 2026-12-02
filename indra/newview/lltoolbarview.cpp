@@ -113,6 +113,19 @@ LLToolBarView::~LLToolBarView()
     saveToolbars();
 }
 
+static void updateChatStripResizeBar(LLView* root)
+{
+    LLLayoutPanel* strip = dynamic_cast<LLLayoutPanel*>(
+        root->findChildView("chat_bar_stand_fly_container_panel", true));
+    if (!strip) return;
+    const LLLayoutPanel* chat = dynamic_cast<const LLLayoutPanel*>(
+        root->findChildView("chat_bar_layout_panel", true));
+    const S32 chat_h = (chat && gSavedSettings.getBOOL("MainChatbarVisible"))
+        ? llmax(0, chat->getTargetDim() > 0 ? chat->getTargetDim() : chat->getRect().getHeight())
+        : 0;
+    strip->setResizeBarMaxLength(chat_h);
+}
+
 bool LLToolBarView::postBuild()
 {
     mToolbars[LLToolBarEnums::TOOLBAR_LEFT] = getChild<LLToolBar>("toolbar_left");
@@ -178,6 +191,10 @@ bool LLToolBarView::postBuild()
 
     // <FS:Ansariel> Member variable needed for console chat bottom offset
     mBottomChatStack = findChild<LLView>("bottom_chat_stack");
+
+    // <WolfViewer> Keep the chat-bar/toolbar divider inside the 28px chat bar so it does not
+    // stick up above it in front of floaters (e.g. Build Tools Copy checkboxes).
+    updateChatStripResizeBar(this);
 
     return true;
 }
@@ -1052,6 +1069,9 @@ void LLToolBarView::refreshChatStripWidth()
     {
         strip->setTargetDim(want);
     }
+    // Keep the resize bar capped to the visible chat bar (28 px) so it never protrudes
+    // above the bar over floaters (e.g. Build Tools Copy checkboxes).
+    updateChatStripResizeBar(gToolBarView);
 }
 // </WolfViewer>
 

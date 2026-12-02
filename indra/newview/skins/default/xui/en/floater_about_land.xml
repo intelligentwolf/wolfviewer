@@ -1565,6 +1565,75 @@ Only large parcels can be listed in search.
              name="SeeAvatarsCheck"
              tool_tip="Allows avatars on other parcels to see and chat with avatars on this parcel, and you to see and chat with them."
              width="10" />
+            <check_box
+             height="16"
+             follows="left|top"
+             label="Private sky height band (m):"
+             layout="topleft"
+             left="224"
+             top="220"
+             name="SkyPrivacyCheck"
+             tool_tip="Isolate avatars inside this parcel height range from ground visitors and neighbouring skyboxes."
+             width="235" />
+            <line_editor
+             follows="left|top"
+             border_style="line"
+             border_thickness="1"
+             height="20"
+             layout="topleft"
+             left="245"
+             top="240"
+             max_length_bytes="6"
+             name="SkyPrivacyMinEdit"
+             tool_tip="Lowest altitude (metres) for the private sky zone"
+             width="54" />
+            <text
+             type="string"
+             length="1"
+             follows="left|top"
+             text_color="LtGray"
+             height="16"
+             layout="topleft"
+             left="302"
+             top="243"
+             name="sky_privacy_to_label"
+             width="16">
+                to
+            </text>
+            <line_editor
+             follows="left|top"
+             border_style="line"
+             border_thickness="1"
+             height="20"
+             layout="topleft"
+             left="320"
+             top="240"
+             max_length_bytes="6"
+             name="SkyPrivacyMaxEdit"
+             tool_tip="Highest altitude (metres) for the private sky zone"
+             width="54" />
+            <button
+             follows="left|top"
+             height="22"
+             label="Apply"
+             layout="topleft"
+             left="380"
+             top="239"
+             name="SkyPrivacyApplyBtn"
+             tool_tip="Save the sky privacy height band on this parcel"
+             width="62" />
+            <text
+             type="string"
+             length="1"
+             follows="left|top"
+             text_color="LtGray"
+             height="26"
+             layout="topleft"
+             left="245"
+             top="263"
+             name="SkyPrivacyStatusText"
+             word_wrap="true"
+             width="235" />
             <text
              type="string"
              length="1"
@@ -1572,7 +1641,7 @@ Only large parcels can be listed in search.
              height="16"
              layout="topleft"
              left="245"
-             top="270"
+             top="292"
              text_color="White"
              name="landing_point"
              word_wrap="true"

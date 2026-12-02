@@ -100,7 +100,9 @@ void LLDrawPoolWLSky::endDeferredPass(S32 pass)
     moon_shader  = nullptr;
 
     // clear the depth buffer so haze shaders can use unwritten depth as a mask
-    glClear(GL_DEPTH_BUFFER_BIT);
+    // [W114-VULKAN] Use LLGLState::wolfClear so Native Vulkan clears the G-buffer depth
+    // attachment too (uBodyDepth writes 0.999995 on the moon/sun discs to clip stars).
+    LLGLState::wolfClear(GL_DEPTH_BUFFER_BIT);
 }
 
 void LLDrawPoolWLSky::renderDome(const LLVector3& camPosLocal, F32 camHeightLocal, LLGLSLShader * shader) const

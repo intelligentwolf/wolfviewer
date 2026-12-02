@@ -44,7 +44,8 @@ namespace
         "train",   // [HUDS TRAIN 2026-11-13/] floater_wolf_huds.xml tile_train / state_train
         "weatherprops", "tutorials",   // [WEATHER PROPS / TUTORIALS 2026-11-13/] floater_wolf_huds.xml row 6
         "trainbuilder", "track",   // [HUDS TILES 2 2026-11-14/] floater_wolf_huds.xml tile_trainbuilder (row 6 right) / tile_track (row 7)
-        "starfold"   // [STARFOLD 2026-11-24/] floater_wolf_huds.xml tile_starfold (row 7 middle)
+        "starfold",   // [STARFOLD 2026-11-24/] floater_wolf_huds.xml tile_starfold (row 7 middle)
+        "games"       // [WOLF GAMES 2026-12-02/] floater_wolf_huds.xml tile_games (row 7 right)
     };
 
     // [W104 FEATFIX 2026-11-11 A7] each tile's name as floater_wolf_huds.xml name_<id> shows it, for the status line
@@ -57,7 +58,8 @@ namespace
         "The Train Cab",   // [HUDS TRAIN 2026-11-13/] floater_wolf_huds.xml name_train
         "Weather Props", "Tutorial Videos",   // [WEATHER PROPS / TUTORIALS 2026-11-13/] floater_wolf_huds.xml name_weatherprops / name_tutorials
         "The Train Builder", "Lay Railway Track",   // [HUDS TILES 2 2026-11-14/] floater_wolf_huds.xml name_trainbuilder / name_track
-        "WolfTrek"   // [STARFOLD 2026-11-24/] [WOLFTREK 2026-11-25] the game's name is WolfStarfold::gameName(); this window's XML says it too (name_starfold)
+        "WolfTrek",   // [STARFOLD 2026-11-24/] [WOLFTREK 2026-11-25] the game's name is WolfStarfold::gameName(); this window's XML says it too (name_starfold)
+        "Games & Arcade"   // [WOLF GAMES 2026-12-02/] ticket 820
     };
 
     // [HUDS SMALL 2026-11-14] the status line's two kinds of words, here once so fitToArea can measure the tallest
@@ -92,7 +94,8 @@ namespace
         true,   // [HUDS TRAIN 2026-11-13] the Train Cab: Wolf Territories only, as its menu item (menu_viewer.xml WolfTrainCab on_visible WolfGrid.IsOnWolfTerritories) and WolfTrain::onWolf (wolftraincab.cpp)
         true, true,   // [WEATHER PROPS / TUTORIALS 2026-11-13] Wolf Territories only, as their menu items (menu_viewer.xml WolfWeatherProps / WolfTutorials on_visible WolfGrid.IsOnWolfTerritories)
         true, true,   // [HUDS TILES 2 2026-11-14] Wolf Territories only, as their menu items (menu_viewer.xml WolfWorldTrainBuilder / WolfVehiclesTrainBuilder / WolfWorldTrack on_visible WolfGrid.IsOnWolfTerritories)
-        true   // [STARFOLD 2026-11-24] Wolf Territories only, as its menu item (menu_viewer.xml WolfStarfold on_visible WolfStarfold.Available)
+        true,   // [STARFOLD 2026-11-24] Wolf Territories only, as its menu item (menu_viewer.xml WolfStarfold on_visible WolfStarfold.Available)
+        false   // [WOLF GAMES 2026-12-02] ticket 820: solo & AI board/arcade games work anywhere; scores & multiplayer sync on Wolf Territories
     };
 
     // [W104 FEATFIX 2026-11-11] the windows these tiles show and hide (menu_viewer.xml WolfRoleplay / WolfCompass / WolfSpeed:
@@ -110,6 +113,7 @@ namespace
             // (llviewerfloaterreg.cpp "wolf_train_builder" WolfFloaterTrainBuilder, "wolf_track" WolfFloaterTrack)
             case WolfFloaterHuds::T_TRAINBUILDER: return "wolf_train_builder";
             case WolfFloaterHuds::T_TRACK:        return "wolf_track";
+            case WolfFloaterHuds::T_GAMES:        return "wolf_games";
             default:                          return nullptr;
         }
     }
@@ -431,7 +435,8 @@ bool WolfFloaterHuds::tileOn(ETile t)
         case T_WEATHERPROPS:
         case T_TUTORIALS:
         case T_TRAINBUILDER:   // [HUDS TILES 2 2026-11-14/] lit while its window shows, as the two above
-        case T_TRACK:     return LLFloaterReg::instanceVisible(floaterOf(t));
+        case T_TRACK:
+        case T_GAMES:     return LLFloaterReg::instanceVisible(floaterOf(t));
         // [FISHING HUD 2026-11-11] on while the Fishing HUD shows (wolffishingoverlay.cpp)
         case T_FISHING:   return WolfFishingSession::instanceExists() && WolfFishingSession::instance().hudWanted();   // (on, or waiting for a vehicle panel)
         // [HUDS TRAIN 2026-11-13] on while the Train Cab shows, as its menu tick (llviewermenu.cpp WolfTrain.IsShown ->
@@ -490,7 +495,8 @@ void WolfFloaterHuds::onTile(ETile t)
         // [HUDS TILES 2 2026-11-14] their windows: on opens it, as Floater.Show of their menu items (menu_viewer.xml
         // WolfWorldTrainBuilder / WolfWorldTrack); off (the tile lit, the window showing) hides it, as the tiles above
         case T_TRAINBUILDER:
-        case T_TRACK:     LLFloaterReg::toggleInstance(floaterOf(t)); break;
+        case T_TRACK:
+        case T_GAMES:     LLFloaterReg::toggleInstance(floaterOf(t)); break;
         // [FISHING HUD 2026-11-11] the same as Wolf World > Fishing (on) and the HUD's CLOSE (off: the rod's touch menu)
         case T_FISHING:   WolfFishingSession::toggleHud(); break;   // on; off; or, while waiting, cancel the wait
         // [HUDS TRAIN 2026-11-13] the same as Wolf World > Vehicles & Travel > Train Cab (llviewermenu.cpp WolfTrain.Toggle ->

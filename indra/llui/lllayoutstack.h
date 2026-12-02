@@ -155,7 +155,8 @@ public:
     {
         Optional<S32>           expanded_min_dim,
                                 min_dim,
-                                max_dim;
+                                max_dim,
+                                resize_bar_max_length;
         Optional<bool>          user_resize,
                                 auto_resize;
 
@@ -200,6 +201,7 @@ public:
     F32 getVisibleAmount() const;
     S32 getVisibleDim() const;
     LLResizeBar* getResizeBar() { return mResizeBar; }
+    void setResizeBarMaxLength(S32 length);
 
     bool isCollapsed() const { return mCollapsed;}
 
@@ -221,6 +223,7 @@ protected:
     S32     mExpandedMinDim;
     S32     mMinDim;
     S32     mMaxDim;
+    S32     mMaxResizeBarLength;
     bool    mCollapsed;
     F32     mVisibleAmt;
     F32     mCollapseAmt;

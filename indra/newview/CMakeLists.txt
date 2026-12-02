@@ -945,6 +945,8 @@ set(viewer_SOURCE_FILES
     wolfgreedyhud.cpp   # [W104 FEATFIX 2026-11-11] the Greedy HUD (Paul: "a HUD not a floater")
     wolfgreedysetup.cpp   # [GREEDY TABLE HERE 2026-11-11] "Put a Greedy table here", the set-up helper
     wolfgreedylocal.cpp   # [GREEDY COMPUTER PLAYER 2026-11-11] practice against the computer, played in the viewer
+    wolffloatergames.cpp   # [WOLF GAMES 2026-12-02] ticket 820: 3D Arcade & Board Game Console
+    wolfgamessetup.cpp   # [WOLF GAMES 2026-12-02] ticket 820: rez / deliver in-world game pieces
     wolfvrpipe.cpp   # [VR PIPE 2026-11-03] VR in the headset browser: LAN HTTPS/WebSocket server (no viewer headers)
     wolfvrpipe_video.cpp   # [VR PIPE 2026-11-03] test pattern + GStreamer H.264 (dlopen) / libjpeg encoders
     wolfvrdevice.cpp   # [VR SIMPLE 2026-11-03] the headset page id and browser name (no pairing)
@@ -2039,6 +2041,8 @@ set(viewer_HEADER_FILES
     wolfgreedysetup.h   # [GREEDY TABLE HERE 2026-11-11]
     wolfgreedylocal.h   # [GREEDY COMPUTER PLAYER 2026-11-11]
     wolfgreedyrules.h   # [GREEDY COMPUTER PLAYER 2026-11-11]
+    wolffloatergames.h   # [WOLF GAMES 2026-12-02]
+    wolfgamessetup.h   # [WOLF GAMES 2026-12-02]
     wolfvrpipe.h   # [VR PIPE 2026-11-03]
     wolfvrpipe_video.h   # [VR PIPE 2026-11-03]
     wolfvrdevice.h   # [VR SIMPLE 2026-11-03]

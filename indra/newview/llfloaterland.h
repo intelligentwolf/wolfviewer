@@ -342,10 +342,18 @@ public:
     /*virtual*/ bool postBuild();
     /*virtual*/ void draw();
     /*virtual*/ void refresh();
+    void onVisibilityChange(bool visible) override;
+    static void receiveSkyPrivacy(const LLUUID& region_id, const std::vector<std::string>& strings);
 
 private:
     // Refresh the "show in search" checkbox and category selector.
     void refreshSearch();
+    void requestSkyPrivacy();
+    void onSkyPrivacyEdited();
+    void onSkyPrivacyApply();
+    void handleSkyPrivacyReply(const LLUUID& region_id, const std::vector<std::string>& strings);
+    void updateSkyPrivacyControls(bool write_values);
+    void setSkyPrivacyStatus(const std::string& msg, bool error);
 
     static void onCommitAny(LLUICtrl* ctrl, void *userdata);
     static void onClickSet(void* userdata);
@@ -383,6 +391,27 @@ private:
     LLCheckBoxCtrl      *mMatureCtrl;
     LLCheckBoxCtrl      *mPushRestrictionCtrl;
     LLCheckBoxCtrl      *mSeeAvatarsCtrl;
+
+    // <WolfViewer 2026-12-02> #1084 Skybox privacy height band
+    LLCheckBoxCtrl      *mSkyPrivacyCheck = nullptr;
+    LLLineEditor        *mSkyPrivacyMinEdit = nullptr;
+    LLLineEditor        *mSkyPrivacyMaxEdit = nullptr;
+    LLButton            *mSkyPrivacyApplyBtn = nullptr;
+    LLTextBox           *mSkyPrivacyStatusText = nullptr;
+    LLUUID              mPrivacyRegionId;
+    S32                 mPrivacyLocalId = -1;
+    bool                mPrivacyKnown = false;
+    bool                mPrivacyOn = false;
+    S32                 mPrivacyMinZ = 1000;
+    S32                 mPrivacyMaxZ = 2000;
+    bool                mPrivacyCanEdit = false;
+    bool                mPrivacyDirty = false;
+    bool                mPrivacyWriting = false;
+    bool                mPrivacyGetPending = false;
+    bool                mPrivacySetPending = false;
+    bool                mPrivacyUnsupported = false;
+    bool                mPrivacyAwaitingGrid = false;
+    LLFrameTimer        mPrivacyTimer;
 
     LLSafeHandle<LLParcelSelection>&    mParcel;
 };

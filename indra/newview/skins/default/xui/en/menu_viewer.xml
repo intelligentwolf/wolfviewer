@@ -2272,6 +2272,9 @@
                 <menu_item_check.on_click function="WolfGreedy.ToggleHud" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
+            <menu_item_call label="Board Games &amp; Retro Arcade..." name="WolfGames">
+                <menu_item_call.on_click function="Floater.Toggle" parameter="wolf_games" />
+            </menu_item_call>
             <menu_item_call label="Winter Fun (Skis and Sledges)..." name="WolfSkis">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_skis" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />

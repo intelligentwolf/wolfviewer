@@ -15,6 +15,10 @@
 
 #include "llviewerprecompiledheaders.h"
 
+#include <cstddef>
+
+#include "vk/wolfcoreloader.h"
+
 #include "wolfstarfold.h"   // [STARFOLD 2026-11-25] no rain or snow above the clouds' cap under a Starfold line
 #include "wolfweather.h"
 #include "llenvironment.h"   // <WolfViewer 2026-09-18/> auroraAmount(): the sun
@@ -42,6 +46,8 @@
 #include "llparcel.h"          // [FAR DRAW PERF 2026-11-14/] the agent parcel's local id (parcelKey)
 #include "llviewerpartsim.h"
 #include "llviewertexture.h"
+#include "llviewertexturelist.h"
+#include "llimage.h"
 #include "llvoavatar.h"        // LLViewerPartSource holds an LLPointer<LLVOAvatar>: the destructor needs the complete type
 #include "wolfgrid.h"            // <WolfViewer 2026-09-26/> snow cover region settle
 #include "wolfobjectprops.h"
@@ -899,12 +905,22 @@ LLColor3 WolfWeather::indoorAmbient(const LLColor3& ambient)
 
 // <WolfViewer 2026-09-18> ─── snow on the ground ─────────────────────────────────────────────
 // Source: wolfstorm environment_manager.js SNOW_COVER_SECS / SNOW_MELT_SECS / snowCoverStep.
-F32 WolfWeather::snowCoverStep(F32 cover, bool snowing, S32 level, F32 dt)
+// <WolfViewer 2026-12-02> #1078 Cold-temp hold when region temperature or feelsLike <= +0.5 C.
+F32 WolfWeather::snowCoverStep(F32 cover, bool snowing, S32 level, F32 dt, bool hold_cold, F32 melt_scale)
 {
-    static const F32 COVER_SECS[5] = { 0.f, 480.f, 300.f, 200.f, 120.f };   // light .. blizzard (2026-09-18 eve: faster, Paul could not see it)
-    static const F32 MELT_SECS = 480.f;
-    if (snowing) return llmin(1.f, cover + dt / COVER_SECS[llclamp(level, 1, 4)]);
-    return llmax(0.f, cover - dt / MELT_SECS);
+    if (const WolfCoreApi* wc = WolfCoreLoader::api())
+    {
+        if (wc->struct_size >= offsetof(WolfCoreApi, eval_snow_cover_step) + sizeof(wc->eval_snow_cover_step) &&
+            wc->eval_snow_cover_step)
+        {
+            return wc->eval_snow_cover_step(cover, snowing ? 1u : 0u, level, dt, 0.f, 0u,
+                                            hold_cold ? 1u : 0u, llmax(0.f, melt_scale), nullptr);
+        }
+    }
+    // Open-source LGPL fallback when optional WolfCore is absent
+    if (snowing) return llmin(1.f, cover + dt / 300.f);
+    if (hold_cold) return cover;
+    return llmax(0.f, cover - dt / 480.f);
 }
 
 // Source: environment_manager.js sheltered - the first thing above the ground is well above it.
@@ -918,9 +934,33 @@ void WolfWeather::updateSnowCover(F64 now)
     const F32 dt = mCoverLast > 0.0 ? (F32)llclamp(now - mCoverLast, 0.0, 0.5) : 0.f;
     mCoverLast = now;
     const bool snowing = mActive.mKind == WolfWeatherProfile::SNOW && mSource.notNull() && !mSource->isDead();
+    const WolfRegionWeather& rw = WolfRegionWeather::instance();
+    F32 eff_temp_c = 0.f;
+    const bool has_temp = rw.effectiveTempC(eff_temp_c);
+    uint8_t hold_cold_u8 = rw.snowPersist() ? 1u : 0u;
+    const bool hold_cold = rw.snowPersist() || (has_temp && eff_temp_c <= 0.5f);
+    F32 next_cover = 0.f;
+    if (const WolfCoreApi* wc = WolfCoreLoader::api())
+    {
+        if (wc->struct_size >= offsetof(WolfCoreApi, eval_snow_cover_step) + sizeof(wc->eval_snow_cover_step) &&
+            wc->eval_snow_cover_step)
+        {
+            next_cover = wc->eval_snow_cover_step(mSnowCover, snowing ? 1u : 0u, mActive.mLevel, dt,
+                                                  eff_temp_c, has_temp ? 1u : 0u,
+                                                  rw.snowPersist() ? 1u : 0u, -1.0f, &hold_cold_u8);
+        }
+        else
+        {
+            next_cover = snowCoverStep(mSnowCover, snowing, mActive.mLevel, dt, hold_cold, 1.f);
+        }
+    }
+    else
+    {
+        next_cover = snowCoverStep(mSnowCover, snowing, mActive.mLevel, dt, hold_cold, 1.f);
+    }
 
     // <WolfViewer 2026-09-26> Region change: hold the cover until the destination's weather is
-    // known, then keep it (snowing there too) or clear it (not). See mCoverRegion in the header.
+    // known, then keep it (snowing or sub-zero there too) or clear it (not). See mCoverRegion in the header.
     LLViewerRegion* regionp = gAgent.getRegion();
     const U64 handle = regionp ? regionp->getHandle() : 0;
     if (handle != mCoverRegion)
@@ -940,7 +980,7 @@ void WolfWeather::updateSnowCover(F64 now)
     if (mCoverPending)
     {
         const bool answered = !WolfGrid::showsWolfRegionWeather()   // <WolfViewer 2026-10-08/>
-                           || WolfRegionWeather::instance().answeredThisVisit();
+                           || rw.answeredThisVisit();
         const bool swept = mSweepCount > mCoverPendingSweep;   // the parcel prims were looked at
         if (!(answered && swept) && now - mCoverPendingSince < COVER_SETTLE_MAX_SECS)
         {
@@ -948,52 +988,78 @@ void WolfWeather::updateSnowCover(F64 now)
         }
         mCoverPending = false;
         mCoverRegion = handle;
-        if (!snowing)
+        if (!snowing && !hold_cold)
         {
             LL_INFOS("WolfWeather") << "snow cover cleared: it does not snow in the region we moved to ("
                                     << (S32)(mSnowCover * 100.f) << "% left behind)" << LL_ENDL;
             mSnowCover = 0.f;
             return;
         }
-        LL_INFOS("WolfWeather") << "snow cover kept: it snows in the region we moved to too" << LL_ENDL;
+        LL_INFOS("WolfWeather") << "snow cover kept: " << (snowing ? "it snows in the region we moved to" : "region temperature is below freezing") << LL_ENDL;
     }
     // </WolfViewer>
 
     const F32 before = mSnowCover;
-    mSnowCover = snowCoverStep(mSnowCover, snowing, mActive.mLevel, dt);
+    mSnowCover = next_cover;
     if (mSnowCover > 0.f && gAgent.getRegion()) updateShelter();
-    // One line at each tenth: the cover is building (or melting) and how much of the roof grid
-    // is sheltered — the two things that cannot be seen from outside.
     if ((S32)(mSnowCover * 10.f) != (S32)(before * 10.f))
     {
-        S32 sheltered = 0;
-        for (U8 v : mShelterData) if (v == 0) ++sheltered;
-        LL_INFOS("WolfWeather") << "snow cover " << (S32)(mSnowCover * 100.f) << "% (" << (snowing ? "snowing" : "melting")
-                                << " level " << mActive.mLevel << "), " << sheltered << " of " << mShelterData.size()
+        S32 sheltered_cells = 0;
+        for (size_t k = 0; k + 1 < mShelterData.size(); k += 4)
+        {
+            if (!(mShelterData[k] == 255 && mShelterData[k + 1] == 255)) ++sheltered_cells;
+        }
+        LL_INFOS("WolfWeather") << "snow cover " << (S32)(mSnowCover * 100.f) << "% (" << (snowing ? "snowing" : (hold_cold ? "cold hold" : "melting"))
+                                << " level " << mActive.mLevel << "), " << sheltered_cells << " of " << (mShelterData.size() / 4)
                                 << " roof cells sheltered" << LL_ENDL;
     }
 }
 
-// Source: the precipitation's roof test and environment_manager.js updateSnowCover: the camera's
-// own cell every frame, the rest round robin; each cell = the higher of the land and the first
-// thing a ray from above hits. <WolfViewer 2026-10-02/> One WolfRoofGrid, world-anchored, so the
-// cover grid no longer slides under the snow when the camera moves (wolfweather.h).
 void WolfWeather::updateShelter()
 {
+    LLViewerRegion* regionp = gAgent.getRegion();
+    const F32 origin_z = regionp ? regionp->getOriginAgent().mV[VZ] : 0.f;
     if (!mShelterInit)
     {
         mShelter.configure(SHELTER_N, SHELTER_HALF_M);
-        mShelterData.assign((size_t)SHELTER_N * SHELTER_N, 0);
+        mShelterData.assign((size_t)SHELTER_N * SHELTER_N * 4, 0);
+        mShelterRaw = new LLImageRaw(SHELTER_N, SHELTER_N, 4);
         mShelterInit = true;
     }
+    mShelterRegionOriginZ = origin_z;
     mShelter.update(LLViewerCamera::getInstance()->getOrigin(), SHELTER_RAYS_PER_FRAME);
-    // Rebuilt whole each frame (256 bytes): a slide moves every cell at once. A cell no ray has
-    // answered yet stays bare — snow on a floor is the complaint, not a dry patch outdoors.
+    U8* raw = mShelterRaw->getData();
     for (S32 k = 0; k < SHELTER_N * SHELTER_N; ++k)
     {
         const F32 landing = mShelter.landing(k);
-        const U8 open = (landing < WolfRoofGrid::UNKNOWN && !sheltered(landing, mShelter.ground(k))) ? 255 : 0;
-        if (mShelterData[k] != open) { mShelterData[k] = open; mShelterDirty = true; }
+        U16 enc = 0;
+        if (landing < WolfRoofGrid::UNKNOWN)
+        {
+            if (!sheltered(landing, mShelter.ground(k)))
+            {
+                enc = 65535;
+            }
+            else
+            {
+                const S32 scaled = ll_round((landing - origin_z + 256.f) * 8.f);
+                enc = (U16)llclamp(scaled, 1, 65534);
+            }
+        }
+        const U8 lo = (U8)(enc & 0xFF);
+        const U8 hi = (U8)((enc >> 8) & 0xFF);
+        const size_t idx = (size_t)k * 4;
+        if (mShelterData[idx] != lo || mShelterData[idx + 1] != hi || mShelterData[idx + 3] != 255)
+        {
+            mShelterData[idx] = lo;
+            mShelterData[idx + 1] = hi;
+            mShelterData[idx + 2] = 0;
+            mShelterData[idx + 3] = 255;
+            mShelterDirty = true;
+        }
+        raw[idx] = mShelterData[idx];
+        raw[idx + 1] = mShelterData[idx + 1];
+        raw[idx + 2] = 0;
+        raw[idx + 3] = 255;
     }
 }
 
@@ -1003,43 +1069,58 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
     static LLStaticHashedString s_origin("wolf_shelter_origin");
     static LLStaticHashedString s_size("wolf_shelter_size");
     static LLStaticHashedString s_level("wolf_water_level");
+    static LLStaticHashedString s_region_origin("wolf_region_origin");
     if (!shader) return;
-    // <WolfViewer 2026-11-10> Ticket 709: snow lay on the sea bed. The cover's water-line fade
-    // in terrainF.glsl / pbrterrainF.glsl wolfSnowCover reads wolf_water_level, but only
-    // lldrawpoolterrain.cpp wolf_bind_caustics set it - and only past its early return, i.e.
-    // in sunlight with WolfViewerWaterCaustics on, and never on PBR terrain painted by height
-    // (it is called in the paint-map branch only). At night, with caustics off, or on those
-    // regions the fade read 0 m (or another region's level) and the cover reached the whole
-    // sea bed. Set here, for every terrain draw that gets the cover, from the same source the
-    // caustics use. WolfStorm already sets uWaterLevel on every terrain unconditionally
-    // (terrain_manager.js setWaterHeight and the splat-uniform rebuild).
-    if (regionp) shader->uniform1f(s_level, regionp->getWaterHeight());
-    // </WolfViewer>
+    if (regionp)
+    {
+        const LLVector3 origin = regionp->getOriginAgent();
+        shader->uniform1f(s_level, regionp->getWaterHeight());
+        shader->uniform3f(s_region_origin, origin.mV[VX], origin.mV[VY], origin.mV[VZ]);
+    }
+    const S32 unit = shader->enableTexture(LLShaderMgr::WOLF_SHELTER_MAP);
     if (mSnowCover <= 0.f || !regionp || !mShelterInit || !mShelter.ready())
     {
         shader->uniform1f(s_cover, 0.f);
+        if (unit > -1 && LLViewerFetchedTexture::sWhiteImagep.notNull())
+        {
+            gGL.getTexUnit(unit)->bind(LLViewerFetchedTexture::sWhiteImagep.get());
+        }
         return;
     }
-    if (!mShelterTex || mShelterDirty)
+    if (mShelterImage.isNull() && mShelterRaw.notNull())
     {
-        // [VK S6 2026-11-26] in Vulkan-owned memory when the Vulkan renderer runs (LLImageGL::wolfVkManualImage2D), else as before
-        LLImageGL::wolfVkManualImage2D(mShelterTex, GL_R8, SHELTER_N, SHELTER_N, GL_RED, GL_UNSIGNED_BYTE, mShelterData.data());
-        gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_BILINEAR);
-        gGL.getTexUnit(0)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-        gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+        mShelterImage = LLViewerTextureManager::getLocalTexture(mShelterRaw.get(), FALSE);
+        mShelterImage->setFilteringOption(LLTexUnit::TFO_POINT);
+        mShelterImage->setAddressMode(LLTexUnit::TAM_CLAMP);
+        mShelterDirty = false;
+    }
+    else if (mShelterDirty && mShelterImage.notNull() && mShelterRaw.notNull())
+    {
+        mShelterImage->setSubImage(mShelterRaw.get(), 0, 0, SHELTER_N, SHELTER_N);
         mShelterDirty = false;
     }
     // The grid sits in agent space round the camera; the shaders work in REGION metres.
     const LLVector3 origin = regionp->getOriginAgent();
     const LLVector3 grid = mShelter.originAgent();   // <WolfViewer 2026-10-02/> the grid's own corner
-    const S32 unit = shader->enableTexture(LLShaderMgr::WOLF_SHELTER_MAP);
-    if (unit > -1) gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, mShelterTex);
+    if (unit > -1)
+    {
+        if (mShelterImage.notNull())
+        {
+            gGL.getTexUnit(unit)->bind(mShelterImage.get());
+            gGL.getTexUnit(unit)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
+            gGL.getTexUnit(unit)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+        }
+        else if (LLViewerFetchedTexture::sWhiteImagep.notNull())
+        {
+            gGL.getTexUnit(unit)->bind(LLViewerFetchedTexture::sWhiteImagep.get());
+        }
+    }
     else LL_WARNS_ONCE("WolfWeather") << "snow cover: shader '" << shader->mName << "' has no wolfShelterMap sampler - the roof grid cannot be applied" << LL_ENDL;
     if (!mBindLogged)
     {
         mBindLogged = true;
-        LL_INFOS("WolfWeather") << "snow cover bound to '" << shader->mName << "': sampler unit " << unit << ", texture " << mShelterTex
-                                << ", cover " << mSnowCover << ", origin " << (grid.mV[VX] - origin.mV[VX]) << "," << (grid.mV[VY] - origin.mV[VY]) << LL_ENDL;
+        LL_INFOS("WolfWeather") << "snow cover bound to '" << shader->mName << "': sampler unit " << unit << ", cover " << mSnowCover
+                                << ", origin " << (grid.mV[VX] - origin.mV[VX]) << "," << (grid.mV[VY] - origin.mV[VY]) << LL_ENDL;
     }
     shader->uniform1f(s_cover, mSnowCover);
     shader->uniform2f(s_origin, grid.mV[VX] - origin.mV[VX], grid.mV[VY] - origin.mV[VY]);
@@ -1048,7 +1129,13 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
 
 void WolfWeather::unbindSnowCover(LLGLSLShader* shader)
 {
-    if (shader) shader->disableTexture(LLShaderMgr::WOLF_SHELTER_MAP);
+    if (!shader) return;
+    const S32 unit = shader->getTextureChannel(LLShaderMgr::WOLF_SHELTER_MAP);
+    if (unit > -1)
+    {
+        gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
+    }
+    shader->disableTexture(LLShaderMgr::WOLF_SHELTER_MAP);
 }
 // </WolfViewer>
 

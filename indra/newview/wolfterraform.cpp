@@ -35,6 +35,9 @@
 #include "wolfgrid.h"
 #include "wolfterrainwriter.h"
 #include "wolfterrainlevels.h"   // [SKY LAND TOOLS 2026-11-10]
+#include "vk/wolfcoreloader.h"
+
+#include <cstddef>
 
 using namespace WolfTerraformMath;
 
@@ -42,8 +45,28 @@ namespace WolfTerraform
 {
     bool isBoxTool(ETool t) { return t == TOOL_LEVEL || t == TOOL_TERRACE || t == TOOL_SMOOTH || t == TOOL_BEACH; }
     bool isRouteTool(ETool t) { return t == TOOL_ROAD || t == TOOL_RIVER; }
+    std::vector<F32> smoothRouteWaypoints(const std::vector<F32>& xy, bool smooth)
+    {
+        if (!smooth || xy.size() < 6) return xy;
+        if (const WolfCoreApi* wc = WolfCoreLoader::api())
+        {
+            if (wc->struct_size >= offsetof(WolfCoreApi, eval_catmull_rom_2d) + sizeof(wc->eval_catmull_rom_2d) &&
+                wc->eval_catmull_rom_2d)
+            {
+                const uint32_t in_pairs = static_cast<uint32_t>(xy.size() / 2u);
+                const uint32_t out_pairs = wc->eval_catmull_rom_2d(xy.data(), in_pairs, nullptr, 0u);
+                if (out_pairs >= 2u)
+                {
+                    std::vector<F32> out(static_cast<size_t>(out_pairs) * 2u, 0.f);
+                    wc->eval_catmull_rom_2d(xy.data(), in_pairs, out.data(), out_pairs);
+                    return out;
+                }
+            }
+        }
+        return xy;
+    }
     S32 minClicks(ETool) { return 2; }
-    S32 maxClicks(ETool t) { return isRouteTool(t) ? 0 : 2; }
+    S32 maxClicks(ETool t) { return (isRouteTool(t) || t == TOOL_RAMP) ? 0 : 2; }
 
     bool knownHeight(LLViewerRegion* rgn, S32 x, S32 y, F32& z)
     {
@@ -154,20 +177,17 @@ namespace WolfTerraform
         S32 margin = 1;   // the ground a cell past the area (sample() between cells)
         const F32 water = rgn->getWaterHeight();
         RouteLine line(std::vector<F32>{});
-        if (isRouteTool(tool))
+        if (isRouteTool(tool) || tool == TOOL_RAMP)
         {
             std::vector<F32> xy;
             for (const LLVector2& c : clicks) { xy.push_back(c.mV[0]); xy.push_back(c.mV[1]); }
-            line = RouteLine(xy);
+            const bool smooth_curve = (tool == TOOL_RAMP && p.rampSmooth) || (tool == TOOL_ROAD && p.roadSmooth);
+            line = RouteLine(smoothRouteWaypoints(xy, smooth_curve));
             if (!line.usable()) { plan.mError = "The points are all on one spot - click further along."; return plan; }
-            const F32 reach = tool == TOOL_ROAD ? p.roadWidth * 0.5f + p.roadShoulder : p.riverWidth * 0.5f + p.riverBanks;
+            const F32 reach = tool == TOOL_RAMP ? p.rampWidth * 0.5f + p.rampShoulder
+                            : tool == TOOL_ROAD ? p.roadWidth * 0.5f + p.roadShoulder
+                                                : p.riverWidth * 0.5f + p.riverBanks;
             area = line.bounds(reach);
-        }
-        else if (tool == TOOL_RAMP)
-        {
-            const F32 reach = p.rampWidth * 0.5f + p.rampShoulder;
-            area = Box{ (S32)std::floor(llmin(clicks[0].mV[0], clicks[1].mV[0]) - reach), (S32)std::floor(llmin(clicks[0].mV[1], clicks[1].mV[1]) - reach),
-                        (S32)std::ceil(llmax(clicks[0].mV[0], clicks[1].mV[0]) + reach), (S32)std::ceil(llmax(clicks[0].mV[1], clicks[1].mV[1]) + reach) };
         }
         else
         {
@@ -224,22 +244,32 @@ namespace WolfTerraform
         }
         case TOOL_RAMP:
         {
-            RampShape r;
-            r.ax = clicks[0].mV[0]; r.ay = clicks[0].mV[1];
-            r.bx = clicks[1].mV[0]; r.by = clicks[1].mV[1];
-            r.az = has(p.rampHeightA) ? p.rampHeightA : groundAt(ground, clicks[0]);
-            r.bz = has(p.rampHeightB) ? p.rampHeightB : groundAt(ground, clicks[1]);
-            r.width = llmax(1.f, p.rampWidth);
-            r.shoulder = llmax(0.f, p.rampShoulder);
-            const F32 g = grade(r.ax, r.ay, r.az, r.bx, r.by, r.bz);
-            const F32 len = dist_vec(clicks[0], clicks[1]);
-            if (len < 1.f) { plan.mError = "The two ends are on one spot - click the far end further away."; return plan; }
-            plan.mTarget = ramp(ground, r, W);
-            plan.mLabel = llformat("Ramp %.0f m (%s)", len, pct(g).c_str());
+            const F32 len = line.len;
+            if (len < 1.f) { plan.mError = "The ramp is shorter than 1 m - click the far end further away."; return plan; }
+            const F32 za = has(p.rampHeightA) ? p.rampHeightA : groundAt(ground, clicks.front());
+            const F32 zb = p.rampUseAngle
+                ? za + len * std::tan(llclamp(p.rampAngleDeg, -75.f, 75.f) * DEG_TO_RAD)
+                : (has(p.rampHeightB) ? p.rampHeightB : groundAt(ground, clicks.back()));
+            const F32 g = fabsf(zb - za) / len;
+            const F32 deg = slopeDegrees(g);
+            if (clicks.size() == 2 && !p.rampSmooth)
+            {
+                RampShape r;
+                r.ax = clicks[0].mV[0]; r.ay = clicks[0].mV[1]; r.az = za;
+                r.bx = clicks[1].mV[0]; r.by = clicks[1].mV[1]; r.bz = zb;
+                r.width = llmax(1.f, p.rampWidth);
+                r.shoulder = llmax(0.f, p.rampShoulder);
+                plan.mTarget = ramp(ground, r, W);
+            }
+            else
+            {
+                plan.mTarget = rampRoute(ground, line, za, zb, llmax(1.f, p.rampWidth), llmax(0.f, p.rampShoulder), W);
+            }
+            plan.mLabel = llformat("Ramp %.0f m (%.1f deg / %s)", len, deg, pct(g).c_str());
             // Source: wolffloatertunnels.h WolfTunnels::WALK_GRADE_WARN (DESIGN.md 3.2 #2 "warns over the walk grade")
             if (g > WolfTunnels::WALK_GRADE_WARN)
-                plan.mNotes.push_back(llformat("It rises %s - steeper than %s, the Tunnel tool's walking limit: people may slide on it.",
-                                               pct(g).c_str(), pct(WolfTunnels::WALK_GRADE_WARN).c_str()));
+                plan.mNotes.push_back(llformat("It rises %.1f deg (%s) - steeper than %s, the Tunnel tool's walking limit: people may slide on it.",
+                                               deg, pct(g).c_str(), pct(WolfTunnels::WALK_GRADE_WARN).c_str()));
             break;
         }
         case TOOL_TERRACE:

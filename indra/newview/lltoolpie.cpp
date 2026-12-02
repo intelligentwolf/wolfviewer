@@ -83,6 +83,7 @@
 
 #include "llviewernetwork.h"    // <FS:CR> For prim equivilance hiding
 #include "wolfadventure.h"   // [WOLF ADVENTURE P2 2026-10-16/] click-to-talk
+#include "wolffloatergames.h" // [WOLF GAMES 2026-12-02] direct 3D board & machine click-to-play
 
 extern bool gDebugClicks;
 
@@ -312,6 +313,12 @@ bool LLToolPie::handleLeftClickPick()
         {
             return true;
         }
+    }
+
+    // [WOLF GAMES 2026-12-02] Click directly on a 3D board game / piece or any rezzed Games Room machine
+    if (object && mask == MASK_NONE && !object->isAttachment() && WolfGames::instance().onWorldLeftClick(mPick, false))
+    {
+        return true;
     }
 
     // If it's a left-click, and we have a special action, do it.
@@ -1035,6 +1042,12 @@ bool LLToolPie::handleDoubleClick(S32 x, S32 y, MASK mask)
 
     if (handleMediaDblClick(mPick))
     {
+        return true;
+    }
+
+    if (mask == MASK_NONE && WolfGames::instance().onWorldLeftClick(mPick, true))
+    {
+        mDoubleClickTimer.stop();
         return true;
     }
 

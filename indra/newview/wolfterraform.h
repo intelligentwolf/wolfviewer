@@ -48,6 +48,8 @@ namespace WolfTerraform
      *  along a line of clicked points. */
     bool isBoxTool(ETool t);
     bool isRouteTool(ETool t);
+    /** Smooth 2D waypoint coordinates via WolfCore spline when available (returns xy unchanged as LGPL fallback). */
+    std::vector<F32> smoothRouteWaypoints(const std::vector<F32>& xy, bool smooth);
     /** How many clicks the tool needs at least, and at most (route tools: no most, 0). */
     S32 minClicks(ETool t);
     S32 maxClicks(ETool t);
@@ -62,11 +64,15 @@ namespace WolfTerraform
         F32 levelEdge = 0.f;
         F32 rampWidth = 6.f, rampShoulder = 3.f;
         F32 rampHeightA = WolfTerraformMath::nan(), rampHeightB = WolfTerraformMath::nan();
+        bool rampUseAngle = false;
+        F32 rampAngleDeg = 10.f;
+        bool rampSmooth = true;
         F32 terraceStep = 2.f, terraceSharpness = 0.8f, terraceEdge = 2.f;
         S32 smoothRadius = 8;
         F32 smoothStrength = 0.7f;
         F32 roadWidth = 6.f, roadShoulder = 4.f, roadMaxGrade = 0.25f;
         bool roadFollow = true;
+        bool roadSmooth = true;
         F32 riverWidth = 6.f, riverDepth = 1.5f, riverBanks = 4.f;
         bool riverToSea = false;
         F32 beachSlope = 0.1f, beachAbove = 2.f, beachBelow = 2.f, beachEdge = 4.f;

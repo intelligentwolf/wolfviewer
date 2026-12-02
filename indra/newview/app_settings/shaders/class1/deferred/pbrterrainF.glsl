@@ -152,6 +152,7 @@ uniform vec3  wolf_caustic_sun;
 uniform float wolf_caustic_strength;
 uniform float wolf_caustic_fog;
 uniform float wolf_water_level;
+#define WOLF_WATER_LEVEL_DEFINED 1
 uniform vec2  wolf_caustic_origin;   // region origin in agent space: the cascades tile agent XY
 float wolfWaveLaplacian(sampler2D t, vec2 uv, float texel)
 {
@@ -193,36 +194,12 @@ float wolfCaustic(vec3 region_pos)
 // are taken in uniform control flow (dFdx in a divergent branch is undefined). Source:
 // wolfstorm/js/world/terrain/terrain_manager.js wsTerrainPaint - keep them in step.
 uniform sampler2D wolfPaintMap;
-// <WolfViewer 2026-09-18> SNOW ON THE GROUND. Source: wolfstorm terrain_manager.js, the block
-// after wsTerrainPaint - same numbers. wolf_snow_cover 0..1 is how much has settled
-// (WolfWeather::updateSnowCover); wolfShelterMap is the roof grid round the camera, 1 = open
-// sky, at wolf_shelter_origin / wolf_shelter_size in region metres; outside it the ground is
-// open. Patchy as it starts, solid at a full cover; none on steep faces, none on the sea bed,
-// none under a roof. Over the painted roads, like the ground around them.
-uniform float wolf_snow_cover;
-uniform sampler2D wolfShelterMap;
-uniform vec2  wolf_shelter_origin;
-uniform float wolf_shelter_size;
-// the terrain noise of terrainF.glsl, for the cover's patchiness (this shader has none of its own)
-float wolfCoverHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float wolfCoverNoise(vec2 p)
-{
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(wolfCoverHash(i), wolfCoverHash(i + vec2(1.0, 0.0)), f.x),
-               mix(wolfCoverHash(i + vec2(0.0, 1.0)), wolfCoverHash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
+// <WolfViewer 2026-09-18> SNOW ON THE GROUND (shared helper wolftk/wolfSnowCoverF.glsl)
+#wolf_include "wolftk/wolfSnowCoverF.glsl"
 vec3 wolfSnowCover(vec3 ground, vec3 region_pos, float up)
 {
-    if (wolf_snow_cover <= 0.0) return ground;
-    vec2 suv = (region_pos.xy - wolf_shelter_origin) / wolf_shelter_size;
-    float open = (suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0) ? 1.0 : texture(wolfShelterMap, suv).r;
-    float cn = wolfCoverNoise(region_pos.xy * 0.23);
-    float csteep = 1.0 - clamp(up, 0.0, 1.0);
-    float cover = smoothstep(0.0, 0.6, wolf_snow_cover - cn * 0.35)
-                  * (1.0 - smoothstep(0.30, 0.55, csteep))
-                  * smoothstep(wolf_water_level - 0.2, wolf_water_level + 0.4, region_pos.z) * open;
-    return mix(ground, vec3(0.92, 0.94, 0.98), cover);
+    float cover = wolfSnowCoverWeight(region_pos, up, vec2(0.0));
+    return (cover > 0.0) ? mix(ground, vec3(0.92, 0.94, 0.98), cover) : ground;
 }
 
 uniform sampler2D wolfPaintTex0;

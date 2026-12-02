@@ -25,6 +25,7 @@
 
 class LLButton;
 class LLFloater;
+class LLTabContainer;
 
 // [WOLF BURROW 2026-10-23] Paul: "upgrade the whole tunnel floater please i LOVE the mole in fact you know we could make the
 // build floaters all look way nicer ... the plain ones are boring". The look of the dig plate (wolfdigprogress.cpp) for whole
@@ -65,6 +66,8 @@ namespace WolfBurrow
     void drawBuildPlate(const LLRect& plate);
     /** The header band behind the tool row: WolfBuildHeaderTop to WolfBuildHeaderBottom, a WolfBuildAccent line along its foot. */
     void drawBuildHeader(const LLRect& band);
+    /** Contrast-safe recessed tab caps for unselected horizontal tabs + bottom divider rule in the Build floater (Ticket #1162). */
+    void drawBuildTabBar(LLTabContainer* tabs, const LLView* owner);
 
     /** The view behind a window's controls that runs `painter` (floater coordinates). Not mouse-opaque, so the window still
      *  drags by its paper. Not registered as a widget (made in code), so it adds no widget Params to the factory. */

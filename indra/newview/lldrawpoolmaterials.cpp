@@ -33,6 +33,8 @@
 #include "llglcommonfunc.h"
 #include "llvoavatar.h"
 #include "vk/wolfvkshader.h"   // [VULKAN G-BUFFER S2 2026-11-26/] WolfVkShaderMirror::Kind for the raw uniforms below
+#include "llagent.h"
+#include "wolfweather.h"
 
 LLDrawPoolMaterials::LLDrawPoolMaterials()
 :  LLRenderPass(LLDrawPool::POOL_MATERIALS)
@@ -92,12 +94,20 @@ void LLDrawPoolMaterials::beginDeferredPass(S32 pass)
     }
 
     gPipeline.bindDeferredShader(*mShader);
+    if (!rigged)
+    {
+        WolfWeather::instance().bindSnowCover(mShader, gAgent.getRegion());
+    }
 }
 
 void LLDrawPoolMaterials::endDeferredPass(S32 pass)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_MATERIAL;
 
+    if (pass < 12)
+    {
+        WolfWeather::instance().unbindSnowCover(mShader);
+    }
     mShader->unbind();
 
     LLRenderPass::endRenderPass(pass);

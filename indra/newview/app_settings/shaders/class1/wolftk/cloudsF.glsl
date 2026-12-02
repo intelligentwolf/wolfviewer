@@ -1113,6 +1113,14 @@ vec4 marchClouds(
         }
         float diffuseT = 2.0 / (2.0 + (1.0 - 0.85) * tauV);
         radiance += sunIrradiance * muS * max(diffuseT - exp(-tauV / max(muS, 0.05)), 0.0) * (1.0 - exp(-opticalDepth)) * (0.5 * RECIPROCAL_PI);
+        // [#616 2026-12-02] Overcast twilight/morning sky-irradiance two-stream transmission & neutral cool-slate multiple scattering.
+        float sampleCov = dot(mix(vec4(coverage), wolfLayerCoverage, step(vec4(0.0), wolfLayerCoverage)), media.weight);
+        float overcastWeight = smoothstep(0.55, 0.88, sampleCov) * (1.0 - smoothstep(0.02, 0.18, muS)) * (1.0 - ice);
+        if (overcastWeight > 0.001) {
+          radiance += skyIrradiance * RECIPROCAL_PI4 * (1.0 - exp(-opticalDepth)) * diffuseT * 0.65 * overcastWeight * skyLightScale;
+          float radLum = dot(radiance, vec3(0.2126, 0.7152, 0.0722));
+          radiance = mix(radiance, vec3(radLum) * vec3(0.95, 0.97, 1.00), 0.55 * overcastWeight);
+        }
       }
 
       // Finally multiply by scattering.

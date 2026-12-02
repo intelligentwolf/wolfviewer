@@ -38,6 +38,8 @@
 #include "llrender.h"
 #include "gltfscenemanager.h"
 #include "wolfvkbridge.h"   // [VULKAN G-BUFFER 2026-11-08] dumpGBufferIfAsked
+#include "llagent.h"
+#include "wolfweather.h"
 
 static LLTrace::BlockTimerStatHandle FTM_RENDER_SIMPLE_DEFERRED("Deferred Simple");
 static LLTrace::BlockTimerStatHandle FTM_RENDER_GRASS_DEFERRED("Deferred Grass");
@@ -107,7 +109,9 @@ void LLDrawPoolSimple::renderDeferred(S32 pass)
     // (the draw interceptor, WolfVkBridge::setGBufferPhase in LLPipeline::renderGeomDeferred) or drawn by OpenGL - one
     // renderer per draw call, decided where the call is made
     gDeferredDiffuseProgram.bind();
+    WolfWeather::instance().bindSnowCover(&gDeferredDiffuseProgram, gAgent.getRegion());
     pushBatches(LLRenderPass::PASS_SIMPLE, true, true);
+    WolfWeather::instance().unbindSnowCover(&gDeferredDiffuseProgram);
     WolfVkBridge::dumpGBufferIfAsked();   // [G-BUFFER COMPARE 2026-11-08] the attachments after this pass, when asked
 
     //render rigged
@@ -125,7 +129,9 @@ void LLDrawPoolAlphaMask::renderDeferred(S32 pass)
 
     //render static
     shader->bind();
+    WolfWeather::instance().bindSnowCover(shader, gAgent.getRegion());
     pushMaskBatches(LLRenderPass::PASS_ALPHA_MASK, true, true);
+    WolfWeather::instance().unbindSnowCover(shader);
 
     //render rigged
     shader->bind(true);
@@ -145,9 +151,11 @@ void LLDrawPoolGrass::renderDeferred(S32 pass)
     {
         gDeferredNonIndexedDiffuseAlphaMaskProgram.bind();
         gDeferredNonIndexedDiffuseAlphaMaskProgram.setMinimumAlpha(0.5f);
+        WolfWeather::instance().bindSnowCover(&gDeferredNonIndexedDiffuseAlphaMaskProgram, gAgent.getRegion());
 
         //render grass
         LLRenderPass::pushBatches(LLRenderPass::PASS_GRASS, getVertexDataMask());
+        WolfWeather::instance().unbindSnowCover(&gDeferredNonIndexedDiffuseAlphaMaskProgram);
     }
 }
 

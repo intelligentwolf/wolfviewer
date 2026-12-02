@@ -54,6 +54,11 @@ in vec3 vary_position;
 void mirrorClip(vec3 pos);
 vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
+#if (DIFFUSE_ALPHA_MODE != DIFFUSE_ALPHA_MODE_BLEND) && !defined(HAS_SKIN) && !defined(IS_HUD)
+uniform mat4 inv_modelview;
+#wolf_include "wolftk/wolfSnowCoverF.glsl"
+#endif
+
 #if (DIFFUSE_ALPHA_MODE == DIFFUSE_ALPHA_MODE_BLEND)
 
 out vec4 frag_color;
@@ -455,6 +460,14 @@ void main()
 
 #else // mode is not DIFFUSE_ALPHA_MODE_BLEND, encode to gbuffer
     // deferred path               // See: C++: addDeferredAttachment(), shader: softenLightF.glsl
+
+#if !defined(HAS_SKIN) && !defined(IS_HUD)
+    float wolf_sc = wolfSnowCoverView(inv_modelview, vary_position, norm) * (1.0 - clamp(emissive, 0.0, 1.0));
+    diffcol.rgb = mix(diffcol.rgb, vec3(0.92, 0.94, 0.98), wolf_sc);
+    spec.rgb = mix(spec.rgb, vec3(0.04), wolf_sc);
+    glossiness = mix(glossiness, 0.08, wolf_sc);
+    env *= (1.0 - wolf_sc);
+#endif
 
     float flag = GBUFFER_FLAG_HAS_ATMOS;
 

@@ -19,7 +19,7 @@
  can_close="true"
  can_minimize="true"
  can_resize="false"
- height="646"
+ height="666"
  layout="topleft"
  name="wolf_terraform"
  help_topic="wolf_terraform"
@@ -32,18 +32,18 @@
       sizes tf_content (More options closed or open), makes the window that plus its header but never taller than the floaters'
       area, and the scroll bar shows when it is cut short (the window then widens by the bar). Coordinates below are tf_content's,
       the same numbers as before. -->
-    <scroll_container follows="all" layout="topleft" left="0" top="0" width="460" height="646" name="tf_scroll" opaque="false" border_visible="false" reserve_scroll_corner="false" mouse_opaque="false">
-    <panel follows="left|top" layout="topleft" left="0" top="0" width="460" height="646" name="tf_content" background_visible="false" mouse_opaque="false">
+    <scroll_container follows="all" layout="topleft" left="0" top="0" width="460" height="666" name="tf_scroll" opaque="false" border_visible="false" reserve_scroll_corner="false" mouse_opaque="false">
+    <panel follows="left|top" layout="topleft" left="0" top="0" width="460" height="666" name="tf_content" background_visible="false" mouse_opaque="false">
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="10" name="tf_tool_level" top="90" width="56" is_toggle="true"
      tool_tip="Level: set the ground in a box to one height (a building pad)" />
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="73" name="tf_tool_ramp" top="90" width="56" is_toggle="true"
-     tool_tip="Ramp: a straight slope between two points" />
+     tool_tip="Ramp: a straight or curved S-bend slope along two or more points, set by height or degree angle" />
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="136" name="tf_tool_terrace" top="90" width="56" is_toggle="true"
      tool_tip="Terrace: cut the slopes in a box into level steps" />
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="199" name="tf_tool_smooth" top="90" width="56" is_toggle="true"
      tool_tip="Smooth: soften the ground in a box, as widely as you like (below 0 m too)" />
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="262" name="tf_tool_road" top="90" width="56" is_toggle="true"
-     tool_tip="Road or path: a level strip along a line you draw, with a smooth grade and banked sides" />
+     tool_tip="Road or path: a level or curved S-bend strip along points you draw, with a smooth grade and banked sides" />
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="325" name="tf_tool_river" top="90" width="56" is_toggle="true"
      tool_tip="River or stream: a channel along a line you draw, always running downhill, with soft banks" />
     <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="56" label="" left="388" name="tf_tool_beach" top="90" width="56" is_toggle="true"
@@ -90,10 +90,20 @@
         <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Water + 0.5 m" left="288" name="tf_level_water" top="1" width="110"
          tool_tip="Half a metre above this region's water: a beach or shore line" />
     </panel>
-    <panel follows="left|top" height="26" layout="topleft" left="0" name="tf_simple_ramp" top="286" visible="false" width="460">
-        <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="6" label="Width (m)" label_width="64" left="10"
-         max_val="40" min_val="1" name="tf_ramp_width" top="2" width="150" tool_tip="The ramp's flat width, metres (1 to 40)" />
-        <text text_color="0.82 0.76 0.66 1" follows="left|top" height="16" layout="topleft" left="170" name="tf_ramp_info" top="4" width="280" />
+    <panel follows="left|top" height="48" layout="topleft" left="0" name="tf_simple_ramp" top="286" visible="false" width="460">
+        <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="6" label="Width (m)" label_width="60" left="10"
+         max_val="40" min_val="1" name="tf_ramp_width" top="2" width="130" tool_tip="The ramp's flat width, metres (1 to 40)" />
+        <check_box follows="left|top" height="16" initial_value="true" label="Curve bends" layout="topleft" left="148" name="tf_ramp_smooth" top="4" width="96"
+         tool_tip="Smooth 3 or more points into a curve or S-bend">
+<check_box.label_text text_color="0.95 0.92 0.84 1" text_readonly_color="0.7 0.66 0.6 1" />
+</check_box>
+        <check_box follows="left|top" height="16" initial_value="false" label="Angle (°)" layout="topleft" left="252" name="tf_ramp_use_angle" top="4" width="76"
+         tool_tip="Ticked: shape the slope by degrees from A (+ rises toward B, - slopes down) instead of B's height">
+<check_box.label_text text_color="0.95 0.92 0.84 1" text_readonly_color="0.7 0.66 0.6 1" />
+</check_box>
+        <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="10" label="" label_width="0" left="332"
+         max_val="75" min_val="-75" name="tf_ramp_angle" top="2" width="70" tool_tip="Slope angle in degrees (-75 to +75)" />
+        <text text_color="0.82 0.76 0.66 1" follows="left|top" height="16" layout="topleft" left="10" name="tf_ramp_info" top="27" width="440" />
     </panel>
     <panel follows="left|top" height="26" layout="topleft" left="0" name="tf_simple_terrace" top="286" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="2" increment="0.25" initial_value="2" label="Step (m)" label_width="56" left="10"
@@ -107,7 +117,7 @@
         <slider text_disabled_color="0.7 0.66 0.6 1" text_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="16" show_text="true" decimal_digits="0" increment="5" initial_value="70" label="Strength %" label_width="66" left="230"
          max_val="100" min_val="5" name="tf_smooth_strength" top="4" width="210" tool_tip="How much of the way to smooth it goes (100: all the way)" />
     </panel>
-    <panel follows="left|top" height="26" layout="topleft" left="0" name="tf_simple_road" top="286" visible="false" width="460">
+    <panel follows="left|top" height="48" layout="topleft" left="0" name="tf_simple_road" top="286" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="6" label="Width (m)" label_width="64" left="10"
          max_val="30" min_val="1" name="tf_road_width" top="2" width="150" tool_tip="The road's flat width, metres (1 to 30)" />
         <radio_group follows="left|top" height="18" layout="topleft" left="170" name="tf_road_grade" top="3" width="280"
@@ -119,6 +129,10 @@
 <radio_item.label_text text_color="0.95 0.92 0.84 1" text_readonly_color="0.7 0.66 0.6 1" />
 </radio_item>
         </radio_group>
+        <check_box follows="left|top" height="16" initial_value="true" label="Curve bends" layout="topleft" left="10" name="tf_road_smooth" top="26" width="120"
+         tool_tip="Smooth 3 or more points into a curve or S-bend">
+<check_box.label_text text_color="0.95 0.92 0.84 1" text_readonly_color="0.7 0.66 0.6 1" />
+</check_box>
     </panel>
     <panel follows="left|top" height="26" layout="topleft" left="0" name="tf_simple_river" top="286" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="6" label="Width (m)" label_width="64" left="10"
@@ -135,31 +149,31 @@
          max_val="100" min_val="1" name="tf_beach_slope" top="2" width="150" tool_tip="How steeply the beach rises out of the water, percent (10: a metre up every 10 m)" />
         <text text_color="0.82 0.76 0.66 1" follows="left|top" height="16" layout="topleft" left="170" name="tf_beach_info" top="4" width="280" />
     </panel>
-    <text text_color="0.95 0.92 0.84 1" follows="left|top" height="44" layout="topleft" left="10" name="tf_summary" top="394" width="440" word_wrap="true" />
-    <button font="SansSerifBold" label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.12 0.07 0.03 1" label_color="0.12 0.07 0.03 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="30" label="Apply" left="10" name="tf_apply" top="358" width="200"
+    <text text_color="0.95 0.92 0.84 1" follows="left|top" height="44" layout="topleft" left="10" name="tf_summary" top="414" width="440" word_wrap="true" />
+    <button font="SansSerifBold" label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.12 0.07 0.03 1" label_color="0.12 0.07 0.03 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="30" label="Apply" left="10" name="tf_apply" top="378" width="200"
      tool_tip="Change the ground as the preview shows (kept in History: Undo takes it back)" />
-    <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Stop" left="220" name="tf_stop" top="362" width="100"
+    <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Stop" left="220" name="tf_stop" top="382" width="100"
      tool_tip="Stop at the next safe point (what is done stays; Undo puts it back)" />
-    <text text_color="0.95 0.92 0.84 1" follows="left|top" height="42" layout="topleft" left="10" name="tf_status" top="440" width="440" word_wrap="true" />
-    <scroll_list draw_heading="true" follows="left|top" height="76" layout="topleft" left="10" name="tf_history" top="510" width="440"
+    <text text_color="0.95 0.92 0.84 1" follows="left|top" height="42" layout="topleft" left="10" name="tf_status" top="460" width="440" word_wrap="true" />
+    <scroll_list draw_heading="true" follows="left|top" height="76" layout="topleft" left="10" name="tf_history" top="530" width="440"
      tool_tip="What Apply did on this region in this session, newest last (kept until you log out, up to 20 steps)">
         <scroll_list.columns label="Step" name="label" width="320" />
         <scroll_list.columns label="" name="state" width="110" />
     </scroll_list>
-    <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Undo" left="10" name="tf_undo" top="590" width="110"
+    <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Undo" left="10" name="tf_undo" top="610" width="110"
      tool_tip="Put the ground back as it was before the last step (Ctrl+Z)" />
-    <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Redo" left="126" name="tf_redo" top="590" width="110"
+    <button label_color_disabled_selected="0.7 0.66 0.6 1" label_color_disabled="0.7 0.66 0.6 1" label_color_selected="0.95 0.92 0.84 1" label_color="0.95 0.92 0.84 1" label_shadow="false" hover_glow_amount="0" image_color_disabled="0 0 0 0" image_color="0 0 0 0" follows="left|top" layout="topleft" height="22" label="Redo" left="126" name="tf_redo" top="610" width="110"
      tool_tip="Do the step you undid again (Ctrl+Y)" />
-    <text text_color="0.82 0.76 0.66 1" follows="left|top" font="SansSerifSmall" height="20" layout="topleft" left="242" name="tf_history_info" top="587" width="208" word_wrap="true" />
-    <check_box follows="left|top" height="16" initial_value="false" label="More options" layout="topleft" left="10" name="tf_more_check" top="624" width="200"
+    <text text_color="0.82 0.76 0.66 1" follows="left|top" font="SansSerifSmall" height="20" layout="topleft" left="242" name="tf_history_info" top="607" width="208" word_wrap="true" />
+    <check_box follows="left|top" height="16" initial_value="false" label="More options" layout="topleft" left="10" name="tf_more_check" top="644" width="200"
          tool_tip="The rest of the tool's settings (soft edges, banks, typed heights). Most jobs need none of it.">
 <check_box.label_text text_color="0.95 0.92 0.84 1" text_readonly_color="0.7 0.66 0.6 1" />
 </check_box>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_level" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_level" top="688" visible="false" width="460">
         <slider text_disabled_color="0.7 0.66 0.6 1" text_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="16" show_text="true" decimal_digits="1" increment="0.5" initial_value="0" label="Soft edge (m)" label_width="84" left="10"
          max_val="10" min_val="0" name="tf_level_edge" top="8" width="300" tool_tip="Ease the ground into the level box over this many metres round it (0: a sharp edge). Round brush: used when Soft rim is 0." />
     </panel>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_ramp" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_ramp" top="688" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="3" label="Shoulders (m)" label_width="84" left="10"
          max_val="20" min_val="0" name="tf_ramp_shoulder" top="2" width="170" tool_tip="Ease the sides into the ground over this many metres" />
         <check_box follows="left|top" height="16" initial_value="false" label="Heights" layout="topleft" left="190" name="tf_ramp_typed" top="4" width="70"
@@ -169,26 +183,26 @@
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="2" increment="0.5" initial_value="20" label="A" label_width="14" left="262"
          max_val="4000" min_val="-100" name="tf_ramp_a" top="2" width="90" tool_tip="Height at A (the first point), metres" />
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="2" increment="0.5" initial_value="20" label="B" label_width="14" left="358"
-         max_val="4000" min_val="-100" name="tf_ramp_b" top="2" width="90" tool_tip="Height at B (the second point), metres" />
+         max_val="4000" min_val="-100" name="tf_ramp_b" top="2" width="90" tool_tip="Height at B (the last point), metres" />
     </panel>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_terrace" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_terrace" top="688" visible="false" width="460">
         <slider text_disabled_color="0.7 0.66 0.6 1" text_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="16" show_text="true" decimal_digits="1" increment="0.5" initial_value="2" label="Soft edge (m)" label_width="84" left="10"
          max_val="10" min_val="0" name="tf_terrace_edge" top="8" width="300" tool_tip="Ease the terraces into the ground round the box over this many metres. Round brush: used when Soft rim is 0." />
     </panel>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_smooth" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_smooth" top="688" visible="false" width="460">
         <text text_color="0.82 0.76 0.66 1" follows="left|top" height="32" layout="topleft" left="10" name="tf_smooth_more" top="4" width="440" word_wrap="true">Smooth has no more options: Radius and Strength are all of it.</text>
     </panel>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_road" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_road" top="688" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="4" label="Banks (m)" label_width="64" left="10"
          max_val="20" min_val="0" name="tf_road_shoulder" top="2" width="150" tool_tip="Ease the cut and filled banks into the ground over this many metres" />
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="0" increment="1" initial_value="25" label="Most grade (%)" label_width="92" left="170"
          max_val="100" min_val="1" name="tf_road_maxgrade" top="2" width="170" tool_tip="Following the ground, the road is never steeper than this, percent (25: the Tunnel tool's walking limit)" />
     </panel>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_river" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_river" top="688" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="1" increment="0.5" initial_value="4" label="Banks (m)" label_width="64" left="10"
          max_val="20" min_val="0" name="tf_river_banks" top="2" width="150" tool_tip="Ease the banks into the ground over this many metres" />
     </panel>
-    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_beach" top="668" visible="false" width="460">
+    <panel follows="left|top" height="60" layout="topleft" left="0" name="tf_more_beach" top="688" visible="false" width="460">
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="2" increment="0.25" initial_value="2" label="Up to (m)" label_width="60" left="10"
          max_val="20" min_val="0" name="tf_beach_above" top="2" width="140" tool_tip="The beach reaches this far above the water, metres" />
         <spinner text_disabled_color="0.7 0.66 0.6 1" text_enabled_color="0.95 0.92 0.84 1" follows="left|top" layout="topleft" height="19" decimal_digits="2" increment="0.25" initial_value="2" label="Down to (m)" label_width="72" left="160"

@@ -41,6 +41,11 @@ void mirrorClip(vec3 pos);
 
 vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
+#if !defined(HAS_SKIN) && !defined(IS_HUD)
+uniform mat4 inv_modelview;
+#wolf_include "wolftk/wolfSnowCoverF.glsl"
+#endif
+
 void main()
 {
     mirrorClip(vary_position);
@@ -52,9 +57,13 @@ void main()
         discard;
     }
 
+    vec3 nvn = normalize(vary_normal);
+#if !defined(HAS_SKIN) && !defined(IS_HUD)
+    float wolf_sc = wolfSnowCoverView(inv_modelview, vary_position, nvn);
+    col.rgb = mix(col.rgb, vec3(0.92, 0.94, 0.98), wolf_sc);
+#endif
     frag_data[0] = vec4(col.rgb, 0.0);
     frag_data[1] = vec4(0,0,0,0); // spec
-    vec3 nvn = normalize(vary_normal);
     frag_data[2] = encodeNormal(nvn.xyz, 0, GBUFFER_FLAG_HAS_ATMOS);
 
 #if defined(HAS_EMISSIVE)

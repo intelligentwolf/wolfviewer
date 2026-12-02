@@ -1064,8 +1064,7 @@ namespace
      * (WolfEepReference::cloudCoveredFraction, view-independent), through the points that were measured:
      *   share 0        -> 0      (no clouds: audit S9, 2026-10-14)
      *   share 0.108    -> 0.38   (Iceland 10-13 and 10-19: the loop's own settle, scale 3.3 - 3.7, memory w66 round 7)
-     *   share 1        -> 0.60   (a total overcast keeps its shapes: 10-19 TROMSO, gaps at drawn 0.534 in one view, the whole
-     *                             sky veiled from 0.486 in another, one featureless sheet from 0.72 - SCREEN verify 07:29-07:30Z)
+     *   share 1        -> 0.88   (#616 2026-12-02: close overcast deck gaps while keeping shape detail below overcast)
      * The screen readings (measureCloudCover) now set the thinning and the clouds' colour only.
      */
     F32 coverFromShare(F32 share)
@@ -1073,7 +1072,7 @@ namespace
         share = llclamp(share, 0.f, 1.f);
         if (share <= 0.f) return 0.f;
         if (share <= 0.108f) return share * (0.38f / 0.108f);
-        return 0.38f + (share - 0.108f) * ((0.60f - 0.38f) / (1.f - 0.108f));
+        return 0.38f + (share - 0.108f) * ((0.88f - 0.38f) / (1.f - 0.108f));
     }
 
     /**

@@ -147,7 +147,8 @@ private:
     LLButton *mUndoPoint = nullptr, *mStartOver = nullptr, *mApply = nullptr, *mStop = nullptr, *mUndo = nullptr, *mRedo = nullptr;
     LLButton *mLevelPick = nullptr, *mLevelWater = nullptr;
     LLCheckBoxCtrl *mMoreCheck = nullptr, *mLevelUse = nullptr, *mRampTyped = nullptr, *mRiverSea = nullptr;
-    LLSpinCtrl *mLevelHeight = nullptr, *mRampWidth = nullptr, *mRampShoulder = nullptr, *mRampA = nullptr, *mRampB = nullptr;
+    LLCheckBoxCtrl *mRampUseAngle = nullptr, *mRampSmooth = nullptr, *mRoadSmooth = nullptr;
+    LLSpinCtrl *mLevelHeight = nullptr, *mRampWidth = nullptr, *mRampShoulder = nullptr, *mRampA = nullptr, *mRampB = nullptr, *mRampAngle = nullptr;
     LLSpinCtrl *mTerraceStep = nullptr, *mRoadWidth = nullptr, *mRoadShoulder = nullptr, *mRoadMaxGrade = nullptr;
     LLSpinCtrl *mRiverWidth = nullptr, *mRiverDepth = nullptr, *mRiverBanks = nullptr;
     LLSpinCtrl *mBeachSlope = nullptr, *mBeachAbove = nullptr, *mBeachBelow = nullptr, *mBeachEdge = nullptr;

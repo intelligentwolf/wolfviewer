@@ -90,6 +90,141 @@ struct WolfCoreFramePlan
     uint8_t  reserved[7];
 };
 
+typedef struct WolfCoreGames WolfCoreGames;
+
+enum WolfCoreGameId
+{
+    WC_GAME_DEFENDER  = 0,
+    WC_GAME_GALAXIAN  = 1,
+    WC_GAME_INVADERS  = 2,
+    WC_GAME_CHOMP     = 3,
+    WC_GAME_ASTEROIDS = 4,
+    WC_GAME_PINBALL   = 5,
+    WC_GAME_LUDO      = 6,
+    WC_GAME_SOLITAIRE = 7,
+    WC_GAME_WORDTILES = 8,
+    WC_GAME_MARBLE    = 9,
+    WC_GAME_CHESS     = 10,
+    WC_GAME_DRAUGHTS  = 11,
+    WC_GAME_SCORES    = 12,
+    WC_GAME_COUNT     = 13
+};
+
+enum WolfCoreInputBits
+{
+    WC_IN_LEFT   = 1u << 0,
+    WC_IN_RIGHT  = 1u << 1,
+    WC_IN_UP     = 1u << 2,
+    WC_IN_DOWN   = 1u << 3,
+    WC_IN_FIRE   = 1u << 4,
+    WC_IN_BOMB   = 1u << 5,
+    WC_IN_HYPER  = 1u << 6,
+    WC_IN_START  = 1u << 7,
+    WC_IN_FLIP_L = 1u << 8,
+    WC_IN_FLIP_R = 1u << 9
+};
+
+enum WolfCoreGameAction
+{
+    WC_ACT_RESET_ATTRACT     = 0,
+    WC_ACT_START_OR_RESET    = 1,
+    WC_ACT_SELECT_GAME       = 2,
+    WC_ACT_BOARD_CLICK       = 3,
+    WC_ACT_HUD_BTN           = 4,
+    WC_ACT_LUDO_SERVER_ROLL  = 5,
+    WC_ACT_LUDO_TRY_ROLL     = 6,
+    WC_ACT_APPLY_BOARD_STATE = 7,
+    WC_ACT_ENCODE_PIECES     = 8,
+    WC_ACT_MP_GET_LUDO       = 9,
+    WC_ACT_MP_SET_LUDO       = 10,
+    WC_ACT_MP_GET_WT         = 11,
+    WC_ACT_MP_SET_WT         = 12,
+    WC_ACT_PINBALL_IN_LANE   = 13,
+    WC_ACT_IS_PLAYING        = 14,
+    WC_ACT_LAST_SCORE        = 15
+};
+
+enum WolfCoreActionFlags
+{
+    WC_RES_OK           = 1 << 0,
+    WC_RES_PUSH_PIECES  = 1 << 1,
+    WC_RES_GAME_OVER    = 1 << 2,
+    WC_RES_WON          = 1 << 3,
+    WC_RES_MP_PUSH      = 1 << 4,
+    WC_RES_ERROR_STATUS = 1 << 5
+};
+
+#define WC_SFX_DICE_ROLL 100u
+
+struct WolfCoreHudBtn
+{
+    float   width;
+    int32_t hit_id;
+    char    label[32];
+    uint8_t lit;
+    uint8_t reserved[3];
+};
+
+struct WolfCoreRackTile
+{
+    char    letter;
+    uint8_t used;
+    uint8_t selected;
+    int8_t  points;
+};
+
+struct WolfCoreGamesView
+{
+    const uint8_t* main_upload_rgba;
+    int32_t        main_w;
+    int32_t        main_h;
+    int32_t        main_tex_w;
+    int32_t        main_tex_h;
+    uint8_t        main_dirty;
+
+    const uint8_t* backbox_upload_rgba;
+    int32_t        backbox_w;
+    int32_t        backbox_h;
+    int32_t        backbox_tex_w;
+    int32_t        backbox_tex_h;
+    uint8_t        backbox_dirty;
+
+    int32_t        score;
+    int32_t        wave;
+    int32_t        lives;
+    uint8_t        playing;
+    uint8_t        game_over;
+    uint8_t        score_event_over;
+    uint8_t        score_event_won;
+    int32_t        score_event_final;
+
+    char           status_text[160];
+    uint8_t        status_is_error;
+    uint8_t        status_changed;
+    uint8_t        need_push_pieces;
+    uint8_t        need_mp_poll;
+
+    int32_t        ludo_pip;
+    uint8_t        ludo_rolled;
+    uint8_t        ludo_rolling;
+    uint8_t        ludo_my_turn;
+    uint8_t        ludo_online;
+    int32_t        ludo_turn;
+    int32_t        ludo_done[4];
+
+    struct WolfCoreRackTile wt_rack[7];
+    int32_t                 wt_rack_count;
+    int32_t                 wt_staged_count;
+
+    struct WolfCoreHudBtn row3_btns[6];
+    int32_t               row3_btn_count;
+    char                  row3_note[160];
+
+    char                  banner[128];
+};
+
+typedef void (WOLFCORE_CALL *PFN_wolfcore_play_sfx)(void* user_data, uint32_t sfx_id, float gain);
+
 /**
  * Function table returned by wolfcore_get_api(WOLFCORE_ABI_VERSION).
  * New functions in future revisions MUST be appended at the end; check struct_size before calling
@@ -137,6 +272,94 @@ struct WolfCoreApi
     void (WOLFCORE_CALL *plan_frame_pacing)(
         const WolfCoreFrameInputs* inputs,
         WolfCoreFramePlan*         out_plan);
+
+    /**
+     * [#817] Evaluate a centripetal Catmull-Rom spline (alpha = 0.5) through 2D (x, y) waypoints.
+     * Returns total output pair count. If out_xy is non-NULL, writes up to out_pair_cap pairs.
+     */
+    uint32_t (WOLFCORE_CALL *eval_catmull_rom_2d)(
+        const float* in_xy,
+        uint32_t     in_pairs,
+        float*       out_xy,
+        uint32_t     out_pair_cap);
+
+    /**
+     * [#1078] Advance normalized ground snow cover in [0, 1] using cold-temperature persistence
+     * and above-freezing linear melt scaling. If out_hold_cold is non-NULL, stores 1 when holding.
+     */
+    float (WOLFCORE_CALL *eval_snow_cover_step)(
+        float    cover,
+        uint8_t  snowing,
+        int32_t  level,
+        float    dt,
+        float    eff_temp_c,
+        uint8_t  has_temp,
+        uint8_t  snow_persist,
+        float    melt_scale_override,
+        uint8_t* out_hold_cold);
+
+    /**
+     * Synthesize an arcade 16-bit mono WAV SFX (0..9). Returns full WAV byte length; if out_wav
+     * is non-NULL and wav_cap >= length, writes the RIFF/WAVE bytes. out_uuid receives static UUID.
+     */
+    size_t (WOLFCORE_CALL *games_synth_sfx_wav)(
+        uint32_t     sfx_id,
+        uint8_t*     out_wav,
+        size_t       wav_cap,
+        const char** out_uuid);
+
+    WolfCoreGames* (WOLFCORE_CALL *games_create)(
+        PFN_wolfcore_play_sfx sfx_cb,
+        void*                 user_data);
+
+    void (WOLFCORE_CALL *games_destroy)(WolfCoreGames* g);
+
+    /** Upload decoded RGBA texture bytes (slot 0 = pinball playfield, 1 = pinball backbox). */
+    void (WOLFCORE_CALL *games_set_skin_image)(
+        WolfCoreGames*  g,
+        uint32_t        slot,
+        const uint32_t* rgba,
+        int32_t         w,
+        int32_t         h);
+
+    /** Execute a game/board/HUD/multiplayer action. Returns bitmask of WolfCoreActionFlags (or boolean/score). */
+    int32_t (WOLFCORE_CALL *games_action)(
+        WolfCoreGames* g,
+        int32_t        action,
+        int32_t        game_id,
+        int32_t        arg1,
+        int32_t        arg2,
+        const char*    str_arg,
+        char*          out_buf,
+        size_t         out_cap);
+
+    /** Step simulation and render current framebuffer(s) + HUD snapshot into out_view. */
+    void (WOLFCORE_CALL *games_step_and_render)(
+        WolfCoreGames*     g,
+        int32_t            game_id,
+        double             now_sec,
+        float              dt_sec,
+        uint32_t           input_bits,
+        uint32_t           pressed_bits,
+        int32_t            high_score,
+        uint8_t            paused,
+        uint8_t            sfx_enabled,
+        uint8_t            reduce_motion,
+        WolfCoreGamesView* out_view);
+
+    /** Render an in-world spectator CRT/backbox framebuffer (RGBA, out_w x out_h). */
+    void (WOLFCORE_CALL *games_render_watch)(
+        WolfCoreGames* g,
+        const char*    game_key,
+        const char*    title,
+        int32_t        score,
+        int32_t        hi,
+        int32_t        wave,
+        int32_t        lives,
+        double         clock_sec,
+        uint8_t*       out_rgba,
+        int32_t        out_w,
+        int32_t        out_h);
 };
 
 typedef const WolfCoreApi* (WOLFCORE_CALL *PFN_wolfcore_get_api)(uint32_t requested_abi_version);

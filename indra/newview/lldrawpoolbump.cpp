@@ -43,6 +43,8 @@
 #include "llsky.h"
 #include "llstartup.h"
 #include "lltextureentry.h"
+#include "llagent.h"
+#include "wolfweather.h"
 #include "llviewercamera.h"
 #include "llviewertexturelist.h"
 #include "pipeline.h"
@@ -554,6 +556,10 @@ void LLDrawPoolBump::renderDeferred(S32 pass)
         bump_channel = LLGLSLShader::sCurBoundShaderPtr->enableTexture(LLViewerShaderMgr::BUMP_MAP);
         gGL.getTexUnit(diffuse_channel)->unbind(LLTexUnit::TT_TEXTURE);
         gGL.getTexUnit(bump_channel)->unbind(LLTexUnit::TT_TEXTURE);
+        if (!rigged)
+        {
+            WolfWeather::instance().bindSnowCover(LLGLSLShader::sCurBoundShaderPtr, gAgent.getRegion());
+        }
 
         U32 type = rigged ? LLRenderPass::PASS_BUMP_RIGGED : LLRenderPass::PASS_BUMP;
         LLCullResult::drawinfo_iterator begin = gPipeline.beginRenderMap(type);
@@ -585,6 +591,10 @@ void LLDrawPoolBump::renderDeferred(S32 pass)
             }
         }
 
+        if (!rigged)
+        {
+            WolfWeather::instance().unbindSnowCover(LLGLSLShader::sCurBoundShaderPtr);
+        }
         LLGLSLShader::sCurBoundShaderPtr->disableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
         LLGLSLShader::sCurBoundShaderPtr->disableTexture(LLViewerShaderMgr::BUMP_MAP);
         LLGLSLShader::sCurBoundShaderPtr->unbind();

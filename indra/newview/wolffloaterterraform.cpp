@@ -138,12 +138,16 @@ bool WolfFloaterTerraform::postBuild()
     mMoreCheck = getChild<LLCheckBoxCtrl>("tf_more_check");
     mLevelUse = getChild<LLCheckBoxCtrl>("tf_level_use");
     mRampTyped = getChild<LLCheckBoxCtrl>("tf_ramp_typed");
+    mRampUseAngle = getChild<LLCheckBoxCtrl>("tf_ramp_use_angle");
+    mRampSmooth = getChild<LLCheckBoxCtrl>("tf_ramp_smooth");
+    mRoadSmooth = getChild<LLCheckBoxCtrl>("tf_road_smooth");
     mRiverSea = getChild<LLCheckBoxCtrl>("tf_river_sea");
     mLevelHeight = getChild<LLSpinCtrl>("tf_level_height");
     mRampWidth = getChild<LLSpinCtrl>("tf_ramp_width");
     mRampShoulder = getChild<LLSpinCtrl>("tf_ramp_shoulder");
     mRampA = getChild<LLSpinCtrl>("tf_ramp_a");
     mRampB = getChild<LLSpinCtrl>("tf_ramp_b");
+    mRampAngle = getChild<LLSpinCtrl>("tf_ramp_angle");
     mTerraceStep = getChild<LLSpinCtrl>("tf_terrace_step");
     mRoadWidth = getChild<LLSpinCtrl>("tf_road_width");
     mRoadShoulder = getChild<LLSpinCtrl>("tf_road_shoulder");
@@ -194,10 +198,11 @@ bool WolfFloaterTerraform::postBuild()
 
     // every setting works the plan out again
     for (LLUICtrl* c : std::initializer_list<LLUICtrl*>{ mLevelUse, mLevelHeight, mLevelEdge, mRampWidth, mRampShoulder, mRampTyped, mRampA,
-                                                          mRampB, mTerraceStep, mTerraceSharp, mTerraceEdge, mSmoothRadius, mSmoothStrength,
-                                                          mRoadWidth, mRoadGrade, mRoadShoulder, mRoadMaxGrade, mRiverWidth, mRiverDepth,
-                                                          mRiverSea, mRiverBanks, mBeachSlope, mBeachAbove, mBeachBelow, mBeachEdge })
-        c->setCommitCallback([this](LLUICtrl*, const LLSD&) { changed(); });
+                                                          mRampB, mRampUseAngle, mRampAngle, mRampSmooth, mTerraceStep, mTerraceSharp, mTerraceEdge,
+                                                          mSmoothRadius, mSmoothStrength, mRoadWidth, mRoadGrade, mRoadShoulder, mRoadMaxGrade,
+                                                          mRoadSmooth, mRiverWidth, mRiverDepth, mRiverSea, mRiverBanks, mBeachSlope, mBeachAbove,
+                                                          mBeachBelow, mBeachEdge })
+        c->setCommitCallback([this](LLUICtrl*, const LLSD&) { changed(); updateControls(); });
     mLevelPick->setClickedCallback([this](LLUICtrl*, const LLSD&)
     {
         mPicking = mLevelPick->getToggleState();
@@ -324,6 +329,9 @@ WolfTerraform::Params WolfFloaterTerraform::readParams() const
     p.rampShoulder = mRampShoulder->getValueF32();
     p.rampHeightA = mRampTyped->get() ? mRampA->getValueF32() : WolfTerraformMath::nan();
     p.rampHeightB = mRampTyped->get() ? mRampB->getValueF32() : WolfTerraformMath::nan();
+    p.rampUseAngle = mRampUseAngle->get();
+    p.rampAngleDeg = mRampAngle->getValueF32();
+    p.rampSmooth = mRampSmooth->get();
     p.terraceStep = mTerraceStep->getValueF32();
     p.terraceSharpness = mTerraceSharp->getValueF32();
     p.terraceEdge = mTerraceEdge->getValueF32();
@@ -333,6 +341,7 @@ WolfTerraform::Params WolfFloaterTerraform::readParams() const
     p.roadShoulder = mRoadShoulder->getValueF32();
     p.roadMaxGrade = mRoadMaxGrade->getValueF32() / 100.f;
     p.roadFollow = mRoadGrade->getValue().asString() != "even";
+    p.roadSmooth = mRoadSmooth->get();
     p.riverWidth = mRiverWidth->getValueF32();
     p.riverDepth = mRiverDepth->getValueF32();
     p.riverBanks = mRiverBanks->getValueF32();
@@ -383,14 +392,20 @@ void WolfFloaterTerraform::replan()
     if (mTool == TOOL_RAMP && mClicks.size() >= 2 && mPlan.mError.empty() && mPlan.mTarget.cells())
     {
         LLViewerRegion* rgn = gAgent.getRegion();
-        F32 za = 0.f, zb = 0.f;
         const WolfTerraform::Params p = readParams();
+        std::vector<F32> xy;
+        for (const LLVector2& c : mClicks) { xy.push_back(c.mV[0]); xy.push_back(c.mV[1]); }
+        const WolfTerraformMath::RouteLine rl(WolfTerraform::smoothRouteWaypoints(xy, p.rampSmooth));
+        const F32 len = rl.len;
+        F32 za = 0.f, zb = 0.f;
         const bool a_ok = has(p.rampHeightA) ? (za = p.rampHeightA, true)
-                        : knownHeightOn(rgn, p.skyLevel, (S32)ll_round(mClicks[0].mV[0]), (S32)ll_round(mClicks[0].mV[1]), za);
-        const bool b_ok = has(p.rampHeightB) ? (zb = p.rampHeightB, true)
-                        : knownHeightOn(rgn, p.skyLevel, (S32)ll_round(mClicks[1].mV[0]), (S32)ll_round(mClicks[1].mV[1]), zb);
-        const F32 g = WolfTerraformMath::grade(mClicks[0].mV[0], mClicks[0].mV[1], za, mClicks[1].mV[0], mClicks[1].mV[1], zb);
-        mRampInfo->setText(a_ok && b_ok ? llformat("%.0f m long, %.1f m to %.1f m: %d%% grade", dist_vec(mClicks[0], mClicks[1]), za, zb,
+                        : knownHeightOn(rgn, p.skyLevel, (S32)ll_round(mClicks.front().mV[0]), (S32)ll_round(mClicks.front().mV[1]), za);
+        const bool b_ok = p.rampUseAngle ? (zb = za + len * std::tan(llclamp(p.rampAngleDeg, -75.f, 75.f) * DEG_TO_RAD), a_ok)
+                        : (has(p.rampHeightB) ? (zb = p.rampHeightB, true)
+                                              : knownHeightOn(rgn, p.skyLevel, (S32)ll_round(mClicks.back().mV[0]), (S32)ll_round(mClicks.back().mV[1]), zb));
+        const F32 g = len > 1e-3f ? fabsf(zb - za) / len : 0.f;
+        const F32 deg = WolfTerraformMath::slopeDegrees(g);
+        mRampInfo->setText(a_ok && b_ok ? llformat("%.0f m long, %.1f m to %.1f m: %.1f deg (%d%%)", len, za, zb, deg,
                                                    (S32)ll_round(g * 100.f)) : std::string());
     }
     else mRampInfo->setText(std::string());
@@ -447,6 +462,23 @@ void WolfFloaterTerraform::buildPreview()
             edge(x1, y0, x1, y1);
             edge(x1, y1, x0, y1);
             edge(x0, y1, x0, y0);
+        }
+    }
+    if ((mTool == TOOL_RAMP || mTool == TOOL_ROAD) && mClicks.size() >= 3)
+    {
+        const WolfTerraform::Params p = readParams();
+        const bool smooth_curve = (mTool == TOOL_RAMP) ? p.rampSmooth : p.roadSmooth;
+        if (smooth_curve)
+        {
+            std::vector<F32> xy;
+            xy.reserve(mClicks.size() * 2);
+            for (const LLVector2& c : mClicks) { xy.push_back(c.mV[0]); xy.push_back(c.mV[1]); }
+            const WolfTerraformMath::RouteLine curve(WolfTerraform::smoothRouteWaypoints(xy, true));
+            for (size_t i = 1; i < curve.x.size(); ++i)
+            {
+                mOutline.emplace_back(curve.x[i - 1], curve.y[i - 1], surf(curve.x[i - 1], curve.y[i - 1]) + 0.18f);
+                mOutline.emplace_back(curve.x[i], curve.y[i], surf(curve.x[i], curve.y[i]) + 0.18f);
+            }
         }
     }
     const Grid& t = mPlan.mTarget;
@@ -553,8 +585,7 @@ void WolfFloaterTerraform::clickAt(F32 x, F32 y)
     const S32 most = maxClicks(mTool);
     if (most > 0 && (S32)mClicks.size() >= most)
     {
-        setStatus(isBoxTool(mTool) ? "The box has both corners - drag a corner to change it, or press Start over."
-                                   : "The ramp has both ends - drag an end to move it, or press Start over.", false);
+        setStatus("The box has both corners - drag a corner to change it, or press Start over.", false);
         return;
     }
     mClicks.push_back(p);
@@ -583,20 +614,21 @@ void WolfFloaterTerraform::undoPoint()
 void WolfFloaterTerraform::removeClick(S32 k)
 {
     if (k < 0 || (size_t)k >= mClicks.size()) return;
-    if (isRouteTool(mTool) && mClicks.size() <= 2)
+    const bool multi = isRouteTool(mTool) || mTool == TOOL_RAMP;
+    if (multi && mClicks.size() <= 2)
     {
         setStatus("A line needs its two ends - drag them instead, or press Undo last point.", true);
         return;
     }
     mClicks.erase(mClicks.begin() + k);
-    setStatus(isRouteTool(mTool) ? llformat("Point %d was taken out.", k + 1) : std::string("That corner was taken out - click where it goes."), false);
+    setStatus(multi ? llformat("Point %d was taken out.", k + 1) : std::string("That corner was taken out - click where it goes."), false);
     changed();
 }
 
 // Source: wolffloatertunnels.cpp WolfFloaterTunnels::insertClickNear (the piece of the line nearest the click gets the new point).
 void WolfFloaterTerraform::insertClickNear(F32 x, F32 y)
 {
-    if (!isRouteTool(mTool)) { setStatus("Ctrl+click puts a point into a road or a river's line.", false); return; }
+    if (!isRouteTool(mTool) && mTool != TOOL_RAMP) { setStatus("Ctrl+click puts a point into a ramp, road or river line.", false); return; }
     if (mClicks.size() < 2) { clickAt(x, y); return; }
     size_t best = 1;
     F32 best_d = 1e30f;
@@ -669,7 +701,12 @@ F32 WolfFloaterTerraform::cursorRadius() const
 
 std::string WolfFloaterTerraform::markerLabel(size_t k) const
 {
-    if (mTool == TOOL_RAMP) return k == 0 ? "A" : "B";
+    if (mTool == TOOL_RAMP)
+    {
+        if (k == 0) return "A";
+        if (mClicks.size() >= 2 && k + 1 == mClicks.size()) return "B";
+        return llformat("%d", (S32)k + 1);
+    }
     if (isBoxTool(mTool)) return k == 0 ? "Corner 1" : "Corner 2";
     if (k == 0) return mTool == TOOL_RIVER ? "Source" : "Start";
     if (mClicks.size() >= 2 && k + 1 == mClicks.size()) return mTool == TOOL_RIVER ? "Mouth" : "End";
@@ -707,8 +744,8 @@ std::string WolfFloaterTerraform::routeHint() const
     }
     case TOOL_RAMP:
         if (n == 0) return "Click where the ramp starts (A).";
-        if (n == 1) return "Now click where it ends (B).";
-        return "Drag A or B to move an end. Press Apply in the Terraform window.";
+        if (n == 1) return "Click curves along the slope or where it ends (B).";
+        return "Keep clicking for curves or S-bends, drag a marker to move it. Press Apply in the Terraform window.";
     default:
         if (n == 0) return mTool == TOOL_RIVER ? "Click where the river starts (its source, the high end)." : "Click where the road starts.";
         if (n == 1) return "Click the bends and the far end. Ctrl+click on the line adds a point, on a marker takes it out.";
@@ -929,6 +966,9 @@ void WolfFloaterTerraform::updateControls()
     mRedo->setEnabled(on_wolf && canRedo());
     for (LLButton* b : mTiles) b->setEnabled(!busy);
     updateShapeControls();
+    if (mRampAngle && mRampUseAngle) mRampAngle->setEnabled(mRampUseAngle->get());
+    if (mRampA && mRampTyped) mRampA->setEnabled(mRampTyped->get());
+    if (mRampB && mRampTyped && mRampUseAngle) mRampB->setEnabled(mRampTyped->get() && !mRampUseAngle->get());
     mLevelPick->setEnabled(!busy);
     mLevelWater->setEnabled(!busy);
     mHint->setText(on_wolf ? routeHint() : std::string("Terraform works on Wolf Territories regions only."));

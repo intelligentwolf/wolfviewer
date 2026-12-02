@@ -732,6 +732,72 @@
       <combo_box.commit_callback
        function="BuildTool.TreeGrass"/>
     </combo_box>
+    <button
+     follows="left|top"
+     height="19"
+     label="Tunnels..."
+     layout="topleft"
+     left="4"
+     name="wolf_tunnels_btn"
+     tool_tip="Tunnels: make spaces under the ground walkable (estate owners and managers)"
+     top="164"
+     visible="false"
+     width="114">
+        <button.commit_callback function="Floater.Show" parameter="wolf_tunnels" />
+    </button>
+    <button
+     follows="left|top"
+     height="19"
+     label="Terraform..."
+     layout="topleft"
+     left="4"
+     name="wolf_terraform_btn"
+     tool_tip="Terraform: level a pad, make a ramp, terraces, a wide smooth, a road, a river or a beach - with a preview and Undo"
+     top="185"
+     visible="false"
+     width="114">
+        <button.commit_callback function="Floater.Show" parameter="wolf_terraform" />
+    </button>
+    <check_box
+     control_name="WolfLandLevelUse"
+     follows="left|top"
+     height="16"
+     label="Level to"
+     layout="topleft"
+     left="135"
+     name="wolf_level_use"
+     tool_tip="Flatten levels the ground to this height (metres) instead of the height where you first click"
+     top="183"
+     visible="false"
+     width="62" />
+    <spinner
+     control_name="WolfLandLevelHeight"
+     decimal_digits="2"
+     follows="left|top"
+     height="19"
+     increment="0.5"
+     label=""
+     label_width="0"
+     layout="topleft"
+     left="197"
+     max_val="4000"
+     min_val="-100"
+     name="wolf_level_height"
+     tool_tip="The height Flatten levels to, metres (-100 to 4000, the region's own limits)"
+     top="181"
+     visible="false"
+     width="56" />
+    <button
+     follows="left|top"
+     height="19"
+     label="Pick"
+     layout="topleft"
+     left="255"
+     name="wolf_level_pick"
+     tool_tip="Then click on the ground: Flatten levels to that ground's height"
+     top="181"
+     visible="false"
+     width="36" />
     <radio_group
      height="105"
      layout="topleft"

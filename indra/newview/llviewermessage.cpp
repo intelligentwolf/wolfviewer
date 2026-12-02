@@ -136,6 +136,7 @@
 #include "llpanelblockedlist.h"
 #include "llpanelplaceprofile.h"
 #include "llviewerregion.h"
+#include "wolffloatergames.h"
 #include "llfloaterregionrestarting.h"
 // [RLVa:KB] - Checked: 2010-03-09 (RLVa-1.2.0a)
 #include "rlvactions.h"
@@ -2897,6 +2898,11 @@ void process_chat_from_simulator(LLMessageSystem *msg, void **user_data)
         }
         // [GREEDY WINDOW 2026-11-10] a Greedy table's "WolfGreedy1|..." line to the Greedy window (wolffloatergreedy.h).
         if (WolfGreedy::instance().onObjectChat(from_id, type_temp, helm_line))
+        {
+            return;
+        }
+        // [WOLF GAMES 2026-12-02] ticket 820: "WolfGames1|open|..." from in-world tables/arcade cabinets
+        if (WolfGames::instance().onObjectChat(from_id, type_temp, helm_line))
         {
             return;
         }

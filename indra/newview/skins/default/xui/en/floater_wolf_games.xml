@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<floater
+ background_visible="false"
+ can_close="false"
+ can_dock="false"
+ can_minimize="false"
+ can_resize="false"
+ chrome="true"
+ header_height="0"
+ height="168"
+ layout="topleft"
+ name="wolf_games"
+ save_rect="false"
+ save_visibility="false"
+ show_title="false"
+ single_instance="true"
+ title=""
+ width="1120">
+    <wolf_games_canvas
+     follows="all"
+     height="168"
+     layout="topleft"
+     left="0"
+     name="wg_canvas"
+     top="0"
+     width="1120"
+     tab_stop="true" />
+</floater>

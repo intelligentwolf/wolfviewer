@@ -49,6 +49,7 @@ LLLayoutPanel::Params::Params()
 :   expanded_min_dim("expanded_min_dim", 0),
     min_dim("min_dim", -1),
     max_dim("max_dim", -1),
+    resize_bar_max_length("resize_bar_max_length", -1),
     user_resize("user_resize", false),
     auto_resize("auto_resize", true)
 {
@@ -63,6 +64,7 @@ LLLayoutPanel::LLLayoutPanel(const Params& p)
     mExpandedMinDim(p.expanded_min_dim.isProvided() ? p.expanded_min_dim : p.min_dim),
     mMinDim(p.min_dim),
     mMaxDim(p.max_dim),
+    mMaxResizeBarLength(p.resize_bar_max_length),
     mAutoResize(p.auto_resize),
     mUserResize(p.user_resize),
     mCollapsed(false),
@@ -138,6 +140,18 @@ S32 LLLayoutPanel::getVisibleDim() const
     return ll_round(mVisibleAmt
                     * (min_dim
                         + (((F32)mTargetDim - min_dim) * (1.f - mCollapseAmt))));
+}
+
+void LLLayoutPanel::setResizeBarMaxLength(S32 length)
+{
+    if (mMaxResizeBarLength != length)
+    {
+        mMaxResizeBarLength = length;
+        if (LLLayoutStack* stack = dynamic_cast<LLLayoutStack*>(getParent()))
+        {
+            stack->mNeedsLayout = true;
+        }
+    }
 }
 
 void LLLayoutPanel::setOrientation( LLView::EOrientation orientation )
@@ -577,6 +591,10 @@ void LLLayoutStack::updateLayout()
                 resize_bar_rect.mBottom += mDragHandleSecondIndent;
                 resize_bar_rect.mTop -= mDragHandleFirstIndent;
             }
+            if (panelp->mMaxResizeBarLength >= 0)
+            {
+                resize_bar_rect.mTop = llmin(resize_bar_rect.mTop, resize_bar_rect.mBottom + panelp->mMaxResizeBarLength);
+            }
 
         }
         else //VERTICAL
@@ -598,6 +616,10 @@ void LLLayoutStack::updateLayout()
             {
                 resize_bar_rect.mLeft += mDragHandleFirstIndent;
                 resize_bar_rect.mRight -= mDragHandleSecondIndent;
+            }
+            if (panelp->mMaxResizeBarLength >= 0)
+            {
+                resize_bar_rect.mRight = llmin(resize_bar_rect.mRight, resize_bar_rect.mLeft + panelp->mMaxResizeBarLength);
             }
         }
 
@@ -1099,6 +1121,7 @@ void LLLayoutStack::updateResizeBarLimits()
 
         // toggle resize bars based on panel visibility, resizability, etc
         if (previous_visible_panelp
+            && visible_panelp->mMaxResizeBarLength != 0
             && (visible_panelp->mUserResize || previous_visible_panelp->mUserResize)                // one of the pair is user resizable
             && (visible_panelp->mAutoResize || visible_panelp->mUserResize)                         // current panel is resizable
             && (previous_visible_panelp->mAutoResize || previous_visible_panelp->mUserResize))      // previous panel is resizable

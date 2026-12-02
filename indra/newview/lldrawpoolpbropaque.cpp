@@ -32,6 +32,8 @@
 #include "llviewershadermgr.h"
 #include "pipeline.h"
 #include "gltfscenemanager.h"
+#include "llagent.h"
+#include "wolfweather.h"
 
 LLDrawPoolGLTFPBR::LLDrawPoolGLTFPBR(U32 type) :
     LLRenderPass(type)
@@ -62,6 +64,7 @@ void LLDrawPoolGLTFPBR::renderDeferred(S32 pass)
     }
 
     gDeferredPBROpaqueProgram.bind();
+    WolfWeather::instance().bindSnowCover(&gDeferredPBROpaqueProgram, gAgent.getRegion());
     pushGLTFBatches(mRenderType);
 
     {
@@ -71,6 +74,7 @@ void LLDrawPoolGLTFPBR::renderDeferred(S32 pass)
         LL::GLTFSceneManager::instance().render(true, true);
     }
 
+    WolfWeather::instance().unbindSnowCover(&gDeferredPBROpaqueProgram);
     gDeferredPBROpaqueProgram.bind(true);
     pushRiggedGLTFBatches(mRenderType + 1);
 }

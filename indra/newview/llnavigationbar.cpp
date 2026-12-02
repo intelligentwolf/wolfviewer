@@ -395,13 +395,20 @@ void LLNavigationBar::setupPanel()
     // on it goes green like the WE button next to it". WolfVulkanBtn (panel_navigation_bar.xml): lit while WolfRenderBackend
     // is "vulkan"; a click chooses the other renderer for the next start through WolfVkBridge::chooseBackend, the same path
     // as Wolf World > Vulkan Renderer, with its notice (the renderer cannot change while the viewer runs); greyed out with
-    // its own tooltip where no Vulkan device was found at this start; shown on Wolf Territories (the login grid) only,
-    // like the status bar's Wolf buttons (llstatusbar.cpp:1442). The face follows the setting every idle, so a choice made
-    // in the floater lights or dims the button too.
+    // its own tooltip where no Vulkan device was found at this start; shown on every grid (like Vulkan itself and Wolf World >
+    // Vulkan Renderer). When WolfEnvironmentBtn (WE) is hidden (e.g. Second Life), V slides into WE's slot so there is no gap.
+    // The face follows the setting every idle, so a choice made in the floater lights or dims the button too.
     if (LLButton* v = mView->findChild<LLButton>("WolfVulkanBtn"))
     {
         static LLHandle<LLView> s_v;
+        static LLHandle<LLView> s_we_for_v;
+        static S32 s_v_left_with_we = 0;
+        static S32 s_v_left_no_we = 0;
         s_v = v->getHandle();
+        LLView* we_btn = mView->findChild<LLView>("WolfEnvironmentBtn");
+        s_we_for_v = we_btn ? we_btn->getHandle() : LLHandle<LLView>();
+        s_v_left_with_we = v->getRect().mLeft;
+        s_v_left_no_we = we_btn ? we_btn->getRect().mLeft : s_v_left_with_we;
         const bool available = WolfVkBridge::vulkanAvailable();
         v->setEnabled(available);
         if (!available)
@@ -409,7 +416,7 @@ void LLNavigationBar::setupPanel()
             v->setToolTip(LLTrans::getString("WolfVulkanButtonUnavailable"));
         }
         v->setToggleState(WolfVkBridge::shownBackend() == "vulkan");   // [round 6 2026-11-11] a second instance: what it runs
-        v->setVisible(WolfGrid::isWolfTerritories());
+        v->setVisible(true);
         v->setCommitCallback([](LLUICtrl* ctrl, const LLSD&)
         {
             // is_toggle: LLButton flips its state before it commits (llbutton.cpp onMouseUp), so the face already shows the
@@ -427,8 +434,15 @@ void LLNavigationBar::setupPanel()
             {
                 if (LLButton* btn = dynamic_cast<LLButton*>(s_v.get()))
                 {
-                    const bool wolf = WolfGrid::isWolfTerritories();
-                    if (btn->getVisible() != wolf) btn->setVisible(wolf);
+                    if (LLView* we_view = s_we_for_v.get())
+                    {
+                        const S32 want_left = we_view->getVisible() ? s_v_left_with_we : s_v_left_no_we;
+                        const S32 cur_left = btn->getRect().mLeft;
+                        if (cur_left != want_left)
+                        {
+                            btn->translate(want_left - cur_left, 0);
+                        }
+                    }
                     // [round 6 2026-11-11] WolfVkBridge::shownBackend: the saved choice, or a second instance's own renderer
                     const bool on = (WolfVkBridge::shownBackend() == "vulkan");
                     if (btn->getToggleState() != on) btn->setToggleState(on);

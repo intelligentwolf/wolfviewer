@@ -145,8 +145,8 @@
           <!-- [V BUTTON 2026-11-08] V: the Vulkan renderer for the next start. Paul: "next to the WE button we add a V button
                with a 'Use Vulkan shaders' tooltip; when it's on it goes green like the WE button next to it". Lit while
                WolfRenderBackend is "vulkan" (llnavigationbar.cpp keeps the face in step with the setting, tints it green
-               like WE, greys it out with its own tooltip where no Vulkan device was found, and shows it on Wolf
-               Territories only like the other Wolf buttons). No control_name: the setting is a string, the click goes
+               like WE, greys it out with its own tooltip where no Vulkan device was found, and shows it on every grid
+               — sliding left into WE's slot when WE is hidden). No control_name: the setting is a string, the click goes
                through WolfVkBridge::chooseBackend and its restart notice. -->
 	    <button
 	     follows="left|top"

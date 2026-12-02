@@ -338,10 +338,10 @@ class LLPanelLandOptions
 {
 public:
     LLPanelLandOptions(LLSafeHandle<LLParcelSelection>& parcelp);
-    virtual ~LLPanelLandOptions();
-    /*virtual*/ bool postBuild();
-    /*virtual*/ void draw();
-    /*virtual*/ void refresh();
+    ~LLPanelLandOptions() override;
+    bool postBuild() override;
+    void draw() override;
+    void refresh() override;
     void onVisibilityChange(bool visible) override;
     static void receiveSkyPrivacy(const LLUUID& region_id, const std::vector<std::string>& strings);
 

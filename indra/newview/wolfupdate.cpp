@@ -65,6 +65,7 @@ extern char** environ;
 #include "wolfupdatechannel.h"
 #include "wolfupdatemanifest.h"
 #include "wolfcrashreport.h"
+#include "wolfsteam.h"
 #include "wolfvkbridge.h"
 
 extern std::string gWindowTitle;   // llappviewer.cpp
@@ -114,7 +115,7 @@ namespace
     /// What the title bar, the login screen and About add to the release name of a beta.
     const char* const BETA_SUFFIX = " (Beta)";
 
-    enum class Install { SELF, PACKAGED, MANUAL };
+    enum class Install { SELF, PACKAGED, STEAM, MANUAL };
 
     struct Offer
     {
@@ -274,6 +275,11 @@ namespace
 
     Install install_kind(std::string& where)
     {
+        if (!WolfSteam::allowSelfUpdater())
+        {
+            where.clear();
+            return Install::STEAM;
+        }
 #if LL_WINDOWS || LL_DARWIN
         where.clear();
         return Install::SELF;
@@ -511,6 +517,11 @@ namespace
             box->setEnabled(false);
             key = "wolf_beta_text_packaged";
         }
+        else if (install_kind(where) == Install::STEAM)
+        {
+            box->setEnabled(false);
+            key = "wolf_beta_text_steam";
+        }
         else if (box->get())
         {
             key = "wolf_beta_text_on";
@@ -548,6 +559,11 @@ void WolfUpdate::checkOnce()
 {
     if (sChecked) return;
     sChecked = true;
+    if (!WolfSteam::allowSelfUpdater())
+    {
+        sCheckAnswered = true;
+        return;
+    }
     if (!gSavedSettings.getBOOL(CHECK_SETTING)) return;
     LLCoros::instance().launch("WolfUpdate", []() { WolfUpdate::checkCoro(); });
 }
@@ -555,6 +571,7 @@ void WolfUpdate::checkOnce()
 // static
 void WolfUpdate::checkByHand()
 {
+    if (!WolfSteam::allowSelfUpdater()) return;
     // Help > Check for WolfViewer Updates. Works with WolfViewerCheckForUpdates off (the resident is asking now).
     if (sCheckRunning)
     {
@@ -740,6 +757,7 @@ namespace
             {
             case Install::SELF:     body = p->getString("body_self_" + platform, a); button = p->getString("button_update"); not_now = true; break;
             case Install::PACKAGED: body = p->getString("body_packaged", a); button = p->getString("button_ok"); break;
+            case Install::STEAM:    break;
             case Install::MANUAL:   body = p->getString("body_manual", a); button = p->getString("button_download_page"); not_now = true; break;
             }
             break;
@@ -809,6 +827,8 @@ namespace
         {
         case Install::PACKAGED:
             on_notice_not_now();   // "OK": the system's updater has it, nothing for us to run
+            return;
+        case Install::STEAM:
             return;
         case Install::MANUAL:
             LLWeb::loadURLExternal(DOWNLOAD_PAGE_URL);
@@ -981,6 +1001,9 @@ namespace
             if (gSavedSettings.getS32(told_setting()) >= sOffer.mRevision) return;
             gSavedSettings.setS32(told_setting(), sOffer.mRevision);
             LLNotificationsUtil::add("WolfUpdatePackaged", release_args());
+            return;
+        case Install::STEAM:
+            // SteamPipe owns client updates on Steam builds.
             return;
         case Install::MANUAL:
         {

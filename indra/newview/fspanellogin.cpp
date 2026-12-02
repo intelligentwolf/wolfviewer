@@ -65,6 +65,7 @@
 #include "lluictrlfactory.h"
 #include "llweb.h"
 #include "wolfgrid.h" // <FS:Wolf/> PATREON_URL
+#include "wolfsteam.h"
 #include "wolfupdate.h" // <WolfViewer 2026-11-05/> WolfUpdate::loginScreenShown (ticket 532)
 #include "llmediactrl.h"
 #include "llrootview.h"
@@ -330,7 +331,15 @@ FSPanelLogin::FSPanelLogin(const LLRect &rect,
     // supplying its own panel_fs_login.xml would not, and a missing link must not break login.
     if (LLTextBox* patreon_text = findChild<LLTextBox>("patreon_text"))
     {
-        patreon_text->setClickedCallback(onClickPatreon, NULL);
+        if (WolfSteam::allowExternalCheckout())
+        {
+            patreon_text->setClickedCallback(onClickPatreon, NULL);
+        }
+        else
+        {
+            patreon_text->setVisible(false);
+            patreon_text->setEnabled(false);
+        }
     }
     // <WolfViewer 2026-10-06> What's new (Paul: "a latest updates thing on the loading page"). findChild,
     // as patreon_text: a skin without the link must not break login.
@@ -1174,6 +1183,7 @@ void FSPanelLogin::onClickVersion(void*)
 //static
 void FSPanelLogin::onClickPatreon(void*)
 {
+    if (!WolfSteam::allowExternalCheckout()) return;
     LLWeb::loadURLExternal("https://wolf-grid.com/index.php?f=coffee");
 }
 

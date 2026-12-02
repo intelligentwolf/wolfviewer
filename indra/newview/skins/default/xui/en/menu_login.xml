@@ -101,6 +101,8 @@
         name="WolfCheckForUpdates">
            <menu_item_call.on_click
             function="Wolf.CheckForUpdates" />
+           <menu_item_call.on_visible
+            function="WolfSteam.AllowSelfUpdater" />
        </menu_item_call>
        <!-- [GRAPHICS HELPER 2026-10-11] the same window as Wolf World > Graphics Helper, before login -->
        <menu_item_call

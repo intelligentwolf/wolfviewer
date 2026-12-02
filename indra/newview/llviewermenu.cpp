@@ -53,6 +53,7 @@
 #include "wolftunnelgone.h"
 // <WolfViewer 2026-09-06> Wolf Territories-only features
 #include "wolfgrid.h"
+#include "wolfsteam.h"
 #include "wolfai.h"   // [FLOATER SPLIT 2026-09-11] WolfAI.CanUse
 #include "wolfaimode.h"   // [AI MODE 2026-11-05/]
 #include "wolffloatergreedy.h"   // [W104 FEATFIX 2026-11-11/] WolfGreedyGame (the Greedy HUD)
@@ -13254,6 +13255,8 @@ void initialize_menus()
     commit.add("Wolf.SpanScreensToggle", [](LLUICtrl*, const LLSD&) { WolfSpanScreens::toggle(); });
     // [BETA CHANNEL 2026-11-12] Help > Check for WolfViewer Updates (menu_viewer.xml and menu_login.xml): an answer every
     // time, an earlier "Not now" forgotten (wolfupdate.h checkByHand).
+    enable.add("WolfSteam.AllowSelfUpdater", [](LLUICtrl*, const LLSD&) -> bool { return WolfSteam::allowSelfUpdater(); });
+    enable.add("WolfSteam.AllowExternalCheckout", [](LLUICtrl*, const LLSD&) -> bool { return WolfSteam::allowExternalCheckout(); });
     commit.add("Wolf.CheckForUpdates", [](LLUICtrl*, const LLSD&) { WolfUpdate::checkByHand(); });
     // [COFFEE 2026-11-25] Paul: "add the buy me a coffee link to the viewers". Wolf World > Buy us a coffee and Help > Buy
     // us a coffee (menu_viewer.xml): the grid's virtual coffee shop (gridmanager coffee.php, index.php case "coffee"; the
@@ -13262,6 +13265,7 @@ void initialize_menus()
     // UseExternalBrowser instead. The address is kept here, not in wolfgrid.h, which 140 files include.
     commit.add("Wolf.BuyCoffee", [](LLUICtrl*, const LLSD&)
     {
+        if (!WolfSteam::allowExternalCheckout()) return;
         LLWeb::loadURLExternal("https://www.wolf-grid.com/index.php?f=coffee");
     });
     enable.add("Wolf.SpanScreensOn", [](LLUICtrl*, const LLSD&) -> bool { return WolfSpanScreens::isOn(); });

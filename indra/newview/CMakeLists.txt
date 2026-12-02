@@ -929,6 +929,7 @@ set(viewer_SOURCE_FILES
     wolfflight.cpp
     wolfflightdeck.cpp
     wolfupdate.cpp
+    wolfsteam.cpp
     wolfnaturalwater.cpp
     wolfparcelbitmap.cpp
     wolfobjectprops.cpp
@@ -2018,6 +2019,7 @@ set(viewer_HEADER_FILES
     wolfflight.h
     wolfflightdeck.h
     wolfupdate.h
+    wolfsteam.h
     wolfupdatechannel.h
     wolfupdatemanifest.h
     wolfnaturalwater.h
@@ -2788,6 +2790,15 @@ add_executable(${VIEWER_BINARY_NAME}
     MACOSX_BUNDLE
     ${viewer_SOURCE_FILES}
     )
+
+option(WOLF_STEAM_BUILD "Build WolfViewer for distribution via Steam / SteamPipe" OFF)
+set(WOLF_STEAM_APPID "0" CACHE STRING "Optional compiled-in Steam AppID")
+if (WOLF_STEAM_BUILD)
+  target_compile_definitions(${VIEWER_BINARY_NAME} PRIVATE WOLF_STEAM_BUILD=1)
+endif ()
+if (WOLF_STEAM_APPID MATCHES "^[1-9][0-9]*$")
+  target_compile_definitions(${VIEWER_BINARY_NAME} PRIVATE WOLF_STEAM_APPID=${WOLF_STEAM_APPID})
+endif ()
 
 # GCC 16.2's interprocedural array-bounds analysis reports virtual destructor
 # calls as overrunning unrelated base-class allocations in these sources:

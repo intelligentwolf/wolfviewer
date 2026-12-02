@@ -28,6 +28,9 @@
 	<string name="wolf_beta_text_packaged">
 		This copy was installed from the Linux package repository, which carries full releases only. To try betas, install the download from the website instead.
 	</string>
+	<string name="wolf_beta_text_steam">
+		Updates and beta branches for this copy are managed through Steam (Properties &#8594; Betas in your Steam Library).
+	</string>
 	<string name="EmbeddedItemNotSet">
 		Not set
 	</string>

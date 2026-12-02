@@ -113,6 +113,7 @@
 #include "llweb.h"   // <WolfViewer 2026-10-05/> Wolf Grid button
 #include "wolfai.h"   // [WOLF AI CREDITS 2026-10-24/] the AI balance beside the money
 #include "wolfgrid.h"
+#include "wolfsteam.h"
 #include "rlvhandler.h"
 
 //
@@ -471,7 +472,14 @@ bool LLStatusBar::postBuild()
     mWolfCoffeeBtn = findChild<LLButton>("wolf_coffee_btn");
     if (mWolfCoffeeBtn)
     {
-        mWolfCoffeeBtn->setCommitCallback([](LLUICtrl*, const LLSD&) { LLWeb::loadURLExternal("https://www.wolf-grid.com/index.php?f=coffee"); });
+        if (WolfSteam::allowExternalCheckout())
+        {
+            mWolfCoffeeBtn->setCommitCallback([](LLUICtrl*, const LLSD&) { LLWeb::loadURLExternal("https://www.wolf-grid.com/index.php?f=coffee"); });
+        }
+        else
+        {
+            mWolfCoffeeBtn->setVisible(false);
+        }
     }
 
     updateBalancePanelPosition();
@@ -1384,7 +1392,7 @@ void LLStatusBar::updateWolfGridButtonPosition()
     // [COFFEE 2026-11-27] Shown on every grid (Second Life and other OpenSim grids included), as the Wolf Grid button and
     // the login-screen coffee button: coffee.php offers "Create a free account" alongside Log in so anyone can get a free
     // Wolf Territories inventory for their virtual coffee cup and cake.
-    const bool coffee_allowed = mWolfCoffeeBtn && !mouselook;
+    const bool coffee_allowed = mWolfCoffeeBtn && !mouselook && WolfSteam::allowExternalCheckout();
     const S32 menu_right = gMenuBarView ? gMenuBarView->getRightmostMenuEdge() : 0;
     const LLRect balance = mBalancePanel->getRect();
 

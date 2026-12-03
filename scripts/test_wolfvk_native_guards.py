@@ -11,6 +11,10 @@ Verifies that when LLWindow::sWolfNativeVulkan / gGLManager.mIsNativeVulkan is a
 """
 
 from pathlib import Path
+import json
+import re
+import shutil
+import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +81,39 @@ def main() -> None:
     native_src = read("indra/newview/wolfvknative.cpp")
     assert "WolfVkSurface::resize(" in native_src
     assert "gGLManager.mGLVersion = 4.1f;" in native_src
-    assert "std::min<uint32_t>(16u, info.mProperties.limits.maxPerStageDescriptorSamplers)" in native_src
+    assert "std::min<uint32_t>(32u, sDevice.maxPerStageSamplers())" in native_src
+    assert "uint8_t mPushBytes[WolfVkProgram::MAX_PROMOTED_PUSH_CONSTANT_BYTES]" in native_src
+    assert "static_assert(sizeof(PassOp::mPushBytes) == WolfVkProgram::MAX_PROMOTED_PUSH_CONSTANT_BYTES" in native_src
+
+    pipe_hdr = read("indra/llrender/vk/wolfvkpipeline.h")
+    assert "static constexpr uint32_t MAX_PROMOTED_PUSH_CONSTANT_BYTES = 256u;" in pipe_hdr
+    pipe_src = read("indra/llrender/vk/wolfvkpipeline.cpp")
+    assert "std::min<uint32_t>(device.limits().maxPushConstantsSize, MAX_PROMOTED_PUSH_CONSTANT_BYTES)" in pipe_src
+    assert "tryPromoteVertexUniformsToPushConstants(vert, max_pc_bytes, promoted_vert)" in pipe_src
+
+    sh_vk = read("scripts/shader_vulkan.py")
+    assert "wolf_frag_out_%s_%d" in sh_vk
+
+    spirv_cross = shutil.which("spirv-cross")
+    spv_dir = ROOT / "indra/newview/app_settings/shaders/spv"
+    manifest_path = spv_dir / "manifest.json"
+    if spirv_cross and manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        sky_spvs = sorted({v["spv"] for v in manifest.values() if "Wolf Env Sky Dome" in v.get("names", [])})
+        assert sky_spvs, "Wolf Env Sky Dome missing from spv/manifest.json"
+        frag_spv = spv_dir / f"{sky_spvs[0]}.frag.spv"
+        msl = subprocess.check_output(
+            [spirv_cross, "--msl", "--msl-version", "30100",
+             "--msl-argument-buffers", "--msl-argument-buffer-tier", "1",
+             "--msl-enable-frag-output-mask", "1", str(frag_spv)],
+            text=True,
+        )
+        m = re.search(r"struct main0_out\s*\{(.*?)\};", msl, re.S)
+        assert m, f"Missing struct main0_out in {frag_spv}"
+        for line in m.group(1).splitlines():
+            s = line.strip()
+            if s:
+                assert "[[" in s, f"Unattributed main0_out member in {frag_spv}: {s}"
 
     print("PASS: all native Vulkan source-level guards verified")
 

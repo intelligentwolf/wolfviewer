@@ -79,6 +79,10 @@ VkDescriptorPool WolfVkFrameUniforms::createPool(std::string& error)
     const VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8192 }, { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768 } };
     VkDescriptorPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;   // :240
+    if (mDevice->updateAfterBindSamplers())
+    {
+        pool.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+    }
     pool.maxSets = 8192;
     pool.poolSizeCount = 2;
     pool.pPoolSizes = sizes;

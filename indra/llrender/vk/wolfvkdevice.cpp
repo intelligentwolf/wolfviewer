@@ -518,6 +518,29 @@ bool WolfVkDevice::queryPhysicalDevices(std::string& error)
             gVk.vkGetPhysicalDeviceFeatures2(handle, &f2);
             d.mHasHostQueryReset = hqr.hostQueryReset == VK_TRUE;
         }
+        const bool desc_idx_ext = api12 || hasExtension(exts, VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME);
+        if (desc_idx_ext && gVk.vkGetPhysicalDeviceFeatures2 && gVk.vkGetPhysicalDeviceProperties2 && (api11 || mInstanceVersion >= VK_API_VERSION_1_1))
+        {
+            VkPhysicalDeviceDescriptorIndexingFeatures dif{};
+            dif.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+            VkPhysicalDeviceFeatures2 f2{};
+            f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            f2.pNext = &dif;
+            gVk.vkGetPhysicalDeviceFeatures2(handle, &f2);
+            d.mHasUpdateAfterBindSamplers = dif.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE;
+
+            VkPhysicalDeviceDescriptorIndexingProperties dip{};
+            dip.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+            VkPhysicalDeviceProperties2 p2{};
+            p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            p2.pNext = &dip;
+            gVk.vkGetPhysicalDeviceProperties2(handle, &p2);
+            d.mMaxUpdateAfterBindPerStageSamplers = dip.maxPerStageDescriptorUpdateAfterBindSamplers;
+            d.mMaxUpdateAfterBindPerStageSampledImages = dip.maxPerStageDescriptorUpdateAfterBindSampledImages;
+            d.mMaxUpdateAfterBindPerStageResources = dip.maxPerStageUpdateAfterBindResources;
+            d.mMaxUpdateAfterBindDescriptorSetSamplers = dip.maxDescriptorSetUpdateAfterBindSamplers;
+            d.mMaxUpdateAfterBindDescriptorSetSampledImages = dip.maxDescriptorSetUpdateAfterBindSampledImages;
+        }
 
         // [W114-VULKAN MAC 2026-11-26] VK_KHR_portability_subset (MoltenVK): what the device leaves out of full Vulkan
         if (d.mHasPortabilitySubset)
@@ -778,6 +801,19 @@ bool WolfVkDevice::createDevice(VkSurfaceKHR surface, std::string& error)
     {
         extensions.push_back(VK_EXT_HOST_QUERY_RESET_EXTENSION_NAME);
     }
+    // Only enable descriptorBindingSampledImageUpdateAfterBind when legacy per-stage sampler limit < 32 (MoltenVK = 16)
+    // and Tier-2 Argument Buffers raise the UpdateAfterBind limits to >= 32 (Desktop drivers stay unchanged).
+    const bool want_uab_samplers = (mChosen.mProperties.limits.maxPerStageDescriptorSamplers < 32u)
+        && mChosen.mHasUpdateAfterBindSamplers
+        && (mChosen.mMaxUpdateAfterBindPerStageSamplers >= 32u)
+        && (mChosen.mMaxUpdateAfterBindPerStageSampledImages >= 32u)
+        && (mChosen.mMaxUpdateAfterBindPerStageResources >= 32u)
+        && (mChosen.mMaxUpdateAfterBindDescriptorSetSamplers >= 32u)
+        && (mChosen.mMaxUpdateAfterBindDescriptorSetSampledImages >= 32u);
+    if (want_uab_samplers && !api12)
+    {
+        extensions.push_back(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME);
+    }
     if (!api11 && mChosen.mHasDedicatedAllocation)
     {
         extensions.push_back(VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME);
@@ -844,10 +880,14 @@ bool WolfVkDevice::createDevice(VkSurfaceKHR surface, std::string& error)
     VkPhysicalDeviceImageCompressionControlFeaturesEXT compression{};
     compression.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
     compression.imageCompressionControl = VK_TRUE;
+    VkPhysicalDeviceDescriptorIndexingFeatures desc_indexing{};
+    desc_indexing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    desc_indexing.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
     void* feature_chain = nullptr;
     if (compression_query && mChosen.mImageCompressionControlFeature) { compression.pNext = feature_chain; feature_chain = &compression; }
     if (mChosen.mHasTimelineSemaphore) { timeline.pNext = feature_chain; feature_chain = &timeline; }
     if (mChosen.mHasHostQueryReset) { host_query_reset.pNext = feature_chain; feature_chain = &host_query_reset; }
+    if (want_uab_samplers) { desc_indexing.pNext = feature_chain; feature_chain = &desc_indexing; }
     if (mChosen.mSwapchainMaintenance1) { maintenance.pNext = feature_chain; feature_chain = &maintenance; }
     if (mChosen.mHasDepthClipControl) { depth_clip.pNext = feature_chain; feature_chain = &depth_clip; }
     // [W114-VULKAN MAC 2026-11-26] VK_KHR_portability_subset: the features the device offers, enabled. The spec's valid
@@ -897,6 +937,7 @@ bool WolfVkDevice::createDevice(VkSurfaceKHR surface, std::string& error)
     mGlDepthRange = mChosen.mHasDepthClipControl;
     mGeometryShaders = features.geometryShader == VK_TRUE;
     mHostQueryReset = mChosen.mHasHostQueryReset;
+    mUpdateAfterBindSamplers = want_uab_samplers;
     mCompressionQuery = compression_query;
     if (!WolfVkLoader::loadDeviceFunctions(mDevice, error))
     {
@@ -930,7 +971,8 @@ bool WolfVkDevice::createDevice(VkSurfaceKHR surface, std::string& error)
     }
 
     LL_INFOS("Vulkan") << "Device created: " << aboutLine() << ", queue family " << mChosen.mGraphicsPresentFamily
-                       << ", " << mFrames.size() << " frames in flight" << (mTimeline != VK_NULL_HANDLE ? ", timeline semaphore" : ", fences only") << LL_ENDL;
+                       << ", " << mFrames.size() << " frames in flight" << (mTimeline != VK_NULL_HANDLE ? ", timeline semaphore" : ", fences only")
+                       << (mUpdateAfterBindSamplers ? ", updateAfterBind samplers (" + std::to_string(maxPerStageSamplers()) + "/stage)" : "") << LL_ENDL;
     return true;
 }
 
@@ -1954,6 +1996,7 @@ void WolfVkDevice::destroyDeviceObjects()
     mGlDepthRange = false;
     mGeometryShaders = false;
     mCompressionQuery = false;
+    mUpdateAfterBindSamplers = false;
 }
 
 void WolfVkDevice::abandon(const std::string& why)
@@ -1973,6 +2016,7 @@ void WolfVkDevice::destroy()
     mGlDepthRange = false;
     mGeometryShaders = false;
     mCompressionQuery = false;
+    mUpdateAfterBindSamplers = false;
     if (mDevice != VK_NULL_HANDLE && mHung)
     {
         // nothing can be waited for or safely destroyed: the handles are abandoned to the driver (process exit cleans up)

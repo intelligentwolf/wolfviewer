@@ -37,7 +37,7 @@
         <panel background_visible="false" follows="left|top|right" height="826" layout="topleft" left="0" name="form_panel" top="0" width="448">
         <text follows="left|top" height="58" layout="topleft" left="12" name="intro" top="0" width="436" wrap="true">Found a flea, or got an idea? Wolves get fleas, and so do viewers. Tell the support team what went wrong, or what you would like, and we will pick it off. This opens a support ticket on wolf-grid.com; we reply there and by email.</text>
 
-        <radio_group follows="left|top" height="20" layout="topleft" left="12" name="kind" top="62" width="436" draw_border="false">
+        <radio_group follows="left|top" height="20" layout="topleft" left="12" name="kind" top="62" width="436">
             <radio_item type="string" follows="left|top" height="20" layout="topleft" left="0" top="0" width="180" label="Something's broken" name="kind_broken" />
             <radio_item type="string" follows="left|top" height="20" layout="topleft" left="200" top="0" width="180" label="I have an idea" name="kind_idea" />
         </radio_group>

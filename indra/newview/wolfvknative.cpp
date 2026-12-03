@@ -2516,7 +2516,7 @@ namespace
         VkDescriptorSet mSet2 = VK_NULL_HANDLE;
         uint32_t mSet0Offsets[2] = {};
         uint32_t mSet2Offsets[8] = {};
-        uint8_t mPushBytes[256] = {};
+        uint8_t mPushBytes[WolfVkProgram::MAX_PROMOTED_PUSH_CONSTANT_BYTES] = {};
 
         VkViewport mViewport{};
         VkRect2D mScissor{};
@@ -2550,7 +2550,11 @@ namespace
         VkPipelineLayout cur_desc_layout = VK_NULL_HANDLE;
         VkPipelineLayout cur_push_layout = VK_NULL_HANDLE;
         uint16_t cur_push_size = 0;
-        uint8_t cur_push[256] = {};
+        uint8_t cur_push[WolfVkProgram::MAX_PROMOTED_PUSH_CONSTANT_BYTES] = {};
+        static_assert(sizeof(PassOp::mPushBytes) == WolfVkProgram::MAX_PROMOTED_PUSH_CONSTANT_BYTES,
+                      "PassOp push buffer must match WolfVkProgram promotion cap");
+        static_assert(sizeof(cur_push) == sizeof(PassOp::mPushBytes),
+                      "replayOpsSlice push cache must match PassOp push buffer");
         VkDescriptorSet cur_set[3] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
         uint8_t cur_off_cnt[3] = { 0, 0, 0 };
         uint32_t cur_offs[3][8] = {};
@@ -4077,12 +4081,19 @@ namespace
             mirror.prepareSamplers(sUniforms, infos, max_binding, fallback_2d, set1);
         }
 
+        if (push_data && push_size > sizeof(PassOp::mPushBytes))
+        {
+            warnOnce("push_const_overflow_" + shader->mName,
+                     "Skipped draw: vertex push constants (" + std::to_string(push_size) + " B) exceed PassOp capacity for '" + shader->mName + "'");
+            return true;
+        }
+
         // Queue PassOp for inline or 4-thread parallel secondary command buffer execution
         sPassOps.emplace_back();
         PassOp& op = sPassOps.back();
         op.mPipeline = pipeline;
         op.mLayout = program.pipelineLayout();
-        if (push_data && push_size > 0 && push_size <= sizeof(op.mPushBytes))
+        if (push_data && push_size > 0)
         {
             op.mPushSize = static_cast<uint16_t>(push_size);
             memcpy(op.mPushBytes, push_data, push_size);
@@ -4216,13 +4227,9 @@ namespace
         gGLManager.mVRAM = detected_mb;
         gGLManager.mVRAMDetected = static_cast<S32>(gGLManager.mVRAM);
 
-        // Capability limits from VkPhysicalDeviceLimits
+        // Capability limits from VkPhysicalDeviceLimits (and UpdateAfterBind Tier-2 sampler limits when enabled)
         gGLManager.mGLMaxTextureSize = static_cast<S32>(std::min<uint32_t>(16384u, info.mProperties.limits.maxImageDimension2D));
-#if LL_DARWIN
-        gGLManager.mNumTextureImageUnits = static_cast<S32>(std::min<uint32_t>(16u, info.mProperties.limits.maxPerStageDescriptorSamplers));
-#else
-        gGLManager.mNumTextureImageUnits = static_cast<S32>(std::min<uint32_t>(32u, info.mProperties.limits.maxPerStageDescriptorSamplers));
-#endif
+        gGLManager.mNumTextureImageUnits = static_cast<S32>(std::min<uint32_t>(32u, sDevice.maxPerStageSamplers()));
         gGLManager.mMaxVaryingVectors = static_cast<S32>(std::max<uint32_t>(16u, info.mProperties.limits.maxVertexOutputComponents / 4u));
         gGLManager.mMaxUniformBlockSize = static_cast<S32>(std::min<uint32_t>(65536u, info.mProperties.limits.maxUniformBufferRange));
         gGLManager.mGLMaxVertexRange = 1048576;
@@ -5732,6 +5739,12 @@ U32 drawShadowBatchPage(LLGLSLShader* batch_shader, S32 page_id, U64 matrix_toke
     {
         return 0;
     }
+    if (push_data && push_size > sizeof(PassOp::mPushBytes))
+    {
+        warnOnce("push_const_overflow_" + batch_shader->mName,
+                 "Skipped indirect draw: vertex push constants (" + std::to_string(push_size) + " B) exceed PassOp capacity for '" + batch_shader->mName + "'");
+        return 0;
+    }
 
     VkViewport vp{};
     VkRect2D sc{};
@@ -5770,7 +5783,7 @@ U32 drawShadowBatchPage(LLGLSLShader* batch_shader, S32 page_id, U64 matrix_toke
             op.mKind = PassOpKind::DrawIndexedIndirect;
             op.mPipeline = pipe;
             op.mLayout = program.pipelineLayout();
-            if (push_data && push_size > 0 && push_size <= sizeof(op.mPushBytes))
+            if (push_data && push_size > 0)
             {
                 op.mPushSize = static_cast<uint16_t>(push_size);
                 memcpy(op.mPushBytes, push_data, push_size);

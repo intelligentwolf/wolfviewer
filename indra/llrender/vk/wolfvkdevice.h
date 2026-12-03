@@ -86,6 +86,14 @@ struct WolfVkPhysicalDeviceInfo
     bool mTriangleFans = true;
     uint32_t mMinVertexStrideAlignment = 1;
     bool mHasHostQueryReset = false;                     // Vulkan 1.2 hostQueryReset or VK_EXT_host_query_reset
+    // Vulkan 1.2 / VK_EXT_descriptor_indexing: on MoltenVK Tier-2 Argument Buffers (Apple Silicon), legacy
+    // maxPerStageDescriptorSamplers is 16 while UpdateAfterBind samplers allow up to maxArgumentBufferSamplerCount (2048).
+    bool mHasUpdateAfterBindSamplers = false;
+    uint32_t mMaxUpdateAfterBindPerStageSamplers = 0;
+    uint32_t mMaxUpdateAfterBindPerStageSampledImages = 0;
+    uint32_t mMaxUpdateAfterBindPerStageResources = 0;
+    uint32_t mMaxUpdateAfterBindDescriptorSetSamplers = 0;
+    uint32_t mMaxUpdateAfterBindDescriptorSetSampledImages = 0;
     uint32_t mGraphicsPresentFamily = UINT32_MAX;        // chosen queue family, set by createDevice
 
     std::string name() const { return mProperties.deviceName; }
@@ -187,6 +195,12 @@ public:
     bool depthClamp() const { return mDepthClamp; }
     bool multiDrawIndirect() const { return mMultiDrawIndirect && mDevice != VK_NULL_HANDLE; }
     bool hostQueryReset() const { return mHostQueryReset && mDevice != VK_NULL_HANDLE && gVk.vkResetQueryPool != nullptr; }
+    bool updateAfterBindSamplers() const { return mUpdateAfterBindSamplers && mDevice != VK_NULL_HANDLE; }
+    uint32_t maxPerStageSamplers() const { return mUpdateAfterBindSamplers ? mChosen.mMaxUpdateAfterBindPerStageSamplers : mChosen.mProperties.limits.maxPerStageDescriptorSamplers; }
+    uint32_t maxPerStageSampledImages() const { return mUpdateAfterBindSamplers ? mChosen.mMaxUpdateAfterBindPerStageSampledImages : mChosen.mProperties.limits.maxPerStageDescriptorSampledImages; }
+    uint32_t maxPerStageResources() const { return mUpdateAfterBindSamplers ? mChosen.mMaxUpdateAfterBindPerStageResources : mChosen.mProperties.limits.maxPerStageResources; }
+    uint32_t maxDescriptorSetSamplers() const { return mUpdateAfterBindSamplers ? mChosen.mMaxUpdateAfterBindDescriptorSetSamplers : mChosen.mProperties.limits.maxDescriptorSetSamplers; }
+    uint32_t maxDescriptorSetSampledImages() const { return mUpdateAfterBindSamplers ? mChosen.mMaxUpdateAfterBindDescriptorSetSampledImages : mChosen.mProperties.limits.maxDescriptorSetSampledImages; }
     void setStagingRing(WolfVkStagingRing* ring) { mStagingRing = ring; }
     WolfVkStagingRing* stagingRing() const { return mStagingRing; }
     void setFramesInFlight(uint32_t count) { if (mDevice == VK_NULL_HANDLE) mConfig.mFramesInFlight = count; }
@@ -343,6 +357,7 @@ private:
     bool mGeometryShaders = false; // [GEOMETRY 2026-11-26] the device was created with VkPhysicalDeviceFeatures::geometryShader
     bool mMultiDrawIndirect = false; // multiDrawIndirect + drawIndirectFirstInstance enabled
     bool mHostQueryReset = false;    // hostQueryReset enabled
+    bool mUpdateAfterBindSamplers = false; // descriptorBindingSampledImageUpdateAfterBind enabled (e.g. MoltenVK Tier-2)
     WolfVkStagingRing* mStagingRing = nullptr;
     bool mCompressionQuery = false;   // the device was created with VK_EXT_image_compression_control (debug query only)
     static bool sCompressionQueryWanted;

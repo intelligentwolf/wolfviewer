@@ -90,6 +90,10 @@ public:
     // [VULKAN G-BUFFER S2 2026-11-26] the viewer's own std140 blocks: shader_vulkan.py gives them set 2 with
     // LLGLSLShader::UniformBlock's order as the binding (llglslshader.h UB_REFLECTION_PROBES 0 .. UB_WOLF_EEP_GAINS 4)
     static constexpr uint32_t SET_BLOCKS = 2;
+    // Cap promoted WolfUniformsV push-constant blocks to 256 bytes (matching NVIDIA/desktop limits and PassOp::mPushBytes)
+    // so drivers reporting larger limits (e.g. MoltenVK 4096 B) keep >256 B blocks in Set 0 dynamic UBOs instead of
+    // overflowing fixed PassOp storage.
+    static constexpr uint32_t MAX_PROMOTED_PUSH_CONSTANT_BYTES = 256u;
     struct BlockBinding
     {
         std::string mName;      // the block's name (ReflectionProbes, ...)

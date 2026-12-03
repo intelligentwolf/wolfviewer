@@ -163,8 +163,9 @@ bool WolfVkProgram::create(WolfVkDevice& device, const std::string& name, const 
         return false;
     }
     std::vector<uint32_t> promoted_vert;
+    const uint32_t max_pc_bytes = std::min<uint32_t>(device.limits().maxPushConstantsSize, MAX_PROMOTED_PUSH_CONSTANT_BYTES);
     const bool use_promoted_vert = geom.empty() &&
-        tryPromoteVertexUniformsToPushConstants(vert, device.limits().maxPushConstantsSize, promoted_vert);
+        tryPromoteVertexUniformsToPushConstants(vert, max_pc_bytes, promoted_vert);
     const std::vector<uint32_t>& eff_vert = use_promoted_vert ? promoted_vert : vert;
     if (!buildStage(device, mVertex, eff_vert, "WolfUniformsV", error) || !buildStage(device, mFragment, frag, "WolfUniformsF", error)
         || (!geom.empty() && !buildStage(device, mGeometry, geom, "", error)))
@@ -323,6 +324,17 @@ bool WolfVkProgram::create(WolfVkDevice& device, const std::string& name, const 
     set1.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     set1.bindingCount = static_cast<uint32_t>(sampler_bindings.size());
     set1.pBindings = sampler_bindings.empty() ? nullptr : sampler_bindings.data();
+    std::vector<VkDescriptorBindingFlags> sampler_flags;
+    VkDescriptorSetLayoutBindingFlagsCreateInfo set1_flags{};
+    if (device.updateAfterBindSamplers() && !sampler_bindings.empty())
+    {
+        set1.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+        sampler_flags.assign(sampler_bindings.size(), VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT);
+        set1_flags.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+        set1_flags.bindingCount = static_cast<uint32_t>(sampler_flags.size());
+        set1_flags.pBindingFlags = sampler_flags.data();
+        set1.pNext = &set1_flags;
+    }
     res = gVk.vkCreateDescriptorSetLayout(dev, &set1, nullptr, &mSamplerSetLayout);
     if (res != VK_SUCCESS)
     {
@@ -402,6 +414,10 @@ bool WolfVkProgram::create(WolfVkDevice& device, const std::string& name, const 
     // stages); "accessible" to a stage = the binding's stageFlags has its bit (chapters/limits.adoc:151-165).
     {
         const VkPhysicalDeviceLimits& lim = device.limits();
+        const uint32_t max_per_stage_samplers = device.maxPerStageSamplers();
+        const uint32_t max_per_stage_images = device.maxPerStageSampledImages();
+        const uint32_t max_set_samplers = device.maxDescriptorSetSamplers();
+        const uint32_t max_set_images = device.maxDescriptorSetSampledImages();
         const VkShaderStageFlags stage_bits[3] = { VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_FRAGMENT_BIT };
         const char* stage_names[3] = { "vertex", "geometry", "fragment" };
         uint32_t samplers_all = 0, dynamic_all = 0;
@@ -416,15 +432,15 @@ bool WolfVkProgram::create(WolfVkDevice& device, const std::string& name, const 
             for (const VkDescriptorSetLayoutBinding& lb : uniform_bindings) if (lb.stageFlags & stage_bits[st]) buffers_stage += lb.descriptorCount;
             for (const VkDescriptorSetLayoutBinding& lb : block_bindings) if (lb.stageFlags & stage_bits[st]) buffers_stage += lb.descriptorCount;
             mStageResources[st] = samplers_stage + buffers_stage;
-            if (samplers_stage > lim.maxPerStageDescriptorSamplers)
+            if (samplers_stage > max_per_stage_samplers)
             {
                 over = std::string("its ") + stage_names[st] + " stage uses " + std::to_string(samplers_stage) + " samplers and this device allows "
-                     + std::to_string(lim.maxPerStageDescriptorSamplers) + " per stage (maxPerStageDescriptorSamplers)";
+                     + std::to_string(max_per_stage_samplers) + " per stage";
             }
-            else if (samplers_stage > lim.maxPerStageDescriptorSampledImages)
+            else if (samplers_stage > max_per_stage_images)
             {
                 over = std::string("its ") + stage_names[st] + " stage uses " + std::to_string(samplers_stage) + " sampled images and this device allows "
-                     + std::to_string(lim.maxPerStageDescriptorSampledImages) + " per stage (maxPerStageDescriptorSampledImages)";
+                     + std::to_string(max_per_stage_images) + " per stage";
             }
             else if (buffers_stage > lim.maxPerStageDescriptorUniformBuffers)
             {
@@ -432,15 +448,15 @@ bool WolfVkProgram::create(WolfVkDevice& device, const std::string& name, const 
                      + std::to_string(lim.maxPerStageDescriptorUniformBuffers) + " per stage (maxPerStageDescriptorUniformBuffers)";
             }
         }
-        if (over.empty() && samplers_all > lim.maxDescriptorSetSamplers)
+        if (over.empty() && samplers_all > max_set_samplers)
         {
-            over = "it uses " + std::to_string(samplers_all) + " samplers and this device allows " + std::to_string(lim.maxDescriptorSetSamplers)
-                 + " in a pipeline layout (maxDescriptorSetSamplers)";
+            over = "it uses " + std::to_string(samplers_all) + " samplers and this device allows " + std::to_string(max_set_samplers)
+                 + " in a pipeline layout";
         }
-        if (over.empty() && samplers_all > lim.maxDescriptorSetSampledImages)
+        if (over.empty() && samplers_all > max_set_images)
         {
-            over = "it uses " + std::to_string(samplers_all) + " sampled images and this device allows " + std::to_string(lim.maxDescriptorSetSampledImages)
-                 + " in a pipeline layout (maxDescriptorSetSampledImages)";
+            over = "it uses " + std::to_string(samplers_all) + " sampled images and this device allows " + std::to_string(max_set_images)
+                 + " in a pipeline layout";
         }
         if (over.empty() && dynamic_all > lim.maxDescriptorSetUniformBuffersDynamic)
         {
@@ -991,7 +1007,7 @@ VkPipeline WolfVkPipelineCache::build(const WolfVkProgram& program, const WolfVk
     // VkPhysicalDeviceLimits::maxPerStageResources" (vulkan_core.h:3605); "For the fragment shader stage the framebuffer
     // color attachments also count against this limit" (chapters/limits.adoc:289-290), known only here.
     {
-        const uint32_t limit = mDevice->limits().maxPerStageResources;
+        const uint32_t limit = mDevice->maxPerStageResources();
         const uint32_t need[3] = { program.stageResources(0), program.hasGeometry() ? program.stageResources(1) : 0u,
                                    program.stageResources(2) + state.mColorAttachments };
         const char* stage_names[3] = { "vertex", "geometry", "fragment" };

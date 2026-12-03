@@ -339,6 +339,7 @@ def transform(glslang, cache_dir, job, unit_path):
     # ---- gather: loose uniforms per stage, samplers per program, io per stage
     sampler_decls = {}             # name -> (type, array_size)
     vert_ins, vert_outs, frag_ins, frag_outs = {}, {}, {}, {}
+    frag_out_quals = {}            # fragment out name -> qualifiers string
     geom_ins, geom_outs = {}, {}   # [GEOMETRY 2026-11-26] interface/normaldebugG.glsl: "in vec4 normal_g[];" / "out vec4 vertex_color;"
     explicit_loc = {}              # (stage, direction, name) -> the source's own layout(location = N)
     per_unit = []                  # per unit: dict of parsed line kinds
@@ -414,6 +415,8 @@ def transform(glslang, cache_dir, job, unit_path):
                     out.error = "%s %s %s declared as %s and %s" % (u.stage, direction, name, prev, (typ, n))
                     return out
                 target[name] = (typ, n)
+                if u.stage == "frag" and direction == "out" and quals.strip():
+                    frag_out_quals[name] = quals.strip()
                 if explicit is not None:
                     key = (u.stage, direction, name)
                     if explicit_loc.get(key, int(explicit)) != int(explicit):
@@ -475,10 +478,20 @@ def transform(glslang, cache_dir, job, unit_path):
         else:
             attribs[name] = extra
             extra += _io_locations(vert_ins[name][0], vert_ins[name][1], all_pre)
-    frag_out_sizes = {name: frag_outs[name][1] or 1 for name in frag_outs}
+    frag_out_sizes = {name: _io_locations(frag_outs[name][0], frag_outs[name][1], all_pre) for name in frag_outs}
     frag_out_explicit = {name: explicit_loc[("frag", "out", name)] for name in frag_outs if ("frag", "out", name) in explicit_loc}
     frag_out_loc = _assign_locations(sorted(frag_outs, key=lambda s: (s != "frag_color" and s != "frag_data", s)), frag_out_sizes, frag_out_explicit)
     loc = max([frag_out_loc[name] + frag_out_sizes[name] for name in frag_out_loc] or [0])
+    # [MAC METAL FIX 2026-12-03] Array fragment outputs (`out vec4 frag_data[4];`) are scalarized in SPIR-V
+    # (`layout(location = k) out vec4 wolf_frag_out_frag_data_k;`), backed by a global `vec4 frag_data[4];` that
+    # wolf_main() writes and main() copies out. Keeping them as an array causes SPIRV-Cross to emit unattributed fields
+    # in MSL `main0_out` whenever MoltenVK masks off unused attachments (e.g., 1-attachment probe/reflection targets),
+    # failing Metal pipeline creation (VK_ERROR_INITIALIZATION_FAILED).
+    frag_array_outs = {}
+    for name in sorted(frag_outs):
+        typ, n = frag_outs[name]
+        if n > 0:
+            frag_array_outs[name] = (frag_out_loc[name], _io_locations(typ, 0, all_pre), typ, n, frag_out_quals.get(name, ""))
     # [COVERAGE 2026-11-08] one more fragment output, wolf_coverage, written 1.0 by every fragment that reaches the end
     # of main (a discard never gets there). The Vulkan renderer draws into its own layer and lays it over the OpenGL
     # picture by this coverage, not by the shader's alpha: GL passes drawn with the alpha write masked off (the
@@ -556,6 +569,9 @@ def transform(glslang, cache_dir, job, unit_path):
                 new_lines.append("layout(std140, set = %d, binding = %d) uniform %s %s" % (VIEWER_BLOCK_SET, VIEWER_BLOCKS.index(name), name, brace))
             elif kind[0] == "io":
                 _, direction, name, quals, typ, n = kind
+                if u.stage == "frag" and direction == "out" and n > 0:
+                    new_lines.append("%s %s[%d];" % (typ, name, n))
+                    continue
                 if u.stage == "vert" and direction == "in":
                     location = attribs[name]
                 elif u.stage == "frag" and direction == "out":
@@ -570,8 +586,23 @@ def transform(glslang, cache_dir, job, unit_path):
         if u.stage == "frag":
             text, n_main = MAIN_RE.subn("void wolf_main()", text, count=1)
             if n_main:
-                text += ("\n\nlayout(location = %d) out float wolf_coverage;\n"
-                         "void main()\n{\n    wolf_main();\n    wolf_coverage = 1.0;\n}\n" % out.coverage_location)
+                scalar_decls = []
+                scalar_copies = []
+                unit_frag_arrays = {kind[2] for kind in kinds.values() if kind and kind[0] == "io" and kind[1] == "out" and kind[5] > 0}
+                for name in sorted(frag_array_outs):
+                    base_loc, elem_locs, typ, n, quals = frag_array_outs[name]
+                    if name not in unit_frag_arrays:
+                        scalar_decls.append("%s %s[%d];" % (typ, name, n))
+                    q_str = (quals + " ") if quals else ""
+                    for k in range(n):
+                        scalar_name = "wolf_frag_out_%s_%d" % (name, k)
+                        scalar_decls.append("layout(location = %d) %sout %s %s;" % (base_loc + k * elem_locs, q_str, typ, scalar_name))
+                        scalar_copies.append("    %s = %s[%d];" % (scalar_name, name, k))
+                prefix_decls = ("\n".join(scalar_decls) + "\n") if scalar_decls else ""
+                copy_lines = "".join(line + "\n" for line in scalar_copies)
+                text += ("\n\n%slayout(location = %d) out float wolf_coverage;\n"
+                         "void main()\n{\n    wolf_main();\n%s    wolf_coverage = 1.0;\n}\n"
+                         % (prefix_decls, out.coverage_location, copy_lines))
         elif u.stage == "vert":
             # [POINT SIZE 2026-11-26] the same wrapper for the vertex stage: the unit that defines main() ends by writing
             # gl_PointSize (after wolf_main, so a shader that wrote it itself would be overridden - none does: no

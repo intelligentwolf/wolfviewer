@@ -1345,11 +1345,6 @@ bool LLViewerShaderMgr::loadShadersWater()
                 LL_WARNS("ShaderLoading") << "Water: advanced water needs " << before_ours + OURS
                                           << " texture image units, this GPU has " << units
                                           << " -- compiling the stock water instead" << LL_ENDL;
-                const std::string lost = "advanced water (waves, wakes and shore depth)";
-                if (std::find(sGraphicsFallbacks.begin(), sGraphicsFallbacks.end(), lost) == sGraphicsFallbacks.end())
-                {
-                    sGraphicsFallbacks.push_back(lost);
-                }
             }
         }
 

@@ -569,9 +569,31 @@ namespace
         }
     }
 
+    std::map<std::pair<LLUUID, U8>, LLUUID> gOrigFaceAssetIds;
+
     void bindTextureToObject(LLViewerObject* obj, U8 face, LLViewerTexture* tex)
     {
         if (!obj || obj->isDead() || face >= obj->getNumTEs() || !tex || !tex->hasGLTexture()) return;
+        const auto key = std::make_pair(obj->getID(), face);
+        if (gOrigFaceAssetIds.find(key) == gOrigFaceAssetIds.end())
+        {
+            LLUUID origAssetId;
+            if (const LLTextureEntry* te = obj->getTE(face))
+            {
+                origAssetId = te->getID();
+            }
+            if (origAssetId.isNull())
+            {
+                if (LLViewerTexture* curImg = obj->getTEImage(face))
+                {
+                    origAssetId = curImg->getID();
+                }
+            }
+            if (origAssetId.notNull())
+            {
+                gOrigFaceAssetIds[key] = origAssetId;
+            }
+        }
         if (obj->getRenderMaterialID(face).notNull())
         {
             obj->setRenderMaterialID(face, LLUUID::null, false);
@@ -587,6 +609,32 @@ namespace
             if (facep && facep->getTexture() != tex)
             {
                 facep->setTexture(tex);
+                gPipeline.markTextured(obj->mDrawable);
+                gPipeline.markRebuild(obj->mDrawable, LLDrawable::REBUILD_MATERIAL);
+            }
+        }
+    }
+
+    void restoreOriginalFaceTexture(const LLUUID& objId, U8 face)
+    {
+        if (objId.isNull()) return;
+        LLViewerObject* obj = gObjectList.findObject(objId);
+        if (!obj || obj->isDead() || face >= obj->getNumTEs()) return;
+        const auto it = gOrigFaceAssetIds.find(std::make_pair(objId, face));
+        if (it == gOrigFaceAssetIds.end() || it->second.isNull()) return;
+        LLViewerFetchedTexture* origTex = LLViewerTextureManager::getFetchedTexture(
+            it->second, FTT_DEFAULT, true, LLGLTexture::BOOST_NONE);
+        if (!origTex) return;
+        if (obj->getTEImage(face) != origTex)
+        {
+            obj->setTEImage(face, origTex);
+        }
+        if (obj->mDrawable.notNull() && face < obj->mDrawable->getNumFaces())
+        {
+            LLFace* facep = obj->mDrawable->getFace(face);
+            if (facep && facep->getTexture() != origTex)
+            {
+                facep->setTexture(origTex);
                 gPipeline.markTextured(obj->mDrawable);
                 gPipeline.markRebuild(obj->mDrawable, LLDrawable::REBUILD_MATERIAL);
             }
@@ -736,7 +784,7 @@ void WolfGames::onGenericMessage(const LLUUID&, const std::vector<std::string>& 
     WolfFloaterGames* f = dynamic_cast<WolfFloaterGames*>(LLFloaterReg::findInstance("wolf_games"));
     if (kind == "open")
     {
-        if (!f)
+        if (!f || !LLFloater::isVisible(f))
         {
             LLSD openKey;
             openKey["no_rez"] = true;
@@ -975,6 +1023,7 @@ void WolfFloaterGames::onClose(bool app_quitting)
 {
     mPendingAutoFocus = false;
     setFocusScreen(false);
+    unbindActiveMachineTextures();
     if (!app_quitting && mRootId.notNull() && !mIsPermanent)
     {
         sendIntent("WA1|close|root=" + mRootId.asString());
@@ -1024,8 +1073,10 @@ void WolfFloaterGames::requestRez(bool permanent, bool replaceCurrent)
     }
     if (!replaceCurrent)
     {
+        unbindActiveMachineTextures();
         mRootId.setNull();
         mScreenId.setNull();
+        mMarqueeId.setNull();
         mIsPermanent = false;
     }
 
@@ -1190,6 +1241,9 @@ void WolfFloaterGames::selectGame(WolfGames::EGame game, const std::string& subV
         }
         if (swapInPlace)
         {
+            unbindActiveMachineTextures();
+            if (mScreenId.notNull()) gOrigFaceAssetIds.erase(std::make_pair(mScreenId, mScreenFace));
+            if (mMarqueeId.notNull()) gOrigFaceAssetIds.erase(std::make_pair(mMarqueeId, mMarqueeFace));
             sendIntent("WA1|game|root=" + mRootId.asString() + "|game=" + WolfGames::gameKey(game));
         }
         else
@@ -1203,10 +1257,28 @@ void WolfFloaterGames::selectGame(WolfGames::EGame game, const std::string& subV
         : std::string(WolfGames::gameTitle(game)) + " loaded — press Start / Coin or Fire to play!");
 }
 
-void WolfFloaterGames::onServerOpenOrReady(const std::map<std::string, std::string>& kv, bool fromWorldClick)
+void WolfFloaterGames::onServerOpenOrReady(const std::map<std::string, std::string>& kv, bool)
 {
+    auto itRoot = kv.find("root");
+    auto itScreen = kv.find("screen");
+    auto itFace = kv.find("face");
+    auto itMarquee = kv.find("marquee");
+    auto itMFace = kv.find("mface");
+
+    const LLUUID newRootId = (itRoot != kv.end()) ? LLUUID(itRoot->second) : mRootId;
+    const LLUUID newScreenId = (itScreen != kv.end()) ? LLUUID(itScreen->second) : mScreenId;
+    const U8 newScreenFace = (itFace != kv.end()) ? (U8)llclamp(std::atoi(itFace->second.c_str()), 0, 8) : mScreenFace;
+    const LLUUID newMarqueeId = (itMarquee != kv.end() && !itMarquee->second.empty()) ? LLUUID(itMarquee->second) : LLUUID::null;
+    const U8 newMarqueeFace = (itMFace != kv.end()) ? (U8)llclamp(std::atoi(itMFace->second.c_str()), 0, 8) : 0;
+
+    if (newScreenId != mScreenId || newScreenFace != mScreenFace ||
+        newMarqueeId != mMarqueeId || newMarqueeFace != mMarqueeFace)
+    {
+        unbindActiveMachineTextures();
+    }
+
     auto itGame = kv.find("game");
-    if (fromWorldClick && itGame != kv.end())
+    if (itGame != kv.end())
     {
         WolfGames::EGame g = WolfGames::parseGameKey(itGame->second);
         if (g != mCurrentGame)
@@ -1215,18 +1287,30 @@ void WolfFloaterGames::onServerOpenOrReady(const std::map<std::string, std::stri
             mScoresGame = g;
             mShowHudScreen = mManualHudScreen;
             fetchLeaderboard(g);
+            if (const WolfCoreApi* wc = wolfcoreGamesApi())
+            {
+                if (mImpl && mImpl->wcGames)
+                {
+                    wc->games_action(mImpl->wcGames, WC_ACT_SELECT_GAME, static_cast<int32_t>(g),
+                                     0, 0, itGame->second.c_str(), nullptr, 0);
+                }
+            }
+            if (mImpl)
+            {
+                mImpl->arcadeTex = nullptr;
+                mImpl->pinballTex = nullptr;
+                mImpl->pinballBackboxTex = nullptr;
+                mImpl->tableTex = nullptr;
+            }
         }
     }
-    auto itRoot = kv.find("root");
-    auto itScreen = kv.find("screen");
-    if (itRoot != kv.end()) mRootId = LLUUID(itRoot->second);
-    if (itScreen != kv.end()) mScreenId = LLUUID(itScreen->second);
-    auto itFace = kv.find("face");
-    if (itFace != kv.end()) mScreenFace = (U8)llclamp(std::atoi(itFace->second.c_str()), 0, 8);
-    auto itMarquee = kv.find("marquee");
-    mMarqueeId = (itMarquee != kv.end() && !itMarquee->second.empty()) ? LLUUID(itMarquee->second) : LLUUID::null;
-    auto itMFace = kv.find("mface");
-    mMarqueeFace = (itMFace != kv.end()) ? (U8)llclamp(std::atoi(itMFace->second.c_str()), 0, 8) : 0;
+
+    mRootId = newRootId;
+    mScreenId = newScreenId;
+    mScreenFace = newScreenFace;
+    mMarqueeId = newMarqueeId;
+    mMarqueeFace = newMarqueeFace;
+    if (mScreenId.notNull()) gWatchScreens.erase(mScreenId);
     auto itKeep = kv.find("keep");
     mIsPermanent = (itKeep != kv.end() && itKeep->second == "1");
 
@@ -1243,7 +1327,6 @@ void WolfFloaterGames::onServerOpenOrReady(const std::map<std::string, std::stri
         }
     }
 
-    bindScreenTexture();
     mFocusScreen = true;
     mPendingAutoFocus = true;
     mAutoFocusDeadline = LLFrameTimer::getTotalSeconds() + 6.0;
@@ -1263,6 +1346,7 @@ void WolfFloaterGames::onServerClosed(const std::map<std::string, std::string>& 
     auto itRoot = kv.find("root");
     if (itRoot != kv.end() && LLUUID(itRoot->second) == mRootId)
     {
+        unbindActiveMachineTextures();
         mRootId.setNull();
         mScreenId.setNull();
         mMarqueeId.setNull();
@@ -1324,7 +1408,21 @@ void WolfFloaterGames::onServerWatch(const std::map<std::string, std::string>& k
     w.hi = std::atoi(kv.count("hi") ? kv.at("hi").c_str() : "0");
     w.wave = llmax(1, std::atoi(kv.count("wave") ? kv.at("wave").c_str() : "1"));
     if (kv.count("lives")) w.lives = std::atoi(kv.at("lives").c_str());
+    w.updatedAt = LLFrameTimer::getElapsedSeconds();
     paintWatchScreen(w, WolfGames::gameTitle(WolfGames::parseGameKey(w.gameKey)));
+}
+
+void WolfFloaterGames::unbindActiveMachineTextures()
+{
+    restoreOriginalFaceTexture(mScreenId, mScreenFace);
+    restoreOriginalFaceTexture(mMarqueeId, mMarqueeFace);
+    if (mImpl)
+    {
+        mImpl->arcadeTex = nullptr;
+        mImpl->pinballTex = nullptr;
+        mImpl->pinballBackboxTex = nullptr;
+        mImpl->tableTex = nullptr;
+    }
 }
 
 void WolfFloaterGames::bindScreenTexture()
@@ -1765,6 +1863,27 @@ void WolfFloaterGames::draw()
     }
 
     if (mFocusScreen) updateCameraFocus();
+
+    const F64 elapsed = LLFrameTimer::getElapsedSeconds();
+    static F64 sLastWatchPrune = 0.0;
+    if ((elapsed - sLastWatchPrune) >= 2.0)
+    {
+        sLastWatchPrune = elapsed;
+        for (auto it = gWatchScreens.begin(); it != gWatchScreens.end();)
+        {
+            if ((elapsed - it->second.updatedAt) > 8.0)
+            {
+                restoreOriginalFaceTexture(it->second.screenId, it->second.face);
+                restoreOriginalFaceTexture(it->second.marqueeId, it->second.marqueeFace);
+                it = gWatchScreens.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+
     LLFloater::draw();
 }
 

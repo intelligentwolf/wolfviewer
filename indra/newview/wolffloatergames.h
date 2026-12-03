@@ -169,6 +169,7 @@ private:
     void sendIntent(const std::string& payload);
     void ensureFramebuffers();
     void bindScreenTexture();
+    void unbindActiveMachineTextures();
     void syncConsoleGeometry();
     void updateCameraFocus();
 };

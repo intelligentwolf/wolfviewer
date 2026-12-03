@@ -17,7 +17,7 @@ if [ -z "${WOLFCORE_READ_TOKEN:-}" ]; then
 fi
 
 WOLFCORE_REPO="${WOLFCORE_REPO:-intelligentwolf/wolfcore}"
-WOLFCORE_VERSION="${WOLFCORE_VERSION:-v1.1.0}"
+WOLFCORE_VERSION="${WOLFCORE_VERSION:-v1.1.1}"
 
 case "${RUNNER_OS:-$(uname -s)}" in
   Linux)

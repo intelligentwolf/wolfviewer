@@ -601,7 +601,7 @@ uint64_t WolfVkPipelineState::hash() const
     mix(mBlendSrcColor); mix(mBlendDstColor); mix(mBlendSrcAlpha); mix(mBlendDstAlpha); mix(mBlendEnable ? 1u : 0u);
     mix((mColorMask[0] ? 1u : 0u) | (mColorMask[1] ? 2u : 0u) | (mColorMask[2] ? 4u : 0u) | (mColorMask[3] ? 8u : 0u));
     mix(mDepthTest ? 1u : 0u); mix(mDepthWrite ? 1u : 0u); mix(mDepthFunc); mix(mCullFace ? 1u : 0u); mix(mWireframe ? 1u : 0u);
-    mix(mTopology); mix(mAttributeMask); mix(mColorAttachments); mix(mCoverageAttachment ? 1u : 0u);
+    mix(mTopology); mix(mAttributeMask); mix(mZeroInstanceMask); mix(mColorAttachments); mix(mCoverageAttachment ? 1u : 0u);
     uint32_t bc = 0, bs = 0; memcpy(&bc, &mDepthBiasConstant, 4); memcpy(&bs, &mDepthBiasSlope, 4); mix(bc); mix(bs);
     mix((mCullFace && mCullFront) ? 1u : 0u);   // [W114-VULKAN S4 2026-11-26/]
     mix(mDepthClamp ? 1u : 0u);   // [W114-VULKAN S5 2026-11-26/]
@@ -615,7 +615,8 @@ bool WolfVkPipelineState::operator==(const WolfVkPipelineState& o) const
         && mColorMask[0] == o.mColorMask[0] && mColorMask[1] == o.mColorMask[1] && mColorMask[2] == o.mColorMask[2] && mColorMask[3] == o.mColorMask[3]
         && mDepthTest == o.mDepthTest && mDepthWrite == o.mDepthWrite && mDepthFunc == o.mDepthFunc && mCullFace == o.mCullFace
         && (mCullFace && mCullFront) == (o.mCullFace && o.mCullFront)   // [W114-VULKAN S4 2026-11-26/]
-        && mWireframe == o.mWireframe && mTopology == o.mTopology && mAttributeMask == o.mAttributeMask && mColorAttachments == o.mColorAttachments
+        && mWireframe == o.mWireframe && mTopology == o.mTopology && mAttributeMask == o.mAttributeMask
+        && mZeroInstanceMask == o.mZeroInstanceMask && mColorAttachments == o.mColorAttachments
         && mCoverageAttachment == o.mCoverageAttachment && mDepthBiasConstant == o.mDepthBiasConstant && mDepthBiasSlope == o.mDepthBiasSlope
         && mDepthClamp == o.mDepthClamp;   // [W114-VULKAN S5 2026-11-26/]
 }
@@ -1013,10 +1014,13 @@ VkPipeline WolfVkPipelineCache::build(const WolfVkProgram& program, const WolfVk
     uint32_t b = 0;
     for (uint32_t t = 0; t < WolfVkVertexBuffer::TYPE_MAX; ++t)
     {
-        if (!(state.mAttributeMask & (1u << t))) continue;
+        const bool per_vtx = (state.mAttributeMask & (1u << t)) != 0;
+        const bool per_inst_zero = !per_vtx && (state.mZeroInstanceMask & (1u << t)) != 0;
+        if (!per_vtx && !per_inst_zero) continue;
         const uint32_t binding = b++;
         // the colour binding points at the emissive array when both are bound (setupVertexBuffer :1810-1814): same stride (4)
-        bindings.push_back({ binding, WolfVkVertexBuffer::sTypeSize[t], VK_VERTEX_INPUT_RATE_VERTEX });   // :2658
+        bindings.push_back({ binding, WolfVkVertexBuffer::sTypeSize[t],
+                             per_vtx ? VK_VERTEX_INPUT_RATE_VERTEX : VK_VERTEX_INPUT_RATE_INSTANCE });   // :2658-2659
         const int32_t loc = program.inputLocation(WolfVkVertexBuffer::sAttribName[t]);
         if (loc < 0) continue;   // the array is bound but this shader does not read it
         const WolfVkVertexBuffer::AttribFormat f = WolfVkVertexBuffer::attribFormat(static_cast<WolfVkVertexBuffer::AttributeType>(t));

@@ -583,14 +583,23 @@ void LLPipeline::init()
     // </FS:Ansariel>
 
     {
-        mScreenTriangleVB = new LLVertexBuffer(LLVertexBuffer::MAP_VERTEX);
+        // [W124 PHOTO EFFECTS 2026-12-03] Include MAP_TEXCOORD0 alongside MAP_VERTEX so post-process shaders built on
+        // post/exoPostBaseV.glsl (gWolfPhotoFilterProgram, gPostVignetteProgram, gPostSnapshotFrameProgram,
+        // gWolfStarfoldLensProgram), which declare `in vec2 texcoord0`, have a matching vertex input in Native Vulkan.
+        mScreenTriangleVB = new LLVertexBuffer(LLVertexBuffer::MAP_VERTEX | LLVertexBuffer::MAP_TEXCOORD0);
         mScreenTriangleVB->allocateBuffer(3, 0);
         LLStrider<LLVector3> vert;
+        LLStrider<LLVector2> tc;
         mScreenTriangleVB->getVertexStrider(vert);
+        mScreenTriangleVB->getTexCoord0Strider(tc);
 
         vert[0].set(-1, 1, 0);
         vert[1].set(-1, -3, 0);
         vert[2].set(3, 1, 0);
+
+        tc[0].set(0.f, 1.f);
+        tc[1].set(0.f, -1.f);
+        tc[2].set(2.f, 1.f);
 
         mScreenTriangleVB->unmapBuffer();
     }

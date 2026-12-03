@@ -1,36 +1,16 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <!-- [W111 VIDEO 2026-11-24] Video Recorder (wolffloaterrecorder.cpp, wolfrecorder.cpp). Ticket 1033; Paul: "yes definitly".
      [W111 RECORDER UI 2026-11-24] Paul: "make the video recorder floater look like a proper video recording tool".
-     Who and why: a resident (often 35-65, some older or disabled) wants to film what they see - dancing at a club with
-     the music, a build, a ride, often well over five minutes, talking over it - and find the video afterwards.
-     Flow: open (Avatar menu, Wolf World > Tools, or the toolbar button) -> press the big round Record button -> the
-     monitor shows the picture, the REC light and the running time; Pause/Resume if needed -> press Stop -> "Saved" with
-     the file name, size and length -> Play or Open folder.
-     Modelled on camcorders and OBS Studio: a dark monitor at the top (drawn by the window: preview, REC light, timecode),
-     the transport buttons under it (one primary action, the biggest target), then the settings grouped Picture, Sound
-     (each source with its level meter, also drawn by the window) and Saving. Errors stay until the next press.
-     While the whole window is recorded, this window is kept out of the video (WolfRecorder::holdBackFromVideo), its
-     tooltips are not shown and its lists are closed (Paul: "the recording window should never be recorded"). No help
-     button: the help window it opens is a separate window that would land in the video.
-     Paul: "make sure it scrolls". The monitor and the transport buttons stay at the top, always in view; everything below
-     them (status, Picture, Sound, Saving) is in a scroll container, so the window fits short screens (640 px by default,
-     for 768-px screens) and can be made smaller (380 px) or larger. The scroll bar shows only when needed; the mouse
-     wheel scrolls it; a control reached with the keyboard is scrolled into view (wolffloaterrecorder.cpp). -->
-<!-- [HUD KIT 2026-11-25] Paul's Gunmetal Console look (wolfhudkit.h), as the Wolf HUDs window: the window a machined gunmetal plate,
-     the monitor and the sound meters lit instruments behind glass in chrome frames, Record and Pause backlit keys (lit while
-     recording / paused, wolffloaterrecorder.cpp), Picture, Sound and Saving each framed in a recessed inlay, every button a key
-     44 px high (Play, Open folder, Get the video codec, Change... and Open folder were 28). Words in the kit's own colours
-     (colors.xml WolfHudKit*: on the plate Text 8.9:1, Dim 6.4:1, Amber 6.0:1; on the inlay, drawn at WolfHudKitInlay, 8.3 / 6.0 /
-     5.7:1). The combo boxes, check boxes and sliders stay the viewer's standard ones (keyboard-operable; inventory small_ok).
-     Same controls, order, words, tooltips and actions (scripts/wolf/hudkit/inventory/recorder.json); the scrolling is kept:
-     every part below the buttons moved down with the taller keys and the settings panel grew to 552.
-     [RECORDING PRIVACY 2026-11-25] the people-left-out note under the status (everything below moved down 40) and the Privacy
-     section at the end: the settings panel grew to 712. -->
+     [W124 AUDIO MIXER & PHOTO EFFECTS 2026-12-03] Paul:
+       - "it's not recording my microphone - we should have a selector for audio input and also turn off ambient sounds by default"
+       - "turn off ambient sounds (like rain) and have an option to record streaming music we probably need sliders like the wolfdj floater for the audio please so we can see what's going on"
+       - "also the video recorder should record with photo effects if they are switched on and add a button to the video recorder to open photo effects"
+     Persona & story: a resident or creator wants to film an in-world video (with optional Photo Effects, streaming music, and voiceover narration — without rain/ambient noise drowning it out) while seeing live channel levels on WolfDJ-style faders before and during recording. -->
 <floater
  can_close="true"
  can_minimize="true"
  can_resize="true"
- height="640"
+ height="720"
  layout="topleft"
  min_height="380"
  min_width="500"
@@ -47,19 +27,18 @@
     <wolf_recorder_transport_button follows="left|top" font="SansSerifHuge" height="58" label="Record" layout="topleft" left="12" name="record_btn" tab_stop="true" top="174" width="200" tool_tip="Start recording what you see and hear. Press again to stop and save." />
     <wolf_recorder_transport_button follows="left|top" font="SansSerifHuge" height="58" label="Pause" layout="topleft" left="224" name="pause_btn" tab_stop="true" top="174" width="190" tool_tip="Pause the recording. Nothing is recorded until you press Resume." />
 
-    <scroll_container border_visible="false" follows="all" height="398" layout="topleft" left="0" name="settings_scroll" opaque="false" reserve_scroll_corner="false" top="238" width="500">
-    <panel background_visible="false" follows="left|top" height="712" layout="topleft" left="0" name="settings_panel" top="0" width="484">
-        <!-- the three framed sections, first so they are drawn under everything else (llview.cpp addChild: push_front; draw: rbegin) -->
-        <icon follows="left|top" height="112" layout="topleft" left="6" name="picture_frame" top="160" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
-        <icon follows="left|top" height="174" layout="topleft" left="6" name="sound_frame" top="274" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
-        <icon follows="left|top" height="140" layout="topleft" left="6" name="saving_frame" top="450" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
+    <scroll_container border_visible="false" follows="all" height="478" layout="topleft" left="0" name="settings_scroll" opaque="false" reserve_scroll_corner="false" top="238" width="500">
+    <panel background_visible="false" follows="left|top" height="924" layout="topleft" left="0" name="settings_panel" top="0" width="484">
+        <!-- Recessed section inlays, drawn first underneath all controls -->
+        <icon follows="left|top" height="166" layout="topleft" left="6" name="picture_frame" top="160" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
+        <icon follows="left|top" height="328" layout="topleft" left="6" name="sound_frame" top="328" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
+        <icon follows="left|top" height="140" layout="topleft" left="6" name="saving_frame" top="660" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
 
         <text follows="left|top" font="SansSerif" height="46" layout="topleft" left="14" name="status" top="2" width="280" wrap="true" text_color="WolfHudKitText">Press Record to start.</text>
         <button follows="left|top" font="SansSerif" height="44" label="Play" layout="topleft" left="300" name="play_btn" top="4" width="80" tool_tip="Play the video you have just saved, in this computer's video player" visible="false" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
         <button follows="left|top" font="SansSerif" height="44" label="Open folder" layout="topleft" left="386" name="saved_folder_btn" top="4" width="92" tool_tip="Show the folder your videos are saved in" visible="false" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
         <button follows="left|top" font="SansSerif" height="44" label="Get the video codec (free, from Cisco)" layout="topleft" left="290" name="codec_btn" top="4" width="188" tool_tip="Downloads Cisco's free H.264 video codec to this computer. Only needed when the computer's own video encoder cannot be used." visible="false" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
         <text follows="left|top" font="SansSerifSmall" height="30" layout="topleft" left="290" name="codec_note" top="50" width="188" visible="false" wrap="true" text_color="WolfHudKitTextDim">OpenH264 Video Codec provided by Cisco Systems, Inc.</text>
-        <!-- [RECORDING PRIVACY 2026-11-25] ticket 1060: how many people around are left out of the video, under the status -->
         <text follows="left|top" font="SansSerif" height="36" layout="topleft" left="14" name="privacy_note" top="82" width="464" wrap="true" text_color="WolfHudKitAmber" />
         <text follows="left|top" font="SansSerif" height="34" layout="topleft" left="14" name="message" top="122" width="464" wrap="true" text_color="WolfHudKitText" />
 
@@ -75,28 +54,22 @@
             <combo_box.item label="60 pictures a second (busier computer)" name="fps_60" value="60" />
         </combo_box>
         <check_box control_name="WolfRecorderShowInterface" follows="left|top" height="22" label="Show my windows, menus and name tags in the video" layout="topleft" left="24" name="show_ui_check" top="246" width="446" tool_tip="Off: only the world is recorded. On: the whole window, as you see it. This window and the REC sign are never in the video." label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
+        <button follows="left|top" font="SansSerif" height="44" label="Photo Effects..." layout="topleft" left="24" name="photo_effects_btn" top="274" width="156" tool_tip="Open Photo Effects to pick a look for your video (Sepia, Noir, Van Gogh, Cartoon, ASCII Art...). Keep the Photo Effects window open or minimized while recording — closing it switches the effect off." label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
+        <text follows="left|top" font="SansSerif" height="38" layout="topleft" left="188" name="photo_effects_note" top="278" width="282" wrap="true" text_color="WolfHudKitTextDim">Photo effect: Off</text>
 
-        <text follows="left|top" font="SansSerifLargeBold" height="20" layout="topleft" left="14" name="sound_heading" top="278" width="120" text_color="WolfHudKitText">Sound</text>
-        <text follows="left|top" font="SansSerifSmall" halign="right" height="16" layout="topleft" left="130" name="sound_hint" top="282" width="340" text_color="WolfHudKitTextDim">The bars show how loud each sound is while you record.</text>
-        <check_box control_name="WolfRecorderSoundWorld" follows="left|top" height="22" label="World sound and music" layout="topleft" left="24" name="world_check" top="302" width="200" tool_tip="Sounds, music and media as you hear them" label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
-        <slider control_name="WolfRecorderLevelWorld" decimal_digits="1" follows="left|top" height="22" increment="0.1" initial_value="1" layout="topleft" left="228" max_val="2" min_val="0" name="world_level" show_text="false" top="302" width="130" tool_tip="How loud the world sound is in the video" />
-        <view follows="left|top" height="22" layout="topleft" left="364" name="world_meter" top="302" width="108" tool_tip="How loud the world sound is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down." />
-        <text follows="left|top" font="SansSerif" height="28" layout="topleft" left="44" name="world_note" top="324" width="426" wrap="true" text_color="WolfHudKitTextDim" />
-        <check_box control_name="WolfRecorderSoundVoice" follows="left|top" height="22" label="Voice chat (other people)" layout="topleft" left="24" name="voice_check" top="354" width="200" tool_tip="Other people's voices as you hear them in voice chat" label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
-        <slider control_name="WolfRecorderLevelVoice" decimal_digits="1" follows="left|top" height="22" increment="0.1" initial_value="1" layout="topleft" left="228" max_val="2" min_val="0" name="voice_level" show_text="false" top="354" width="130" tool_tip="How loud voice chat is in the video" />
-        <view follows="left|top" height="22" layout="topleft" left="364" name="voice_meter" top="354" width="108" tool_tip="How loud voice chat is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down." />
-        <text follows="left|top" font="SansSerif" height="18" layout="topleft" left="44" name="voice_note" top="376" width="426" wrap="true" text_color="WolfHudKitTextDim">Other people's voices will be recorded - please ask before sharing.</text>
-        <check_box control_name="WolfRecorderSoundMic" follows="left|top" height="22" label="My microphone" layout="topleft" left="24" name="mic_check" top="396" width="200" tool_tip="Your own voice, for talking over the video. Not sent to voice chat." label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
-        <slider control_name="WolfRecorderLevelMic" decimal_digits="1" follows="left|top" height="22" increment="0.1" initial_value="1" layout="topleft" left="228" max_val="2" min_val="0" name="mic_level" show_text="false" top="396" width="130" tool_tip="How loud your microphone is in the video" />
-        <view follows="left|top" height="22" layout="topleft" left="364" name="mic_meter" top="396" width="108" tool_tip="How loud your microphone is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down." />
-        <text follows="left|top" font="SansSerif" height="30" layout="topleft" left="44" name="mic_note" top="418" width="426" wrap="true" text_color="WolfHudKitTextDim">The microphone is only switched on while a recording runs, and off while it is paused. With speakers, it also picks up the world sound.</text>
+        <text follows="left|top" font="SansSerifLargeBold" height="20" layout="topleft" left="14" name="sound_heading" top="332" width="100" text_color="WolfHudKitText">Sound</text>
+        <text follows="left|top" font="SansSerifSmall" halign="right" height="16" layout="topleft" left="118" name="sound_hint" top="336" width="352" text_color="WolfHudKitTextDim">Live mixer — drag faders, scroll 1 dB, double-click for 0 dB</text>
+        <text follows="left|top" font="SansSerif" height="22" layout="topleft" left="20" name="mic_device_label" top="360" width="96" text_color="WolfHudKitText">Audio input</text>
+        <combo_box follows="left|top" height="24" layout="topleft" left="120" name="mic_device_combo" top="358" width="350" tool_tip="Choose which microphone records your voiceover. Refreshes automatically when opened." />
+        <wolf_recorder_audio_desk follows="left|top" height="224" layout="topleft" left="13" name="audio_desk" tab_stop="true" top="390" width="458" />
+        <text follows="left|top" font="SansSerifSmall" height="32" layout="topleft" left="18" name="sound_note" top="620" width="450" wrap="true" text_color="WolfHudKitTextDim">Ambient sounds (like rain) start muted. Other people's voices are recorded when Voice is ON — please ask before sharing.</text>
 
-        <text follows="left|top" font="SansSerifLargeBold" height="20" layout="topleft" left="14" name="saving_heading" top="454" width="200" text_color="WolfHudKitText">Saving</text>
-        <text follows="left|top" font="SansSerif" height="44" layout="topleft" left="24" name="folder_text" top="480" width="236" wrap="true" text_color="WolfHudKitText">...</text>
-        <button follows="left|top" font="SansSerif" height="44" label="Change..." layout="topleft" left="266" name="change_folder_btn" top="480" width="100" tool_tip="Choose the folder your videos are saved in" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
-        <button follows="left|top" font="SansSerif" height="44" label="Open folder" layout="topleft" left="372" name="open_folder_btn" top="480" width="100" tool_tip="Show the folder your videos are saved in" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
-        <text follows="left|top" font="SansSerif" height="22" layout="topleft" left="24" name="limit_label" top="536" width="140" text_color="WolfHudKitText">Stop by itself</text>
-        <combo_box follows="left|top" height="24" layout="topleft" left="170" name="limit_combo" top="534" width="300" tool_tip="Whether a recording stops by itself after a set time. With Never it runs until you press Stop; it still stops by itself, and says so, if the disk gets nearly full.">
+        <text follows="left|top" font="SansSerifLargeBold" height="20" layout="topleft" left="14" name="saving_heading" top="664" width="200" text_color="WolfHudKitText">Saving</text>
+        <text follows="left|top" font="SansSerif" height="44" layout="topleft" left="24" name="folder_text" top="690" width="236" wrap="true" text_color="WolfHudKitText">...</text>
+        <button follows="left|top" font="SansSerif" height="44" label="Change..." layout="topleft" left="266" name="change_folder_btn" top="690" width="100" tool_tip="Choose the folder your videos are saved in" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
+        <button follows="left|top" font="SansSerif" height="44" label="Open folder" layout="topleft" left="372" name="open_folder_btn" top="690" width="100" tool_tip="Show the folder your videos are saved in" label_color="WolfHudKitText" label_color_disabled="WolfHudKitTextDim" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" />
+        <text follows="left|top" font="SansSerif" height="22" layout="topleft" left="24" name="limit_label" top="746" width="140" text_color="WolfHudKitText">Stop by itself</text>
+        <combo_box follows="left|top" height="24" layout="topleft" left="170" name="limit_combo" top="744" width="300" tool_tip="Whether a recording stops by itself after a set time. With Never it runs until you press Stop; it still stops by itself, and says so, if the disk gets nearly full.">
             <combo_box.item label="Never - I will press Stop" name="limit_never" value="0" />
             <combo_box.item label="After 1 minute" name="limit_1" value="1" />
             <combo_box.item label="After 2 minutes" name="limit_2" value="2" />
@@ -106,15 +79,12 @@
             <combo_box.item label="After 30 minutes" name="limit_30" value="30" />
             <combo_box.item label="After 60 minutes" name="limit_60" value="60" />
         </combo_box>
-        <text follows="left|top" font="SansSerif" height="20" layout="topleft" left="24" name="space_note" top="564" width="446" wrap="true" text_color="WolfHudKitTextDim" />
-    
-        <!-- [RECORDING PRIVACY 2026-11-25] Ticket 1060 (Luke Koda: "That should be up to each person"). The resident's own
-             choice, kept on the grid website (wolfrecordprivacy.h), the same box as Preferences > Privacy and the website's
-             account page. Saved as soon as it is ticked; honest about what it cannot do. -->
-        <icon follows="left|top" height="112" layout="topleft" left="6" name="privacy_frame" top="594" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
-        <text follows="left|top" font="SansSerifLargeBold" height="20" layout="topleft" left="14" name="privacy_heading" top="598" width="200" text_color="WolfHudKitText">Privacy</text>
-        <check_box follows="left|top" height="22" label="Don't include me in other people's recordings" layout="topleft" left="24" name="no_recording_check" top="624" width="446" tool_tip="Ticked: other people's WolfViewer video recordings show a grey shape instead of you and your name tag. Saved on your Wolf Territories account straight away." label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
-        <text follows="left|top" font="SansSerif" height="46" layout="topleft" left="44" name="no_recording_note" top="648" width="426" wrap="true" text_color="WolfHudKitTextDim">Leaves you out of other people's WolfViewer recordings (other screen-recording programs can't be stopped).</text>
+        <text follows="left|top" font="SansSerif" height="20" layout="topleft" left="24" name="space_note" top="774" width="446" wrap="true" text_color="WolfHudKitTextDim" />
+
+        <icon follows="left|top" height="112" layout="topleft" left="6" name="privacy_frame" top="804" width="474" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
+        <text follows="left|top" font="SansSerifLargeBold" height="20" layout="topleft" left="14" name="privacy_heading" top="808" width="200" text_color="WolfHudKitText">Privacy</text>
+        <check_box follows="left|top" height="22" label="Don't include me in other people's recordings" layout="topleft" left="24" name="no_recording_check" top="834" width="446" tool_tip="Ticked: other people's WolfViewer video recordings show a grey shape instead of you and your name tag. Saved on your Wolf Territories account straight away." label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
+        <text follows="left|top" font="SansSerif" height="46" layout="topleft" left="44" name="no_recording_note" top="858" width="426" wrap="true" text_color="WolfHudKitTextDim">Leaves you out of other people's WolfViewer recordings (other screen-recording programs can't be stopped).</text>
     </panel>
     </scroll_container>
 
@@ -146,15 +116,18 @@
     <string name="state_paused">PAUSED</string>
     <string name="state_saving">SAVING</string>
     <string name="state_saved">SAVED</string>
-    <string name="chip_mic">Microphone on</string>
-    <string name="chip_voice">Voice chat on</string>
+    <string name="chip_music">Music on</string>
+    <string name="chip_ambient">Ambient on</string>
+    <string name="chip_mic">Mic on</string>
+    <string name="chip_voice">Voice on</string>
     <string name="preview_empty_1">The picture shows here</string>
     <string name="preview_empty_2">while you record</string>
-    <string name="meter_loud">Loud</string>
-    <string name="meter_high">High</string>
+    <string name="photo_off">Photo effect: Off — click Photo Effects... to add a look to your video.</string>
+    <string name="photo_active">Photo effect: [NAME] ([PCT]%) — recorded in the video.</string>
+    <string name="sound_default_note">Ambient sounds (like rain) start muted. Other people's voices are recorded when Voice is ON — please ask before sharing.</string>
     <string name="world_restart">Takes effect after restarting WolfViewer.</string>
-    <string name="world_unavailable">This computer's sound system could not start the route the world sound is recorded from.</string>
-    <string name="world_fmod">World sound can only be recorded with the OpenAL sound engine.</string>
+    <string name="world_unavailable">This computer's sound system could not start the route that streaming music and ambient sound are recorded from.</string>
+    <string name="world_fmod">Streaming music and ambient sound can only be recorded with the OpenAL sound engine.</string>
     <string name="space_free">[FREE] free - room for about [TIME] of video at this size.</string>
     <string name="privacy_left_out_one">1 person nearby has asked not to be recorded; they are left out of your video.</string>
     <string name="privacy_left_out_many">[N] people nearby have asked not to be recorded; they are left out of your video.</string>

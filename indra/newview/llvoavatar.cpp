@@ -2971,8 +2971,10 @@ void LLVOAvatar::updateMeshData()
                         else
                         {
                             facep->setSize(0, 0);
+                            buff = NULL;
                         }
                     }
+                    facep->setVertexBuffer(buff);
                 }
             }
 
@@ -2984,7 +2986,7 @@ void LLVOAvatar::updateMeshData()
                 LL_ERRS() << "non-zero geom index: " << facep->getGeomIndex() << " in LLVOAvatar::restoreMeshData" << LL_ENDL;
             }
 
-            if (num_vertices == buff->getNumVerts() && num_indices == buff->getNumIndices())
+            if (buff && num_vertices == buff->getNumVerts() && num_indices == buff->getNumIndices())
             {
                 for(S32 k = j ; k < part_index ; k++)
                 {
@@ -3005,7 +3007,10 @@ void LLVOAvatar::updateMeshData()
                 }
             }
 
-            buff->unmapBuffer();
+            if (buff)
+            {
+                buff->unmapBuffer();
+            }
 
             if(!f_num)
             {

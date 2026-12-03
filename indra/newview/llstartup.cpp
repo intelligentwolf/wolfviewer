@@ -1133,8 +1133,9 @@ bool idle_startup()
                 // has been in VR on this PC before): only the internal route, nothing sent or muted until VR is on.
                 // [W111 VIDEO 2026-11-24] ...or the Video Recorder records the world sound (WolfRecorderSoundWorld, on by
                 // default, Paul 24 Nov: "run the mirror whenever Record sound is ticked"): its tap is the same mix.
-                LLAudioEngine_OpenAL::setMirrorMix(gSavedSettings.getBOOL("WolfVRSoundReady")
-                                                   || gSavedSettings.getBOOL("WolfRecorderSoundWorld"));
+                // [W124 2026-12-03] Always start OpenAL with the loopback mirror + split music route so the Video Recorder
+                // can meter and record streaming music and world/ambient sounds live without requiring a viewer restart.
+                LLAudioEngine_OpenAL::setMirrorMix(true);
                 gAudiop = (LLAudioEngine *) new LLAudioEngine_OpenAL();
             }
 #endif

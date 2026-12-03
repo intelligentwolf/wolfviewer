@@ -55,6 +55,7 @@
 #include "wolfrec_mp4.h"
 #include "wolfrecordprivacy.h"
 #include "wolfvkbridge.h"
+#include "wolfvknative.h"
 #include "wolfvrpipe_video.h"
 #include "wolfvrscreen.h"
 #include "wolfvrstream.h"
@@ -130,13 +131,18 @@ namespace
         gPaused = false;
     }
 
-    // The loudest sample of each source since the window last asked (WolfRecorder::levels); worker writes, main reads.
+    // The loudest sample of each source since the window last asked (WolfRecorder::levels); worker or preview idle writes, main reads.
     std::atomic<F32> gPeak[WolfRecorder::SOURCE_COUNT];
-    void notePeak(int src, F32 v)
+    std::atomic<F32> gPrePeak[WolfRecorder::SOURCE_COUNT];
+    std::atomic<F32> gMasterPeakL{0.f}, gMasterPeakR{0.f};
+    void noteAtomicMax(std::atomic<F32>& dst, F32 v)
     {
-        F32 cur = gPeak[src].load(std::memory_order_relaxed);
-        while (v > cur && !gPeak[src].compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
+        F32 cur = dst.load(std::memory_order_relaxed);
+        while (v > cur && !dst.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
     }
+    void notePeak(int src, F32 v) { noteAtomicMax(gPeak[src], v); }
+    void notePrePeak(int src, F32 v) { noteAtomicMax(gPrePeak[src], v); }
+    void noteMasterPeak(F32 l, F32 r) { noteAtomicMax(gMasterPeakL, l); noteAtomicMax(gMasterPeakR, r); }
 
     // ---------------------------------------------------------------------------------------------------------------
     // One producer thread, one consumer thread (the same ring as wolfvraudio.cpp). Counts only grow.
@@ -214,15 +220,22 @@ namespace
     };
 
     // ---------------------------------------------------------------------------------------------------------------
-    // Sound sources. Each one only writes while gSoundOn: the taps stay installed for the whole recording and a tap
-    // being removed can still run for one block, so they and their rings are static (live for the whole session).
+    // Sound sources. Each one only writes while gSoundOn: the taps stay installed while recording or while the Video
+    // Recorder window is open for live level metering, and their rings are static (live for the whole session).
     std::atomic<bool> gSoundOn{false};
-    SpscRing gWorldRing(kRate * 2 * 2);   // 2 s of stereo frames
+    SpscRing gMusicRing(kRate * 2 * 2);   // 2 s of stereo frames (streaming music & media)
+    SpscRing gWorldRing(kRate * 2 * 2);   // 2 s of stereo frames (world & ambient sounds)
     SpscRing gVoiceRing(kRate * 2 * 2);
     SpscRing gMicRing(kRate * 2 * 2);
 
 #if LL_OPENAL
-    // OpenAL's mixer thread (llaudioengine_openal.cpp onOutputPull): the engine's final mix, the speakers' block.
+    void onMusicMix(const F32* stereo, U32 frames, U32 rate, void*)
+    {
+        if (!gSoundOn.load(std::memory_order_acquire) || gPaused.load(std::memory_order_acquire) || rate != kRate || !stereo) return;
+        gMusicRing.push(stereo, (size_t)frames * 2);
+    }
+
+    // OpenAL's mixer thread (llaudioengine_openal.cpp onOutputPull): the engine's world/ambient mix before music is summed.
     void onWorldMix(const F32* stereo, U32 frames, U32 rate, void*)
     {
         if (!gSoundOn.load(std::memory_order_acquire) || gPaused.load(std::memory_order_acquire) || rate != kRate || !stereo) return;
@@ -289,7 +302,7 @@ namespace
         S64 start_us = 0;
         F64 limit = 300.0;
         U32 width = 1280, height = 720, fps = 30, kbps = 6000;
-        bool ui = false, world = false, voice = false, mic = false;
+        bool ui = false, music = true, world = false, voice = true, mic = true;
         bool warned = false;
         S64 next_due_us = 0;
         U32 dropped = 0;
@@ -297,16 +310,69 @@ namespace
         U32 captured_frame = 0;           // LLFrameTimer frame of the last capture: one picture a frame
     };
     Session gSess;
+    bool gWindowOpen = false;
+    bool gPreviewTapsOn = false;
+    F64 gLastPreviewTapRefresh = 0.0;
     std::string gLastError, gLastNotice;  // main thread's copy for status() after the worker has ended
-    std::atomic<F32> gLevelWorld{1.f}, gLevelVoice{1.f}, gLevelMic{1.f};
+    std::atomic<bool> gOnMusic{true}, gOnWorld{false}, gOnVoice{true}, gOnMic{true};
+    std::atomic<F32> gLevelMusic{1.f}, gLevelWorld{1.f}, gLevelVoice{1.f}, gLevelMic{1.f};
+    std::mutex gMicDevM;
+    std::string gMicDeviceWanted;
+    std::atomic<U32> gMicDevSeq{1};
+
+#if LL_OPENAL
+    std::string currentMicDevice()
+    {
+        std::lock_guard<std::mutex> lk(gMicDevM);
+        return gMicDeviceWanted;
+    }
+#endif
+
+    void syncAudioControlsFromSettings()
+    {
+        const bool avail = WolfRecorder::worldSoundAvailable();
+        gOnMusic.store(gSavedSettings.getBOOL("WolfRecorderSoundMusic") && avail, std::memory_order_relaxed);
+        gOnWorld.store(gSavedSettings.getBOOL("WolfRecorderSoundAmbient") && avail, std::memory_order_relaxed);
+        gOnVoice.store(gSavedSettings.getBOOL("WolfRecorderSoundVoice"), std::memory_order_relaxed);
+#if LL_OPENAL
+        gOnMic.store(gSavedSettings.getBOOL("WolfRecorderSoundMic"), std::memory_order_relaxed);
+#else
+        gOnMic.store(false, std::memory_order_relaxed);
+#endif
+        gLevelMusic.store(llclamp(gSavedSettings.getF32("WolfRecorderLevelMusic"), 0.f, 3.2f), std::memory_order_relaxed);
+        gLevelWorld.store(llclamp(gSavedSettings.getF32("WolfRecorderLevelWorld"), 0.f, 3.2f), std::memory_order_relaxed);
+        gLevelVoice.store(llclamp(gSavedSettings.getF32("WolfRecorderLevelVoice"), 0.f, 3.2f), std::memory_order_relaxed);
+        gLevelMic.store(llclamp(gSavedSettings.getF32("WolfRecorderLevelMic"), 0.f, 3.2f), std::memory_order_relaxed);
+        const std::string want = gSavedSettings.getString("WolfRecorderMicDevice");
+        {
+            std::lock_guard<std::mutex> lk(gMicDevM);
+            if (want != gMicDeviceWanted)
+            {
+                gMicDeviceWanted = want;
+                gMicDevSeq.fetch_add(1, std::memory_order_release);
+            }
+        }
+        gSess.music = gOnMusic.load(std::memory_order_relaxed);
+        gSess.world = gOnWorld.load(std::memory_order_relaxed);
+        gSess.voice = gOnVoice.load(std::memory_order_relaxed);
+        gSess.mic = gOnMic.load(std::memory_order_relaxed);
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
-    // GPU side: scaled copy + pixel buffer ring. Main thread (the GL thread) only.
+    // GPU side: scaled copy + pixel buffer ring. Main thread (the GL / Vulkan thread) only.
+    struct VkPrivacyRect
+    {
+        S32 l = 0, t = 0, r = 0, b = 0;
+    };
+
     struct Gpu
     {
         GLuint tex = 0, fbo = 0;
         GLuint pbo[kSlots] = {};
         GLsync fence[kSlots] = {};
+        bool vk_active = false;
+        bool vk_in_flight[kSlots] = {};
+        std::vector<VkPrivacyRect> vk_masks[kSlots];
         S64 t_us[kSlots] = {};
         U64 order[kSlots] = {};
         U64 issues = 0;
@@ -317,17 +383,79 @@ namespace
     };
     Gpu gGpu;
 
+    void fillRectCpu(U8* rgba, U32 pw, U32 ph, S32 l, S32 t, S32 r, S32 b, U8 cr, U8 cg, U8 cb)
+    {
+        l = llclamp(l, 0, (S32)pw);
+        r = llclamp(r, 0, (S32)pw);
+        t = llclamp(t, 0, (S32)ph);
+        b = llclamp(b, 0, (S32)ph);
+        if (r <= l || b <= t) return;
+        const U32 packed = (U32)cr | ((U32)cg << 8) | ((U32)cb << 16) | (0xffu << 24);
+        for (S32 y = t; y < b; ++y)
+        {
+            U32* row = reinterpret_cast<U32*>(rgba + ((size_t)y * pw + (size_t)l) * 4u);
+            for (S32 x = l; x < r; ++x) *row++ = packed;
+        }
+    }
+
+    void fillRoundedCpu(U8* rgba, U32 pw, U32 ph, S32 l, S32 t, S32 r, S32 b, S32 radius, U8 cr, U8 cg, U8 cb)
+    {
+        radius = llmin(radius, (r - l) / 2, (b - t) / 2);
+        if (radius < 2)
+        {
+            fillRectCpu(rgba, pw, ph, l, t, r, b, cr, cg, cb);
+            return;
+        }
+        const S32 step = llmax(1, radius / 6);
+        for (S32 dy = 0; dy < radius; dy += step)
+        {
+            const F32 y = (F32)radius - ((F32)dy + 0.5f * (F32)step);
+            const S32 in = (S32)std::lround((F32)radius - std::sqrt(llmax(0.f, (F32)(radius * radius) - y * y)));
+            const S32 h = llmin(step, radius - dy);
+            fillRectCpu(rgba, pw, ph, l + in, t + dy, r - in, t + dy + h, cr, cg, cb);
+            fillRectCpu(rgba, pw, ph, l + in, b - dy - h, r - in, b - dy, cr, cg, cb);
+        }
+        fillRectCpu(rgba, pw, ph, l, t + radius, r, b - radius, cr, cg, cb);
+    }
+
+    void drawLeftOutCpu(U8* rgba, U32 pw, U32 ph, S32 l, S32 t, S32 r, S32 b)
+    {
+        const S32 w = r - l, h = b - t;
+        if (w <= 0 || h <= 0) return;
+        fillRoundedCpu(rgba, pw, ph, l, t, r, b, llmin(w, h) / 6, 107, 110, 115);
+        if (w < 24 || h < 32) return;
+        const S32 cx = l + w / 2;
+        const S32 unit = llmin(w, h * 2 / 3);
+        const S32 head = llmax(4, unit / 5);
+        const S32 head_top = t + h / 6;
+        fillRoundedCpu(rgba, pw, ph, cx - head, head_top, cx + head, head_top + 2 * head, head, 153, 156, 161);
+        const S32 sh_top = head_top + 2 * head + llmax(2, head / 3);
+        const S32 sh_half = llmax(6, unit * 2 / 5);
+        const S32 sh_bottom = llmin(b - h / 10, sh_top + 3 * head);
+        fillRoundedCpu(rgba, pw, ph, cx - sh_half, sh_top, cx + sh_half, sh_bottom, head, 153, 156, 161);
+    }
+
     void freeGpu()
     {
+        if (gGpu.vk_active)
+        {
+            WolfVkNative::recReleaseCapture();
+            gGpu.vk_active = false;
+        }
         for (U32 i = 0; i < kSlots; ++i)
         {
-            if (gGpu.fence[i]) glDeleteSync(gGpu.fence[i]);
+            gGpu.vk_in_flight[i] = false;
+            gGpu.vk_masks[i].clear();
+            if (!gGLManager.mIsNativeVulkan && gGpu.fence[i]) glDeleteSync(gGpu.fence[i]);
             gGpu.fence[i] = nullptr;
         }
-        if (gGpu.pbo[0]) glDeleteBuffers((GLsizei)kSlots, gGpu.pbo);
+        if (!gGLManager.mIsNativeVulkan)
+        {
+            if (gGpu.pbo[0]) glDeleteBuffers((GLsizei)kSlots, gGpu.pbo);
+            if (gGpu.fbo) glDeleteFramebuffers(1, &gGpu.fbo);
+            if (gGpu.tex) glDeleteTextures(1, &gGpu.tex);
+        }
         for (U32 i = 0; i < kSlots; ++i) gGpu.pbo[i] = 0;
-        if (gGpu.fbo) glDeleteFramebuffers(1, &gGpu.fbo);
-        if (gGpu.tex) glDeleteTextures(1, &gGpu.tex);
         gGpu.fbo = gGpu.tex = 0;
         gGpu.w = gGpu.h = 0;
         gGpu.win_w = gGpu.win_h = 0;
@@ -335,8 +463,18 @@ namespace
 
     bool makeGpu(U32 w, U32 h)
     {
-        if (gGLManager.mIsNativeVulkan) return false;
         freeGpu();
+        if (gGLManager.mIsNativeVulkan)
+        {
+            if (!WolfVkNative::isActive() || !WolfVkNative::recEnsureCapture(w, h))
+            {
+                return false;
+            }
+            gGpu.vk_active = true;
+            gGpu.w = w;
+            gGpu.h = h;
+            return true;
+        }
         GLint tex2d = 0, draw_fb = 0, pack = 0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex2d);
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
@@ -399,6 +537,65 @@ namespace
     // Collects every finished copy, oldest first (pictures must stay in order); stops at the first one still busy.
     void collect()
     {
+        if (gGpu.vk_active)
+        {
+            const size_t bytes = (size_t)gGpu.w * gGpu.h * 4;
+            for (;;)
+            {
+                int oldest = -1;
+                for (U32 i = 0; i < kSlots; ++i)
+                    if (gGpu.vk_in_flight[i] && (oldest < 0 || gGpu.order[i] < gGpu.order[oldest])) oldest = (int)i;
+                if (oldest < 0) break;
+                bool vk_failed = false;
+                if (!WolfVkNative::recPollCaptureSlot(oldest, vk_failed)) break;
+                gGpu.vk_in_flight[oldest] = false;
+                if (vk_failed)
+                {
+                    WolfVkNative::recDropCaptureSlot(oldest);
+                    gGpu.vk_masks[oldest].clear();
+                    ++gSess.dropped;
+                    continue;
+                }
+                Frame f;
+                {
+                    std::lock_guard<std::mutex> lk(gS.m);
+                    if (gS.queue.size() >= kQueueMax)
+                    {
+                        WolfVkNative::recDropCaptureSlot(oldest);
+                        gGpu.vk_masks[oldest].clear();
+                        ++gSess.dropped;
+                        continue;
+                    }
+                    if (!gS.pool.empty())
+                    {
+                        f.rgba.swap(gS.pool.back());
+                        gS.pool.pop_back();
+                    }
+                }
+                f.rgba.resize(bytes);
+                if (!WolfVkNative::recReadCaptureSlot(oldest, f.rgba.data(), bytes))
+                {
+                    WolfVkNative::recDropCaptureSlot(oldest);
+                    gGpu.vk_masks[oldest].clear();
+                    std::lock_guard<std::mutex> lk(gS.m);
+                    gS.pool.push_back(std::move(f.rgba));
+                    ++gSess.dropped;
+                    continue;
+                }
+                for (const VkPrivacyRect& m : gGpu.vk_masks[oldest])
+                {
+                    drawLeftOutCpu(f.rgba.data(), gGpu.w, gGpu.h, m.l, m.t, m.r, m.b);
+                }
+                gGpu.vk_masks[oldest].clear();
+                f.t_us = gGpu.t_us[oldest];
+                {
+                    std::lock_guard<std::mutex> lk(gS.m);
+                    gS.queue.push_back(std::move(f));
+                }
+                gS.cv.notify_one();
+            }
+            return;
+        }
         if (!gGpu.fbo) return;
         GLint pack = 0;
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
@@ -531,7 +728,8 @@ namespace
         const S32 ww = gViewerWindow->getWindowWidthRaw(), wh = gViewerWindow->getWindowHeightRaw();
         if (ww <= 0 || wh <= 0) return;
         if (gGpu.failed) return;
-        if (gGpu.w != gSess.width || gGpu.h != gSess.height || !gGpu.fbo)
+        const bool need_init = gGLManager.mIsNativeVulkan ? !gGpu.vk_active : !gGpu.fbo;
+        if (gGpu.w != gSess.width || gGpu.h != gSess.height || need_init)
         {
             if (!makeGpu(gSess.width, gSess.height))
             {
@@ -546,6 +744,46 @@ namespace
         }
         const S64 now = recNowUs();   // [W111 RECORDER UI 2026-11-24/] the recording clock (no paused time)
         const int slot = (int)gGpu.next;
+        if (gGLManager.mIsNativeVulkan)
+        {
+            if (gGpu.vk_in_flight[slot])
+            {
+                ++gSess.dropped;
+                return;
+            }
+            S32 x0, y0, x1, y1;
+            fitRect(ww, wh, gGpu.w, gGpu.h, x0, y0, x1, y1);
+            const bool clear_bars = (ww != gGpu.win_w || wh != gGpu.win_h);
+            if (!WolfVkNative::recBlitCapture(x0, y0, x1, y1, clear_bars, slot))
+            {
+                ++gSess.dropped;
+                return;
+            }
+            gGpu.win_w = ww;
+            gGpu.win_h = wh;
+            gGpu.next = (gGpu.next + 1) % kSlots;
+            gGpu.vk_masks[slot].clear();
+            static std::vector<LLRectf> vk_rects;
+            WolfRecordPrivacy::recordingMasks(name_tags, vk_rects);
+            if (!vk_rects.empty())
+            {
+                const F32 sx = (F32)(x1 - x0) / (F32)ww, sy = (F32)(y1 - y0) / (F32)wh;
+                gGpu.vk_masks[slot].reserve(vk_rects.size());
+                for (const LLRectf& r : vk_rects)
+                {
+                    VkPrivacyRect mr;
+                    mr.l = llclamp((S32)std::floor(x0 + r.mLeft * sx), x0, x1);
+                    mr.r = llclamp((S32)std::ceil(x0 + r.mRight * sx), x0, x1);
+                    mr.t = llclamp((S32)std::floor(y1 - r.mTop * sy), y0, y1);
+                    mr.b = llclamp((S32)std::ceil(y1 - r.mBottom * sy), y0, y1);
+                    gGpu.vk_masks[slot].push_back(mr);
+                }
+            }
+            gGpu.vk_in_flight[slot] = true;
+            gGpu.t_us[slot] = now;
+            gGpu.order[slot] = ++gGpu.issues;
+            return;
+        }
         if (gGpu.fence[slot])
         {
             // Still busy kSlots pictures later: the GPU is behind; this picture is skipped rather than waited for.
@@ -708,50 +946,73 @@ namespace
     std::string mb(U64 bytes) { return std::to_string((bytes + 512 * 1024) / (1024 * 1024)) + " MB"; }
 
     // ---------------------------------------------------------------------------------------------------------------
-    // Microphone: OpenAL capture, opened by the worker when the recording starts and closed when it ends - it is never
-    // open at any other time (Paul, 24 Nov: "the mic must only ever record while the recorder is running").
+    // Microphone: OpenAL capture on the selected input device (or system default when empty). Opened only while a
+    // recording runs with MY MIC enabled, or while the Video Recorder window is open with MY MIC enabled so the
+    // resident can check their live voice level before pressing Record; closed immediately when muted or closed.
 #if LL_OPENAL
+    std::string prettyMicLabel(const std::string& raw)
+    {
+        static const char* kPrefix = "OpenAL Soft on ";
+        const size_t plen = std::strlen(kPrefix);
+        if (raw.size() > plen && raw.compare(0, plen, kPrefix) == 0)
+        {
+            return raw.substr(plen);
+        }
+        return raw;
+    }
+
     struct Mic
     {
         ALCdevice* dev = nullptr;
+        std::string opened_spec;
         std::vector<int16_t> buf;
-        bool open(std::string& error)
+        bool stopped = false;
+
+        bool open(const std::string& wanted_spec, std::string& error)
         {
+            close();
+            stopped = false;
+            opened_spec = wanted_spec;
             // Source: OpenAL 1.1 spec 6.4.1 alcCaptureOpenDevice(name NULL = the default input, frequency, format,
             // buffersize in sample frames); 6.4.2 alcCaptureStart. Mono 16-bit is the one format every backend takes.
-            dev = alcCaptureOpenDevice(nullptr, kRate, AL_FORMAT_MONO16, (ALCsizei)(kRate / 2));
+            if (!wanted_spec.empty())
+            {
+                dev = alcCaptureOpenDevice(wanted_spec.c_str(), kRate, AL_FORMAT_MONO16, (ALCsizei)(kRate / 2));
+            }
+            if (!dev)
+            {
+                dev = alcCaptureOpenDevice(nullptr, kRate, AL_FORMAT_MONO16, (ALCsizei)(kRate / 2));
+            }
             if (!dev)
             {
                 error = "Your microphone could not be opened. Check that one is plugged in and that WolfViewer is "
                         "allowed to use it.";
                 return false;
             }
+            LL_INFOS("WolfRecorder") << "opened capture mic '"
+                                     << ll_safe_string(alcGetString(dev, ALC_CAPTURE_DEVICE_SPECIFIER))
+                                     << "' (wanted '" << (wanted_spec.empty() ? "default" : wanted_spec) << "')" << LL_ENDL;
             alcCaptureStart(dev);
             return true;
         }
         // Moves what has been recorded into the ring (as stereo float). Any thread: ALC calls are thread-safe.
+        // Independent of spatial in-world voice chat's Push-to-Talk mute (which residents keep muted while narrating
+        // a video so they do not broadcast to nearby avatars).
         void pump()
         {
             if (!dev) return;
             ALCint n = 0;
-            // Source: OpenAL 1.1 spec 6.4.3 - ALC_CAPTURE_SAMPLES, the sample frames ready; alcCaptureSamples reads them
             alcGetIntegerv(dev, ALC_CAPTURE_SAMPLES, 1, &n);
             if (n <= 0) return;
             buf.resize((size_t)n);
             alcCaptureSamples(dev, buf.data(), n);
-            // [W113 2026-11-25] Paul's rule: no microphone sound while the resident is muted in voice. The capture is
-            // still read (the device's buffer must not fill) and the same number of samples goes into the ring, as
-            // silence, so the sound keeps its length and stays in step with the pictures.
-            std::vector<float> st((size_t)n * 2, 0.f);
-            if (!gVoiceMicMuted.load(std::memory_order_acquire))
+            std::vector<float> st((size_t)n * 2);
+            for (ALCint i = 0; i < n; ++i)
             {
-                for (ALCint i = 0; i < n; ++i) st[(size_t)i * 2] = st[(size_t)i * 2 + 1] = (float)buf[(size_t)i] / 32768.f;
+                st[(size_t)i * 2] = st[(size_t)i * 2 + 1] = (float)buf[(size_t)i] / 32768.f;
             }
             gMicRing.push(st.data(), st.size());
         }
-        // [W111 RECORDER UI 2026-11-24] Paused: what was captured before the pause goes in, then the capture stops
-        // (OpenAL 1.1 spec 6.4.2: alcCaptureStop halts capture, the device stays open; alcCaptureStart carries on).
-        bool stopped = false;
         void setPaused(bool paused)
         {
             if (!dev || paused == stopped) return;
@@ -772,8 +1033,10 @@ namespace
             alcCaptureStop(dev);
             alcCaptureCloseDevice(dev);
             dev = nullptr;
+            stopped = false;
         }
     };
+    Mic gPreviewMic;   // main thread only, used solely while State::IDLE && gWindowOpen && gOnMic
 #endif
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -782,7 +1045,6 @@ namespace
     {
         std::string path;
         U32 width, height, fps, kbps;
-        bool world, voice, mic;
     };
 
     void setWorkerError(const std::string& e)
@@ -843,9 +1105,8 @@ namespace
             }
             setWorkerError(msg);
         }
-        const bool any_sound = cfg.world || cfg.voice || cfg.mic;
         std::unique_ptr<wolfrec::AudioEncoder> aenc;
-        if (venc && any_sound)
+        if (venc)
         {
             std::string atried;
             aenc = wolfrec::openAudioEncoder("auto", kRate, 2, 160000, atried);
@@ -869,15 +1130,18 @@ namespace
         }
 #if LL_OPENAL
         Mic mic;
-        if (venc && aenc && cfg.mic && !mic.open(err))
+        U32 seen_mic_seq = gMicDevSeq.load(std::memory_order_acquire);
+        bool mic_failed_seq = false;
+        if (venc && aenc && gOnMic.load(std::memory_order_acquire))
         {
-            std::lock_guard<std::mutex> lk(gS.m);
-            gS.notice = err + " The video is recorded without it.";
-            cfg.mic = false;
+            if (!mic.open(currentMicDevice(), err))
+            {
+                mic_failed_seq = true;
+                std::lock_guard<std::mutex> lk(gS.m);
+                gS.notice = err + " The video is recorded without it.";
+            }
         }
         gMicLive = mic.dev != nullptr;
-#else
-        cfg.mic = false;
 #endif
         wolfrec::Mp4Writer mp4;
         if (venc && !mp4.open(cfg.path, err))
@@ -896,8 +1160,9 @@ namespace
         }
         LL_INFOS("WolfRecorder") << "recording to '" << cfg.path << "' " << cfg.width << "x" << cfg.height << " at "
                                  << cfg.fps << " fps, " << cfg.kbps << " kbps, video " << (venc ? venc->name() : "none")
-                                 << ", sound " << (aenc ? aenc->name() : "none") << " (world " << cfg.world << ", voice "
-                                 << cfg.voice << ", mic " << cfg.mic << ")" << LL_ENDL;
+                                 << ", sound " << (aenc ? aenc->name() : "none")
+                                 << " (music " << gOnMusic.load() << ", ambient " << gOnWorld.load()
+                                 << ", voice " << gOnVoice.load() << ", mic " << gMicLive.load() << ")" << LL_ENDL;
 
         // Timeline: picture time 0 = the first picture's capture time; the sound is mixed from that same instant.
         S64 t0 = -1;
@@ -919,7 +1184,7 @@ namespace
             {
                 // drop what each source delivered before the first picture (it arrived since the taps went on)
                 const size_t want = (size_t)std::max<S64>(0, (recNowUs() - t0) * (S64)kRate / 1000000) * 2;
-                for (SpscRing* r : { &gWorldRing, &gVoiceRing, &gMicRing })
+                for (SpscRing* r : { &gMusicRing, &gWorldRing, &gVoiceRing, &gMicRing })
                 {
                     const size_t have = r->size();
                     if (have > want) r->skip((have - want) & ~(size_t)1);
@@ -931,29 +1196,45 @@ namespace
                 const size_t n = (size_t)std::min<S64>(target - (S64)mixed, kRate / 50);   // 20 ms at a time
                 mix.assign(n * 2, 0.f);
                 struct Src { SpscRing* ring; bool on; F32 level; int id; };
-                const Src srcs[] = { { &gWorldRing, cfg.world, gLevelWorld.load(), WolfRecorder::SOURCE_WORLD },
-                                     { &gVoiceRing, cfg.voice, gLevelVoice.load(), WolfRecorder::SOURCE_VOICE },
-                                     { &gMicRing, cfg.mic, gLevelMic.load(), WolfRecorder::SOURCE_MIC } };
+                const Src srcs[] = {
+                    { &gMusicRing, gOnMusic.load(std::memory_order_relaxed), gLevelMusic.load(std::memory_order_relaxed), WolfRecorder::SOURCE_MUSIC },
+                    { &gWorldRing, gOnWorld.load(std::memory_order_relaxed), gLevelWorld.load(std::memory_order_relaxed), WolfRecorder::SOURCE_WORLD },
+                    { &gVoiceRing, gOnVoice.load(std::memory_order_relaxed), gLevelVoice.load(std::memory_order_relaxed), WolfRecorder::SOURCE_VOICE },
+                    { &gMicRing,   gOnMic.load(std::memory_order_relaxed),   gLevelMic.load(std::memory_order_relaxed),   WolfRecorder::SOURCE_MIC }
+                };
                 for (const Src& s : srcs)
                 {
-                    if (!s.on) { s.ring->clear(); continue; }
-                    // A source on a slightly faster clock piles up: keep at most 300 ms beyond what is needed, so it
-                    // never drifts out of step with the pictures (a short skip, rarely: clocks differ by ~0.01%).
                     const size_t have = s.ring->size();
                     const size_t limit = (n + kRate * 3 / 10) * 2;
                     if (have > limit) s.ring->skip((have - (n + kRate / 10) * 2) & ~(size_t)1);
                     part.resize(n * 2);
-                    const size_t got = s.ring->pop(part.data(), n * 2);   // less = silence for the rest
-                    F32 peak = 0.f;   // [W111 RECORDER UI 2026-11-24/] the window's level meter: as it goes into the mix
+                    const size_t got = s.ring->pop(part.data(), n * 2);
+                    F32 pre_peak = 0.f, post_peak = 0.f;
                     for (size_t k = 0; k < got; ++k)
                     {
-                        const F32 v = part[k] * s.level;
-                        mix[k] += v;
-                        peak = std::max(peak, std::fabs(v));
+                        const F32 raw = part[k];
+                        pre_peak = std::max(pre_peak, std::fabs(raw));
+                        if (s.on)
+                        {
+                            const F32 v = raw * s.level;
+                            mix[k] += v;
+                            post_peak = std::max(post_peak, std::fabs(v));
+                        }
                     }
-                    notePeak(s.id, peak);
+                    notePrePeak(s.id, pre_peak);
+                    notePeak(s.id, post_peak);
                 }
-                for (float& x : mix) x = std::max(-1.f, std::min(1.f, x));
+                F32 pk_l = 0.f, pk_r = 0.f;
+                for (size_t k = 0; k < n; ++k)
+                {
+                    float& l = mix[k * 2];
+                    float& r = mix[k * 2 + 1];
+                    pk_l = std::max(pk_l, std::fabs(l));
+                    pk_r = std::max(pk_r, std::fabs(r));
+                    l = std::max(-1.f, std::min(1.f, l));
+                    r = std::max(-1.f, std::min(1.f, r));
+                }
+                noteMasterPeak(pk_l, pk_r);
                 packets.clear();
                 if (!aenc->encode(mix.data(), (uint32_t)n, packets, err))
                 {
@@ -987,10 +1268,48 @@ namespace
                 stop = gS.stop_wanted && gS.queue.empty();
             }
 #if LL_OPENAL
-            if (cfg.mic)
+            if (aenc && !audio_dead)
             {
-                mic.setPaused(gPaused.load());   // [W111 RECORDER UI 2026-11-24/] no capture while paused
-                if (!mic.stopped) mic.pump();
+                const bool want_mic = gOnMic.load(std::memory_order_acquire);
+                const U32 cur_seq = gMicDevSeq.load(std::memory_order_acquire);
+                if (cur_seq != seen_mic_seq)
+                {
+                    seen_mic_seq = cur_seq;
+                    mic_failed_seq = false;
+                    if (mic.dev)
+                    {
+                        mic.close();
+                        gMicRing.clear();
+                    }
+                }
+                if (!want_mic)
+                {
+                    if (mic.dev)
+                    {
+                        mic.close();
+                        gMicRing.clear();
+                    }
+                    gMicLive = false;
+                }
+                else
+                {
+                    if (!mic.dev && !mic_failed_seq)
+                    {
+                        std::string merr;
+                        if (!mic.open(currentMicDevice(), merr))
+                        {
+                            mic_failed_seq = true;
+                            std::lock_guard<std::mutex> lk(gS.m);
+                            gS.notice = merr + " The video is recorded without it.";
+                        }
+                    }
+                    if (mic.dev)
+                    {
+                        mic.setPaused(gPaused.load());
+                        if (!mic.stopped) mic.pump();
+                    }
+                    gMicLive = mic.dev != nullptr && !mic.stopped;
+                }
             }
 #endif
             if (have)
@@ -1081,12 +1400,13 @@ namespace
 #if LL_OPENAL
         if (LLAudioEngine_OpenAL* al = dynamic_cast<LLAudioEngine_OpenAL*>(gAudiop))
         {
-            al->setRecorderMixTap(on && gSess.world ? &onWorldMix : nullptr, nullptr);
+            al->setRecorderMusicTap(on ? &onMusicMix : nullptr, nullptr);
+            al->setRecorderMixTap(on ? &onWorldMix : nullptr, nullptr);
         }
 #endif
         if (llwebrtc::LLWebRTCDeviceInterface* dev = llwebrtc::getDeviceInterface())
         {
-            dev->setRecorderPlayoutTap(on && gSess.voice ? &sVoiceTap : nullptr);
+            dev->setRecorderPlayoutTap(on ? &sVoiceTap : nullptr);
         }
     }
 
@@ -1095,19 +1415,135 @@ namespace
         if (gWorker.joinable()) gWorker.join();
     }
 
-    // Main thread, every frame while the recorder is busy.
+    void drainPreviewMeters(F64 now)
+    {
+        if (!gPreviewTapsOn)
+        {
+            gMusicRing.clear();
+            gWorldRing.clear();
+            gVoiceRing.clear();
+            gMicRing.clear();
+            gSoundOn = true;
+            setTaps(true);
+            gPreviewTapsOn = true;
+            gLastPreviewTapRefresh = now;
+        }
+        else if (now - gLastPreviewTapRefresh > 2.0)
+        {
+            gLastPreviewTapRefresh = now;
+            setTaps(true);
+        }
+
+#if LL_OPENAL
+        static U32 sPreviewMicSeq = 0;
+        static bool sPreviewMicFailed = false;
+        const U32 cur_seq = gMicDevSeq.load(std::memory_order_acquire);
+        if (cur_seq != sPreviewMicSeq)
+        {
+            sPreviewMicSeq = cur_seq;
+            sPreviewMicFailed = false;
+            if (gPreviewMic.dev)
+            {
+                gPreviewMic.close();
+                gMicRing.clear();
+            }
+        }
+        if (gOnMic.load(std::memory_order_relaxed))
+        {
+            if (!gPreviewMic.dev && !sPreviewMicFailed)
+            {
+                std::string merr;
+                if (!gPreviewMic.open(currentMicDevice(), merr))
+                {
+                    sPreviewMicFailed = true;
+                }
+            }
+            if (gPreviewMic.dev) gPreviewMic.pump();
+            gMicLive = gPreviewMic.dev != nullptr;
+        }
+        else
+        {
+            if (gPreviewMic.dev)
+            {
+                gPreviewMic.close();
+                gMicRing.clear();
+            }
+            gMicLive = false;
+        }
+#endif
+
+        struct Src { SpscRing* ring; bool on; F32 level; int id; };
+        const Src srcs[] = {
+            { &gMusicRing, gOnMusic.load(std::memory_order_relaxed), gLevelMusic.load(std::memory_order_relaxed), WolfRecorder::SOURCE_MUSIC },
+            { &gWorldRing, gOnWorld.load(std::memory_order_relaxed), gLevelWorld.load(std::memory_order_relaxed), WolfRecorder::SOURCE_WORLD },
+            { &gVoiceRing, gOnVoice.load(std::memory_order_relaxed), gLevelVoice.load(std::memory_order_relaxed), WolfRecorder::SOURCE_VOICE },
+            { &gMicRing,   gOnMic.load(std::memory_order_relaxed),   gLevelMic.load(std::memory_order_relaxed),   WolfRecorder::SOURCE_MIC }
+        };
+        static std::vector<float> sPart, sMix;
+        size_t max_frames = 0;
+        for (const Src& s : srcs)
+        {
+            max_frames = std::max(max_frames, std::min<size_t>(s.ring->size() / 2, kRate / 10));
+        }
+        if (max_frames == 0) return;
+        sMix.assign(max_frames * 2, 0.f);
+        for (const Src& s : srcs)
+        {
+            const size_t avail = s.ring->size();
+            if (avail > (kRate / 5) * 2) s.ring->skip((avail - max_frames * 2) & ~(size_t)1);
+            const size_t want = std::min(s.ring->size() & ~(size_t)1, max_frames * 2);
+            if (!want) continue;
+            sPart.resize(want);
+            const size_t got = s.ring->pop(sPart.data(), want);
+            F32 pre_pk = 0.f, post_pk = 0.f;
+            for (size_t k = 0; k < got; ++k)
+            {
+                const F32 raw = sPart[k];
+                pre_pk = std::max(pre_pk, std::fabs(raw));
+                if (s.on)
+                {
+                    const F32 v = raw * s.level;
+                    sMix[k] += v;
+                    post_pk = std::max(post_pk, std::fabs(v));
+                }
+            }
+            notePrePeak(s.id, pre_pk);
+            notePeak(s.id, post_pk);
+        }
+        F32 pk_l = 0.f, pk_r = 0.f;
+        for (size_t k = 0; k < max_frames; ++k)
+        {
+            pk_l = std::max(pk_l, std::fabs(sMix[k * 2]));
+            pk_r = std::max(pk_r, std::fabs(sMix[k * 2 + 1]));
+        }
+        noteMasterPeak(pk_l, pk_r);
+    }
+
+    // Main thread, every frame while the recorder is busy or the Video Recorder window is open.
     void idle(void*)
     {
-        if (gSess.state == WolfRecorder::State::IDLE) return;
-        collect();
-        // the level sliders act at once, also during a recording
-        static LLCachedControl<F32> lw(gSavedSettings, "WolfRecorderLevelWorld", 1.f);
-        static LLCachedControl<F32> lv(gSavedSettings, "WolfRecorderLevelVoice", 1.f);
-        static LLCachedControl<F32> lm(gSavedSettings, "WolfRecorderLevelMic", 1.f);
-        gLevelWorld = llclamp((F32)lw, 0.f, 2.f);
-        gLevelVoice = llclamp((F32)lv, 0.f, 2.f);
-        gLevelMic = llclamp((F32)lm, 0.f, 2.f);
         const F64 now = LLFrameTimer::getElapsedSeconds();
+        if (gSess.state == WolfRecorder::State::IDLE)
+        {
+            if (gWindowOpen)
+            {
+                syncAudioControlsFromSettings();
+                drainPreviewMeters(now);
+            }
+            else if (gPreviewTapsOn)
+            {
+                gSoundOn = false;
+                setTaps(false);
+                gPreviewTapsOn = false;
+#if LL_OPENAL
+                gPreviewMic.close();
+#endif
+                gMicLive = false;
+            }
+            return;
+        }
+        collect();
+        syncAudioControlsFromSettings();
         bool worker_done = false, stop_wanted = false;
         {
             std::lock_guard<std::mutex> lk(gS.m);
@@ -1142,7 +1578,7 @@ namespace
                         WolfRecorder::stop();
                     }
                     // voice can start (or restart) after the recording did: put the tap back once a second
-                    if (gSess.voice) setTaps(true);
+                    setTaps(true);
                 }
             }
         }
@@ -1246,7 +1682,7 @@ namespace
             text += "  - stops at " + timecode(gSess.limit);
         }
         if (gMicLive.load() && !paused) text += "  |  Microphone on";   // paused: the capture is stopped (Mic::setPaused)
-        if (gSess.voice && !paused) text += "  |  Voice recorded";
+        if (gOnVoice.load(std::memory_order_relaxed) && !paused) text += "  |  Voice recorded";
         const LLFontGL* font = LLFontGL::getFontSansSerifBold();
         const S32 W = gViewerWindow->getWindowWidthScaled(), H = gViewerWindow->getWindowHeightScaled();
         const S32 pad = 10, dot = 14;
@@ -1304,10 +1740,48 @@ bool worldSoundAvailable()
 bool worldSoundNeedsRestart()
 {
 #if LL_OPENAL
-    return gSavedSettings.getBOOL("WolfRecorderSoundWorld") && gAudiop && !LLAudioEngine_OpenAL::mirrorMixRequested();
+    return (gSavedSettings.getBOOL("WolfRecorderSoundMusic") || gSavedSettings.getBOOL("WolfRecorderSoundAmbient"))
+        && gAudiop && !LLAudioEngine_OpenAL::mirrorMixRequested();
 #else
     return false;
 #endif
+}
+
+void listMicDevices(std::vector<MicDevice>& out)
+{
+    out.clear();
+#if LL_OPENAL
+    std::string def_name;
+    if (const ALCchar* d = alcGetString(nullptr, ALC_CAPTURE_DEFAULT_DEVICE_SPECIFIER))
+    {
+        def_name = prettyMicLabel(d);
+    }
+    out.push_back({ std::string(), def_name.empty() ? std::string("System default") : ("System default (" + def_name + ")") });
+    const ALCchar* list = alcGetString(nullptr, ALC_CAPTURE_DEVICE_SPECIFIER);
+    for (const ALCchar* p = list; p && *p; p += std::strlen(p) + 1)
+    {
+        const std::string raw(p);
+        out.push_back({ raw, prettyMicLabel(raw) });
+    }
+#else
+    out.push_back({ std::string(), "System default" });
+#endif
+}
+
+void setWindowOpen(bool open)
+{
+    ensureIdle();
+    gWindowOpen = open;
+    if (!open && gSess.state == State::IDLE && gPreviewTapsOn)
+    {
+        gSoundOn = false;
+        setTaps(false);
+        gPreviewTapsOn = false;
+#if LL_OPENAL
+        gPreviewMic.close();
+#endif
+        gMicLive = false;
+    }
 }
 
 std::string folder()
@@ -1352,16 +1826,7 @@ bool start(std::string& error)
     // real-time encoder), half as much again at 60 fps
     gSess.kbps = (gSess.height == 1080 ? 10000u : 6000u) * (gSess.fps == 60 ? 3u : 2u) / 2u;
     gSess.ui = gSavedSettings.getBOOL("WolfRecorderShowInterface");
-    gSess.world = gSavedSettings.getBOOL("WolfRecorderSoundWorld") && worldSoundAvailable();
-    gSess.voice = gSavedSettings.getBOOL("WolfRecorderSoundVoice");
-#if LL_OPENAL
-    gSess.mic = gSavedSettings.getBOOL("WolfRecorderSoundMic");
-#else
-    gSess.mic = false;
-#endif
-    gLevelWorld = llclamp(gSavedSettings.getF32("WolfRecorderLevelWorld"), 0.f, 2.f);
-    gLevelVoice = llclamp(gSavedSettings.getF32("WolfRecorderLevelVoice"), 0.f, 2.f);
-    gLevelMic = llclamp(gSavedSettings.getF32("WolfRecorderLevelMic"), 0.f, 2.f);
+    syncAudioControlsFromSettings();
     // [W111 RECORDER UI 2026-11-24] 0 (or less) = "Never" (Paul: "i can imagine me running well over 5 minutes"); the
     // disk-space guard (idle) still stops a recording when the disk is nearly full
     const S32 max_minutes = gSavedSettings.getS32("WolfRecorderMaxMinutes");
@@ -1424,8 +1889,16 @@ bool start(std::string& error)
         gS.length = 0.0;
     }
     resetClock();
+#if LL_OPENAL
+    gPreviewMic.close();   // hand exclusive mic ownership to workerMain
+#endif
+    gPreviewTapsOn = false;
     gMicLive = false;
     for (std::atomic<F32>& p : gPeak) p = 0.f;
+    for (std::atomic<F32>& p : gPrePeak) p = 0.f;
+    gMasterPeakL = 0.f;
+    gMasterPeakR = 0.f;
+    gMusicRing.clear();
     gWorldRing.clear();
     gVoiceRing.clear();
     gMicRing.clear();
@@ -1439,9 +1912,9 @@ bool start(std::string& error)
     // [W111 RECORDER UI 2026-11-24/] the UI is drawn afresh this frame, before the first copy: a held view drops out of
     // the cached UI buffer (RenderUIBuffer) right away (dirtyWholeUI)
     if (gSess.ui) dirtyWholeUI();
-    gSoundOn = gSess.world || gSess.voice || gSess.mic;
+    gSoundOn = true;
     setTaps(true);
-    WorkerConfig cfg{ path, gSess.width, gSess.height, gSess.fps, gSess.kbps, gSess.world, gSess.voice, gSess.mic };
+    WorkerConfig cfg{ path, gSess.width, gSess.height, gSess.fps, gSess.kbps };
     gWorker = std::thread(workerMain, cfg);
     LL_INFOS("WolfRecorder") << "start: " << gSess.width << "x" << gSess.height << " " << gSess.fps << " fps, interface "
                              << gSess.ui << ", limit " << gSess.limit << " s" << LL_ENDL;
@@ -1470,8 +1943,9 @@ Report status()
     st.state = gSess.state;
     st.limit_seconds = gSess.limit;
     st.dropped = gSess.dropped;
-    st.world = gSess.world;
-    st.voice = gSess.voice;
+    st.music = gOnMusic.load(std::memory_order_relaxed);
+    st.world = gOnWorld.load(std::memory_order_relaxed);
+    st.voice = gOnVoice.load(std::memory_order_relaxed);
     st.mic = gMicLive.load();   // [W111 RECORDER UI 2026-11-24/] really open, not only asked for
     if (isRecording()) st.seconds = (F64)(recNowUs() - gSess.start_us) / 1e6;
     st.paused = isRecording() && gPaused.load();
@@ -1533,14 +2007,27 @@ bool isPaused()
     return isRecording() && gPaused.load();
 }
 
-void levels(F32 out[SOURCE_COUNT])
+void levels(F32 post[SOURCE_COUNT], F32 pre[SOURCE_COUNT], F32& masterL, F32& masterR)
 {
-    const bool on[SOURCE_COUNT] = { gSess.world, gSess.voice, gSess.mic };
+    const bool active = gSess.state == State::RECORDING || (gSess.state == State::IDLE && gWindowOpen);
     for (int i = 0; i < SOURCE_COUNT; ++i)
     {
-        const F32 v = gPeak[i].exchange(0.f);
-        out[i] = (gSess.state == State::RECORDING && on[i]) ? v : 0.f;
+        const F32 po = gPeak[i].exchange(0.f);
+        const F32 pr = gPrePeak[i].exchange(0.f);
+        post[i] = active ? po : 0.f;
+        pre[i] = active ? pr : 0.f;
     }
+    const F32 ml = gMasterPeakL.exchange(0.f);
+    const F32 mr = gMasterPeakR.exchange(0.f);
+    masterL = active ? ml : 0.f;
+    masterR = active ? mr : 0.f;
+}
+
+void levels(F32 out[SOURCE_COUNT])
+{
+    F32 pre[SOURCE_COUNT] = {};
+    F32 ml = 0.f, mr = 0.f;
+    levels(out, pre, ml, mr);
 }
 
 bool previewPicture(U32& serial, std::vector<U8>& rgb)
@@ -1572,8 +2059,14 @@ bool wantsWholeWindow()
 
 void shutdown()
 {
+    gWindowOpen = false;
     if (isRecording()) stop();
     setTaps(false);
+    gPreviewTapsOn = false;
+#if LL_OPENAL
+    gPreviewMic.close();
+#endif
+    gMicLive = false;
     {
         std::lock_guard<std::mutex> lk(gS.m);
         gS.stop_wanted = true;

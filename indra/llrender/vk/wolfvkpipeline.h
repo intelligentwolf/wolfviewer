@@ -209,6 +209,7 @@ struct WolfVkPipelineState
     bool mWireframe = false;
     uint8_t mTopology = 0;          // LLRender::eGeomModes: 0 TRIANGLES .. 6 LINE_LOOP
     uint32_t mAttributeMask = 0;    // the LLVertexBuffer arrays bound (WolfVkVertexBuffer::bind order)
+    uint32_t mZeroInstanceMask = 0; // [W124 2026-12-03] shader inputs absent from the VBO, fed from a 1-instance constant buffer
     uint32_t mColorAttachments = 1;
     // [COVERAGE 2026-11-08] the last colour attachment is the wolf_coverage output (shader_vulkan.py): written as it is,
     // no blending and no colour mask, whatever the state says for the real attachments

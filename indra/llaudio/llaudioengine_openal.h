@@ -103,10 +103,11 @@ class LLAudioEngine_OpenAL : public LLAudioEngine
         /** fn(stereo float, frames, rate, user) on the OpenAL mixer thread; it must copy and return. NULL = off. */
         void setMixTap(MixTapFn fn, void* user);
         /** [W111 VIDEO 2026-11-24] A second tap of the same mix for the video recorder (newview wolfrecorder.cpp), so the
-         *  recorder and the VR headset can both have it at once. Same contract as setMixTap: called on the OpenAL mixer
-         *  thread with the block the speakers are about to play (before setSpeakersMuted silences it); it must copy
-         *  and return. NULL = off. Only does anything while isMixMirrored(). */
+         *  recorder and the VR headset can both have it at once. [W124 2026-12-03] Split into world/ambient sounds
+         *  (setRecorderMixTap) and streaming music/media (setRecorderMusicTap) via a dedicated music loopback context. */
         void setRecorderMixTap(MixTapFn fn, void* user);
+        void setRecorderMusicTap(MixTapFn fn, void* user);
+        bool isMusicSplitMirrored() const { return mMusicLoopDevice != nullptr; }
         void setSpeakersMuted(bool muted) { mSpeakersMuted.store(muted); }
 
     private:
@@ -126,8 +127,11 @@ class LLAudioEngine_OpenAL : public LLAudioEngine
         ALCdevice* outputDevice() const;            // the device the resident hears (the speakers)
         static ALsizei AL_APIENTRY onOutputPull(ALvoid* user, ALvoid* data, ALsizei bytes) AL_API_NOEXCEPT17;
         static bool               sMirrorMixWanted;
-        ALCdevice*                mLoopDevice = nullptr;    // the engine's mix (the current context's device)
+        ALCdevice*                mLoopDevice = nullptr;    // the engine's world/ambient mix (the current context's device)
         ALCcontext*               mLoopContext = nullptr;
+        ALCdevice*                mMusicLoopDevice = nullptr;  // [W124 2026-12-03] streaming music & media PCM loopback
+        ALCcontext*               mMusicLoopContext = nullptr;
+        std::vector<F32>          mMusicScratch;               // pre-allocated MAX_CALLBACK_FRAMES * 2 stereo floats
         ALCdevice*                mOutDevice = nullptr;     // alutInit's device: the speakers
         ALCcontext*               mOutContext = nullptr;    // alutInit's context: holds only mOutSource
         ALuint                    mOutSource = 0;
@@ -136,8 +140,10 @@ class LLAudioEngine_OpenAL : public LLAudioEngine
         PFNALCSETTHREADCONTEXTPROC mSetThreadContext = nullptr;
         std::atomic<MixTapFn>     mMixTap{nullptr};
         std::atomic<void*>        mMixTapUser{nullptr};
-        std::atomic<MixTapFn>     mRecMixTap{nullptr};      // [W111 VIDEO 2026-11-24] see setRecorderMixTap
+        std::atomic<MixTapFn>     mRecMixTap{nullptr};      // [W111 VIDEO 2026-11-24] world/ambient tap
         std::atomic<void*>        mRecMixTapUser{nullptr};
+        std::atomic<MixTapFn>     mRecMusicTap{nullptr};    // [W124 2026-12-03] streaming music/media tap
+        std::atomic<void*>        mRecMusicTapUser{nullptr};
         std::atomic<bool>         mSpeakersMuted{false};
         static constexpr U32      MIRROR_RATE = 48000;      // the headset stream's rate (wolfvrpipe.h)
 

@@ -21475,16 +21475,38 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Value</key>
 			<integer>0</integer>
 		</map>
-		<key>WolfRecorderSoundWorld</key>
+		<key>WolfRecorderSoundMusic</key>
 		<map>
 			<key>Comment</key>
-			<string>[W111 VIDEO 2026-11-24] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): record the world sound (sounds, music, media). Needs the sound engine's mixing route, which starts with the viewer: a change takes effect after restarting WolfViewer (llstartup.cpp setMirrorMix).</string>
+			<string>[W124 2026-12-03] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): record streaming parcel music and media sound.</string>
 			<key>Persist</key>
 			<integer>1</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
 			<integer>1</integer>
+		</map>
+		<key>WolfRecorderSoundAmbient</key>
+		<map>
+			<key>Comment</key>
+			<string>[W124 2026-12-03] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): record world and ambient sounds (rain, weather, wind, effects). Off by default so rain/wind do not drown out recordings.</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>Boolean</string>
+			<key>Value</key>
+			<integer>0</integer>
+		</map>
+		<key>WolfRecorderSoundWorld</key>
+		<map>
+			<key>Comment</key>
+			<string>[W111 VIDEO 2026-11-24] Legacy setting superseded by WolfRecorderSoundMusic + WolfRecorderSoundAmbient in w124.</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>Boolean</string>
+			<key>Value</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfRecorderSoundVoice</key>
 		<map>
@@ -21500,13 +21522,35 @@ Change of this parameter will affect the layout of buttons in notification toast
 		<key>WolfRecorderSoundMic</key>
 		<map>
 			<key>Comment</key>
-			<string>[W111 VIDEO 2026-11-24] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): record your own microphone. The microphone is opened only while a recording runs (and its capture stops while paused). [W111 RECORDER UI 2026-11-24] On by default (Paul 24 Nov: "default My Microphone ON please").</string>
+			<string>[W111 VIDEO 2026-11-24] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): record your own microphone.</string>
 			<key>Persist</key>
 			<integer>1</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
 			<integer>1</integer>
+		</map>
+		<key>WolfRecorderMicDevice</key>
+		<map>
+			<key>Comment</key>
+			<string>[W124 2026-12-03] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): OpenAL capture microphone specifier; empty = system default microphone.</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>String</string>
+			<key>Value</key>
+			<string></string>
+		</map>
+		<key>WolfRecorderLevelMusic</key>
+		<map>
+			<key>Comment</key>
+			<string>[W124 2026-12-03] Video Recorder (wolfrecorder.cpp, floater_wolf_recorder.xml): linear gain of streaming music/media in the video (1.0 = 0 dB).</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>F32</string>
+			<key>Value</key>
+			<real>1.0</real>
 		</map>
 		<key>WolfRecorderLevelWorld</key>
 		<map>

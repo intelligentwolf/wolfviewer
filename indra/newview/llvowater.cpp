@@ -199,7 +199,7 @@ void LLVOWater::wolfFollowCamera()
 {
     if (mMesh || mDrawable.isNull()) return;   // <WolfViewer 2026-10-01/> opaque water swells too (see updateGeometry)
     const F64 now = LLFrameTimer::getElapsedSeconds();
-    if (mWolfLatticeValid && now - mWolfLatticeBuiltAt < WOLF_REANCHOR_SECS) return;
+    if (mWolfLatticeBuiltAt > 0.0 && now - mWolfLatticeBuiltAt < WOLF_REANCHOR_SECS) return;
     const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
     if (mWolfLatticeValid)
     {
@@ -273,8 +273,8 @@ bool LLVOWater::updateGeometry(LLDrawable *drawable)
             return true;
         }
         face->setSize((S32)m.mVerts.size(), (S32)m.mIndices.size());
-        LLVertexBuffer* mbuff = face->getVertexBuffer();
-        if (!mbuff ||
+        LLPointer<LLVertexBuffer> mbuff = face->getVertexBuffer();
+        if (mbuff.isNull() ||
             mbuff->getNumIndices() != face->getIndicesCount() ||
             mbuff->getNumVerts() != face->getGeomCount() ||
             face->getIndicesStart() != 0 ||
@@ -286,12 +286,26 @@ bool LLVOWater::updateGeometry(LLDrawable *drawable)
                 LL_WARNS() << "Failed to allocate Vertex Buffer on conforming water update to "
                     << face->getGeomCount() << " vertices and "
                     << face->getIndicesCount() << " indices" << LL_ENDL;
+                face->setSize(0, 0);
+                face->setIndicesIndex(0);
+                face->setGeomIndex(0);
+                face->setVertexBuffer(nullptr);
+                return true;
             }
             face->setIndicesIndex(0);
             face->setGeomIndex(0);
             face->setVertexBuffer(mbuff);
         }
         index_offset = face->getGeometry(verticesp, normalsp, texCoordsp, indicesp);
+        if (!verticesp.get() || !normalsp.get() || !texCoordsp.get() || !indicesp.get())
+        {
+            mbuff->unmapBuffer();
+            face->setSize(0, 0);
+            face->setIndicesIndex(0);
+            face->setGeomIndex(0);
+            face->setVertexBuffer(nullptr);
+            return true;
+        }
         LLStrider<LLVector2> lodp;
         const bool has_lod = m.mLodLift.size() == m.mVerts.size()
                           && mbuff->getTexCoord1Strider(lodp, face->getGeomIndex(), face->getGeomCount());
@@ -429,8 +443,8 @@ bool LLVOWater::updateGeometry(LLDrawable *drawable)
     }
     // </FS:WolfViewer>
 
-    LLVertexBuffer* buff = face->getVertexBuffer();
-    if (!buff ||
+    LLPointer<LLVertexBuffer> buff = face->getVertexBuffer();
+    if (buff.isNull() ||
         buff->getNumIndices() != face->getIndicesCount() ||
         buff->getNumVerts() != face->getGeomCount() ||
         face->getIndicesStart() != 0 ||
@@ -442,6 +456,13 @@ bool LLVOWater::updateGeometry(LLDrawable *drawable)
             LL_WARNS() << "Failed to allocate Vertex Buffer on water update to "
                 << face->getGeomCount() << " vertices and "
                 << face->getIndicesCount() << " indices" << LL_ENDL;
+            face->setSize(0, 0);
+            face->setIndicesIndex(0);
+            face->setGeomIndex(0);
+            face->setVertexBuffer(nullptr);
+            mWolfLatticeValid = false;
+            mWolfLatticeBuiltAt = LLFrameTimer::getElapsedSeconds();
+            return true;
         }
         face->setIndicesIndex(0);
         face->setGeomIndex(0);
@@ -451,6 +472,17 @@ bool LLVOWater::updateGeometry(LLDrawable *drawable)
     // [W112 WATERFALLS 2026-11-24] The colour (ConformingMesh::mCascade) and texcoord1 channels are left unwritten here:
     // waterV.glsl reads them only for a stream mesh (wolfStream > 0 / wolfTerrainLod > 0), never for this lattice.
     index_offset = face->getGeometry(verticesp,normalsp,texCoordsp, indicesp);
+    if (!verticesp.get() || !normalsp.get() || !texCoordsp.get() || !indicesp.get())
+    {
+        buff->unmapBuffer();
+        face->setSize(0, 0);
+        face->setIndicesIndex(0);
+        face->setGeomIndex(0);
+        face->setVertexBuffer(nullptr);
+        mWolfLatticeValid = false;
+        mWolfLatticeBuiltAt = LLFrameTimer::getElapsedSeconds();
+        return true;
+    }
 
     LLVector3 position_agent;
     position_agent = getPositionAgent();

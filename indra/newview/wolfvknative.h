@@ -141,6 +141,14 @@ namespace WolfVkNative
     void vrDropLayerSlot(S32 slot_idx);
     bool vrReadLayerSlot(S32 slot_idx, std::vector<U8>& out_rgba);
 
+    // WolfRecorder Native Vulkan async frame capture ring (world-only or whole-window before held views/REC).
+    bool recEnsureCapture(U32 width, U32 height);
+    void recReleaseCapture();
+    bool recBlitCapture(S32 dst_x0, S32 dst_y0, S32 dst_x1, S32 dst_y1, bool clear_bars, S32 slot_idx);
+    bool recPollCaptureSlot(S32 slot_idx, bool& out_failed);
+    void recDropCaptureSlot(S32 slot_idx);
+    bool recReadCaptureSlot(S32 slot_idx, void* dst_rgba, size_t dst_bytes);
+
     // Cleanly waits for GPU idle, destroys every Vulkan child object (buffers, textures, targets, mirrors,
     // pipelines, samplers, swapchain, surface), then destroys the device.
     void shutdown();

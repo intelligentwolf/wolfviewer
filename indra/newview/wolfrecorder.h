@@ -43,8 +43,16 @@ namespace WolfRecorder
 {
     enum class State { IDLE, STARTING, RECORDING, FINISHING };
 
-    // [W111 RECORDER UI 2026-11-24] the sound sources, in the order of levels() and of the window's rows
-    enum Source { SOURCE_WORLD = 0, SOURCE_VOICE = 1, SOURCE_MIC = 2, SOURCE_COUNT = 3 };
+    // [W111 RECORDER UI 2026-11-24] [W124 2026-12-03] Sound sources, in the order of levels() and the mixer desk strips:
+    // streaming music/media, world/ambient sounds (off by default), voice chat, and the resident's microphone.
+    enum Source { SOURCE_MUSIC = 0, SOURCE_WORLD = 1, SOURCE_VOICE = 2, SOURCE_MIC = 3, SOURCE_COUNT = 4 };
+
+    struct MicDevice
+    {
+        std::string id;      // empty = system default; otherwise ALC_CAPTURE_DEVICE_SPECIFIER name
+        std::string label;   // display name for the selector
+    };
+
     // the preview picture: 16:9, RGB, bottom row first (as a GL texture takes it)
     constexpr U32 PREVIEW_WIDTH = 256;
     constexpr U32 PREVIEW_HEIGHT = 144;
@@ -61,7 +69,7 @@ namespace WolfRecorder
         F32         fps = 0.f;              // pictures a second really written (last two seconds)
         U32         dropped = 0;            // pictures that could not be kept up with
         U64         bytes = 0;              // file size so far
-        bool        world = false, voice = false, mic = false;   // sound being recorded
+        bool        music = false, world = false, voice = false, mic = false;   // sound channels active
         std::string file;                   // the file being written, or the last one saved
         std::string encoder;                // "H.264 (Media Foundation)", ...
         std::string error;                  // last failure in plain words (empty: none); stays until the next start
@@ -83,9 +91,17 @@ namespace WolfRecorder
     void resume();
     bool isPaused();
 
-    /** Main thread. The loudest sample of each source since the last call (0..1+, after its level slider), then
-     *  reset; all 0 when not recording or the source is off. */
+    /** Main thread. Live post-fader and pre-fader peaks (0..1+) for each channel plus combined stereo mix peaks,
+     *  available both while recording and while the Video Recorder window is open for level checking. */
+    void levels(F32 post[SOURCE_COUNT], F32 pre[SOURCE_COUNT], F32& masterL, F32& masterR);
     void levels(F32 out[SOURCE_COUNT]);
+
+    /** Main thread. Enumerates available microphone capture devices (first entry is always System default, id=""). */
+    void listMicDevices(std::vector<MicDevice>& out);
+
+    /** Main thread. Tells the recorder whether the Video Recorder window is open and visible for live level metering.
+     *  Closing the window while idle immediately closes the preview microphone and detaches all taps. */
+    void setWindowOpen(bool open);
 
     /** Main thread. A small copy of a recent picture (PREVIEW_WIDTH x PREVIEW_HEIGHT RGB, bottom row first), made by
      *  the encoder thread from the pictures it already has (no extra copy from the graphics card). True with the

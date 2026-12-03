@@ -81,6 +81,7 @@ namespace
     WolfVkImage sFallback2DArray;        // 2D Array (1 layer)
     WolfVkImage sFallback3D;             // 3D (1x1x1)
     WolfVkImage sFallbackCubeArray;      // Cube Array (6 layers)
+    WolfVkBuffer sZeroVertexAttrBuf;     // 64B default attribute buffer ([0..15]={0,0,0,1}, [16..31]=0xFFFFFFFF)
     WolfVkRenderTarget sWindowTarget;
 
     std::string sSpvDir;
@@ -2086,6 +2087,17 @@ namespace
     };
     VrLayerState sVrLayer;
 
+    constexpr uint32_t REC_SLOTS = 4;
+    struct RecCaptureState
+    {
+        uint32_t mWidth = 0;
+        uint32_t mHeight = 0;
+        WolfVkImage mColorImg;
+        bool mNeedsClear = false;
+        VrReadSlot mSlots[REC_SLOTS];
+    };
+    RecCaptureState sRecCap;
+
     void resetVrSlots(VrReadSlot* slots, uint32_t count)
     {
         for (uint32_t i = 0; i < count; ++i)
@@ -2133,6 +2145,7 @@ namespace
         const uint64_t timeline_val = sDevice.lastTimelineValue();
         markVrSlotsSubmitted(sVrCap.mSlots, VR_SLOTS, submitted_ok, frame_cnt, timeline_val, device_slot);
         markVrSlotsSubmitted(sVrLayer.mSlots, VR_SLOTS, submitted_ok, frame_cnt, timeline_val, device_slot);
+        markVrSlotsSubmitted(sRecCap.mSlots, REC_SLOTS, submitted_ok, frame_cnt, timeline_val, device_slot);
     }
 
     void shutdownVrCapture()
@@ -2152,6 +2165,11 @@ namespace
         resetVrSlots(sVrLayer.mSlots, VR_SLOTS);
         sVrLayer.mColorImg.destroy();
         sVrLayer.mWidth = sVrLayer.mHeight = 0;
+
+        resetVrSlots(sRecCap.mSlots, REC_SLOTS);
+        sRecCap.mColorImg.destroy();
+        sRecCap.mWidth = sRecCap.mHeight = 0;
+        sRecCap.mNeedsClear = false;
     }
 
     bool waitOrPollVrSlot(VrReadSlot& sl, uint64_t timeout_ns, bool& out_done, bool& out_failed)
@@ -3889,6 +3907,7 @@ namespace
         }
         state.mTopology = static_cast<uint8_t>(mode);
         state.mAttributeMask = program.attributeMask() & vb->getTypeMask();
+        state.mZeroInstanceMask = sZeroVertexAttrBuf.isValid() ? (program.attributeMask() & ~vb->getTypeMask()) : 0u;
         state.mColorAttachments = sActiveTarget->getNumTextures();
         state.mCoverageAttachment = false;
 
@@ -4093,6 +4112,12 @@ namespace
                 op.mVOffs[nbind] = (src_t == LLVertexBuffer::TYPE_TEXTURE_INDEX)
                     ? (vb->getOffset(LLVertexBuffer::TYPE_VERTEX) + 12u)
                     : vb->getOffset(static_cast<LLVertexBuffer::AttributeType>(src_t));
+                ++nbind;
+            }
+            else if (state.mZeroInstanceMask & (1u << t))
+            {
+                op.mVBufs[nbind] = sZeroVertexAttrBuf.buffer();
+                op.mVOffs[nbind] = (t == LLVertexBuffer::TYPE_COLOR) ? 16u : 0u;
                 ++nbind;
             }
         }
@@ -4354,6 +4379,18 @@ bool init(LLWindow* window, std::string& error)
     {
         std::string cube_err;
         initFallback(sFallbackCubeArray, WolfVkImage::Kind::TEXTURE_CUBE_ARRAY, 6, env_px);
+    }
+
+    {
+        alignas(16) uint8_t default_attr_bytes[64] = {};
+        const float def_vec4[4] = { 0.f, 0.f, 0.f, 1.f };
+        std::memcpy(default_attr_bytes, def_vec4, sizeof(def_vec4));
+        std::memset(default_attr_bytes + 16, 0xFF, 16);
+        std::string attr_err;
+        if (sZeroVertexAttrBuf.create(sDevice, sizeof(default_attr_bytes), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, /*host_only=*/true, attr_err))
+        {
+            sZeroVertexAttrBuf.write(0, default_attr_bytes, sizeof(default_attr_bytes));
+        }
     }
 
     if (!buildWindowTarget(sSwapchain.extent().width, sSwapchain.extent().height, error))
@@ -6383,6 +6420,182 @@ bool vrReadLayerSlot(S32 slot_idx, std::vector<U8>& out_rgba)
     return true;
 }
 
+bool recEnsureCapture(U32 width, U32 height)
+{
+    if (!sActive || !sDevice.hasDevice() || sDevice.hung() || width == 0 || height == 0)
+    {
+        return false;
+    }
+    if (sRecCap.mWidth == width && sRecCap.mHeight == height && sRecCap.mColorImg.isValid())
+    {
+        return true;
+    }
+    recReleaseCapture();
+
+    const WolfVkImage::Format rgba_fmt = WolfVkImage::formatFor(GL_RGBA8, GL_UNSIGNED_BYTE);
+    std::string err;
+    if (!sRecCap.mColorImg.create(sDevice, WolfVkImage::Kind::TEXTURE_2D, rgba_fmt, width, height, 1, 1,
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                  /*dedicated=*/false, err))
+    {
+        warnOnce("rec_cap_img", "Recorder capture image create failed: " + err);
+        recReleaseCapture();
+        return false;
+    }
+    const VkDeviceSize color_bytes = static_cast<VkDeviceSize>(width) * height * 4u;
+    for (uint32_t i = 0; i < REC_SLOTS; ++i)
+    {
+        if (!ensureHostReadBuffer(sRecCap.mSlots[i].mColorBuf, color_bytes))
+        {
+            recReleaseCapture();
+            return false;
+        }
+    }
+    sRecCap.mWidth = width;
+    sRecCap.mHeight = height;
+    sRecCap.mNeedsClear = true;
+    return true;
+}
+
+void recReleaseCapture()
+{
+    if (sRecCap.mColorImg.isValid() && sDevice.hasDevice() && !sDevice.hung() && !sFrameOpen)
+    {
+        sDevice.waitIdle();
+    }
+    resetVrSlots(sRecCap.mSlots, REC_SLOTS);
+    sRecCap.mColorImg.destroy();
+    sRecCap.mWidth = sRecCap.mHeight = 0;
+    sRecCap.mNeedsClear = false;
+}
+
+bool recBlitCapture(S32 dst_x0, S32 dst_y0, S32 dst_x1, S32 dst_y1, bool clear_bars, S32 slot_idx)
+{
+    if (!sActive || !sDevice.hasDevice() || sDevice.hung() || !sRecCap.mColorImg.isValid() ||
+        slot_idx < 0 || slot_idx >= static_cast<S32>(REC_SLOTS))
+    {
+        return false;
+    }
+    if (!ensureFrameOpen()) return false;
+    if ((sPendingClearColor || sPendingClearDepth) && !sActiveTarget)
+    {
+        ensureRenderPassOpen();
+    }
+    endActivePass();
+
+    WolfVkImage* src_img = sWindowTarget.image(0);
+    if (!src_img || !src_img->isValid() || src_img->layout() == VK_IMAGE_LAYOUT_UNDEFINED)
+    {
+        return false;
+    }
+    const S32 sw = static_cast<S32>(src_img->width());
+    const S32 sh = static_cast<S32>(src_img->height());
+    const S32 dw = static_cast<S32>(sRecCap.mWidth);
+    const S32 dh = static_cast<S32>(sRecCap.mHeight);
+    const S32 dx0 = std::clamp<S32>(dst_x0, 0, dw);
+    const S32 dy0 = std::clamp<S32>(dst_y0, 0, dh);
+    const S32 dx1 = std::clamp<S32>(dst_x1, 0, dw);
+    const S32 dy1 = std::clamp<S32>(dst_y1, 0, dh);
+    if (sw <= 0 || sh <= 0 || dx1 <= dx0 || dy1 <= dy0)
+    {
+        return false;
+    }
+
+    VrReadSlot& sl = sRecCap.mSlots[slot_idx];
+    const VkDeviceSize color_bytes = static_cast<VkDeviceSize>(sRecCap.mWidth) * sRecCap.mHeight * 4u;
+    if (!ensureHostReadBuffer(sl.mColorBuf, color_bytes)) return false;
+
+    sFrameCmdImages.insert(sRecCap.mColorImg.image());
+    sRecCap.mColorImg.transition(sFrameCmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    if (clear_bars || sRecCap.mNeedsClear)
+    {
+        VkClearColorValue cc{};
+        cc.float32[3] = 1.0f;
+        VkImageSubresourceRange rng{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        gVk.vkCmdClearColorImage(sFrameCmd, sRecCap.mColorImg.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cc, 1, &rng);
+        sRecCap.mColorImg.transition(sFrameCmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        sRecCap.mNeedsClear = false;
+    }
+
+    sFrameCmdImages.insert(src_img->image());
+    src_img->transition(sFrameCmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+
+    // sWindowTarget rows are bottom-up (row 0 = bottom); flip Y on GPU into top-row-first video frame.
+    VkImageBlit blit{};
+    blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    blit.srcOffsets[0] = { 0, sh, 0 };
+    blit.srcOffsets[1] = { sw, 0, 1 };
+    blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    blit.dstOffsets[0] = { dx0, dy0, 0 };
+    blit.dstOffsets[1] = { dx1, dy1, 1 };
+    gVk.vkCmdBlitImage(sFrameCmd,
+                       src_img->image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       sRecCap.mColorImg.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       1, &blit, VK_FILTER_LINEAR);
+
+    const bool restore_col_att = (sWindowTarget.colorLayout() == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    src_img->transition(sFrameCmd, sWindowTarget.colorLayout(),
+                        restore_col_att ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                        : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT),
+                        restore_col_att ? (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+                                        : VK_ACCESS_SHADER_READ_BIT);
+
+    sRecCap.mColorImg.transition(sFrameCmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    VkBufferImageCopy cr{};
+    cr.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    cr.imageExtent = { sRecCap.mWidth, sRecCap.mHeight, 1 };
+    gVk.vkCmdCopyImageToBuffer(sFrameCmd, sRecCap.mColorImg.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               sl.mColorBuf.buffer(), 1, &cr);
+    emitTransferToHostBarrier(sFrameCmd, sl.mColorBuf.buffer(), color_bytes);
+
+    sl.mSubmitFrameCounter = 0;
+    sl.mTimelineVal = 0;
+    sl.mDeviceSlot = 0;
+    sl.mHasDepth = false;
+    sl.mState = VrSlotState::RecordingInOpenFrame;
+    return true;
+}
+
+bool recPollCaptureSlot(S32 slot_idx, bool& out_failed)
+{
+    out_failed = false;
+    if (slot_idx < 0 || slot_idx >= static_cast<S32>(REC_SLOTS)) return false;
+    bool done = false;
+    waitOrPollVrSlot(sRecCap.mSlots[slot_idx], 0ull, done, out_failed);
+    return done;
+}
+
+void recDropCaptureSlot(S32 slot_idx)
+{
+    if (slot_idx < 0 || slot_idx >= static_cast<S32>(REC_SLOTS)) return;
+    sRecCap.mSlots[slot_idx].mState = VrSlotState::Idle;
+    sRecCap.mSlots[slot_idx].mHasDepth = false;
+}
+
+bool recReadCaptureSlot(S32 slot_idx, void* dst_rgba, size_t dst_bytes)
+{
+    if (!dst_rgba || slot_idx < 0 || slot_idx >= static_cast<S32>(REC_SLOTS)) return false;
+    VrReadSlot& sl = sRecCap.mSlots[slot_idx];
+    if (sl.mState != VrSlotState::Submitted || !sRecCap.mWidth || !sRecCap.mHeight || !sl.mColorBuf.isValid())
+    {
+        return false;
+    }
+    const size_t color_bytes = static_cast<size_t>(sRecCap.mWidth) * sRecCap.mHeight * 4u;
+    if (dst_bytes < color_bytes || sl.mColorBuf.size() < color_bytes || !sl.mColorBuf.hostData())
+    {
+        return false;
+    }
+    sl.mColorBuf.invalidateForRead();
+    memcpy(dst_rgba, sl.mColorBuf.hostData(), color_bytes);
+    sl.mState = VrSlotState::Idle;
+    sl.mHasDepth = false;
+    return true;
+}
+
 void shutdown()
 {
     const bool was_active = sActive;
@@ -6454,6 +6667,7 @@ void shutdown()
         shutdownAsyncReadChannels();
         sRenderTargetOwner.shutdown();
         sWindowTarget.release();
+        sZeroVertexAttrBuf.destroy();
         sFallbackCubeArray.destroy();
         sFallback3D.destroy();
         sFallback2DArray.destroy();

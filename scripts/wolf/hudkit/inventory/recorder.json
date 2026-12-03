@@ -107,12 +107,14 @@
   {
    "name": "monitor-chips",
    "kind": "lamp",
-   "label": "Microphone on (red chip) / Voice chat on (grey chip) at the monitor's foot",
-   "when": "recording, not paused, mic / voice being recorded",
+   "label": "Mic on (red chip) / Music on (teal chip) / Voice on / Ambient on at the monitor's foot, wrapped and clipped inside the monitor bezel",
+   "when": "recording, not paused, active sound channels",
    "source": [
-    "<string name=\"chip_mic\">Microphone on</string>",
-    "<string name=\"chip_voice\">Voice chat on</string>",
-    "if (mMicOn) cx += drawChip(cx, cy, getString(\"chip_mic\"), kChipRed, LLColor4::white) + 6;"
+    "<string name=\"chip_mic\">Mic on</string>",
+    "<string name=\"chip_music\">Music on</string>",
+    "<string name=\"chip_voice\">Voice on</string>",
+    "<string name=\"chip_ambient\">Ambient on</string>",
+    "{ mMicOn, \"chip_mic\", kChipRed, LLColor4::white },"
    ]
   },
   {
@@ -254,172 +256,88 @@
    "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
   },
   {
+   "id": "photo_effects_btn",
+   "kind": "button",
+   "label": "Photo Effects...",
+   "when": "always (lit when a Photo Effect is active)",
+   "tip": "Open Photo Effects to pick a look for your video (Sepia, Noir, Van Gogh, Cartoon, ASCII Art...). Keep the Photo Effects window open or minimized while recording — closing it switches the effect off.",
+   "action": "LLFloaterReg::showInstance(\"wolf_photo_effects\")",
+   "source": [
+    "name=\"photo_effects_btn\"",
+    "label=\"Photo Effects...\"",
+    "LLFloaterReg::showInstance(\"wolf_photo_effects\");",
+    "mPhotoEffectsBtn->setToggleState(mode > 0);"
+   ]
+  },
+  {
+   "id": "photo_effects_note",
+   "kind": "readout",
+   "label": "Photo effect: Off / Photo effect: <name> (<pct>%) — recorded in the video.",
+   "when": "always",
+   "source": [
+    "name=\"photo_effects_note\"",
+    "<string name=\"photo_off\">Photo effect: Off — click Photo Effects... to add a look to your video.</string>",
+    "<string name=\"photo_active\">Photo effect: [NAME] ([PCT]%) — recorded in the video.</string>"
+   ]
+  },
+  {
    "name": "sound-heading",
    "kind": "readout",
-   "label": "Sound / The bars show how loud each sound is while you record.",
+   "label": "Sound / Live mixer — drag faders, scroll 1 dB, double-click for 0 dB",
    "when": "always",
    "source": [
     "name=\"sound_heading\"",
     ">Sound</text>",
     "name=\"sound_hint\"",
-    ">The bars show how loud each sound is while you record.</text>"
+    ">Live mixer — drag faders, scroll 1 dB, double-click for 0 dB</text>"
    ]
   },
   {
-   "id": "world_check",
-   "kind": "toggle",
-   "label": "World sound and music",
-   "when": "idle (disabled while busy)",
-   "tip": "Sounds, music and media as you hear them",
-   "action": "setting WolfRecorderSoundWorld",
+   "id": "mic_device_combo",
+   "kind": "radio",
+   "label": "Audio input: System default (...) + OpenAL capture microphones",
+   "when": "always (auto-refreshes when opened)",
+   "tip": "Choose which microphone records your voiceover. Refreshes automatically when opened.",
+   "action": "setting WolfRecorderMicDevice",
    "source": [
-    "control_name=\"WolfRecorderSoundWorld\"",
-    "label=\"World sound and music\"",
-    "name=\"world_check\"",
-    "tool_tip=\"Sounds, music and media as you hear them\""
+    "name=\"mic_device_label\"",
+    ">Audio input</text>",
+    "name=\"mic_device_combo\"",
+    "WolfRecorder::listMicDevices(devs);",
+    "gSavedSettings.setString(\"WolfRecorderMicDevice\", ctrl->getValue().asString());"
    ],
    "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
   },
   {
-   "id": "world_level",
+   "id": "audio_desk",
    "kind": "slider",
-   "label": "world sound level 0-2 (live while recording)",
-   "when": "always",
-   "tip": "How loud the world sound is in the video",
-   "action": "setting WolfRecorderLevelWorld",
+   "label": "WolfDJ-style 4-channel audio mixer desk (MUSIC, AMBIENT off by default, VOICE, MY MIC) + stereo VIDEO MIX L/R broadcast LED meters",
+   "when": "always (live metering while window is open and while recording; ON/MUTE and faders act live)",
+   "action": "settings WolfRecorderSoundMusic, WolfRecorderSoundAmbient, WolfRecorderSoundVoice, WolfRecorderSoundMic and WolfRecorderLevelMusic, WolfRecorderLevelWorld, WolfRecorderLevelVoice, WolfRecorderLevelMic",
    "source": [
-    "control_name=\"WolfRecorderLevelWorld\"",
-    "name=\"world_level\"",
-    "tool_tip=\"How loud the world sound is in the video\""
-   ],
-   "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
-  },
-  {
-   "id": "world_meter",
-   "kind": "gauge",
-   "label": "world level meter: green to -12 dBFS, amber to -3, red above, peak tick; word Loud when too loud",
-   "when": "always (moves while recording)",
-   "tip": "How loud the world sound is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down.",
-   "source": [
-    "name=\"world_meter\"",
-    "tool_tip=\"How loud the world sound is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down.\"",
-    "mMeterViews[WolfRecorder::SOURCE_WORLD] = getChild<LLView>(\"world_meter\");",
-    "<string name=\"meter_loud\">Loud</string>",
-    "constexpr F32 kMeterFloorDb = -60.f, kAmberDb = -12.f, kRedDb = -3.f;"
+    "static LLDefaultChildRegistry::Register<WolfRecorderAudioDesk> r_wolf_recorder_audio_desk(\"wolf_recorder_audio_desk\");",
+    "name=\"audio_desk\"",
+    "case WolfRecorder::SOURCE_MUSIC: return \"WolfRecorderSoundMusic\";",
+    "case WolfRecorder::SOURCE_WORLD: return \"WolfRecorderSoundAmbient\";",
+    "case WolfRecorder::SOURCE_VOICE: return \"WolfRecorderSoundVoice\";",
+    "return \"WolfRecorderSoundMic\";",
+    "case WolfRecorder::SOURCE_MUSIC: return \"WolfRecorderLevelMusic\";",
+    "case WolfRecorder::SOURCE_WORLD: return \"WolfRecorderLevelWorld\";",
+    "case WolfRecorder::SOURCE_VOICE: return \"WolfRecorderLevelVoice\";",
+    "return \"WolfRecorderLevelMic\";"
    ]
   },
   {
-   "id": "world_note",
+   "id": "sound_note",
    "kind": "readout",
-   "label": "Takes effect after restarting WolfViewer. / ... could not start the route ... / World sound can only be recorded with the OpenAL sound engine.",
-   "when": "world sound unavailable or needs a restart",
+   "label": "Ambient sounds (like rain) start muted... / OpenAL route notices",
+   "when": "always",
    "source": [
-    "name=\"world_note\"",
+    "name=\"sound_note\"",
+    "<string name=\"sound_default_note\">Ambient sounds (like rain) start muted. Other people's voices are recorded when Voice is ON — please ask before sharing.</string>",
     "<string name=\"world_restart\">Takes effect after restarting WolfViewer.</string>",
-    "<string name=\"world_unavailable\">This computer's sound system could not start the route the world sound is recorded from.</string>",
-    "<string name=\"world_fmod\">World sound can only be recorded with the OpenAL sound engine.</string>"
-   ]
-  },
-  {
-   "id": "voice_check",
-   "kind": "toggle",
-   "label": "Voice chat (other people)",
-   "when": "idle (disabled while busy)",
-   "tip": "Other people's voices as you hear them in voice chat",
-   "action": "setting WolfRecorderSoundVoice",
-   "source": [
-    "control_name=\"WolfRecorderSoundVoice\"",
-    "label=\"Voice chat (other people)\"",
-    "name=\"voice_check\"",
-    "tool_tip=\"Other people's voices as you hear them in voice chat\""
-   ],
-   "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
-  },
-  {
-   "id": "voice_level",
-   "kind": "slider",
-   "label": "voice chat level 0-2",
-   "when": "always",
-   "tip": "How loud voice chat is in the video",
-   "action": "setting WolfRecorderLevelVoice",
-   "source": [
-    "control_name=\"WolfRecorderLevelVoice\"",
-    "name=\"voice_level\"",
-    "tool_tip=\"How loud voice chat is in the video\""
-   ],
-   "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
-  },
-  {
-   "id": "voice_meter",
-   "kind": "gauge",
-   "label": "voice level meter",
-   "when": "always (moves while recording)",
-   "tip": "How loud voice chat is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down.",
-   "source": [
-    "name=\"voice_meter\"",
-    "tool_tip=\"How loud voice chat is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down.\"",
-    "mMeterViews[WolfRecorder::SOURCE_VOICE] = getChild<LLView>(\"voice_meter\");"
-   ]
-  },
-  {
-   "id": "voice_note",
-   "kind": "readout",
-   "label": "Other people's voices will be recorded - please ask before sharing.",
-   "when": "voice ticked",
-   "source": [
-    ">Other people's voices will be recorded - please ask before sharing.</text>",
-    "mVoiceNote->setVisible(gSavedSettings.getBOOL(\"WolfRecorderSoundVoice\"));"
-   ]
-  },
-  {
-   "id": "mic_check",
-   "kind": "toggle",
-   "label": "My microphone",
-   "when": "idle (disabled while busy)",
-   "tip": "Your own voice, for talking over the video. Not sent to voice chat.",
-   "action": "setting WolfRecorderSoundMic",
-   "source": [
-    "control_name=\"WolfRecorderSoundMic\"",
-    "label=\"My microphone\"",
-    "name=\"mic_check\"",
-    "tool_tip=\"Your own voice, for talking over the video. Not sent to voice chat.\""
-   ],
-   "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
-  },
-  {
-   "id": "mic_level",
-   "kind": "slider",
-   "label": "microphone level 0-2",
-   "when": "always",
-   "tip": "How loud your microphone is in the video",
-   "action": "setting WolfRecorderLevelMic",
-   "source": [
-    "control_name=\"WolfRecorderLevelMic\"",
-    "name=\"mic_level\"",
-    "tool_tip=\"How loud your microphone is in the video\""
-   ],
-   "small_ok": "a standard viewer widget, keyboard-operable (Tab to it; arrows / Space change it)"
-  },
-  {
-   "id": "mic_meter",
-   "kind": "gauge",
-   "label": "microphone level meter",
-   "when": "always (moves while recording)",
-   "tip": "How loud your microphone is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down.",
-   "source": [
-    "name=\"mic_meter\"",
-    "tool_tip=\"How loud your microphone is in the video, while you record: green is good, amber is loud, red (with the word Loud) is too loud - move the slider down.\"",
-    "mMeterViews[WolfRecorder::SOURCE_MIC] = getChild<LLView>(\"mic_meter\");"
-   ]
-  },
-  {
-   "id": "mic_note",
-   "kind": "readout",
-   "label": "The microphone is only switched on while a recording runs ... With speakers, it also picks up the world sound.",
-   "when": "always",
-   "source": [
-    "name=\"mic_note\"",
-    ">The microphone is only switched on while a recording runs, and off while it is paused. With speakers, it also picks up the world sound.</text>"
+    "<string name=\"world_unavailable\">This computer's sound system could not start the route that streaming music and ambient sound are recorded from.</string>",
+    "<string name=\"world_fmod\">Streaming music and ambient sound can only be recorded with the OpenAL sound engine.</string>"
    ]
   },
   {
@@ -500,10 +418,10 @@
   {
    "name": "settings-locked-while-busy",
    "kind": "behaviour",
-   "label": "Size, Smoothness, Show my windows, the three sound ticks, Change... and Stop by itself are disabled while recording/saving (levels stay live); open combo lists close",
+   "label": "Size, Smoothness, Show my windows, Change... and Stop by itself are disabled while recording/saving (Photo Effects, mic choice, channel ON/MUTE and faders stay live); open combo lists close",
    "when": "busy",
    "source": [
-    "for (const char* name : { \"size_combo\", \"fps_combo\", \"show_ui_check\", \"world_check\", \"voice_check\", \"mic_check\", \"change_folder_btn\", \"limit_combo\" })",
+    "for (const char* name : { \"size_combo\", \"fps_combo\", \"show_ui_check\", \"change_folder_btn\", \"limit_combo\" })",
     "for (LLComboBox* combo : { mSize, mFps, mLimitCombo }) combo->hideList();"
    ]
   },

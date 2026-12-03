@@ -159,8 +159,9 @@ U32 LLAudioEngine_OpenAL::createPCMStream(const std::shared_ptr<LLAudioPCMFeed>&
     }
     if (!mPCM)
     {
-        mPCM.reset(new LLAudioPCMStreamsOpenAL(mEngineContext, mPCMSetThreadContext, [this]() { return mirrorLatencyUs(); }));
-        mPCM->setListenerGain(mListenerGain, []() {});   // the listener gain set before the first stream
+        ALCcontext* pcm_ctx = mMusicLoopContext ? mMusicLoopContext : mEngineContext;
+        mPCM.reset(new LLAudioPCMStreamsOpenAL(pcm_ctx, mPCMSetThreadContext, [this]() { return mirrorLatencyUs(); }));
+        mPCM->setListenerGain(mMusicLoopContext ? 1.f : mListenerGain, []() {});
     }
     return mPCM->create(feed);
 }
@@ -216,6 +217,12 @@ void LLAudioEngine_OpenAL::setRecorderMixTap(MixTapFn fn, void* user)
 {
     if (fn) mRecMixTapUser.store(user);
     mRecMixTap.store(fn);
+}
+
+void LLAudioEngine_OpenAL::setRecorderMusicTap(MixTapFn fn, void* user)
+{
+    if (fn) mRecMusicTapUser.store(user);
+    mRecMusicTap.store(fn);
 }
 
 bool LLAudioEngine_OpenAL::initMirrorMix()
@@ -293,13 +300,33 @@ bool LLAudioEngine_OpenAL::initMirrorMix()
     mOutContext = out_ctx;
     mLoopDevice = loop;
     mLoopContext = loop_ctx;
+
+    // [W124 2026-12-03] Dedicated second loopback context for streaming music & media PCM streams so the Video Recorder
+    // can record streaming music independently of world/ambient sounds (rain, wind, effects) with zero bleed or latency.
+    if (ALCdevice* mloop = loopOpen(nullptr))
+    {
+        const ALCint music_attrs[] = { ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT, ALC_FORMAT_TYPE_SOFT, ALC_FLOAT_SOFT,
+                                       ALC_FREQUENCY, (ALCint)MIRROR_RATE, ALC_HRTF_SOFT, ALC_FALSE, 0 };
+        if (ALCcontext* mctx = alcCreateContext(mloop, music_attrs))
+        {
+            mMusicLoopDevice = mloop;
+            mMusicLoopContext = mctx;
+            mMusicScratch.assign(0x3218 * 2, 0.f);
+        }
+        else
+        {
+            alcCloseDevice(mloop);
+        }
+    }
+
     // From here every engine call (sources, listener, wind, gain) is on the loopback context.
     alcMakeContextCurrent(loop_ctx);
     mSetThreadContext(out_ctx);
     alSourcePlay(mOutSource);
     mSetThreadContext(nullptr);
-    LL_INFOS() << "OpenAL: VR headset sound mirror on (loopback " << MIRROR_RATE << " Hz stereo, HRTF "
-               << (hrtf ? "on" : "off") << ") playing on '" << ll_safe_string(alcGetString(out_dev, ALC_ALL_DEVICES_SPECIFIER))
+    LL_INFOS() << "OpenAL: VR/Recorder sound mirror on (loopback " << MIRROR_RATE << " Hz stereo, HRTF "
+               << (hrtf ? "on" : "off") << ", music split " << (mMusicLoopDevice ? "on" : "off")
+               << ") playing on '" << ll_safe_string(alcGetString(out_dev, ALC_ALL_DEVICES_SPECIFIER))
                << "'" << LL_ENDL;
     return true;
 }
@@ -309,12 +336,24 @@ void LLAudioEngine_OpenAL::shutdownMirrorMix()
     if (!mLoopDevice) return;
     mMixTap.store(nullptr);
     mRecMixTap.store(nullptr);   // [W111 VIDEO 2026-11-24/]
+    mRecMusicTap.store(nullptr); // [W124 2026-12-03/]
     // Back to alutInit's own context, so alutExit closes what alutInit opened, exactly as without the mirror.
     alcMakeContextCurrent(mOutContext);
     alSourceStop(mOutSource);
     alDeleteSources(1, &mOutSource);
     alDeleteBuffers(1, &mOutBuffer);
     mOutSource = mOutBuffer = 0;
+    if (mMusicLoopContext)
+    {
+        alcDestroyContext(mMusicLoopContext);
+        mMusicLoopContext = nullptr;
+    }
+    if (mMusicLoopDevice)
+    {
+        alcCloseDevice(mMusicLoopDevice);
+        mMusicLoopDevice = nullptr;
+    }
+    mMusicScratch.clear();
     alcDestroyContext(mLoopContext);
     alcCloseDevice(mLoopDevice);
     mLoopContext = nullptr;
@@ -327,21 +366,50 @@ void LLAudioEngine_OpenAL::shutdownMirrorMix()
 // asked ends the stream, so always all of them). Renders the engine's mix for exactly this many frames.
 ALsizei AL_APIENTRY LLAudioEngine_OpenAL::onOutputPull(ALvoid* user, ALvoid* data, ALsizei bytes) AL_API_NOEXCEPT17
 {
+    // [T1165 2026-12-02] OpenAL Soft 1.24.2 allocates 0x3218 (12,824) frames in ALbuffer::mData
+    // (alBufferCallbackDirectSOFT) and wraps its 32-bit sample counter in Voice::mix after
+    // 2^32 / 48000 Hz = 89,478.5 s (24h 51m 18s), passing a negative ALsizei (bytes = -1024).
+    // Never cast a non-positive byte count to size_t for memset, and never write past ALbuffer::mData;
+    // returning 0 marks mOutSource stopped in Voice::mix and idle() restarts it within 1 s.
+    static constexpr ALsizei MAX_CALLBACK_FRAMES = 0x3218;
+    if (!data || bytes <= 0)
+    {
+        return 0;
+    }
     LLAudioEngine_OpenAL* self = static_cast<LLAudioEngine_OpenAL*>(user);
     const ALsizei frames = bytes / (ALsizei)(2 * sizeof(F32));
+    if (frames > MAX_CALLBACK_FRAMES)
+    {
+        return 0;
+    }
     if (!self || !self->mLoopDevice || frames <= 0)
     {
         memset(data, 0, (size_t)bytes);
         return bytes;
     }
     self->mRenderSamplesSOFT(self->mLoopDevice, data, frames);
+    if (MixTapFn rec_world = self->mRecMixTap.load())   // [W124 2026-12-03] pure world/ambient sounds (before music is summed in)
+    {
+        rec_world(static_cast<const F32*>(data), (U32)frames, MIRROR_RATE, self->mRecMixTapUser.load());
+    }
+    if (self->mMusicLoopDevice && self->mMusicScratch.size() >= (size_t)frames * 2)
+    {
+        F32* mus = self->mMusicScratch.data();
+        self->mRenderSamplesSOFT(self->mMusicLoopDevice, mus, frames);
+        if (MixTapFn rec_music = self->mRecMusicTap.load())
+        {
+            rec_music(mus, (U32)frames, MIRROR_RATE, self->mRecMusicTapUser.load());
+        }
+        F32* dst = static_cast<F32*>(data);
+        const size_t samples = (size_t)frames * 2;
+        for (size_t i = 0; i < samples; ++i)
+        {
+            dst[i] += mus[i];
+        }
+    }
     if (MixTapFn tap = self->mMixTap.load())
     {
         tap(static_cast<const F32*>(data), (U32)frames, MIRROR_RATE, self->mMixTapUser.load());
-    }
-    if (MixTapFn rec = self->mRecMixTap.load())   // [W111 VIDEO 2026-11-24/] the video recorder's copy (setRecorderMixTap)
-    {
-        rec(static_cast<const F32*>(data), (U32)frames, MIRROR_RATE, self->mRecMixTapUser.load());
     }
     if (self->mSpeakersMuted.load())
     {
@@ -847,9 +915,9 @@ void LLAudioEngine_OpenAL::setInternalGain(F32 gain)
         }
     };
     mListenerGain = listener;
-    if (mPCM)
+    if (mPCM && !mMusicLoopContext)
     {
-        mPCM->setListenerGain(listener, apply);     // one deferred-update batch with the media sources
+        mPCM->setListenerGain(listener, apply);     // one deferred-update batch when sharing mLoopContext
     }
     else
     {

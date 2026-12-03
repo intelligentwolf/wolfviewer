@@ -64,7 +64,7 @@ namespace
     constexpr F32 EDGE_M = 2.5f;
     constexpr U8 UPD_GROUP_POS_ROT = 0x0B;
 
-    // Source: region-terrain-work/wolf-games-2026-12-02/out/delivery.json
+    // Source: region-terrain-work/wolf-games-2026-12-02/wolf-arcade/models/inventory_pack_manifest.json
     struct Piece
     {
         const char* key;
@@ -76,15 +76,19 @@ namespace
         const char* what;
     };
     const Piece PIECES[] = {
-        { "ludo_table",      "Wolf Ludo Table",             "40f6b4f7-24ae-4b0e-bec4-42cb0c91fa63", "wolf-games-ludo",      2.6f, 0.78f, "Ludo Table" },
-        { "wordtiles_table", "Wolf Word Tiles Table",       "279722b6-6ceb-4cfd-9b1a-e757ab167fc1", "wolf-games-wordtiles", 2.6f, 0.78f, "Word Tiles Table" },
-        { "solitaire_table", "Wolf Solitaire Table",        "862a132d-183f-4b65-9664-ae5e2de0c04a", "wolf-games-solitaire", 2.6f, 0.78f, "Solitaire Table" },
-        { "marble_table",    "Wolf Marble Solitaire Table", "79ef8c9a-2c02-493b-974d-f107950c15e7", "wolf-games-marble",    2.6f, 0.78f, "Marble Solitaire Table" },
-        { "pinball_machine", "Wolf Pinball Machine",        "0fa2ca73-9127-44c5-a229-0c0616f3e038", "wolf-games-pinball",   2.4f, 0.95f, "Pinball Machine" },
-        { "hoops_machine",   "Wolf Arcade Hoops",           "621ca0d8-d0b4-41f4-b6d5-7e74a2823a35", "wolf-games-hoops",     2.5f, 0.95f, "Arcade Hoops" },
-        { "blaster_cabinet", "Wolf Arcade Blaster Cabinet", "0593217b-0a1f-4595-8749-bd0b6d88f6fc", "wolf-games-blaster",   2.2f, 0.95f, "Arcade Blaster Cabinet" },
-        { "dance_machine",   "Wolf Dance Machine",          "776bf96b-b8ce-4c66-a1ed-6d8f826462ad", "wolf-games-dance",     2.5f, 0.95f, "Dance Machine" },
-        { "games_board",     "Wolf Games Leaderboard",      "230dfb3c-7620-4f3f-aee1-c819450f0a1d", "wolf-games-board",     2.2f, 1.45f, "Leaderboard" },
+        { "defender_cabinet",  "Wolf Star Defender",          "fc1ee22e-ad1b-4c6d-80d1-c6863a3dfc5a", "wolfarcade:perm|defender",  2.2f, 0.01f, "Star Defender cabinet" },
+        { "galaxian_cabinet",  "Wolf Galaxy Swarm",           "cf24f7de-29fe-4dac-8921-57c39ba095f6", "wolfarcade:perm|galaxian",  2.2f, 0.01f, "Galaxy Swarm cabinet" },
+        { "invaders_cabinet",  "Wolf Space Raiders",          "336e5c07-c034-48b2-963b-a078ac002f37", "wolfarcade:perm|invaders",  2.2f, 0.01f, "Space Raiders cabinet" },
+        { "chomp_cabinet",     "WolfChomp Arcade",            "7ce578ac-b62a-44f0-bb43-569729b8fd31", "wolfarcade:perm|chomp",     2.2f, 0.01f, "WolfChomp cabinet" },
+        { "asteroids_cabinet", "Wolf Meteor Storm",           "d1c0508b-f6ac-49be-aa35-a17486672154", "wolfarcade:perm|asteroids", 2.2f, 0.01f, "Meteor Storm cabinet" },
+        { "pinball_machine",   "Wolf Pinball Machine",        "149100f3-5ca9-4a6a-975c-bcde8b39c2eb", "wolfarcade:perm|pinball",   2.4f, 0.01f, "Pinball Machine" },
+        { "ludo_table",        "Wolf Ludo Table",             "f9e45c4a-c9ac-41dd-aaf2-c1ad9e051162", "wolfarcade:perm|ludo",      2.6f, 0.01f, "Ludo Table" },
+        { "solitaire_table",   "Wolf Solitaire Table",        "b0c23fb7-12a0-44ee-8cb3-c6ddb7e9e653", "wolfarcade:perm|solitaire", 2.6f, 0.01f, "Solitaire Table" },
+        { "wordtiles_table",   "Wolf Word Tiles Table",       "44259faf-115a-48bd-a277-b1802bf59ad3", "wolfarcade:perm|wordtiles", 2.6f, 0.01f, "Word Tiles Table" },
+        { "marble_table",      "Wolf Marble Solitaire Table", "737ee114-8416-4ceb-b704-0ae7c11cea34", "wolfarcade:perm|marble",    2.6f, 0.01f, "Marble Solitaire Table" },
+        { "chess_table",       "Wolf Royal Chess Table",      "d23148a3-54f3-4ed3-98d0-1f51253684a7", "wolfarcade:perm|chess",     2.6f, 0.01f, "Royal Chess Table" },
+        { "draughts_table",    "Wolf Draughts Table",         "7e929738-a053-4b4d-b984-8a844d42d2fb", "wolfarcade:perm|draughts",  2.6f, 0.01f, "Draughts Table" },
+        { "games_board",       "Wolf Games Leaderboard",      "d1d09c2b-488e-471b-80e6-0bf134d7e63b", "wolf-games-board",          2.2f, 1.45f, "Leaderboard" },
     };
     constexpr S32 NUM_PIECES = S32(sizeof(PIECES) / sizeof(PIECES[0]));
 
@@ -426,7 +430,7 @@ void WolfFloaterGamesSetup::onDeliverPack()
     }
     mBusy = true;
     refreshControls();
-    setMessage("Sending all 8 playable games + Leaderboard into Objects > Wolf Games...", false);
+    setMessage("Sending all 12 playable games + Leaderboard into Objects > Wolf Games...", false);
     LLHandle<LLFloater> h = getHandle();
     const U32 gen = mGen;
     LLCoros::instance().launch("WolfGamesPack", [h, gen]() { packCoro(h, gen); });
@@ -443,7 +447,7 @@ void WolfFloaterGamesSetup::packCoro(LLHandle<LLFloater> h, U32 gen)
     f->mBusy = false;
     if (status == 200 && reply.isMap() && reply["success"].asBoolean())
     {
-        f->setMessage("Done! All 9 Wolf Games objects are now in Objects > Wolf Games.", false);
+        f->setMessage("Done! All 13 Wolf Games objects are now in Objects > Wolf Games.", false);
     }
     else
     {

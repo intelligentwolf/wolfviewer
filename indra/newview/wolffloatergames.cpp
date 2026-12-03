@@ -2188,15 +2188,23 @@ bool WolfGamesCanvas::processBoardOrControlClick(S32 x, S32 y, bool doubleClick)
     if (hit == H_SCREEN) { mOwner->toggleHudScreen(); return true; }
     if (hit == H_SETUP)
     {
-        const char* setupKey = "blaster_cabinet";
+        const char* setupKey = "defender_cabinet";
         switch (g)
         {
+            case WolfGames::G_DEFENDER:  setupKey = "defender_cabinet"; break;
+            case WolfGames::G_GALAXIAN:  setupKey = "galaxian_cabinet"; break;
+            case WolfGames::G_INVADERS:  setupKey = "invaders_cabinet"; break;
+            case WolfGames::G_CHOMP:     setupKey = "chomp_cabinet"; break;
+            case WolfGames::G_ASTEROIDS: setupKey = "asteroids_cabinet"; break;
             case WolfGames::G_PINBALL:   setupKey = "pinball_machine"; break;
             case WolfGames::G_LUDO:      setupKey = "ludo_table"; break;
             case WolfGames::G_SOLITAIRE: setupKey = "solitaire_table"; break;
             case WolfGames::G_WORDTILES: setupKey = "wordtiles_table"; break;
             case WolfGames::G_MARBLE:    setupKey = "marble_table"; break;
-            default:                     setupKey = "blaster_cabinet"; break;
+            case WolfGames::G_CHESS:     setupKey = "chess_table"; break;
+            case WolfGames::G_DRAUGHTS:  setupKey = "draughts_table"; break;
+            case WolfGames::G_SCORES:    setupKey = "games_board"; break;
+            default:                     setupKey = "defender_cabinet"; break;
         }
         LLFloaterReg::showInstance("wolf_games_setup", LLSD(setupKey));
         return true;

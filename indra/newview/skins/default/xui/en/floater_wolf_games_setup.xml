@@ -16,18 +16,22 @@
         <text follows="left|top" font="SansSerif" height="40" layout="topleft" left="16" name="wgs_intro" top="44" width="428" wrap="true" text_color="0.88 0.92 0.98 1">Stand on buildable land facing the spot you want. Every table and arcade machine works directly in-world AND syncs with WolfViewer!</text>
         <text follows="left|top" font="SansSerifBold" height="18" layout="topleft" left="16" name="wgs_which_label" top="92" width="428" text_color="0.89 0.73 0.35 1">Choose game table or arcade machine:</text>
         <combo_box follows="left|top" height="26" layout="topleft" left="16" name="wgs_which" top="114" width="428">
-            <combo_item value="ludo_table">Wolf Ludo Table (4 seats, 3D tokens)</combo_item>
-            <combo_item value="wordtiles_table">Wolf Word Tiles Table (2 seats, 15x15 board)</combo_item>
-            <combo_item value="solitaire_table">Wolf Solitaire Table (3D Klondike)</combo_item>
-            <combo_item value="marble_table">Wolf Marble Solitaire Table (+ Cross &amp; Chinese Star)</combo_item>
+            <combo_item value="defender_cabinet">Wolf Star Defender (planet defense cabinet)</combo_item>
+            <combo_item value="galaxian_cabinet">Wolf Galaxy Swarm (alien formation cabinet)</combo_item>
+            <combo_item value="invaders_cabinet">Wolf Space Raiders (wave defense cabinet)</combo_item>
+            <combo_item value="chomp_cabinet">WolfChomp Arcade (neon maze cabinet)</combo_item>
+            <combo_item value="asteroids_cabinet">Wolf Meteor Storm (vector space cabinet)</combo_item>
             <combo_item value="pinball_machine">Wolf Pinball Machine (3D flippers &amp; bumpers)</combo_item>
-            <combo_item value="hoops_machine">Wolf Arcade Hoops (moving rim shoot-out)</combo_item>
-            <combo_item value="blaster_cabinet">Wolf Arcade Blaster Cabinet (alien waves)</combo_item>
-            <combo_item value="dance_machine">Wolf Dance Machine (4-lane rhythm stage)</combo_item>
-            <combo_item value="games_board">Wolf Games Leaderboard (live grid top scores)</combo_item>
+            <combo_item value="ludo_table">Wolf Ludo Table (4 seats, 3D tokens)</combo_item>
+            <combo_item value="solitaire_table">Wolf Solitaire Table (Klondike deck)</combo_item>
+            <combo_item value="wordtiles_table">Wolf Word Tiles Table (2 seats, 15x15 board)</combo_item>
+            <combo_item value="marble_table">Wolf Marble Solitaire Table (+ Cross &amp; Star)</combo_item>
+            <combo_item value="chess_table">Wolf Royal Chess Table (3D Staunton pieces)</combo_item>
+            <combo_item value="draughts_table">Wolf Draughts Table (8x8 crowned checkers)</combo_item>
+            <combo_item value="games_board">Wolf Games Leaderboard (live 12-game top scores)</combo_item>
         </combo_box>
         <button follows="left|top" font="SansSerifLarge" height="40" layout="topleft" left="16" name="wgs_put" image_color="0.13 0.55 0.29 1" label_color="White" top="154" width="428" label="Put selected piece here" tool_tip="Fetches the piece if needed and rezzes it cleanly in front of you" />
-        <button follows="left|top" height="32" layout="topleft" left="16" name="wgs_pack" top="202" width="280" label="Send all 9 pieces to Inventory" tool_tip="Adds all 8 playable games + Leaderboard to Objects > Wolf Games" />
+        <button follows="left|top" height="32" layout="topleft" left="16" name="wgs_pack" top="202" width="280" label="Send all 13 pieces to Inventory" tool_tip="Adds all 12 playable games + Leaderboard to Objects > Wolf Games" />
         <button follows="left|top" height="32" layout="topleft" left="304" name="wgs_close" top="202" width="140" label="Close" />
         <text_editor follows="left|top" font="SansSerif" height="86" layout="topleft" left="16" name="wgs_message" top="242" width="428" read_only="true" word_wrap="true" show_context_menu="true" bg_readonly_color="0.06 0.08 0.12 1" />
     </panel>

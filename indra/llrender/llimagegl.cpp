@@ -94,6 +94,52 @@ void LLImageGLMemory::alloc_tex_image(U32 width, U32 height, U32 intformat, U32 
     sTexMemMutex.unlock();
 }
 
+void LLImageGLMemory::alloc_tex_image_by_name(U32 texName, U32 width, U32 height, U32 intformat, U32 count)
+{
+    if (texName == 0)
+    {
+        return;
+    }
+
+    U32 eff_format = intformat;
+    if (gGLManager.mIsNativeVulkan)
+    {
+        // WolfVkImage::formatFor widens 3-channel formats to 4-channel Vulkan formats.
+        switch (intformat)
+        {
+        case GL_RGB:
+        case GL_RGB8:
+        case GL_SRGB:
+        case GL_SRGB8:
+        case GL_COMPRESSED_RGB:
+            eff_format = GL_RGBA8;
+            break;
+        case GL_RGB16F:
+        case GL_RGB32F:
+            eff_format = GL_RGBA32F;
+            break;
+        default:
+            break;
+        }
+    }
+
+    U64 size = LLImageGL::dataFormatBytes(eff_format, width, height);
+    size *= count;
+
+    llassert(size >= 0);
+
+    sTexMemMutex.lock();
+    auto iter = sTextureAllocs.find(texName);
+    if (iter != sTextureAllocs.end())
+    {
+        llassert(iter->second <= sTextureBytes);
+        sTextureBytes -= iter->second;
+    }
+    sTextureAllocs[texName] = size;
+    sTextureBytes += size;
+    sTexMemMutex.unlock();
+}
+
 // track texture free on given texName
 void LLImageGLMemory::free_tex_image(U32 texName)
 {
@@ -810,11 +856,13 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
         {
             if (target_name && sWolfVkNativeStore)
             {
-                sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h,
-                                                  mFormatPrimary, mFormatType, nullptr, mFormatSwapBytes, mUseMipMaps);
+                if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h,
+                                                       mFormatPrimary, mFormatType, nullptr, mFormatSwapBytes, mUseMipMaps))
+                {
+                    return false;
+                }
+                LLImageGLMemory::alloc_tex_image_by_name(target_name, w, h, mFormatInternal, 1);
             }
-            free_cur_tex_image();
-            alloc_tex_image(w, h, mFormatInternal, 1);
         }
         else
         {
@@ -848,7 +896,10 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                     {
                         if (target_name && sWolfVkNativeStore)
                         {
-                            sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0);
+                            if (!sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0))
+                            {
+                                return false;
+                            }
                         }
                     }
                     else
@@ -870,7 +921,14 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                     {
                         if (target_name && sWolfVkNativeStore)
                         {
-                            sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatInternal, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, mFormatSwapBytes, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0);
+                            if (!sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatInternal, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, mFormatSwapBytes, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0))
+                            {
+                                return false;
+                            }
+                            if (gl_level == 0)
+                            {
+                                LLImageGLMemory::alloc_tex_image_by_name(target_name, w, h, mFormatInternal, 1);
+                            }
                         }
                     }
                     else
@@ -923,10 +981,12 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                     {
                         if (target_name && sWolfVkNativeStore)
                         {
-                            sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, true);
+                            if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, true))
+                            {
+                                return false;
+                            }
+                            LLImageGLMemory::alloc_tex_image_by_name(target_name, w, h, mFormatInternal, 1);
                         }
-                        free_cur_tex_image();
-                        alloc_tex_image(w, h, mFormatInternal, 1);
                     }
                     else
                     {
@@ -1043,12 +1103,14 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                         {
                             if (target_name && sWolfVkNativeStore)
                             {
-                                sWolfVkNativeStore->uploadImage2D(target_name, m, mFormatInternal, w, h, mFormatPrimary, mFormatType, cur_mip_data, mFormatSwapBytes, m == 0 && nummips > 1, m == 0 ? nummips : 0);
-                            }
-                            if (m == 0)
-                            {
-                                free_cur_tex_image();
-                                alloc_tex_image(w, h, mFormatInternal, 1);
+                                if (!sWolfVkNativeStore->uploadImage2D(target_name, m, mFormatInternal, w, h, mFormatPrimary, mFormatType, cur_mip_data, mFormatSwapBytes, m == 0 && nummips > 1, m == 0 ? nummips : 0))
+                                {
+                                    return false;
+                                }
+                                if (m == 0)
+                                {
+                                    LLImageGLMemory::alloc_tex_image_by_name(target_name, w, h, mFormatInternal, 1);
+                                }
                             }
                         }
                         else
@@ -1102,7 +1164,10 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
             {
                 if (target_name && sWolfVkNativeStore)
                 {
-                    sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, false);
+                    if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, false))
+                    {
+                        return false;
+                    }
                 }
             }
             else
@@ -1124,10 +1189,12 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
             {
                 if (target_name && sWolfVkNativeStore)
                 {
-                    sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, false);
+                    if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, false))
+                    {
+                        return false;
+                    }
+                    LLImageGLMemory::alloc_tex_image_by_name(target_name, w, h, mFormatInternal, 1);
                 }
-                free_cur_tex_image();
-                alloc_tex_image(w, h, mFormatInternal, 1);
             }
             else
             {
@@ -1549,11 +1616,16 @@ void LLImageGL::setManualImage(U32 target, S32 miplevel, S32 intformat, S32 widt
         U32 bound_name = gGL.getTexUnit(gGL.getCurrentTexUnitIndex())->getCurrTexture();
         if (bound_name && sWolfVkNativeStore)
         {
-            sWolfVkNativeStore->uploadImage2D(bound_name, miplevel, static_cast<U32>(intformat), width, height,
-                                              pixformat, pixtype, pixels, false, false);
+            if (!sWolfVkNativeStore->uploadImage2D(bound_name, miplevel, static_cast<U32>(intformat), width, height,
+                                                   pixformat, pixtype, pixels, false, false))
+            {
+                return;
+            }
+            if (miplevel == 0)
+            {
+                LLImageGLMemory::alloc_tex_image_by_name(bound_name, width, height, intformat, 1);
+            }
         }
-        free_cur_tex_image();
-        alloc_tex_image(width, height, intformat, 1);
         return;
     }
     if (LLRender::sGLCoreProfile)
@@ -1934,12 +2006,30 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
         mAutoGenMips = true;
     }
 
+    const S32 prev_discard_level = mCurrentDiscardLevel;
     mCurrentDiscardLevel = discard_level;
 
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_TEXTURE("cglt - late setImage");
         if (!setImage(data_in, data_hasmips, new_texname))
         {
+            mCurrentDiscardLevel = prev_discard_level;
+            if (new_texname != 0 && new_texname != old_texname && usename == 0)
+            {
+                if (main_thread)
+                {
+                    LLImageGL::deleteTextures(1, &new_texname);
+                }
+                else if (gGLManager.mIsNativeVulkan && sWolfVkNativeStore)
+                {
+                    LLImageGLMemory::free_tex_image(new_texname);
+                    sWolfVkNativeStore->destroyNames(1, &new_texname);
+                }
+            }
+            if (tex_name != nullptr)
+            {
+                *tex_name = old_texname;
+            }
             return false;
         }
     }

@@ -454,6 +454,7 @@ bool WolfVkImage::createInternal(WolfVkDevice& device, Kind kind, const Format& 
     // when the driver prefers it (VkMemoryDedicatedRequirements, vulkan_core.h:5697, through vkGetImageMemoryRequirements2 :6175)
     VkMemoryRequirements req{};
     bool want_dedicated = dedicated;
+    bool requires_ded = false;
     if (gVk.vkGetImageMemoryRequirements2)
     {
         VkMemoryDedicatedRequirements ded{};
@@ -466,14 +467,42 @@ bool WolfVkImage::createInternal(WolfVkDevice& device, Kind kind, const Format& 
         in.image = mImage;
         gVk.vkGetImageMemoryRequirements2(dev, &in, &req2);
         req = req2.memoryRequirements;
-        if (ded.prefersDedicatedAllocation || ded.requiresDedicatedAllocation) want_dedicated = true;
+        requires_ded = (ded.requiresDedicatedAllocation != VK_FALSE);
+        const bool is_attachment = (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+        // [WOLFVK-W127] Only honor prefersDedicatedAllocation for external-shared or attachment images;
+        // regular sampled textures sub-allocate inside 128 MiB blocks to avoid exhausting DEVICE_LOCAL heaps on 8 GB GPUs.
+        if (requires_ded || (ded.prefersDedicatedAllocation && (external != 0 || is_attachment)))
+        {
+            want_dedicated = true;
+        }
     }
     else
     {
         gVk.vkGetImageMemoryRequirements(dev, mImage, &req);   // :4561
     }
-    if (!device.allocator().allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, false /*optimal tiling*/, want_dedicated,
-                                     VK_NULL_HANDLE, mImage, mAllocation, error, external))
+    bool alloc_ok = device.allocator().allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, false /*optimal tiling*/, want_dedicated,
+                                                VK_NULL_HANDLE, mImage, mAllocation, error, external);
+    if (!alloc_ok && external == 0)
+    {
+        if (want_dedicated && !requires_ded)
+        {
+            alloc_ok = device.allocator().allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, false /*optimal tiling*/, false,
+                                                   VK_NULL_HANDLE, mImage, mAllocation, error, 0);
+        }
+        if (!alloc_ok)
+        {
+            // [WOLFVK-W127] Fall back to shared host memory on DEVICE_LOCAL exhaustion (e.g., 8 GB GPUs) rather than
+            // returning VK_ERROR_OUT_OF_DEVICE_MEMORY and leaving callers with white fallback textures.
+            alloc_ok = device.allocator().allocate(req, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false /*optimal tiling*/, requires_ded,
+                                                   VK_NULL_HANDLE, mImage, mAllocation, error, 0);
+            if (alloc_ok)
+            {
+                LL_WARNS_ONCE("Vulkan") << "Image " << width << "x" << height << " (" << (req.size / 1024)
+                                        << " KiB) placed in shared host memory after device-local VRAM exhaustion" << LL_ENDL;
+            }
+        }
+    }
+    if (!alloc_ok)
     {
         gVk.vkDestroyImage(dev, mImage, nullptr);
         mImage = VK_NULL_HANDLE;

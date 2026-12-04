@@ -115,6 +115,16 @@ def main() -> None:
             if s:
                 assert "[[" in s, f"Unattributed main0_out member in {frag_spv}: {s}"
 
+    img_gl = read("indra/llrender/llimagegl.cpp")
+    assert "alloc_tex_image_by_name" in img_gl
+    assert "if (!sWolfVkNativeStore->uploadImage2D(" in img_gl
+
+    vk_native = read("indra/newview/wolfvknative.cpp")
+    assert "ensureColorAttachment" in vk_native
+
+    vk_img = read("indra/llrender/vk/wolfvkimage.cpp")
+    assert "placed in shared host memory after device-local VRAM exhaustion" in vk_img
+
     print("PASS: all native Vulkan source-level guards verified")
 
 

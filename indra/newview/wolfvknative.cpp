@@ -920,7 +920,7 @@ namespace
             const uint32_t mips = std::clamp<uint32_t>(static_cast<uint32_t>(std::max(1, levels)), 1u, max_mips);
 
             VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            if (!fmt.mDepth && !fmt.mBlockBytes && kind != WolfVkImage::Kind::TEXTURE_CUBE_ARRAY && kind != WolfVkImage::Kind::TEXTURE_CUBE)
+            if (!fmt.mDepth && !fmt.mBlockBytes && kind != WolfVkImage::Kind::TEXTURE_CUBE_ARRAY && kind != WolfVkImage::Kind::TEXTURE_CUBE && gl_renders)
             {
                 usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
             }
@@ -1149,12 +1149,13 @@ namespace
             if (need_recreate)
             {
                 auto created = std::make_unique<WolfVkImage>();
+                const bool prev_renderable = (img && img->isValid() && (img->usage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0);
                 VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
                 if (fmt.mDepth)
                 {
                     usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
                 }
-                else if (!fmt.mBlockBytes)
+                else if (!fmt.mBlockBytes && (pixels == nullptr || prev_renderable))
                 {
                     usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
                 }
@@ -1492,6 +1493,103 @@ namespace
             return slot ? slot->mRawImage.load(std::memory_order_acquire) : nullptr;
         }
 
+        // [WOLFVK-W127] Sampled 2D textures omit VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT so drivers don't push them into
+        // dedicated allocations; if a texture is later attached to a render target, lazily recreate it as renderable.
+        void ensureColorAttachment(U32 name)
+        {
+            if (!findSlot(name)) return;
+            Slot* slot = ensureSlot(name);
+            if (!slot) return;
+            WolfVkImage* img = slot->mRawImage.load(std::memory_order_acquire);
+            if (!img || !img->isValid()) return;
+            if (img->format().mDepth || img->format().mBlockBytes) return;
+            if ((img->usage() & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0) return;
+
+            auto created = std::make_unique<WolfVkImage>();
+            std::string err;
+            const VkImageUsageFlags usage = img->usage() | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            if (!created->create(sDevice, img->kind(), img->format(), img->width(), img->height(),
+                                 img->layers(), img->mipLevels(), usage, false, err))
+            {
+                warnOnce("ensure_color_att_" + std::to_string(name), "ensureColorAttachment failed: " + err);
+                return;
+            }
+
+            auto copyToNew = [&](VkCommandBuffer cmd)
+            {
+                const bool is_3d = (created->kind() == WolfVkImage::Kind::TEXTURE_3D);
+                const uint32_t sub_layers = is_3d ? 1u : created->layers();
+                if (img->layout() != VK_IMAGE_LAYOUT_UNDEFINED)
+                {
+                    img->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                    created->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                    const uint32_t mip_count = created->mipLevels();
+                    std::vector<VkImageBlit> regions(mip_count);
+                    for (uint32_t m = 0; m < mip_count; ++m)
+                    {
+                        const int32_t mw = static_cast<int32_t>(std::max(1u, created->width() >> m));
+                        const int32_t mh = static_cast<int32_t>(std::max(1u, created->height() >> m));
+                        const int32_t md = static_cast<int32_t>(is_3d ? std::max(1u, created->layers() >> m) : 1u);
+                        regions[m] = {};
+                        regions[m].srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, m, 0, sub_layers };
+                        regions[m].srcOffsets[0] = { 0, 0, 0 };
+                        regions[m].srcOffsets[1] = { mw, mh, md };
+                        regions[m].dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, m, 0, sub_layers };
+                        regions[m].dstOffsets[0] = { 0, 0, 0 };
+                        regions[m].dstOffsets[1] = { mw, mh, md };
+                    }
+                    gVk.vkCmdBlitImage(cmd,
+                                       img->image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                       created->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       mip_count, regions.data(), VK_FILTER_NEAREST);
+                }
+                else
+                {
+                    created->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                    VkClearColorValue clear_val{};
+                    clear_val.float32[3] = 1.0f;
+                    VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, created->mipLevels(), 0, sub_layers };
+                    gVk.vkCmdClearColorImage(cmd, created->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_val, 1, &range);
+                }
+                created->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            };
+
+            if (sActive) ensureFrameOpen();
+            if (sFrameOpen && sFrameCmd != VK_NULL_HANDLE)
+            {
+                endActivePass();
+                sFrameCmdImages.insert(img->image());
+                sFrameCmdImages.insert(created->image());
+                copyToNew(sFrameCmd);
+            }
+            else
+            {
+                VkCommandBuffer cmd = sDevice.beginOneTime();
+                if (cmd != VK_NULL_HANDLE)
+                {
+                    copyToNew(cmd);
+                    sDevice.endOneTimeAndWait(cmd, err);
+                }
+            }
+
+            std::unique_ptr<WolfVkImage> old_img;
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                old_img = std::move(slot->mOwnedImage);
+                slot->mOwnedImage = std::move(created);
+                slot->mRawImage.store(slot->mOwnedImage.get(), std::memory_order_release);
+            }
+            if (old_img)
+            {
+                onTextureImageReplaced(name);
+                old_img->destroy();
+            }
+        }
+
         void clearInFlightFrameMip0()
         {
             std::lock_guard<std::mutex> lock(mMutex);
@@ -1737,6 +1835,10 @@ namespace
 
         void rebuild(const LLRenderTarget& rt)
         {
+            for (U32 i = 0; i < rt.getNumTextures(); ++i)
+            {
+                sTextureStore.ensureColorAttachment(rt.getTexture(i));
+            }
             auto prev_it = mTargets.find(&rt);
             if (prev_it != mTargets.end() && prev_it->second)
             {

@@ -857,7 +857,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
             if (target_name && sWolfVkNativeStore)
             {
                 if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h,
-                                                       mFormatPrimary, mFormatType, nullptr, mFormatSwapBytes, mUseMipMaps))
+                                                       mFormatPrimary, mFormatType, nullptr, mFormatSwapBytes, mUseMipMaps, 0, mTarget))
                 {
                     return false;
                 }
@@ -896,7 +896,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                     {
                         if (target_name && sWolfVkNativeStore)
                         {
-                            if (!sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0))
+                            if (!sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0, mTarget))
                             {
                                 return false;
                             }
@@ -921,7 +921,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                     {
                         if (target_name && sWolfVkNativeStore)
                         {
-                            if (!sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatInternal, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, mFormatSwapBytes, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0))
+                            if (!sWolfVkNativeStore->uploadImage2D(target_name, gl_level, mFormatInternal, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, mFormatSwapBytes, gl_level == 0 && nummips > 1, gl_level == 0 ? nummips : 0, mTarget))
                             {
                                 return false;
                             }
@@ -981,7 +981,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                     {
                         if (target_name && sWolfVkNativeStore)
                         {
-                            if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, true))
+                            if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, true, 0, mTarget))
                             {
                                 return false;
                             }
@@ -1103,7 +1103,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
                         {
                             if (target_name && sWolfVkNativeStore)
                             {
-                                if (!sWolfVkNativeStore->uploadImage2D(target_name, m, mFormatInternal, w, h, mFormatPrimary, mFormatType, cur_mip_data, mFormatSwapBytes, m == 0 && nummips > 1, m == 0 ? nummips : 0))
+                                if (!sWolfVkNativeStore->uploadImage2D(target_name, m, mFormatInternal, w, h, mFormatPrimary, mFormatType, cur_mip_data, mFormatSwapBytes, m == 0 && nummips > 1, m == 0 ? nummips : 0, mTarget))
                                 {
                                     return false;
                                 }
@@ -1164,7 +1164,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
             {
                 if (target_name && sWolfVkNativeStore)
                 {
-                    if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, false))
+                    if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatPrimary, w, h, mFormatPrimary, GL_UNSIGNED_BYTE, data_in, false, false, 0, mTarget))
                     {
                         return false;
                     }
@@ -1189,7 +1189,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips /* = false */, S32
             {
                 if (target_name && sWolfVkNativeStore)
                 {
-                    if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, false))
+                    if (!sWolfVkNativeStore->uploadImage2D(target_name, 0, mFormatInternal, w, h, mFormatPrimary, mFormatType, data_in, mFormatSwapBytes, false, 0, mTarget))
                     {
                         return false;
                     }
@@ -1383,7 +1383,7 @@ bool LLImageGL::setSubImage(const U8* datap, S32 data_width, S32 data_height, S3
             if (sWolfVkNativeStore)
             {
                 sWolfVkNativeStore->uploadSubImage2D(tex_name, 0, x_pos, y_pos, width, height, data_width,
-                                                     mFormatInternal, mFormatPrimary, mFormatType, sub_datap, mFormatSwapBytes);
+                                                     mFormatInternal, mFormatPrimary, mFormatType, sub_datap, mFormatSwapBytes, mTarget);
             }
             mGLTextureCreated = true;
             return true;
@@ -1617,7 +1617,7 @@ void LLImageGL::setManualImage(U32 target, S32 miplevel, S32 intformat, S32 widt
         if (bound_name && sWolfVkNativeStore)
         {
             if (!sWolfVkNativeStore->uploadImage2D(bound_name, miplevel, static_cast<U32>(intformat), width, height,
-                                                   pixformat, pixtype, pixels, false, false))
+                                                   pixformat, pixtype, pixels, false, false, 0, target))
             {
                 return;
             }

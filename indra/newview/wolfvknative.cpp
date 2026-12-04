@@ -1096,13 +1096,28 @@ namespace
             return true;
         }
 
+        static bool isCubeFaceTarget(U32 target)
+        {
+            return target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+        }
+
+        static uint32_t cubeFaceLayer(U32 target)
+        {
+            return isCubeFaceTarget(target) ? static_cast<uint32_t>(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X) : 0u;
+        }
+
         bool uploadImage2D(U32 name, S32 miplevel, U32 intformat, S32 width, S32 height,
                            U32 pixformat, U32 pixtype, const void* pixels, bool swap_bytes,
-                           bool generate_mips, S32 exact_mips = 0) override
+                           bool generate_mips, S32 exact_mips = 0, U32 target = 0) override
         {
             if (!sDevice.hasDevice() || sDevice.hung() || name == 0 || width <= 0 || height <= 0) return false;
             Slot* slot = ensureSlot(name);
             if (!slot) return false;
+
+            const bool is_cube_face = isCubeFaceTarget(target);
+            const WolfVkImage::Kind want_kind = is_cube_face ? WolfVkImage::Kind::TEXTURE_CUBE : WolfVkImage::Kind::TEXTURE_2D;
+            const uint32_t want_layers = is_cube_face ? 6u : 1u;
+            const uint32_t face_layer = cubeFaceLayer(target);
 
             U32 eff_intformat = intformat;
             bool force_alpha_one = false;
@@ -1142,6 +1157,8 @@ namespace
             std::unique_ptr<WolfVkImage> old_img;
             bool created_new = false;
             const bool need_recreate = !img || !img->isValid() ||
+                img->kind() != want_kind ||
+                img->layers() != want_layers ||
                 (miplevel == 0 && (img->width() != static_cast<uint32_t>(width) ||
                                    img->height() != static_cast<uint32_t>(height) ||
                                    img->format().mFormat != fmt.mFormat ||
@@ -1155,14 +1172,14 @@ namespace
                 {
                     usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
                 }
-                else if (!fmt.mBlockBytes && (pixels == nullptr || prev_renderable))
+                else if (!is_cube_face && !fmt.mBlockBytes && (pixels == nullptr || prev_renderable))
                 {
                     usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
                 }
                 std::string err;
-                if (!created->create(sDevice, WolfVkImage::Kind::TEXTURE_2D, fmt,
+                if (!created->create(sDevice, want_kind, fmt,
                                      static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-                                     1, want_mips, usage, false, err))
+                                     want_layers, want_mips, usage, false, err))
                 {
                     warnOnce("tex_create_" + std::to_string(intformat), "texture create failed: " + err);
                     return false;
@@ -1184,7 +1201,7 @@ namespace
 
             if (sActive) ensureFrameOpen();
 
-            if (created_new && !fmt.mDepth && (want_mips > 1 || !pixels))
+            if (created_new && !fmt.mDepth && (is_cube_face || want_mips > 1 || !pixels))
             {
                 auto clearAndTransition = [&](VkCommandBuffer cmd)
                 {
@@ -1194,7 +1211,7 @@ namespace
                                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
                         VkClearColorValue clear_val{};
                         clear_val.float32[3] = 1.0f;
-                        VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, want_mips, 0, 1 };
+                        VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, want_mips, 0, want_layers };
                         gVk.vkCmdClearColorImage(cmd, img->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_val, 1, &range);
                     }
                     img->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1228,7 +1245,7 @@ namespace
                 {
                     const uint64_t up_epoch = sUniforms.epoch();
                     const uint32_t src_ch = fmt.mSourceChannels;
-                    if (!fmt.mBlockBytes && !fmt.mDepth && pixtype == GL_UNSIGNED_BYTE && src_ch >= 1u && src_ch <= 4u)
+                    if (!is_cube_face && !fmt.mBlockBytes && !fmt.mDepth && pixtype == GL_UNSIGNED_BYTE && src_ch >= 1u && src_ch <= 4u)
                     {
                         const size_t byte_cnt = static_cast<size_t>(width) * static_cast<size_t>(height) * src_ch;
                         auto copyNorm = [&](std::vector<uint8_t>& dst)
@@ -1295,7 +1312,7 @@ namespace
                 VkCommandBuffer xfer_cmd = pickTransferCmdForImage(img);
                 if (xfer_cmd != VK_NULL_HANDLE)
                 {
-                    if (!img->uploadSubRect(xfer_cmd, u_mip, 0,
+                    if (!img->uploadSubRect(xfer_cmd, u_mip, face_layer,
                                             0, 0, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                             0, pixels, pixformat, pixtype, swap_bytes, err))
                     {
@@ -1307,7 +1324,7 @@ namespace
                 }
                 else
                 {
-                    if (!img->uploadSubRect(VK_NULL_HANDLE, u_mip, 0,
+                    if (!img->uploadSubRect(VK_NULL_HANDLE, u_mip, face_layer,
                                             0, 0, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                             0, pixels, pixformat, pixtype, swap_bytes, err))
                     {
@@ -1321,13 +1338,14 @@ namespace
 
         bool uploadSubImage2D(U32 name, S32 miplevel, S32 x_pos, S32 y_pos, S32 width, S32 height,
                               S32 row_pixels, U32 intformat, U32 pixformat, U32 pixtype,
-                              const void* pixels, bool swap_bytes) override
+                              const void* pixels, bool swap_bytes, U32 target = 0) override
         {
             if (!sDevice.hasDevice() || sDevice.hung() || name == 0 || !pixels || width <= 0 || height <= 0) return false;
+            const uint32_t face_layer = cubeFaceLayer(target);
             WolfVkImage* img = find(name);
             if (!img || !img->isValid())
             {
-                if (!uploadImage2D(name, miplevel, intformat, x_pos + width, y_pos + height, pixformat, pixtype, nullptr, swap_bytes, false))
+                if (!uploadImage2D(name, miplevel, intformat, x_pos + width, y_pos + height, pixformat, pixtype, nullptr, swap_bytes, false, 0, target))
                 {
                     return false;
                 }
@@ -1351,7 +1369,7 @@ namespace
             VkCommandBuffer xfer_cmd = pickTransferCmdForImage(img);
             if (xfer_cmd != VK_NULL_HANDLE)
             {
-                if (!img->uploadSubRect(xfer_cmd, static_cast<uint32_t>(std::max(0, miplevel)), 0,
+                if (!img->uploadSubRect(xfer_cmd, static_cast<uint32_t>(std::max(0, miplevel)), face_layer,
                                         static_cast<uint32_t>(std::max(0, x_pos)), static_cast<uint32_t>(std::max(0, y_pos)),
                                         static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                         static_cast<uint32_t>(std::max(0, row_pixels)),
@@ -1364,7 +1382,7 @@ namespace
                                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
                 return true;
             }
-            if (!img->uploadSubRect(VK_NULL_HANDLE, static_cast<uint32_t>(std::max(0, miplevel)), 0,
+            if (!img->uploadSubRect(VK_NULL_HANDLE, static_cast<uint32_t>(std::max(0, miplevel)), face_layer,
                                     static_cast<uint32_t>(std::max(0, x_pos)), static_cast<uint32_t>(std::max(0, y_pos)),
                                     static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                     static_cast<uint32_t>(std::max(0, row_pixels)),
@@ -4568,7 +4586,7 @@ F32 estimatedMemoryBandwidthGBps()
     }
     if (info.mProperties.vendorID == WolfVkDevice::VENDOR_APPLE)
     {
-        return 384.0f;      // Lands on GPU_CLASS_3 (Apple Silicon cap in llfeaturemanager.cpp:510) even when ARM64 CPU MHz reads 0 (cpu_bias 0.5)
+        return 768.0f;      // Lands on GPU_CLASS_4 (High) even when ARM64 CPU MHz reads 0 (cpu_bias 0.5 -> 384 GB/s)
     }
     // LLFeatureManager::loadGPUClass multiplies this by a CPU bias in [0.5, 1] and bins it against RenderClass1MemoryBandwidth
     // (48): <=48 C1, <=96 C2, <=192 C3, <=384 C4, else C5. Each value is the top of its class, so a full-speed CPU lands on the

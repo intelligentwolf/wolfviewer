@@ -28,6 +28,7 @@
 #include "llworkerthread.h"
 
 #include "llcubemap.h"
+#include "llimagegl.h"
 
 #include "v4coloru.h"
 #include "v3math.h"
@@ -225,6 +226,10 @@ void LLCubeMap::initEnvironmentMap(const std::vector<LLPointer<LLImageRaw> >& ra
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
         glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
     }
+    else if (LLImageGL::sWolfVkNativeStore)
+    {
+        LLImageGL::sWolfVkNativeStore->generateMipmaps(getGLName());
+    }
     gGL.getTexUnit(0)->disable();
     disable();
 }
@@ -242,6 +247,10 @@ void LLCubeMap::generateMipMaps()
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_TEXTURE("cmgmm - glGenerateMipmap");
         glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    }
+    else if (LLImageGL::sWolfVkNativeStore)
+    {
+        LLImageGL::sWolfVkNativeStore->generateMipmaps(getGLName());
     }
     gGL.getTexUnit(0)->disable();
     disable();

@@ -126,12 +126,15 @@ GPU_PROFILES = [
     GpuProfile("intel-gl46", 4.6, 4, 60, "intel", False, 32, 65536),
     # Apple GPUs: GL 4.1 / GLSL 4.10, 16 texture image units (llviewershadermgr.cpp:114, 1289).
     GpuProfile("apple-gl41", 4.1, 4, 10, "apple", True, 16, 65536),
+    # Apple Silicon Native Vulkan (MoltenVK Tier-2 Argument Buffers): GL 4.1 / GLSL 4.10, 32 texture image units.
+    GpuProfile("apple-vk41", 4.1, 4, 10, "apple", True, 32, 65536),
     # Intel Macs: GL 4.1 with OLD_SELECT (llglslshader.cpp:424-430).
     GpuProfile("intelmac-gl41", 4.1, 4, 10, "intel", True, 16, 65536),
+    GpuProfile("intelmac-vk41", 4.1, 4, 10, "intel", True, 32, 65536),
     # The oldest GL the version table serves: GL 3.3 / GLSL 3.30 ("#version 330", llshadermgr.cpp:688).
     GpuProfile("gl33", 3.3, 3, 30, "intel", False, 16, 16384),
 ]
-QUICK_PROFILES = ["nvidia-gl46", "apple-gl41"]
+QUICK_PROFILES = ["nvidia-gl46", "apple-gl41", "apple-vk41"]
 
 
 @dataclass(frozen=True)
@@ -197,6 +200,7 @@ def settings_scenarios():
                          probe_level=1, terrain_detail=0, terrain_mapping=1, transparent_water=False,
                          ssr=False, mirrors=False)
     preset_mid_mac = replace(preset_mid, name="preset-Mid-mac", probe_level=0)
+    preset_midhigh_mac = replace(preset_mid, name="preset-MidHigh-mac", probe_level=1, transparent_water=True)
     preset_high = replace(d, name="preset-High", shadow_detail=1, ssao=True, reflections_enabled=True,
                           probe_level=2, terrain_detail=0, terrain_mapping=3, transparent_water=True,
                           ssr=False, mirrors=False)
@@ -209,6 +213,7 @@ def settings_scenarios():
         preset_lowmid,
         preset_mid,
         preset_mid_mac,
+        preset_midhigh_mac,
         preset_high,
         preset_high_mac,
         preset_highultra_mac,

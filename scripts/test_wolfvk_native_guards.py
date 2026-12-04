@@ -93,6 +93,9 @@ def main() -> None:
 
     sh_vk = read("scripts/shader_vulkan.py")
     assert "wolf_frag_out_%s_%d" in sh_vk
+    sh_chk = read("scripts/shader_check.py")
+    assert '"apple-vk41"' in sh_chk
+    assert '"intelmac-vk41"' in sh_chk
 
     spirv_cross = shutil.which("spirv-cross")
     spv_dir = ROOT / "indra/newview/app_settings/shaders/spv"
@@ -115,12 +118,57 @@ def main() -> None:
             if s:
                 assert "[[" in s, f"Unattributed main0_out member in {frag_spv}: {s}"
 
+        mac_keys = (
+            "b2f45372a782c6f88734b9335755624b",  # Water Shader (#version 400, WOLF_WATER_FULL=1)
+            "f72020eb49ee1e7ba49c6be54c3af6f8",  # Underwater Shader (#version 400, WOLF_WATER_FULL=1)
+            "3c5cd9f2f66b7794e0b433b771a05be6",  # Deferred PBR Terrain Shader -1 heightmap-with-noise flat
+            "8c56bb9b9ceb43c96c7d0c4023a0214d",  # Deferred PBR Terrain Shader -1 paintmap flat
+            "58ec1174dc6222af370e04134d930261",  # Deferred PBR Terrain Shader 0 heightmap-with-noise triplanar
+            "73d5155726cf6a85d9f9a505d3aa53c0",  # Deferred PBR Terrain Shader 0 paintmap triplanar
+        )
+        for key in mac_keys:
+            assert key in manifest, f"Missing macOS 32-unit SPIR-V key {key} in spv/manifest.json"
+
+        trans_water = [
+            v for v in manifest.values()
+            if any("Water Shader" in n for n in v.get("names", []))
+            and any("#version 400" in u and "WOLF_WATER_FULL=1" in u and "TRANSPARENT_WATER=1" in u for u in v.get("units", []))
+        ]
+        assert trans_water, "Missing transparent #version 400 WOLF_WATER_FULL=1 Water Shader in spv/manifest.json"
+        w_frag_spv = spv_dir / f"{trans_water[0]['spv']}.frag.spv"
+        w_msl = subprocess.check_output(
+            [spirv_cross, "--msl", "--msl-version", "30100",
+             "--msl-argument-buffers", "--msl-argument-buffer-tier", "1",
+             "--msl-enable-frag-output-mask", "1", str(w_frag_spv)],
+            text=True,
+        )
+        wm = re.search(r"struct main0_out\s*\{(.*?)\};", w_msl, re.S)
+        assert wm, f"Missing struct main0_out in {w_frag_spv}"
+        for line in wm.group(1).splitlines():
+            s = line.strip()
+            if s:
+                assert "[[" in s, f"Unattributed main0_out member in {w_frag_spv}: {s}"
+
     img_gl = read("indra/llrender/llimagegl.cpp")
     assert "alloc_tex_image_by_name" in img_gl
     assert "if (!sWolfVkNativeStore->uploadImage2D(" in img_gl
 
     vk_native = read("indra/newview/wolfvknative.cpp")
     assert "ensureColorAttachment" in vk_native
+    upload_fn = vk_native[vk_native.index("bool uploadImage2D("):vk_native.index("bool uploadSubImage2D(")]
+    assert "isCubeFaceTarget" in upload_fn
+    assert "WolfVkImage::Kind::TEXTURE_CUBE" in upload_fn
+
+    cubemap = read("indra/llrender/llcubemap.cpp")
+    assert cubemap.count("sWolfVkNativeStore->generateMipmaps(getGLName())") >= 2
+
+    startup = read("indra/newview/llstartup.cpp")
+    assert "LLFeatureManager::isSamePhysicalGPU" in vw
+    assert "LLFeatureManager::isSamePhysicalGPU" in startup
+    assert "WolfMacVulkanPresetMigrated" in vw
+
+    fm = read("indra/newview/llfeaturemanager.cpp")
+    assert "(gGLManager.mIsApple && !gGLManager.mIsNativeVulkan)" in fm
 
     vk_img = read("indra/llrender/vk/wolfvkimage.cpp")
     assert "placed in shared host memory after device-local VRAM exhaustion" in vk_img

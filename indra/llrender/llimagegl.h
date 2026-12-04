@@ -115,10 +115,10 @@ public:
         virtual void destroyNames(S32 count, const U32* names) = 0;
         virtual bool uploadImage2D(U32 name, S32 miplevel, U32 intformat, S32 width, S32 height,
                                    U32 pixformat, U32 pixtype, const void* pixels, bool swap_bytes,
-                                   bool generate_mips, S32 exact_mips = 0) = 0;
+                                   bool generate_mips, S32 exact_mips = 0, U32 target = 0) = 0;
         virtual bool uploadSubImage2D(U32 name, S32 miplevel, S32 x_pos, S32 y_pos, S32 width, S32 height,
                                       S32 row_pixels, U32 intformat, U32 pixformat, U32 pixtype,
-                                      const void* pixels, bool swap_bytes) = 0;
+                                      const void* pixels, bool swap_bytes, U32 target = 0) = 0;
         virtual bool generateMipmaps(U32 name) = 0;
         virtual void setSamplerOptions(U32 name, S32 filter, S32 address) = 0;
         virtual bool getSamplerOptions(U32 name, S32& filter, S32& address) = 0;

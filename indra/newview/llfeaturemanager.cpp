@@ -28,6 +28,8 @@
 
 #include <iostream>
 #include <fstream>
+#include <sstream>
+#include <cctype>
 
 #include <boost/regex.hpp>
 
@@ -506,12 +508,13 @@ bool LLFeatureManager::loadGPUClass()
             mGPUClass = GPU_CLASS_2;
         }
         else if ((gbps <= class1_gbps*4.f)
-                 // Cap silicon's GPUs at med+ as they have high throughput, low capability
-                 || gGLManager.mIsApple)
+                 // Cap silicon's GPUs at med+ under legacy OpenGL 4.1 (16 texture units); Native Vulkan/Metal uses High
+                 || (gGLManager.mIsApple && !gGLManager.mIsNativeVulkan))
         {
             mGPUClass = GPU_CLASS_3;
         }
-        else if (gbps <= class1_gbps*8.f)
+        else if ((gbps <= class1_gbps*8.f)
+                 || (gGLManager.mIsApple && gGLManager.mIsNativeVulkan))
         {
             mGPUClass = GPU_CLASS_4;
         }
@@ -563,6 +566,67 @@ void LLFeatureManager::initSingleton()
 
     // apply the base masks, so we know if anything is disabled
     applyBaseMasks();
+}
+
+bool LLFeatureManager::isSamePhysicalGPU(const std::string& gpu_a, const std::string& gpu_b)
+{
+    if (gpu_a == gpu_b)
+    {
+        return true;
+    }
+    if (gpu_a.empty() || gpu_b.empty())
+    {
+        return false;
+    }
+
+    auto normalize_gpu = [](const std::string& raw) -> std::string
+    {
+        std::string s;
+        s.reserve(raw.size());
+        for (unsigned char c : raw)
+        {
+            s.push_back(static_cast<char>(std::tolower(c)));
+        }
+        const size_t paren = s.find(" (");
+        const size_t slash = s.find('/');
+        const size_t cut = std::min(paren, slash);
+        if (cut != std::string::npos)
+        {
+            s.resize(cut);
+        }
+        for (char& c : s)
+        {
+            if (!std::isalnum(static_cast<unsigned char>(c)))
+            {
+                c = ' ';
+            }
+        }
+        std::istringstream iss(s);
+        std::string tok;
+        std::string out;
+        while (iss >> tok)
+        {
+            if (tok == "nvidia" || tok == "corporation" || tok == "corp" ||
+                tok == "amd" || tok == "ati" || tok == "advanced" ||
+                tok == "micro" || tok == "devices" || tok == "inc" ||
+                tok == "intel" || tok == "apple" || tok == "mesa" ||
+                tok == "dri" || tok == "opengl" || tok == "engine" ||
+                tok == "vulkan" || tok == "moltenvk")
+            {
+                continue;
+            }
+            if (!out.empty())
+            {
+                out.push_back(' ');
+            }
+            out += tok;
+        }
+        return out;
+    };
+
+    const std::string norm_a = normalize_gpu(gpu_a);
+    const std::string norm_b = normalize_gpu(gpu_b);
+    return !norm_a.empty() && norm_a == norm_b;
 }
 
 void LLFeatureManager::applyRecommendedSettings()

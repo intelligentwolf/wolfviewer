@@ -817,7 +817,7 @@ bool idle_startup()
         {
             LLNotificationsUtil::add("DisplaySetToRecommendedFeatureChange");
         }
-        else if ( ! lastGPU.empty() && (lastGPU != thisGPU))
+        else if (!lastGPU.empty() && !LLFeatureManager::isSamePhysicalGPU(lastGPU, thisGPU))
         {
             LLSD subs;
             subs["LAST_GPU"] = lastGPU;

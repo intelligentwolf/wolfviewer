@@ -146,6 +146,7 @@ public:
 
     void applyBaseMasks();
     void applyRecommendedSettings();
+    static bool isSamePhysicalGPU(const std::string& gpu_a, const std::string& gpu_b);
 
     // apply the basic masks.  Also, skip one saved
     // in the skip list if true

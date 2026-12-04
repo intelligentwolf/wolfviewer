@@ -64,9 +64,15 @@ macro (wolfvk_compile_shaders _target)
       # --no-fail: GL compile failures are the check_shaders target's to report (ShaderCheck.cmake, which fails the build on
       # any outside scripts/shader_check_known.txt). [G7 2026-11-11] --vulkan-min-ratio fails THIS step, whatever --no-fail
       # says, when the SPIR-V store would be mostly missing (scripts/spv_store_check.py MIN_RATIO, the packaging check).
-      set(WOLFVK_ARGS --glslang "${GLSLANG_VALIDATOR}" --shaders "${WOLFVK_SHADERS_DIR}" --vulkan-out "${WOLFVK_SPV_DIR}" --no-fail
+      set(WOLFVK_ARGS --glslang "${GLSLANG_VALIDATOR}" --shaders "${WOLFVK_SHADERS_DIR}" --vulkan-out "${WOLFVK_SPV_DIR}"
           --vulkan-min-ratio 0.6
           --json "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.json")
+      if (SHADER_CHECK)
+        list(APPEND WOLFVK_ARGS --no-fail)
+      endif ()
+      if (APPLE AND NOT WOLF_VULKAN_SHADERS_QUICK)
+        list(APPEND WOLFVK_ARGS --profile apple-gl41 --profile apple-vk41 --profile intelmac-gl41 --profile intelmac-vk41)
+      endif ()
       if (WOLF_VULKAN_SHADERS_QUICK)
         list(APPEND WOLFVK_ARGS --quick)
       endif ()

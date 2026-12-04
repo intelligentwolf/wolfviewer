@@ -2184,11 +2184,20 @@ LLViewerWindow::LLViewerWindow(const Params& p)
 
     if (LLFeatureManager::getInstance()->isSafe()
         || (gSavedSettings.getS32("LastFeatureVersion") != LLFeatureManager::getInstance()->getVersion())
-        || (gSavedSettings.getString("LastGPUString") != LLFeatureManager::getInstance()->getGPUString())
+        || (!LLFeatureManager::isSamePhysicalGPU(gSavedSettings.getString("LastGPUString"), LLFeatureManager::getInstance()->getGPUString()))
         || (gSavedSettings.getBOOL("ProbeHardwareOnStartup")))
     {
         LLFeatureManager::getInstance()->applyRecommendedSettings();
         gSavedSettings.setBOOL("ProbeHardwareOnStartup", false);
+    }
+
+    if (gGLManager.mIsNativeVulkan && gGLManager.mIsApple && !gSavedSettings.getBOOL("WolfMacVulkanPresetMigrated"))
+    {
+        gSavedSettings.setBOOL("WolfMacVulkanPresetMigrated", true);
+        if (gSavedSettings.getU32("RenderQualityPerformance") == GPU_CLASS_3)
+        {
+            LLFeatureManager::getInstance()->applyRecommendedSettings();
+        }
     }
 
     // If we crashed while initializng GL stuff last time, disable certain features

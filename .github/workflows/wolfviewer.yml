@@ -33,7 +33,7 @@ env:
   # BuildVersion.cmake:14 reads ENV{revision} for the 4th version field (must be
   # numeric — viewerRes.rc:145 FILEVERSION). Pin to the wolf revision number so the
   # viewer reports 7.2.4.1 instead of a meaningless git commit count.
-  revision: "127"
+  revision: "128"
   # [2026-09-12] From here on a release has a NAME, and that is what residents see. The number
   # stays because it has to — viewerRes.rc:145 FILEVERSION must be numeric, and wolfupdate.cpp
   # compares it with the signed latest.json's "revision" — but it is no longer the thing anyone is
@@ -159,7 +159,12 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then brew install ccache; else sudo apt-get install -y ccache; fi
-          ccache --max-size=5G
+          mkdir -p "$HOME/.ccache"
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache --set-config=max_size=2.5G
+          ccache --set-config=compression=true
+          ccache --set-config=compression_level=6
+          ccache --set-config=sloppiness=pch_defines,time_macros,include_file_mtime,include_file_ctime,clang_index_store,ivfsoverlay
           ccache --zero-stats
           echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
           # [2026-10-07] Precompiled headers. newview builds with target_precompile_headers
@@ -169,7 +174,15 @@ jobs:
           # earlier in the same build always is. w59: 862 compiles "Uncacheable", so a run with
           # every cacheable call a hit still compiled for 69 minutes. The settings ccache's
           # manual gives for precompiled headers:
-          echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime" >> "$GITHUB_ENV"
+          echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime,clang_index_store,ivfsoverlay" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            CCACHE_BIN="$(command -v ccache)"
+            REAL_CC="$(xcrun -f clang)"
+            REAL_CXX="$(xcrun -f clang++)"
+            printf '#!/bin/sh\nexport CCACHE_DIR="%s"\nexec "%s" "%s" "$@"\n' "$HOME/.ccache" "$CCACHE_BIN" "$REAL_CC" > "$RUNNER_TEMP/ccache-clang"
+            printf '#!/bin/sh\nexport CCACHE_DIR="%s"\nexec "%s" "%s" "$@"\n' "$HOME/.ccache" "$CCACHE_BIN" "$REAL_CXX" > "$RUNNER_TEMP/ccache-clang++"
+            chmod +x "$RUNNER_TEMP/ccache-clang" "$RUNNER_TEMP/ccache-clang++"
+          fi
 
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
@@ -225,6 +238,8 @@ jobs:
           fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             CACHE_ARGS="$CACHE_ARGS -DSHADER_CHECK:BOOL=OFF -DCMAKE_XCODE_ATTRIBUTE_COMPILER_INDEX_STORE_ENABLE=NO"
+            CACHE_ARGS="$CACHE_ARGS -DCMAKE_XCODE_ATTRIBUTE_CC=$RUNNER_TEMP/ccache-clang -DCMAKE_XCODE_ATTRIBUTE_CXX=$RUNNER_TEMP/ccache-clang++"
+            CACHE_ARGS="$CACHE_ARGS -DCMAKE_XCODE_ATTRIBUTE_LD=$(xcrun -f clang) -DCMAKE_XCODE_ATTRIBUTE_LDPLUSPLUS=$(xcrun -f clang++)"
           fi
           autobuild configure -A 64 -c "$AUTOBUILD_CONFIG" -- \
             -DVIEWER_CHANNEL="$VIEWER_CHANNEL" -DLL_TESTS:BOOL=FALSE -DOPENSIM:BOOL=ON \

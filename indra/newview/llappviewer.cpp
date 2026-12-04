@@ -791,7 +791,7 @@ public:
             {
                 if (cache_dir.ends_with("_old"))
                 {
-                    std::string cef_cache_path = mCefCachePath + "\\" + cache_dir;
+                    std::string cef_cache_path = mCefCachePath + gDirUtilp->getDirDelimiter() + cache_dir;
                     gDirUtilp->deleteDirAndContents(cef_cache_path);
                 }
             }
@@ -5915,7 +5915,7 @@ bool LLAppViewer::initCache()
     // </FS:Ansariel>
 
     // <FS:Ansariel> Purge web browser cache
-    if (gSavedSettings.getBOOL("FSStartupClearBrowserCache"))
+    if (!read_only && gSavedSettings.getBOOL("FSStartupClearBrowserCache"))
     {
         std::string browser_cache = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "cef_cache");
         if (LLFile::isdir(browser_cache))
@@ -5944,11 +5944,14 @@ bool LLAppViewer::initCache()
     const U32 CACHE_NUMBER_OF_REGIONS_FOR_OBJECTS = 128;
     LLVOCache::getInstance()->initCache(LL_PATH_CACHE, CACHE_NUMBER_OF_REGIONS_FOR_OBJECTS, getObjectCacheVersion());
 
-    // Remove old, stale CEF cache folders
-    // <FS:TJ> Purge CEF cache in another thread to prevent very slow startup times
-    //purgeCefStaleCaches();
-    startCefCachePurge();
-    // </FS:TJ>
+    // Remove old, stale CEF cache folders (first instance only: never touch shared caches while another viewer runs)
+    if (!read_only)
+    {
+        // <FS:TJ> Purge CEF cache in another thread to prevent very slow startup times
+        //purgeCefStaleCaches();
+        startCefCachePurge();
+        // </FS:TJ>
+    }
 
     return true;
 }
@@ -5978,6 +5981,10 @@ void LLAppViewer::loadKeyBindings()
 void LLAppViewer::purgeCefStaleCaches()
 {
     LL_PROFILE_ZONE_SCOPED;
+    if (mSecondInstance)
+    {
+        return;
+    }
     // TODO: we really shouldn't use a hard coded name for the cache folder here...
     const std::string browser_parent_cache = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "cef_cache");
     if (!LLFile::isdir(browser_parent_cache))
@@ -6046,6 +6053,10 @@ void LLAppViewer::purgeCefStaleCaches()
 // <FS:TJ> Purge CEF cache in another thread to prevent very slow startup times
 void LLAppViewer::startCefCachePurge()
 {
+    if (mSecondInstance)
+    {
+        return;
+    }
     const std::string browser_parent_cache = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "cef_cache");
     if (LLFile::isdir(browser_parent_cache))
     {
@@ -6058,7 +6069,7 @@ void LLAppViewer::startCefCachePurge()
             {
                 if (!cache_dir.ends_with("_old"))
                 {
-                    std::string cef_cache_path = browser_parent_cache + "\\" + cache_dir;
+                    std::string cef_cache_path = browser_parent_cache + gDirUtilp->getDirDelimiter() + cache_dir;
                     LLFile::rename(cef_cache_path, cef_cache_path + "_old", -1);
                 }
             }

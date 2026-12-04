@@ -19,6 +19,7 @@
 #include "llviewerprecompiledheaders.h"
 #include "wolfvknative.h"
 
+#include "llappviewer.h"
 #include "llcontrol.h"
 #include "lldir.h"
 #include "llgl.h"
@@ -68,7 +69,14 @@ namespace
     // -------------------------------------------------------------------------
     bool sActive = false;
     bool sIsIntegratedGPU = false;
+    VkDeviceSize sDeviceLocalBytes = 0;
     LLWindow* sWindow = nullptr;
+
+    bool isSecondViewerInstance()
+    {
+        LLAppViewer* app = LLAppViewer::instance();
+        return app != nullptr && app->isSecondInstance();
+    }
     WolfVkDevice sDevice;
     VkSurfaceKHR sSurface = VK_NULL_HANDLE;
     WolfVkSwapchain sSwapchain;
@@ -498,6 +506,11 @@ namespace
         void promoteSettledToVRAM(VkCommandBuffer cmd, uint64_t cur_epoch)
         {
             if (sIsIntegratedGPU || cmd == VK_NULL_HANDLE || !sDevice.hasDevice() || sDevice.hung()) return;
+            // Cap geometry VRAM promotion (1/4 of device-local VRAM, 1/8 in a second instance) so
+            // render targets and textures always keep headroom on 8 GB GPUs and multi-instance runs.
+            const VkDeviceSize vram_cap = sDeviceLocalBytes > 0
+                ? (sDeviceLocalBytes / (isSecondViewerInstance() ? 8ull : 4ull))
+                : (512ull * 1024ull * 1024ull);
             static constexpr VkDeviceSize MAX_PROMOTE_PER_FRAME = 32ull * 1024ull * 1024ull;
             VkDeviceSize promoted_bytes = 0;
             bool any_copied = false;
@@ -545,6 +558,14 @@ namespace
                                                                     static_cast<VkDeviceSize>(backing_sz));
                 const VkDeviceSize dev_sz = std::max<VkDeviceSize>(16, span_sz);
                 const VkDeviceSize copy_sz = std::min<VkDeviceSize>(entry->mBuf->size(), dev_sz);
+                {
+                    std::lock_guard<std::mutex> lock(mMutex);
+                    if (mVramBytes + dev_sz > vram_cap)
+                    {
+                        entry->mQueuedPromote = false;
+                        break;
+                    }
+                }
                 VkBuffer dev_buf = VK_NULL_HANDLE;
                 WolfVkAllocation dev_alloc{};
                 if (!createDeviceLocalBuffer(entry->mIsIndex, dev_sz, dev_buf, dev_alloc))
@@ -4334,6 +4355,7 @@ namespace
                 vram_bytes += info.mMemory.memoryHeaps[i].size;
             }
         }
+        sDeviceLocalBytes = vram_bytes;
         U32 detected_mb = static_cast<U32>(std::max<VkDeviceSize>(512, vram_bytes / (1024ull * 1024ull)));
         if (vk_apple)
         {
@@ -4343,6 +4365,12 @@ namespace
         {
             const U32 cap_mb = info.isLegacyIntelIntegrated() ? 1024u : 2048u;
             detected_mb = std::min<U32>(cap_mb, std::max<U32>(512u, detected_mb / 4u));
+        }
+        if (isSecondViewerInstance())
+        {
+            // Partition the GPU VRAM budget across concurrent viewer instances so opening a second
+            // instance does not overcommit VRAM and starve either window's textures/UI.
+            detected_mb = std::max<U32>(512u, detected_mb / 2u);
         }
         gGLManager.mVRAM = detected_mb;
         gGLManager.mVRAMDetected = static_cast<S32>(gGLManager.mVRAM);
@@ -4440,11 +4468,12 @@ bool init(LLWindow* window, std::string& error)
         return false;
     }
 
-    // Per-frame ring sizes. Integrated GPUs shrink only the rings whose overflow is harmless: the staging ring falls back to
-    // reading the shadow copy directly (WolfVkStagingRing::allocate). The uniform ring is kept generous (an overflow skips
-    // the frame's remaining draws, and Native Vulkan has no OpenGL to draw them) and the indirect ring keeps the desktop size.
-    const VkDeviceSize ubo_ring_bytes      = (sIsIntegratedGPU ? 32ull : 64ull)  * 1024ull * 1024ull;
-    const VkDeviceSize staging_ring_bytes  = (sIsIntegratedGPU ? 32ull : 128ull) * 1024ull * 1024ull;
+    // Per-frame ring sizes. Integrated GPUs and secondary instances shrink only the rings whose overflow is harmless:
+    // the staging ring falls back to reading the shadow copy directly (WolfVkStagingRing::allocate). The uniform ring
+    // is kept generous (an overflow skips the frame's remaining draws) and the indirect ring keeps the desktop size.
+    const bool compact_rings = sIsIntegratedGPU || isSecondViewerInstance();
+    const VkDeviceSize ubo_ring_bytes      = (compact_rings ? 32ull : 64ull)  * 1024ull * 1024ull;
+    const VkDeviceSize staging_ring_bytes  = (compact_rings ? 32ull : 128ull) * 1024ull * 1024ull;
     const VkDeviceSize indirect_ring_bytes = 16ull * 1024ull * 1024ull;
 
     if (!sUniforms.init(sDevice, ubo_ring_bytes, error))
@@ -6846,6 +6875,7 @@ void shutdown()
 
     sDevice.destroy();
     sIsIntegratedGPU = false;
+    sDeviceLocalBytes = 0;
     sWindow = nullptr;
     sFrameOpen = false;
     sFrameCmd = VK_NULL_HANDLE;

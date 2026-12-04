@@ -88,9 +88,16 @@ bool WolfVkBuffer::create(WolfVkDevice& device, VkDeviceSize size, VkBufferUsage
         }
         return true;
     }
-    // device-local buffer + host-visible staging
+    // device-local buffer + host-visible staging (with host-visible fallback when DEVICE_LOCAL VRAM is full)
     if (!make(usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, mBuffer, mAllocation))   // :3059, :2855
     {
+        if (make(usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT, mBuffer, mAllocation) ||
+            make(usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 0, mBuffer, mAllocation))
+        {
+            mHostOnly = true;
+            LL_WARNS_ONCE("Vulkan") << "Buffer (" << (size / 1024) << " KiB) placed in shared host memory after device-local VRAM exhaustion" << LL_ENDL;
+            return true;
+        }
         destroy();
         return false;
     }

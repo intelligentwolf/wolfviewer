@@ -39,7 +39,7 @@ env:
   # compares it with the signed latest.json's "revision" — but it is no longer the thing anyone is
   # asked to quote. Tags were v7.2.4-wN up to w112 and are v7.2.5-wN from w113 (Firestorm 7.2.5): w28-w52 viewers read
   # the GitHub tag but take only the digits after its last "-w" (wolfupdate.cpp revisionFromTag), so the prefix is free.
-  release_name: "Steady Stone"
+  release_name: "Green Flare"
   # [2026-09-29] Windows code signing (Azure Artifact Signing, account in Paul's Azure subscription,
   # resource group wolfviewer-signing). None of these are secrets. The endpoint must be the one for
   # the account's region, North Europe (how-to-signing-integrations endpoint table), and the

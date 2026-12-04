@@ -1222,12 +1222,19 @@ std::string LLGridManager::getLoginPage()
 {
     // override the login page if it was passed in
     std::string cmd_line_login_page = gSavedSettings.getString("LoginPage");
-    if (!cmd_line_login_page.empty())
+    if (!cmd_line_login_page.empty() &&
+        cmd_line_login_page != "https://www.wolf-grid.com/" &&
+        cmd_line_login_page != "https://wolf-grid.com/")
     {
         return cmd_line_login_page;
     }
 
-    return mGridList[mGrid][GRID_LOGIN_PAGE_VALUE];
+    std::string grid_login_page = mGridList[mGrid][GRID_LOGIN_PAGE_VALUE].asString();
+    if (!grid_login_page.empty())
+    {
+        return grid_login_page;
+    }
+    return DEFAULT_LOGIN_PAGE;
 }
 
 std::string LLGridManager::getWebProfileURL(const std::string& grid)

@@ -88,7 +88,7 @@ namespace
         { "marble_table",      "Wolf Marble Solitaire Table", "737ee114-8416-4ceb-b704-0ae7c11cea34", "wolfarcade:perm|marble",    2.6f, 0.01f, "Marble Solitaire Table" },
         { "chess_table",       "Wolf Royal Chess Table",      "d23148a3-54f3-4ed3-98d0-1f51253684a7", "wolfarcade:perm|chess",     2.6f, 0.01f, "Royal Chess Table" },
         { "draughts_table",    "Wolf Draughts Table",         "7e929738-a053-4b4d-b984-8a844d42d2fb", "wolfarcade:perm|draughts",  2.6f, 0.01f, "Draughts Table" },
-        { "games_board",       "Wolf Games Leaderboard",      "d1d09c2b-488e-471b-80e6-0bf134d7e63b", "wolf-games-board",          2.2f, 1.45f, "Leaderboard" },
+        { "games_board",       "Wolf Games Leaderboard",      "8c27c290-67e4-4414-9b6b-0418c27d50df", "wolf-games-board",          2.2f, 1.45f, "Leaderboard" },
     };
     constexpr S32 NUM_PIECES = S32(sizeof(PIECES) / sizeof(PIECES[0]));
 

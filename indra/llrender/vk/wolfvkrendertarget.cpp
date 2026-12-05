@@ -21,6 +21,7 @@
 #include "wolfvkpipeline.h"   // [V5 2026-11-11] WolfVkPipelineCache::forgetRenderPass
 #include "llglheaders.h"
 #include <algorithm>
+#include <cstring>
 
 WolfVkRenderTarget::~WolfVkRenderTarget()
 {
@@ -137,15 +138,15 @@ void WolfVkRenderTarget::destroyPass()
     if (mDevice && mDevice->hasDevice())
     {
         WolfVkDevice* device = mDevice;
-        std::vector<VkRenderPass> passes(mPasses, mPasses + 4);
-        std::vector<VkFramebuffer> fbs(mFramebuffers, mFramebuffers + 4);
+        std::vector<VkRenderPass> passes(mPasses, mPasses + 6);
+        std::vector<VkFramebuffer> fbs(mFramebuffers, mFramebuffers + 6);
         device->deferDestroy([device, passes, fbs]()
         {
             for (VkFramebuffer fb : fbs) if (fb) gVk.vkDestroyFramebuffer(device->device(), fb, nullptr);
             for (VkRenderPass rp : passes) if (rp) gVk.vkDestroyRenderPass(device->device(), rp, nullptr);
         });
     }
-    for (int i = 0; i < 4; ++i) { mPasses[i] = VK_NULL_HANDLE; mFramebuffers[i] = VK_NULL_HANDLE; }
+    for (int i = 0; i < 6; ++i) { mPasses[i] = VK_NULL_HANDLE; mFramebuffers[i] = VK_NULL_HANDLE; }
 }
 
 void WolfVkRenderTarget::release()
@@ -158,6 +159,7 @@ void WolfVkRenderTarget::release()
     mDepth.reset();
     mResX = mResY = 0;
     mInPass = false;
+    mInPassDepthReadOnly = false;
 }
 
 bool WolfVkRenderTarget::resize(uint32_t resx, uint32_t resy, std::string& error)
@@ -225,7 +227,7 @@ bool WolfVkRenderTarget::rebuildPass(std::string& error)
         }
     }
 
-    auto build = [&](bool clear_color, bool clear_depth, VkRenderPass& out_pass, VkFramebuffer& out_fb) -> bool
+    auto build = [&](bool clear_color, bool clear_depth, bool depth_read_only, VkRenderPass& out_pass, VkFramebuffer& out_fb) -> bool
     {
         std::vector<VkAttachmentDescription> attachments;
         std::vector<VkAttachmentReference> color_refs;
@@ -253,6 +255,8 @@ bool WolfVkRenderTarget::rebuildPass(std::string& error)
         VkAttachmentReference depth_ref{ VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };   // :137, :2273
         if (depth)
         {
+            const bool ro = depth_read_only && !clear_depth;
+            const VkImageLayout d_layout = ro ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             VkAttachmentDescription a{};
             a.format = depth->format().mFormat;
             a.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -260,13 +264,13 @@ bool WolfVkRenderTarget::rebuildPass(std::string& error)
             a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-            // The pass writes depth, so the attachment stays in DEPTH_STENCIL_ATTACHMENT_OPTIMAL (:2273) in and out; a
-            // loaded pass expects the image in that layout (end() notes it; a sampler of the depth transitions it to
-            // read-only itself). A read-only layout with depth writes enabled is invalid (VUID-vkCmdDraw-None-06886).
-            a.initialLayout = clear_depth ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            a.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            // All depth passes start/end in DEPTH_STENCIL_READ_ONLY_OPTIMAL unless clearing from UNDEFINED so Hi-Z resolves cleanly
+            // before any subsequent shader sampling (clouds/fog/alpha) or read-only depth pass.
+            a.initialLayout = clear_depth ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            a.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
             attachments.push_back(a);
             depth_ref.attachment = static_cast<uint32_t>(attachments.size() - 1);
+            depth_ref.layout = d_layout;
             views.push_back(depth_att_view);
         }
 
@@ -279,23 +283,31 @@ bool WolfVkRenderTarget::rebuildPass(std::string& error)
         subpass.pDepthStencilAttachment = depth ? &depth_ref : nullptr;
 
         // Source: vulkan_core.h:4448 VkSubpassDependency { srcSubpass, dstSubpass, srcStageMask, dstStageMask, srcAccessMask, dstAccessMask, dependencyFlags }.
-        // In: whatever sampled these images before (fragment shader reads) must finish before they are written.
-        // Out: the attachment writes must be visible to later fragment shader reads (spec 8.1 "Render Pass Creation",
-        // implicit dependencies cover layout transitions but not memory visibility to a following sampling pass).
+        // In: whatever sampled or wrote these images before must finish before they are read/written in subpass 0.
+        // Out: the attachment writes must be visible to later fragment shader reads and subsequent attachment passes (spec 8.1).
         VkSubpassDependency deps[2]{};
+        const bool ro_depth = (depth != nullptr && depth_read_only && !clear_depth);
         deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;   // :138
         deps[0].dstSubpass = 0;
-        deps[0].srcStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-        deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;   // :2932, :2930, :2931
-        deps[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;   // :3109, :3115, :3116
-        deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;   // :3112, :3111, :3114, :3113
+        deps[0].srcStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT
+                             | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                             | (ro_depth ? (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT) : 0u);
+        deps[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT
+                              | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;   // :3109, :3115, :3116
+        deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+                              | (ro_depth ? (VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT)
+                                          : (VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT));
         deps[0].dependencyFlags = 0;
         deps[1].srcSubpass = 0;
         deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-        deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        deps[1].dstStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-        deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        deps[1].dstStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT
+                             | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | (ro_depth ? 0u : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT
+                              | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                              | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         deps[1].dependencyFlags = 0;
 
         // Source: vulkan_core.h:4471 VkRenderPassCreateInfo { sType, pNext, flags, attachmentCount, pAttachments, subpassCount, pSubpasses, dependencyCount, pDependencies }
@@ -332,7 +344,14 @@ bool WolfVkRenderTarget::rebuildPass(std::string& error)
     };
     for (int i = 0; i < 4; ++i)
     {
-        if (!build((i & 1) != 0, (i & 2) != 0, mPasses[i], mFramebuffers[i])) { destroyPass(); return false; }
+        if (!build((i & 1) != 0, (i & 2) != 0, false, mPasses[i], mFramebuffers[i])) { destroyPass(); return false; }
+    }
+    if (depth)
+    {
+        for (int ci = 0; ci < 2; ++ci)
+        {
+            if (!build(ci != 0, false, true, mPasses[4 + ci], mFramebuffers[4 + ci])) { destroyPass(); return false; }
+        }
     }
     return true;
 }
@@ -346,7 +365,8 @@ bool WolfVkRenderTarget::ensurePass(std::string& error)
 
 void WolfVkRenderTarget::begin(VkCommandBuffer cmd, bool clear_color, bool clear_depth, const float clear_rgba[4], float depth_value,
                                const VkRect2D* viewport, bool secondary_contents,
-                               VkRenderPass* out_active_pass, VkFramebuffer* out_active_fb)
+                               VkRenderPass* out_active_pass, VkFramebuffer* out_active_fb,
+                               bool depth_read_only)
 {
     std::string error;
     if (!ensurePass(error))
@@ -354,35 +374,74 @@ void WolfVkRenderTarget::begin(VkCommandBuffer cmd, bool clear_color, bool clear
         LL_WARNS_ONCE("Vulkan") << "render target pass: " << error << LL_ENDL;
         return;
     }
-    // A never-drawn attachment is in VK_IMAGE_LAYOUT_UNDEFINED and the LOAD passes expect the post-end() layouts: clear it then.
+    const VkPipelineStageFlags color_stage = (mColorLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+        ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+        : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    const VkAccessFlags color_access = (mColorLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+        ? (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+        : VK_ACCESS_SHADER_READ_BIT;
+
+    // A multi-mip / multi-layer attachment only binds mip 0 layer l in the framebuffer: clear ALL subresources
+    // cleanly out of VK_IMAGE_LAYOUT_UNDEFINED before the render pass so mips 1..N-1 never remain UNDEFINED
+    // when end() updates img->mLayout (e.g. fogSigma / logLum mipmap generation or multi-attachment partial clears).
+    for (WolfVkImage* img : mColorRefs)
+    {
+        if (img->layout() == VK_IMAGE_LAYOUT_UNDEFINED &&
+            (img->mipLevels() > 1 || img->layers() > 1 || (!clear_color && mColorRefs.size() > 1)))
+        {
+            const uint32_t arr_layers = (img->kind() == WolfVkImage::Kind::TEXTURE_3D) ? 1u : img->layers();
+            img->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            VkClearColorValue cc{};
+            if (clear_color && clear_rgba) std::memcpy(cc.float32, clear_rgba, sizeof(cc.float32));
+            VkImageSubresourceRange rng{ VK_IMAGE_ASPECT_COLOR_BIT, 0, img->mipLevels(), 0, arr_layers };
+            gVk.vkCmdClearColorImage(cmd, img->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cc, 1, &rng);
+            img->transition(cmd, mColorLayout, color_stage, color_access);
+        }
+    }
+
+    WolfVkImage* depth = depthImage();
+    if (depth && depth->layout() == VK_IMAGE_LAYOUT_UNDEFINED &&
+        (depth->mipLevels() > 1 || depth->layers() > 1 || (depth_read_only && !clear_depth)))
+    {
+        const uint32_t d_layers = (depth->kind() == WolfVkImage::Kind::TEXTURE_3D) ? 1u : depth->layers();
+        depth->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkClearDepthStencilValue dcv{ depth_value, 0u };
+        VkImageSubresourceRange drng{ depth->aspect(), 0, depth->mipLevels(), 0, d_layers };
+        gVk.vkCmdClearDepthStencilImage(cmd, depth->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &dcv, 1, &drng);
+        depth->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
+    }
+
+    // A never-drawn single-mip attachment is in VK_IMAGE_LAYOUT_UNDEFINED and the LOAD passes expect the post-end() layouts: clear it then.
     bool color_fresh = false;
     for (WolfVkImage* img : mColorRefs) if (img->layout() == VK_IMAGE_LAYOUT_UNDEFINED) color_fresh = true;
     if (!color_fresh && !clear_color)
     {
-        const VkPipelineStageFlags stage = (mColorLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-            ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-            : (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-        const VkAccessFlags access = (mColorLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-            ? (VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
-            : VK_ACCESS_SHADER_READ_BIT;
         for (WolfVkImage* img : mColorRefs)
         {
             if (img->layout() != mColorLayout)
             {
-                img->transition(cmd, mColorLayout, stage, access);
+                img->transition(cmd, mColorLayout, color_stage, color_access);
             }
         }
     }
-    WolfVkImage* depth = depthImage();
+
     const bool depth_fresh = depth && depth->layout() == VK_IMAGE_LAYOUT_UNDEFINED;
-    if (depth && !depth_fresh && !clear_depth && depth->layout() != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+    const bool use_depth_ro = depth_read_only && depth && !clear_depth && !depth_fresh && mPasses[4] != VK_NULL_HANDLE;
+    if (depth && !depth_fresh && !clear_depth && depth->layout() != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
     {
-        // a loaded depth must arrive in the attachment layout the pass declares (rebuildPass)
-        depth->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        // All LOAD depth passes declare initialLayout = DEPTH_STENCIL_READ_ONLY_OPTIMAL (rebuildPass).
+        depth->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
     }
-    const int variant = ((clear_color || color_fresh) ? 1 : 0) | ((clear_depth || depth_fresh) ? 2 : 0);
+    const int variant = use_depth_ro
+        ? (4 + ((clear_color || color_fresh) ? 1 : 0))
+        : (((clear_color || color_fresh) ? 1 : 0) | ((clear_depth || depth_fresh) ? 2 : 0));
+    mInPassDepthReadOnly = use_depth_ro;
     VkRenderPass pass = mPasses[variant];
     VkFramebuffer fb = mFramebuffers[variant];
     if (out_active_pass) *out_active_pass = pass;
@@ -463,8 +522,12 @@ void WolfVkRenderTarget::end(VkCommandBuffer cmd)
     }
     if (WolfVkImage* depth = depthImage())
     {
-        depth->noteLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        depth->noteLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
     }
+    mInPassDepthReadOnly = false;
 }
 
 bool WolfVkRenderTarget::readPixels(uint32_t attachment, std::vector<uint8_t>& out, std::string& error)

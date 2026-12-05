@@ -1032,8 +1032,10 @@ F32 WolfBoatRock::waveHeight(const Sea& sea, LLViewerRegion* regionp, F32 ax, F3
     const F32 HARBOUR_SLOP = 0.33f;
     const F32 zone_drawn = WolfWaveZones::zoneScale(energy, amp, sea.mCalm, sea.mSmall);
     const F32 zone_mul = rocker ? llmax(zone_drawn, HARBOUR_SLOP) : zone_drawn;
-    const F32 expo_scale = 0.15f + 1.15f * exposure_at(ex, ey);   // [T1042 ONE SEA/]
-    const F32 swell_scale = (rocker ? llmax(expo_scale, 0.7f) : expo_scale) * zone_mul;
+    const F32 expo = exposure_at(ex, ey);
+    const F32 swell_floor = llmin(0.20f, zone_drawn);
+    const F32 swell_drawn = zone_drawn > 0.f ? (swell_floor + (1.3f * zone_drawn - swell_floor) * expo) : 0.f;
+    const F32 swell_scale = rocker ? llmax(0.15f + 1.15f * expo, 0.7f) * zone_mul : swell_drawn;   // [T1042 ONE SEA/]
     // [OPEN SEA SHORES 2026-10-26] The open-sea weight (WolfWaterClearance, waterV.glsl openW): breakers and the automatic
     // surf only where the water reaches the open sea, as the drawn water.
     WolfWaterClearance::Sample clear_s;

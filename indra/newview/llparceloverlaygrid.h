@@ -4,11 +4,22 @@
 #include <algorithm>
 #include <cstdint>
 
-// Source: LLViewerParcelOverlay allocates an RGBA image from the parcel grid;
-// llimage.h provides the caller's supported image dimension. Keep small grids exact.
+// Source: LLViewerParcelOverlay allocates an RGBA LLImageGL texture from the parcel grid;
+// LLImageGL::setSize requires power-of-two dimensions <= MAX_IMAGE_SIZE. Keep POT grids
+// <= maximum_image_edge exact, and round non-POT varregion grids down to the largest POT.
 inline int parcelOverlayTextureEdge(int grid_edge, int maximum_image_edge)
 {
-    return std::min(grid_edge, maximum_image_edge);
+    const int limit = std::min(grid_edge, maximum_image_edge);
+    if (limit <= 0)
+    {
+        return 0;
+    }
+    int edge = 1;
+    while (edge <= limit / 2)
+    {
+        edge <<= 1;
+    }
+    return edge;
 }
 
 // Source: LLDrawPoolTerrain::renderOwnership uses normalized region texture coordinates.

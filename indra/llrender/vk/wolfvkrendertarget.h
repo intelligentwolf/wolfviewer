@@ -81,19 +81,21 @@ public:
     // Source: wolfvkrendertarget.cpp:172-285 rebuildPass() constructs the render-pass variants.
     // Pipeline creation needs the compatible pass before begin() records the first draw.
     bool ensurePass(std::string& error);
-    VkRenderPass renderPass() const { return mPasses[3]; }
+    VkRenderPass renderPass(bool depth_read_only = false) const { return (depth_read_only && mPasses[4] != VK_NULL_HANDLE) ? mPasses[4] : mPasses[3]; }
     VkFramebuffer framebuffer() const { return mFramebuffers[3]; }
     VkFormat colorFormat(uint32_t i) const { return i < mColorRefs.size() ? mColorRefs[i]->format().mFormat : VK_FORMAT_UNDEFINED; }
     bool hasDepth() const { return mExternalDepth != nullptr || mDepth != nullptr; }
 
     // LLRenderTarget::bindTarget + clear: begins the render pass on cmd. clear_color/clear_depth: as LLRenderTarget::clear
     // (GL_COLOR_BUFFER_BIT / GL_DEPTH_BUFFER_BIT); without a clear the attachment keeps its contents (LOAD_OP_LOAD).
+    // depth_read_only: keeps the depth attachment in DEPTH_STENCIL_READ_ONLY_OPTIMAL so shaders may sample it legally.
     // Sets the viewport and scissor to the whole target (LLRenderTarget::bindTarget sets glViewport, llrendertarget.cpp:447).
     // viewport: when given, the viewport and scissor are this rectangle (x, y from the BOTTOM-left as glViewport takes
     // them) instead of the whole target - the world view rect inside the window (pipeline.cpp renderFinalize gGLViewport).
     void begin(VkCommandBuffer cmd, bool clear_color, bool clear_depth, const float clear_rgba[4], float depth_value,
                const VkRect2D* viewport = nullptr, bool secondary_contents = false,
-               VkRenderPass* out_active_pass = nullptr, VkFramebuffer* out_active_fb = nullptr);
+               VkRenderPass* out_active_pass = nullptr, VkFramebuffer* out_active_fb = nullptr,
+               bool depth_read_only = false);
     // LLRenderTarget::flush: ends the render pass; the attachments are then readable by shaders.
     void end(VkCommandBuffer cmd);
 
@@ -114,12 +116,15 @@ private:
     std::vector<uint32_t> mGLColorFormats;
     std::unique_ptr<WolfVkImage> mDepth;
     WolfVkImage* mExternalDepth = nullptr;
-    // four passes: load ops are baked into a render pass, so colour clear/load x depth clear/load each get their own;
-    // index = (clear_color ? 1 : 0) | (clear_depth ? 2 : 0). renderPass() returns the clear-both one (the pipeline
-    // cache keys on it; the four are compatible for pipelines: same attachments and formats, spec 8.2 "Render Pass Compatibility").
-    VkRenderPass mPasses[4] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
-    VkFramebuffer mFramebuffers[4] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+    // six passes: load ops are baked into a render pass, so colour clear/load x depth clear/load get indices 0..3
+    // (index = (clear_color ? 1 : 0) | (clear_depth ? 2 : 0)) in DEPTH_STENCIL_ATTACHMENT_OPTIMAL, and 4..5 load
+    // depth in DEPTH_STENCIL_READ_ONLY_OPTIMAL (with colour load / clear) so shared-depth sampling passes are spec-valid.
+    // renderPass() returns the clear-both RW one (or index 4 when depth_read_only) for pipeline cache keying; passes
+    // differing only in loadOp are compatible for pipelines (spec 8.2), while read-only depth uses its own layout-matched pass.
+    VkRenderPass mPasses[6] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+    VkFramebuffer mFramebuffers[6] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
     bool mInPass = false;
+    bool mInPassDepthReadOnly = false;
 };
 
 #endif // WOLF_VK_RENDER_TARGET_H

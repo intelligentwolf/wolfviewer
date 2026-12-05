@@ -123,6 +123,8 @@ vec3 wolfTkAerialPerspective(vec3 eyePos, vec3 radiance)
 uniform sampler2D wolfFogOverlay;   // the clouds' overlay this frame (WolfTk::Clouds::colorTex), the screen's size
 uniform sampler2D wolfFogSigma;     // wolftk/fogSigmaF.glsl: (sigma x weight, weight), mipmapped
 uniform float wolfTkFogOn;          // 1 when both are this frame's and this pass is the screen's (bindSceneUniforms)
+uniform float wolfTkFogMinHeight;   // lowest active cloud/fog shell height above the sea (metres; 0 in fog or hurricane)
+uniform float wolfTkFogHazeBelow;   // 1 when non-EEP physical approximateHaze fills opaque rays below the cloud shell
 
 vec3 wolfTkNativeFog(vec3 eyePos, vec3 radiance)
 {
@@ -130,21 +132,47 @@ vec3 wolfTkNativeFog(vec3 eyePos, vec3 radiance)
   ivec2 size = textureSize(wolfFogSigma, 0);
   ivec2 px = ivec2(gl_FragCoord.xy);
   if (px.x < 0 || px.y < 0 || px.x >= size.x || px.y >= size.y) return radiance;
+  vec3 camECEF = (worldToECEFMatrix * vec4(cameraPosition, 1.0)).xyz + altitudeCorrection;
+  vec3 upECEF = normalize(camECEF);
+  float camH = length(camECEF) - bottomRadius;
+  vec3 relECEF = mat3(worldToECEFMatrix) * (mat3(wolfTkEyeToWorld) * eyePos);
+  float surfH = camH + dot(relECEF, upECEF) + 0.5 * dot(relECEF, relECEF) / max(bottomRadius, 1.0);
+  float hLo = min(camH, surfH);
+  float hHi = max(camH, surfH);
+  vec2 s = texelFetch(wolfFogSigma, px, 0).rg;
+  float inLayer = 1.0;
+  if (s.g < 0.5 || wolfTkFogHazeBelow < 0.5)
+  {
+    // A ray whose camera and surface both sit below the lowest cloud/fog layer never enters the clouds' medium;
+    // under an EEP the scene's own haze pass / atmosphericsFuncs already lays the haze below the clouds.
+    if (hHi <= wolfTkFogMinHeight) return radiance;
+    inLayer = (hLo >= wolfTkFogMinHeight) ? 1.0 : clamp((hHi - wolfTkFogMinHeight) / max(hHi - hLo, 1.0), 0.0, 1.0);
+  }
   vec4 overlay = texelFetch(wolfFogOverlay, px, 0);
   float aD = clamp(overlay.a, 0.0, 1.0);
   if (aD <= 1e-5) return radiance;   // no fog, haze or cloud on this ray at all
-  vec2 s = texelFetch(wolfFogSigma, px, 0).rg;
-  if (s.g < 0.5)
+  float sigma = 0.0;
+  if (s.g >= 0.5)
   {
-    // the sky behind: the opaque pixels' mean extinction round this one - a sixteenth of the screen's height, else the
-    // whole screen (the last mipmap level)
-    float lod = max(log2(float(size.y)) - 4.0, 0.0);
-    s = textureLod(wolfFogSigma, gl_FragCoord.xy / vec2(size), lod).rg;
-    if (s.g < 1e-3) s = textureLod(wolfFogSigma, vec2(0.5), log2(float(max(size.x, size.y)))).rg;
-    if (s.g < 1e-4) return radiance;   // no opaque pixel on the screen: nothing to take the medium from
+    sigma = max(s.r / s.g, 0.0);
   }
-  float sigma = max(s.r / s.g, 0.0);
-  float ad = min(1.0 - exp(-sigma * length(eyePos)), aD);
+  else
+  {
+    // Sky behind: blend continuously from the whole-screen mip through a mid mip to the local neighbourhood mip
+    // so silhouettes against the sky in ground fog never step across a hard mip-cell or weight threshold.
+    vec2 uv = gl_FragCoord.xy / vec2(size);
+    float lodMax = log2(float(max(size.x, size.y)));
+    float lod0 = max(log2(float(size.y)) - 4.0, 0.0);
+    float lod1 = min(lod0 + 2.5, lodMax);
+    vec2 s0 = textureLod(wolfFogSigma, uv, lod0).rg;
+    vec2 s1 = textureLod(wolfFogSigma, uv, lod1).rg;
+    vec2 s2 = textureLod(wolfFogSigma, vec2(0.5), lodMax).rg;
+    if (s2.g < 1e-4 && s1.g < 1e-4 && s0.g < 1e-4) return radiance;
+    float sig2 = s2.g > 1e-5 ? max(s2.r / s2.g, 0.0) : 0.0;
+    float sig1 = s1.g > 1e-5 ? mix(sig2, max(s1.r / s1.g, 0.0), smoothstep(1e-5, 4e-3, s1.g)) : sig2;
+    sigma = s0.g > 1e-5 ? mix(sig1, max(s0.r / s0.g, 0.0), smoothstep(1e-4, 1.5e-2, s0.g)) : sig1;
+  }
+  float ad = min(1.0 - exp(-sigma * (length(eyePos) * inLayer)), aD);
   return radiance * (1.0 - ad) + overlay.rgb * (ad / aD);
 }
 

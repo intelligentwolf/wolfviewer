@@ -444,7 +444,7 @@ void LLReflectionMapManager::update()
         LLReflectionMap* probe = mProbes[i];
         llassert(probe != nullptr);
 
-        if (probe && probe->mCubeIndex != -1 && mUpdatingProbe != probe)
+        if (probe && probe->mCubeIndex != -1 && mUpdatingProbe != probe && mRealtimeUpdatingProbe != probe)
         { // free this index
             mCubeFree.push_back(probe->mCubeIndex);
 
@@ -556,22 +556,32 @@ void LLReflectionMapManager::update()
         // </FS:Beq>
     }
 
-    if (realtime && closestDynamic != nullptr && !frame_pressed && mDefaultProbe->mComplete && closestDynamic->mComplete)
+    if (closestDynamic != mRealtimeUpdatingProbe)
+    {
+        mRealtimeUpdatingProbe = closestDynamic;
+        mRealtimeUpdatingFace = 0;
+        mRealtimeRadiancePass = false;
+    }
+
+    if (realtime && closestDynamic != nullptr && closestDynamic != mUpdatingProbe && !frame_pressed && mDefaultProbe->mComplete && closestDynamic->mComplete)
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("rmmu - realtime");
-        // update the closest dynamic probe realtime
-        // should do a full irradiance pass on "odd" frames and a radiance pass on "even" frames
-        closestDynamic->autoAdjustOrigin();
+        // Step the closest dynamic probe one cube face per frame so Ultra realtime updates never spike 6 cloud+world passes in 1 frame.
+        if (mRealtimeUpdatingFace == 0)
+        {
+            closestDynamic->autoAdjustOrigin();
+        }
 
         // store and override the value of "isRadiancePass" -- parts of the render pipe rely on "isRadiancePass" to set
         // lighting values etc
         bool radiance_pass = isRadiancePass();
         mRadiancePass = mRealtimeRadiancePass;
-        for (U32 i = 0; i < 6; ++i)
+        updateProbeFace(closestDynamic, mRealtimeUpdatingFace);
+        if (++mRealtimeUpdatingFace >= 6)
         {
-            updateProbeFace(closestDynamic, i);
+            mRealtimeUpdatingFace = 0;
+            mRealtimeRadiancePass = !mRealtimeRadiancePass;
         }
-        mRealtimeRadiancePass = !mRealtimeRadiancePass;
 
         // restore "isRadiancePass"
         mRadiancePass = radiance_pass;
@@ -836,6 +846,12 @@ void LLReflectionMapManager::deleteProbe(U32 i)
     {
         mUpdatingProbe = nullptr;
         mUpdatingFace = 0;
+    }
+    if (mRealtimeUpdatingProbe == probe)
+    {
+        mRealtimeUpdatingProbe = nullptr;
+        mRealtimeUpdatingFace = 0;
+        mRealtimeRadiancePass = false;
     }
 
     // remove from any Neighbors lists
@@ -1676,6 +1692,8 @@ void LLReflectionMapManager::initReflectionMaps()
         mUpdatingFace = 0;
         mUpdatingProbe = nullptr;
         mRadiancePass = false;
+        mRealtimeUpdatingProbe = nullptr;
+        mRealtimeUpdatingFace = 0;
         mRealtimeRadiancePass = false;
 
         // if default probe already exists, remember whether or not it's complete (SL-20498)
@@ -1754,6 +1772,9 @@ void LLReflectionMapManager::cleanup()
 
     mDefaultProbe = nullptr;
     mUpdatingProbe = nullptr;
+    mRealtimeUpdatingProbe = nullptr;
+    mRealtimeUpdatingFace = 0;
+    mRealtimeRadiancePass = false;
 
     if (mUBO && !gGLManager.mIsNativeVulkan)
     {

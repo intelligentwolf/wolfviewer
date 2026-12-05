@@ -549,8 +549,8 @@ const std::string& WolfWaveZones::autoZones(const Region& r) const
 
 std::string WolfWaveZones::defaultZones(const Region& r) const
 {
-    static constexpr F32 COAST_REACH_M = 96.f;
-    static constexpr F32 OPEN_EXPOSURE = 0.5f;
+    static constexpr F32 COAST_REACH_M = 160.f;
+    static constexpr F32 OPEN_EXPOSURE = 0.40f;
     const S32 w = r.w(), h = r.h();
     const F32 cell = (F32)r.mCell;
     LLViewerRegion* agent_rgn = gAgent.getRegion();

@@ -759,8 +759,29 @@ namespace
     void invalidateShadowBatchRenderPass(VkRenderPass pass);
     void invalidateShadowBatchProgram(const WolfVkProgram* prog);
     void onTextureImageReplaced(U32 name);
-    std::unordered_set<VkImage> sAttachmentImages; // images ever attached to a WolfVkRenderTarget
+    void onVkImageRetired(WolfVkImage* dead);
+    std::unordered_set<VkImage> sAttachmentImages; // images attached to a WolfVkRenderTarget
     std::unordered_set<VkImage> sFrameCmdImages;   // images written on sFrameCmd during the current frame
+    std::vector<WolfVkImage*> sLayerActiveImages;  // layer-target attachments left in COLOR_ATTACHMENT_OPTIMAL
+    void transitionActiveLayerImages(WolfVkImage* const* keep_imgs, U32 keep_count);
+
+    inline void transitionImageForSampling(VkCommandBuffer cmd, WolfVkImage* img)
+    {
+        if (!img || !img->isValid()) return;
+        if (img->format().mDepth)
+        {
+            img->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT);
+        }
+        else
+        {
+            img->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                            VK_ACCESS_SHADER_READ_BIT);
+        }
+    }
 
     // -------------------------------------------------------------------------
     // 2. Pure-Vulkan Paged Lock-Free Texture Store (O(1) find & sampler lookup)
@@ -789,6 +810,10 @@ namespace
         static constexpr U32 CHUNK_SIZE = 1u << CHUNK_BITS; // 4096 slots/chunk
         static constexpr U32 MAX_CHUNKS = 512;              // up to 2,097,152 texture IDs
 
+        static constexpr size_t MAX_RECENT_MIP0_ENTRIES = 24;
+        static constexpr size_t MAX_RECENT_MIP0_BYTES = 32ull * 1024ull * 1024ull;
+        static constexpr uint64_t RECENT_MIP0_TTL_EPOCHS = 180ull;
+
         struct InFlightMip0
         {
             std::vector<uint8_t> mBytes;
@@ -796,6 +821,7 @@ namespace
             uint16_t mW = 0;
             uint16_t mH = 0;
             uint8_t mCh = 0;
+            uint64_t mEpoch = 0;
         };
 
         struct Slot
@@ -959,16 +985,21 @@ namespace
             {
                 created->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-                if (!fmt.mDepth && !fmt.mBlockBytes)
+                const uint32_t arr_layers = (kind == WolfVkImage::Kind::TEXTURE_3D) ? 1u : layers;
+                if (fmt.mDepth)
+                {
+                    VkClearDepthStencilValue clear_val{ 1.0f, 0u };
+                    VkImageSubresourceRange range{ created->aspect(), 0, mips, 0, arr_layers };
+                    gVk.vkCmdClearDepthStencilImage(cmd, created->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_val, 1, &range);
+                }
+                else if (!fmt.mBlockBytes)
                 {
                     VkClearColorValue clear_val{};
                     clear_val.float32[3] = 1.0f;
-                    VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0,
-                                                   (kind == WolfVkImage::Kind::TEXTURE_3D) ? 1u : layers };
+                    VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, arr_layers };
                     gVk.vkCmdClearColorImage(cmd, created->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_val, 1, &range);
                 }
-                created->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                transitionImageForSampling(cmd, created.get());
             };
             if (sActive) ensureFrameOpen();
             VkCommandBuffer xfer_cmd = pickTransferCmdForImage(created.get());
@@ -1042,7 +1073,11 @@ namespace
                 mInFlightFrameMip0.erase(name);
                 img = std::move(slot->mOwnedImage);
             }
-            if (img) img->destroy();
+            if (img)
+            {
+                onVkImageRetired(img.get());
+                img->destroy();
+            }
             return true;
         }
 
@@ -1095,7 +1130,11 @@ namespace
             }
             for (auto& img : to_destroy)
             {
-                if (img) img->destroy();
+                if (img)
+                {
+                    onVkImageRetired(img.get());
+                    img->destroy();
+                }
             }
         }
 
@@ -1217,16 +1256,25 @@ namespace
             if (old_img)
             {
                 onTextureImageReplaced(name);
+                onVkImageRetired(old_img.get());
                 old_img->destroy();
             }
 
             if (sActive) ensureFrameOpen();
 
-            if (created_new && !fmt.mDepth && (is_cube_face || want_mips > 1 || !pixels))
+            if (created_new && (fmt.mDepth ? !pixels : (is_cube_face || want_mips > 1 || !pixels)))
             {
                 auto clearAndTransition = [&](VkCommandBuffer cmd)
                 {
-                    if (!fmt.mBlockBytes)
+                    if (fmt.mDepth)
+                    {
+                        img->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                        VkClearDepthStencilValue clear_val{ 1.0f, 0u };
+                        VkImageSubresourceRange range{ img->aspect(), 0, want_mips, 0, want_layers };
+                        gVk.vkCmdClearDepthStencilImage(cmd, img->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_val, 1, &range);
+                    }
+                    else if (!fmt.mBlockBytes)
                     {
                         img->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1235,8 +1283,7 @@ namespace
                         VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, want_mips, 0, want_layers };
                         gVk.vkCmdClearColorImage(cmd, img->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_val, 1, &range);
                     }
-                    img->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    transitionImageForSampling(cmd, img);
                 };
                 VkCommandBuffer xfer_cmd = pickTransferCmdForImage(img);
                 if (xfer_cmd != VK_NULL_HANDLE)
@@ -1306,7 +1353,7 @@ namespace
                             slot->mCpuMip0.shrink_to_fit();
                             slot->mCpuW = slot->mCpuH = 0;
                             slot->mCpuCh = 0;
-                            if (sFrameOpen && width <= 2048 && height <= 2048)
+                            if (width <= 2048 && height <= 2048)
                             {
                                 InFlightMip0& inf = mInFlightFrameMip0[name];
                                 copyNorm(inf.mBytes);
@@ -1314,6 +1361,27 @@ namespace
                                 inf.mW = static_cast<uint16_t>(width);
                                 inf.mH = static_cast<uint16_t>(height);
                                 inf.mCh = static_cast<uint8_t>(src_ch);
+                                inf.mEpoch = up_epoch;
+                                auto totalBytes = [&]() -> size_t {
+                                    size_t sum = 0;
+                                    for (const auto& kv : mInFlightFrameMip0) sum += kv.second.mBytes.size();
+                                    return sum;
+                                };
+                                while (mInFlightFrameMip0.size() > MAX_RECENT_MIP0_ENTRIES ||
+                                       (mInFlightFrameMip0.size() > 1 && totalBytes() > MAX_RECENT_MIP0_BYTES))
+                                {
+                                    auto oldest = mInFlightFrameMip0.end();
+                                    for (auto it = mInFlightFrameMip0.begin(); it != mInFlightFrameMip0.end(); ++it)
+                                    {
+                                        if (it->first == name) continue;
+                                        if (oldest == mInFlightFrameMip0.end() || it->second.mEpoch < oldest->second.mEpoch)
+                                        {
+                                            oldest = it;
+                                        }
+                                    }
+                                    if (oldest == mInFlightFrameMip0.end()) break;
+                                    mInFlightFrameMip0.erase(oldest);
+                                }
                             }
                         }
                     }
@@ -1340,8 +1408,7 @@ namespace
                         warnOnce("tex_upload_" + std::to_string(intformat), "texture upload failed: " + err);
                         return false;
                     }
-                    img->transition(xfer_cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    transitionImageForSampling(xfer_cmd, img);
                 }
                 else
                 {
@@ -1399,8 +1466,7 @@ namespace
                     warnOnce("tex_subupload_" + std::to_string(intformat), "texture sub-upload failed: " + err);
                     return false;
                 }
-                img->transition(xfer_cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                transitionImageForSampling(xfer_cmd, img);
                 return true;
             }
             if (!img->uploadSubRect(VK_NULL_HANDLE, static_cast<uint32_t>(std::max(0, miplevel)), face_layer,
@@ -1625,14 +1691,26 @@ namespace
             if (old_img)
             {
                 onTextureImageReplaced(name);
+                onVkImageRetired(old_img.get());
                 old_img->destroy();
             }
         }
 
         void clearInFlightFrameMip0()
         {
+            const uint64_t cur_epoch = sUniforms.epoch();
             std::lock_guard<std::mutex> lock(mMutex);
-            mInFlightFrameMip0.clear();
+            for (auto it = mInFlightFrameMip0.begin(); it != mInFlightFrameMip0.end();)
+            {
+                if (cur_epoch > it->second.mEpoch && (cur_epoch - it->second.mEpoch) > RECENT_MIP0_TTL_EPOCHS)
+                {
+                    it = mInFlightFrameMip0.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
         }
 
         static void unpackAndResample2D(const uint8_t* src, uint32_t src_w, uint32_t src_h, uint32_t src_ch,
@@ -1882,7 +1960,8 @@ namespace
             if (prev_it != mTargets.end() && prev_it->second)
             {
                 if (prev_it->second.get() == sActiveTarget) endActivePass();
-                invalidateShadowBatchRenderPass(prev_it->second->renderPass());
+                invalidateShadowBatchRenderPass(prev_it->second->renderPass(false));
+                invalidateShadowBatchRenderPass(prev_it->second->renderPass(true));
             }
             auto target = std::make_unique<WolfVkRenderTarget>();
             target->init(sDevice);
@@ -1943,6 +2022,7 @@ namespace
                 }
             }
             endActivePass();
+            transitionActiveLayerImages(nullptr, 0);
             sBoundLayerTarget = nullptr;
             sPendingClearColor = false;
             sPendingClearDepth = false;
@@ -1973,7 +2053,8 @@ namespace
                 if (it->second)
                 {
                     if (it->second.get() == sActiveTarget) endActivePass();
-                    invalidateShadowBatchRenderPass(it->second->renderPass());
+                    invalidateShadowBatchRenderPass(it->second->renderPass(false));
+                    invalidateShadowBatchRenderPass(it->second->renderPass(true));
                 }
                 mTargets.erase(it);
             }
@@ -2077,7 +2158,8 @@ namespace
                     if (it->second)
                     {
                         if (it->second.get() == sActiveTarget) endActivePass();
-                        invalidateShadowBatchRenderPass(it->second->renderPass());
+                        invalidateShadowBatchRenderPass(it->second->renderPass(false));
+                        invalidateShadowBatchRenderPass(it->second->renderPass(true));
                     }
                     mTargets.erase(it);
                 }
@@ -2407,13 +2489,69 @@ namespace
                 {
                     if (it->second.get() == sActiveTarget) endActivePass();
                     if (it->second.get() == sBoundLayerTarget) sBoundLayerTarget = nullptr;
-                    invalidateShadowBatchRenderPass(it->second->renderPass());
+                    invalidateShadowBatchRenderPass(it->second->renderPass(false));
+                    invalidateShadowBatchRenderPass(it->second->renderPass(true));
                 }
                 it = sLayerTargets.erase(it);
             }
             else
             {
                 ++it;
+            }
+        }
+    }
+
+    void onVkImageRetired(WolfVkImage* dead)
+    {
+        if (!dead) return;
+        const VkImage handle = dead->image();
+        if (handle != VK_NULL_HANDLE)
+        {
+            sAttachmentImages.erase(handle);
+        }
+        sLayerActiveImages.erase(
+            std::remove(sLayerActiveImages.begin(), sLayerActiveImages.end(), dead),
+            sLayerActiveImages.end());
+    }
+
+    void transitionActiveLayerImages(WolfVkImage* const* keep_imgs, U32 keep_count)
+    {
+        if (sFrameOpen && sFrameCmd != VK_NULL_HANDLE)
+        {
+            for (WolfVkImage* limg : sLayerActiveImages)
+            {
+                if (!limg || !limg->isValid()) continue;
+                bool kept = false;
+                for (U32 k = 0; k < keep_count; ++k)
+                {
+                    if (keep_imgs[k] == limg)
+                    {
+                        kept = true;
+                        break;
+                    }
+                }
+                if (!kept && limg->layout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                {
+                    sFrameCmdImages.insert(limg->image());
+                    limg->transition(sFrameCmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                     VK_ACCESS_SHADER_READ_BIT);
+                }
+            }
+        }
+        sLayerActiveImages.clear();
+        for (U32 i = 0; i < keep_count; ++i)
+        {
+            WolfVkImage* img = keep_imgs[i];
+            if (!img || !img->isValid()) continue;
+            bool dup = false;
+            for (U32 j = 0; j < i; ++j)
+            {
+                if (keep_imgs[j] == img) { dup = true; break; }
+            }
+            if (!dup)
+            {
+                sLayerActiveImages.push_back(img);
             }
         }
     }
@@ -2429,7 +2567,13 @@ namespace
     // -------------------------------------------------------------------------
     bool buildWindowTarget(uint32_t width, uint32_t height, std::string& error)
     {
-        invalidateShadowBatchRenderPass(sWindowTarget.renderPass());
+        invalidateShadowBatchRenderPass(sWindowTarget.renderPass(false));
+        invalidateShadowBatchRenderPass(sWindowTarget.renderPass(true));
+        for (uint32_t i = 0; i < sWindowTarget.getNumTextures(); ++i)
+        {
+            onVkImageRetired(sWindowTarget.image(i));
+        }
+        onVkImageRetired(sWindowTarget.depthImage());
         sWindowTarget.release();
         sWindowTarget.init(sDevice);
         if (!sWindowTarget.allocate(width, height, GL_RGBA8, /*depth=*/true, /*shared=*/false, error))
@@ -2679,6 +2823,7 @@ namespace
     std::vector<PassOp> sPassOps;
     bool sOpenPassClearColor = false;
     bool sOpenPassClearDepth = false;
+    bool sOpenPassDepthReadOnly = false;
     float sOpenPassClearRGBA[4] = { 0.f, 0.f, 0.f, 1.f };
     float sOpenPassClearDepthVal = 1.0f;
     uint32_t sPassDrawCount = 0;
@@ -3480,7 +3625,8 @@ namespace
             VkFramebuffer active_fb = VK_NULL_HANDLE;
             target->begin(sFrameCmd, sOpenPassClearColor, sOpenPassClearDepth,
                           sOpenPassClearRGBA, sOpenPassClearDepthVal, nullptr,
-                          /*secondary_contents=*/true, &active_pass, &active_fb);
+                          /*secondary_contents=*/true, &active_pass, &active_fb,
+                          sOpenPassDepthReadOnly);
             sParallelRecorder.recordAndExecute(sFrameCmd, slot, active_pass, active_fb, sPassOps);
             target->end(sFrameCmd);
             ++sPerf.mMtPassesThisFrame;
@@ -3490,7 +3636,8 @@ namespace
         {
             target->begin(sFrameCmd, sOpenPassClearColor, sOpenPassClearDepth,
                           sOpenPassClearRGBA, sOpenPassClearDepthVal, nullptr,
-                          /*secondary_contents=*/false);
+                          /*secondary_contents=*/false, nullptr, nullptr,
+                          sOpenPassDepthReadOnly);
             if (!sPassOps.empty())
             {
                 replayOpsSlice(sFrameCmd, sPassOps.data(), 0, sPassOps.size());
@@ -3507,6 +3654,7 @@ namespace
         sPassHasOcclusion = false;
         sOpenPassClearColor = false;
         sOpenPassClearDepth = false;
+        sOpenPassDepthReadOnly = false;
     }
 
     void invalidateShadowBatchRenderPass(VkRenderPass pass)
@@ -3734,6 +3882,7 @@ namespace
         sPassHasOcclusion = false;
         sOpenPassClearColor = false;
         sOpenPassClearDepth = false;
+        sOpenPassDepthReadOnly = false;
         resetPassState();
         if (!LLRenderTarget::sBoundTarget && !sBoundLayerTarget)
         {
@@ -3779,6 +3928,7 @@ namespace
         }
         sOpenPassClearColor = sPendingClearColor;
         sOpenPassClearDepth = sPendingClearDepth;
+        sOpenPassDepthReadOnly = false;
         memcpy(sOpenPassClearRGBA, sPendingClearRGBA, sizeof(sOpenPassClearRGBA));
         sOpenPassClearDepthVal = sPendingClearDepthVal;
         sPendingClearColor = false;
@@ -3877,41 +4027,49 @@ namespace
                 {
                     sOpenPassClearDepth = true;
                     sOpenPassClearDepthVal = depth;
+                    sOpenPassDepthReadOnly = false;
                 }
                 return;
             }
-
-            PassOp cop{};
-            cop.mKind = PassOpKind::ClearAttachments;
-            uint32_t ac = 0;
-            if (clr_color)
+            // Cannot vkCmdClearAttachments(DEPTH) inside a DEPTH_STENCIL_READ_ONLY_OPTIMAL render pass.
+            if (clr_depth && sOpenPassDepthReadOnly)
             {
-                for (uint32_t i = 0; i < sActiveTarget->getNumTextures() && ac < 4u; ++i)
+                endActivePass();
+            }
+            else
+            {
+                PassOp cop{};
+                cop.mKind = PassOpKind::ClearAttachments;
+                uint32_t ac = 0;
+                if (clr_color)
                 {
-                    cop.mClearAtts[ac].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                    cop.mClearAtts[ac].colorAttachment = i;
-                    memcpy(cop.mClearAtts[ac].clearValue.color.float32, rgba, 4 * sizeof(float));
+                    for (uint32_t i = 0; i < sActiveTarget->getNumTextures() && ac < 4u; ++i)
+                    {
+                        cop.mClearAtts[ac].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                        cop.mClearAtts[ac].colorAttachment = i;
+                        memcpy(cop.mClearAtts[ac].clearValue.color.float32, rgba, 4 * sizeof(float));
+                        ++ac;
+                    }
+                }
+                if (clr_depth && sActiveTarget->depthImage() != nullptr)
+                {
+                    cop.mClearAtts[ac].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                    cop.mClearAtts[ac].clearValue.depthStencil.depth = depth;
+                    cop.mClearAtts[ac].clearValue.depthStencil.stencil = 0;
                     ++ac;
                 }
+                cop.mClearAttCount = ac;
+                VkViewport dummy_vp{};
+                computeTargetViewportAndScissor(dummy_vp, cop.mClearRect.rect);
+                cop.mClearRect.baseArrayLayer = 0;
+                cop.mClearRect.layerCount = 1;
+                if (ac > 0 && cop.mClearRect.rect.extent.width > 0 && cop.mClearRect.rect.extent.height > 0)
+                {
+                    sPassForceInline = true; // preserve strict ordering around mid-pass clears
+                    sPassOps.push_back(cop);
+                }
+                return;
             }
-            if (clr_depth && sActiveTarget->depthImage() != nullptr)
-            {
-                cop.mClearAtts[ac].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-                cop.mClearAtts[ac].clearValue.depthStencil.depth = depth;
-                cop.mClearAtts[ac].clearValue.depthStencil.stencil = 0;
-                ++ac;
-            }
-            cop.mClearAttCount = ac;
-            VkViewport dummy_vp{};
-            computeTargetViewportAndScissor(dummy_vp, cop.mClearRect.rect);
-            cop.mClearRect.baseArrayLayer = 0;
-            cop.mClearRect.layerCount = 1;
-            if (ac > 0 && cop.mClearRect.rect.extent.width > 0 && cop.mClearRect.rect.extent.height > 0)
-            {
-                sPassForceInline = true; // preserve strict ordering around mid-pass clears
-                sPassOps.push_back(cop);
-            }
-            return;
         }
 
         if (sActiveTarget)
@@ -3987,17 +4145,20 @@ namespace
         const auto& resolved_samplers = mirror.resolvedSamplers();
 
         // Flush previous render pass if target changed before checking sampled attachment layouts!
+        const bool want_depth_write = LLGLDepthTest::wolfVkDepthEnabled() && LLGLDepthTest::wolfVkWriteEnabled();
+        bool samples_dest_depth = false;
+        WolfVkRenderTarget* dest_rt = currentTarget();
         {
-            WolfVkRenderTarget* dest_rt = currentTarget();
             if (sActiveTarget && sActiveTarget != dest_rt)
             {
                 endActivePass();
             }
             if (!resolved_samplers.empty())
             {
+                WolfVkImage* dest_depth = dest_rt ? dest_rt->depthImage() : nullptr;
                 auto isDestAttachment = [&](WolfVkImage* img) -> bool {
                     if (!dest_rt || !img) return false;
-                    if (dest_rt->depthImage() == img) return true;
+                    if (dest_depth == img) return true;
                     for (uint32_t i = 0; i < dest_rt->getNumTextures(); ++i)
                     {
                         if (dest_rt->image(i) == img) return true;
@@ -4010,21 +4171,69 @@ namespace
                     {
                         LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
                         WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
-                        if (img && img->isValid() && img->layout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && !isDestAttachment(img))
+                        if (img && img->isValid())
                         {
-                            endActivePass();
-                            sFrameCmdImages.insert(img->image());
-                            img->transition(sFrameCmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                            if (dest_depth && img == dest_depth)
+                            {
+                                samples_dest_depth = true;
+                            }
+                            else if (!isDestAttachment(img))
+                            {
+                                const VkImageLayout want_layout = img->format().mDepth
+                                    ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                    : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                if (img->layout() != want_layout)
+                                {
+                                    endActivePass();
+                                    sFrameCmdImages.insert(img->image());
+                                    transitionImageForSampling(sFrameCmd, img);
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
+        const bool need_depth_ro = (dest_rt && dest_rt->depthImage() != nullptr && samples_dest_depth && !want_depth_write);
+        const bool need_depth_rw = (dest_rt && dest_rt->depthImage() != nullptr && want_depth_write);
+        if (sActiveTarget == dest_rt)
+        {
+            if (need_depth_ro && !sOpenPassDepthReadOnly)
+            {
+                if (sPassOps.empty() && !sOpenPassClearDepth)
+                {
+                    sOpenPassDepthReadOnly = true;
+                }
+                else
+                {
+                    endActivePass();
+                }
+            }
+            else if (need_depth_rw && sOpenPassDepthReadOnly)
+            {
+                if (sPassOps.empty())
+                {
+                    sOpenPassDepthReadOnly = false;
+                }
+                else
+                {
+                    endActivePass();
+                }
+            }
+        }
+        if (!sActiveTarget && sPendingClearDepth && need_depth_ro)
+        {
+            flushPendingClearForTarget(dest_rt);
+        }
+
         if (!ensureRenderPassOpen() || !sActiveTarget)
         {
             return true;
+        }
+        if (sPassOps.empty() && !sOpenPassClearDepth && need_depth_ro)
+        {
+            sOpenPassDepthReadOnly = true;
         }
 
         // Build pipeline state from CPU-tracked LLGLState / LLGLDepthTest / LLRender
@@ -4057,7 +4266,7 @@ namespace
         state.mCoverageAttachment = false;
 
         // Point 5: Per-shader pipeline lookup fast-cache (plus 1-entry hot cache)
-        const VkRenderPass target_pass = sActiveTarget->renderPass();
+        const VkRenderPass target_pass = sActiveTarget->renderPass(sOpenPassDepthReadOnly);
         VkPipeline pipeline = VK_NULL_HANDLE;
         if (sLastPipeHandle != VK_NULL_HANDLE && sLastPipeProg == &program && sLastPipePass == target_pass && state == sLastPipeState)
         {
@@ -4169,7 +4378,8 @@ namespace
             fallback_2d.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
             const uint32_t num_color_att = sActiveTarget->getNumTextures();
-            WolfVkImage* active_depth = state.mDepthWrite ? sActiveTarget->depthImage() : nullptr;
+            WolfVkImage* depth_att = sActiveTarget->depthImage();
+            WolfVkImage* active_depth = (!sOpenPassDepthReadOnly) ? depth_att : nullptr;
             auto isForbiddenAttachment = [&](WolfVkImage* img) -> bool {
                 if (!img) return false;
                 if (active_depth == img) return true;
@@ -4209,9 +4419,13 @@ namespace
                     LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
                     WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
                     if (img && img->isValid() && img->view() != VK_NULL_HANDLE &&
+                        img->layout() != VK_IMAGE_LAYOUT_UNDEFINED &&
                         img->kind() == need_kind && !isForbiddenAttachment(img))
                     {
                         elem.imageView = img->view();
+                        elem.imageLayout = img->format().mDepth
+                            ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                         const auto filter = static_cast<WolfVkSamplerCache::Filter>(unit->mWolfVkFilter);
                         const auto addr = static_cast<WolfVkSamplerCache::Address>(unit->mWolfVkAddress);
                         elem.sampler = sSamplers.get(filter, addr, img->mipLevels() > 1, rs.mShadow);
@@ -4646,6 +4860,7 @@ bool present()
     }
 
     endActivePass();
+    transitionActiveLayerImages(nullptr, 0);
 
     const uint32_t slot = sDevice.frameIndex();
     const double frame_uniform_kb = static_cast<double>(sUniforms.used()) / 1024.0;
@@ -5220,6 +5435,8 @@ bool bindLayerTarget(const LayerAttachment* atts, U32 count)
         key.mLayer[i] = atts[i].mLayer;
     }
 
+    transitionActiveLayerImages(imgs, count);
+
     WolfVkRenderTarget* rt = nullptr;
     auto it = sLayerTargets.find(key);
     if (it != sLayerTargets.end() && it->second && it->second->isComplete())
@@ -5282,6 +5499,7 @@ void unbindLayerTarget()
         sPendingClearDepth = false;
     }
     endActivePass();
+    transitionActiveLayerImages(nullptr, 0);
     WolfVkState::clearViewportOverride();
     sBoundLayerTarget = nullptr;
 }
@@ -5902,7 +6120,7 @@ U32 drawShadowBatchPage(LLGLSLShader* batch_shader, S32 page_id, U64 matrix_toke
     const bool* cm = gGL.wolfVkColorMask();
     ShadowBatchPipeKey key{};
     key.mProgram = &program;
-    key.mPass = sActiveTarget->renderPass();
+    key.mPass = sActiveTarget->renderPass(sOpenPassDepthReadOnly);
     key.mColorAttachments = sActiveTarget->getNumTextures();
     key.mColorMaskBits = static_cast<uint8_t>((cm[0] ? 1u : 0u) | (cm[1] ? 2u : 0u) | (cm[2] ? 4u : 0u) | (cm[3] ? 8u : 0u));
     key.mDepthTest = LLGLDepthTest::wolfVkDepthEnabled();
@@ -6784,6 +7002,7 @@ void shutdown()
     sPassOps.clear();
     sAttachmentImages.clear();
     sFrameCmdImages.clear();
+    sLayerActiveImages.clear();
 
     sParallelRecorder.shutdown();
     if (sDevice.hasDevice() && !sDevice.hung())

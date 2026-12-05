@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <cmath>
 #include <ctime>
@@ -3276,13 +3277,25 @@ namespace
 
         // VERIFICATION (WolfEnvironmentTrace, every 15 s): the same grid directions rendered WITH this frame's gains, through
         // the stock display chain, against the stock sky's - what the screen shows, measured, not computed
+        // [2026-10-28] a teleport is the agent's jump (placeGlobal, ticket #277), not the camera's
+        static LLVector3d s_lastPlace; static bool s_havePlace = false;
+        // the stock light passing from the sun to the moon (or back) moves the whole grid: a cut too (5 deg or more at once)
+        const bool refJump = readRef * sEepSkyRefWorld < cosf(5.f * DEG_TO_RAD);
+        const bool is_cut = prime || !sGainValid || dt <= 0.f || refJump || (s_havePlace && (place - s_lastPlace).magVec() > 300.0);
         static LLCachedControl<bool> trace(gSavedSettings, "WolfEnvironmentTrace", false);
         static F64 s_nextVerify = 0.0;
-        if (!prime && trace && sGainValid && t >= s_nextVerify)
+        if (!prime && trace && sGainValid && t >= s_nextVerify && (!gGLManager.mIsNativeVulkan || (haveReading && haveGained && !is_cut)))
         {
             s_nextVerify = t + 15.0;
             F32 pv[NDIR * 4] = {};
-            render(true, pv, 0);
+            if (gGLManager.mIsNativeVulkan)
+            {
+                std::memcpy(pv, gx, sizeof(pv));
+            }
+            else
+            {
+                render(true, pv, 0);
+            }
             const WolfEepReference::Path path = WolfEepReference::path(psky);
             auto d8 = [](const LLColor3& c) { return llformat("%3d,%3d,%3d", (S32)llround(c.mV[0] * 255.f), (S32)llround(c.mV[1] * 255.f), (S32)llround(c.mV[2] * 255.f)); };
             std::ostringstream o;
@@ -3291,12 +3304,14 @@ namespace
             for (S32 i = 0; i < NDIR; ++i)
             {
                 const LLColor3 measured(pv[i * 4 + 0], pv[i * 4 + 1], pv[i * 4 + 2]);
+                const LLColor3 targetCol = gGLManager.mIsNativeVulkan ? WolfEepReference::skyLinear(psky, readDir[i]) : sProbeTarget[i];
+                const LLColor3 rawCol = gGLManager.mIsNativeVulkan ? LLColor3(px[i * 4 + 0], px[i * 4 + 1], px[i * 4 + 2]) : sProbeRaw[i];
                 const S32 row = (i / 2) / EEP_GAIN_COLS;
                 const F32 elDeg = row < EEP_GAIN_ROWS - 1 ? EEP_GAIN_ELEV_DEG[row] : sProbeHorizonDeg;
                 o << "\n  sky " << llformat("%5.1f deg up, %4d deg from the light, side %c", elDeg, (S32)EEP_GAIN_GAMMA_DEG[(i / 2) % EEP_GAIN_COLS], (i & 1) ? 'b' : 'a')
-                  << "  EEP " << d8(WolfEepReference::display(path, sProbeTarget[i]))
+                  << "  EEP " << d8(WolfEepReference::display(path, targetCol))
                   << "  native " << d8(WolfEepReference::display(path, measured))
-                  << "  (physical before gain " << d8(WolfEepReference::display(path, sProbeRaw[i])) << ")";
+                  << "  (physical before gain " << d8(WolfEepReference::display(path, rawCol)) << ")";
             }
             const LLColor3 eepWhite = WolfEepReference::surfaceLinear(psky);
             const LLColor3 natWhite = WolfEnvironmentRender::sceneAmblit()
@@ -3332,11 +3347,7 @@ namespace
         }
 
         if (!haveReading) return;
-        // [2026-10-28] a teleport is the agent's jump (placeGlobal, ticket #277), not the camera's
-        static LLVector3d s_lastPlace; static bool s_havePlace = false;
-        // the stock light passing from the sun to the moon (or back) moves the whole grid: a cut too (5 deg or more at once)
-        const bool refJump = readRef * sEepSkyRefWorld < cosf(5.f * DEG_TO_RAD);
-        const bool cut = prime || !sGainValid || dt <= 0.f || refJump || (s_havePlace && (place - s_lastPlace).magVec() > 300.0);
+        const bool cut = is_cut;
         s_lastPlace = place; s_havePlace = true;
         sEepSkyRefWorld = readRef;   // the gains below are this reading's: their angles are to its light
         sProbeHorizonDeg = readHorizon;
@@ -5474,13 +5485,33 @@ void WolfEnvironmentRender::bindSceneUniforms(LLGLSLShader& shader)
     // [WolfViewer 2026-10-29 ticket 349] the native fog's inputs (wolfTkNativeFog), outside the cache: whether they are there
     // changes within a frame and matrices (the composite builds them mid-frame), and their units are LL's to reuse
     {
-        static LLStaticHashedString s_fog("wolfTkFogOn");
+        static LLStaticHashedString s_fog("wolfTkFogOn"), s_fogMinH("wolfTkFogMinHeight"), s_fogHazeBelow("wolfTkFogHazeBelow");
         LLPipeline::RenderTargetPack* rt = gPipeline.mRT;
         const bool fog = !gCubeSnapshot && sGpu.fogOverlay != 0 && sGpu.fogFrame == frameNo && sGpu.fogSigma.isComplete() && rt
                          && sGpu.fogSigma.getWidth() == rt->screen.getWidth() && sGpu.fogSigma.getHeight() == rt->screen.getHeight();
         shader.uniform1f(s_fog, fog ? 1.f : 0.f);
         if (fog)
         {
+            F32 totalMin = std::numeric_limits<F32>::infinity();
+            if (sClouds)
+            {
+                for (const WolfTk::CloudLayer& l : sClouds->layers().layer)
+                {
+                    if (l.height > 0.f && l.altitude < totalMin) totalMin = l.altitude;
+                }
+            }
+            bool stormOn = false;
+            if (WolfRegionWeather::instanceExists() && gAgent.getRegion())
+            {
+                if (const WolfHurricane* hu = WolfRegionWeather::instance().hurricane())
+                {
+                    stormOn = hu->timeAt(LLDate::now().secondsSinceEpoch()).active();
+                }
+            }
+            const F32 fogMinH = std::isfinite(totalMin) ? (stormOn ? 0.f : totalMin) : 1.0e9f;
+            const F32 fogHazeBelow = (!eepDriven() && sFrame.hazeScale > 0.f) ? 1.f : 0.f;
+            shader.uniform1f(s_fogMinH, fogMinH);
+            shader.uniform1f(s_fogHazeBelow, fogHazeBelow);
             WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_OVERLAY, GL_TEXTURE_2D, sGpu.fogOverlay);
             WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_SIGMA, GL_TEXTURE_2D, sGpu.fogSigma.getTexture());
         }

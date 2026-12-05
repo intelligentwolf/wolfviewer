@@ -247,9 +247,9 @@ private:
     // This should avoid feedback loops and ensure that the colors in the radiance maps match the colors in the environment.
     bool mRadiancePass = false;
 
-    // same as above, but for the realtime probe.
-    // Realtime probes should update all six sides of the irradiance map on "odd" frames and all six sides of the
-    // radiance map on "even" frames.
+    // same as above, but for the realtime probe, stepped one cube face per frame to avoid 6-face GPU spikes
+    LLReflectionMap* mRealtimeUpdatingProbe = nullptr;
+    U32 mRealtimeUpdatingFace = 0;
     bool mRealtimeRadiancePass = false;
 
     LLPointer<LLReflectionMap> mDefaultProbe;  // default reflection probe to fall back to for pixels with no probe influences (should always be at cube index 0)

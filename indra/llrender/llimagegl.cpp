@@ -1332,6 +1332,16 @@ bool LLImageGL::setSubImage(const U8* datap, S32 data_width, S32 data_height, S3
         return false;
     }
 
+    if (x_pos == 0 && y_pos == 0 && data_width == width && data_height == height &&
+        (width != getWidth() || height != getHeight()) && !mUseMipMaps && checkSize(width, height))
+    {
+        if (!setSize(width, height, mComponents, mCurrentDiscardLevel))
+        {
+            return false;
+        }
+        return setImage(datap, false, tex_name);
+    }
+
     // HACK: allow the caller to explicitly force the fast path (i.e. using glTexSubImage2D here instead of calling setImage) even when updating the full texture.
     if (!force_fast_update && x_pos == 0 && y_pos == 0 && width == getWidth() && height == getHeight() && data_width == width && data_height == height)
     {
@@ -1351,7 +1361,7 @@ bool LLImageGL::setSubImage(const U8* datap, S32 data_width, S32 data_height, S3
             (y_pos + height) > getHeight())
         {
             dump();
-            LL_ERRS() << "Subimage not wholly in target image!"
+            LL_WARNS() << "Subimage not wholly in target image!"
                    << " x_pos " << x_pos
                    << " y_pos " << y_pos
                    << " width " << width
@@ -1359,13 +1369,14 @@ bool LLImageGL::setSubImage(const U8* datap, S32 data_width, S32 data_height, S3
                    << " getWidth() " << getWidth()
                    << " getHeight() " << getHeight()
                    << LL_ENDL;
+            return false;
         }
 
         if ((x_pos + width) > data_width ||
             (y_pos + height) > data_height)
         {
             dump();
-            LL_ERRS() << "Subimage not wholly in source image!"
+            LL_WARNS() << "Subimage not wholly in source image!"
                    << " x_pos " << x_pos
                    << " y_pos " << y_pos
                    << " width " << width
@@ -1373,6 +1384,7 @@ bool LLImageGL::setSubImage(const U8* datap, S32 data_width, S32 data_height, S3
                    << " source_width " << data_width
                    << " source_height " << data_height
                    << LL_ENDL;
+            return false;
         }
 
 

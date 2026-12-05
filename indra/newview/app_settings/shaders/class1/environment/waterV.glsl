@@ -721,7 +721,8 @@ void main()
             else if (zoneEnergy < 0.35) zoneScale = mix(calmFloor, small, (zoneEnergy - 0.15) / 0.20);
             else if (zoneEnergy < 0.55) zoneScale = mix(small, 1.0, (zoneEnergy - 0.35) / 0.20);
             else                        zoneScale = 1.0;
-            swellScale *= zoneScale;
+            float swellFloor = min(0.20, zoneScale);
+            swellScale = zoneScale > 0.0 ? mix(swellFloor, 1.3 * zoneScale, swellExpo) : 0.0;
             // Shore breakers and the swash foam belong to the open sea and the surf: an
             // enclosed lake or river (small / calm cells) has waves with direction but never
             // goes white (Paul 09-10). 0 at small (0.35), 1 at open (0.55).

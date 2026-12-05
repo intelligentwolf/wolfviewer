@@ -145,6 +145,7 @@
     X(vkCmdBindPipeline, 4630) \
     X(vkCmdBindDescriptorSets, 4631) \
     X(vkCmdClearColorImage, 4632) \
+    X(vkCmdClearDepthStencilImage, 4633) \
     X(vkCmdClearAttachments, 4634) \
     X(vkCmdPushConstants, 4638) \
     X(vkCreateGraphicsPipelines, 4639) \

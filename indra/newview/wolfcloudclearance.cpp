@@ -554,10 +554,22 @@ void WolfCloudClearance::upload(U32 levels)
     else
     {
         // [W114 2026-11-26] level k is rows k N .. k N + N - 1, whole width (the layout above)
+        gGL.getTexUnit(0)->bindManual(LLTexUnit::TT_TEXTURE, mTex);
         for (S32 k = 0; k < LEVELS; ++k)
         {
             if (!(levels & (1u << k))) continue;
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, k * N, PAGES * N, N, GL_RGBA, GL_FLOAT, &mUpload[(size_t)k * N * W_TEX * 4]);
+            const void* src = &mUpload[(size_t)k * N * W_TEX * 4];
+            if (gGLManager.mIsNativeVulkan)
+            {
+                if (LLImageGL::sWolfVkNativeStore)
+                {
+                    LLImageGL::sWolfVkNativeStore->uploadSubImage2D(mTex, 0, 0, k * N, PAGES * N, N, PAGES * N, GL_RGBA16F, GL_RGBA, GL_FLOAT, src, false);
+                }
+            }
+            else
+            {
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, k * N, PAGES * N, N, GL_RGBA, GL_FLOAT, src);
+            }
         }
     }
     gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);

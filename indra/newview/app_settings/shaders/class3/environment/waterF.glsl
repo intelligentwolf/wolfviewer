@@ -213,7 +213,12 @@ vec3 wolfTkNativeFog(vec3 eyePos, vec3 radiance);
 // as they are; the stock expression's 0.08 .. 1 clamp is in EEP display units (at night it made the foam glow).
 float wolfFoamLight(vec3 sunlit, vec3 amblit, float shadow)
 {
-    if (wolf_phys > 0.5) return dot(sunlit * shadow + amblit, vec3(0.3333));
+    if (wolf_phys > 0.5)
+    {
+        float lLen = length(lightDir);
+        float cosL = lLen > 1e-6 ? max(lightDir.z / lLen, 0.0) : 0.0;
+        return dot(sunlit * (cosL * shadow) + amblit, vec3(0.3333));
+    }
     return clamp(dot(sunlit + amblit, vec3(0.3333)), 0.08, 1.0);
 }
 #ifdef WOLF_WATER_FULL
@@ -428,6 +433,118 @@ void sampleReflectionProbesLegacy(inout vec3 ambenv, inout vec3 glossenv, inout 
 
 
 vec3 getPositionWithNDC(vec3 ndc);
+
+#if defined(WOLF_WATER_FULL) && defined(TRANSPARENT_WATER)
+vec4 wolfTraceWaterSSR(vec3 pos, vec3 reflDir, vec3 upN, float maxDist)
+{
+    float upDot = dot(reflDir, upN);
+    if (upDot < 0.005)
+    {
+        reflDir = normalize(reflDir + upN * (0.005 - upDot));
+    }
+    if (reflDir.z >= 0.92)
+    {
+        return vec4(0.0);
+    }
+    float jitter = wolfFoamHash(gl_FragCoord.xy);
+    float stepLen = max(0.35, -pos.z * 0.022);
+    float t = stepLen * (0.35 + 0.65 * jitter);
+    float tPrev = 0.0;
+    bool hit = false;
+    vec2 hitUv = vec2(0.0);
+    vec3 marchPos = pos;
+
+    for (int i = 0; i < 24; ++i)
+    {
+        marchPos = pos + reflDir * t;
+        vec4 clip = projection_matrix * vec4(marchPos, 1.0);
+        if (clip.w <= 0.0)
+        {
+            break;
+        }
+        vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
+        if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998)
+        {
+            break;
+        }
+        float dSample = textureLod(depthMap, uv, 0.0).r;
+        if (dSample < 0.99995)
+        {
+            vec3 scenePos = getPositionWithNDC(vec3(uv * 2.0 - 1.0, dSample * 2.0 - 1.0));
+            float rayZ = -marchPos.z;
+            float sceneZ = -scenePos.z;
+            if (rayZ >= sceneZ && (rayZ - sceneZ) < max(2.5, stepLen * 2.4 + sceneZ * 0.06) && sceneZ > -pos.z * 0.65)
+            {
+                float lo = tPrev;
+                float hi = t;
+                for (int j = 0; j < 4; ++j)
+                {
+                    float mid = 0.5 * (lo + hi);
+                    vec3 mPos = pos + reflDir * mid;
+                    vec4 mClip = projection_matrix * vec4(mPos, 1.0);
+                    if (mClip.w <= 0.0)
+                    {
+                        break;
+                    }
+                    vec2 mUv = (mClip.xy / mClip.w) * 0.5 + 0.5;
+                    if (mUv.x <= 0.002 || mUv.x >= 0.998 || mUv.y <= 0.002 || mUv.y >= 0.998)
+                    {
+                        break;
+                    }
+                    float mD = textureLod(depthMap, mUv, 0.0).r;
+                    vec3 mScene = getPositionWithNDC(vec3(mUv * 2.0 - 1.0, mD * 2.0 - 1.0));
+                    if (-mPos.z >= -mScene.z)
+                    {
+                        hi = mid;
+                        marchPos = mPos;
+                        uv = mUv;
+                        dSample = mD;
+                        scenePos = mScene;
+                    }
+                    else
+                    {
+                        lo = mid;
+                    }
+                }
+                if (dSample < 0.99995
+                    && abs(-marchPos.z - (-scenePos.z)) < max(1.8, stepLen * 1.6 + (-scenePos.z) * 0.04)
+                    && dot(scenePos - pos, upN) > 0.04)
+                {
+                    hit = true;
+                    hitUv = uv;
+                }
+                break;
+            }
+        }
+        tPrev = t;
+        stepLen *= 1.20;
+        t += stepLen;
+    }
+
+    if (!hit)
+    {
+        return vec4(0.0);
+    }
+    vec3 hitCol = textureLod(screenTex, hitUv, 0.0).rgb;
+#if __VERSION__ >= 330
+    if (any(equal(floatBitsToUint(hitCol) & uvec3(0x7F800000u), uvec3(0x7F800000u))))
+    {
+        return vec4(0.0);
+    }
+#else
+    if (any(isnan(hitCol)) || any(isinf(hitCol)))
+    {
+        return vec4(0.0);
+    }
+#endif
+    hitCol = max(hitCol, vec3(0.0));
+    vec2 vig = smoothstep(vec2(0.0), vec2(0.07), hitUv) * (vec2(1.0) - smoothstep(vec2(0.91), vec2(1.0), hitUv));
+    float backFade = 1.0 - smoothstep(0.25, 0.85, reflDir.z);
+    float distFade = 1.0 - smoothstep(maxDist * 0.65, maxDist, -pos.z);
+    float conf = clamp(vig.x * vig.y * backFade * distFade * 0.85, 0.0, 0.85);
+    return vec4(hitCol, conf);
+}
+#endif
 
 void generateWaveNormals(out vec3 wave1, out vec3 wave2, out vec3 wave3)
 {
@@ -800,10 +917,13 @@ void main()
         vec2 uv1 = vary_world_pos.xy / fftTile.y;
         vec4 dv0 = WOLF_TEX_FFT_DERIV_0( uv0);
         vec4 dv1 = WOLF_TEX_FFT_DERIV_1( uv1);
-        wavef.xy += -(dv0.xy * n0f + dv1.xy * n1f) * 2.5 * vSwell.z;
+        float chopActive = smoothstep(0.0005, 0.005, waveAmplitude);
+        float gain0 = max(vSwell.z, 0.35 * smoothstep(0.02, 0.15, vSwell.z)) * chopActive;
+        float gain1 = max(vSwell.z, 0.70 * smoothstep(0.01, 0.14, vSwell.z)) * chopActive;
+        wavef.xy += -(dv0.xy * n0f * gain0 + dv1.xy * n1f * gain1) * 2.5;
         float fm0 = WOLF_TEX_FFT_DISP_0( uv0).a * n0f;
         float fm1 = WOLF_TEX_FFT_DISP_1( uv1).a * n1f;
-        fftFoam = max(fm0, fm1 * 0.6) * vSwell.z;
+        fftFoam = max(fm0, fm1 * 0.6) * vSwell.z * chopActive;
     }
 
     // Re-aim the surface detail toward the beach in shallow water: an extra detail tap
@@ -907,7 +1027,8 @@ void main()
     // light's visibility: the smaller is kept, not the product, which would darken the shadow map's soft edge twice. The
     // point is the displaced surface: vary_wolf_dry.xy (agent space, waterV.glsl wave_pos) at the undisplaced plane
     // (vary_world_pos.z) + the displacement along the surface normal (vary_wolf_dry.w).
-    shadow = min(shadow, wolfSunTerrainVisibility(vec3(vary_wolf_dry.xy, vary_world_pos.z + vary_wolf_dry.w), normalize(lightDir)));
+    vec3 lDirSafe = dot(lightDir, lightDir) > 1e-12 ? normalize(lightDir) : vec3(0.0, 0.0, 1.0);
+    shadow = min(shadow, wolfSunTerrainVisibility(vec3(vary_wolf_dry.xy, vary_world_pos.z + vary_wolf_dry.w), lDirSafe));
 #endif
 #ifdef WOLF_TK_LIB
     // [WOLF ENV TAKRAM 2026-10-12] decision D2: the clouds' shadow on the sun's glint - an adaptation of three-geospatial
@@ -994,6 +1115,11 @@ void main()
     {
         fb.rgb = wolfWaterBody();
     }
+    if (wolf_phys > 0.5 && boundedWaterDepth <= 0.0 && vary_fall <= 0.005 && wolfStream <= 0.0)
+    {
+        float fogShare = wolf_behind_sky ? 1.0 : clamp(1.0 - exp(-wolf_water_depth * max(waterFogDensity, 0.0) * 0.18), 0.0, 1.0);
+        fb.rgb *= mix(1.0, mix(0.58, 1.0, clamp(shadow, 0.0, 1.0)), fogShare);
+    }
     // </WolfViewer>
 
 #else
@@ -1038,6 +1164,7 @@ void main()
     vec3 colorEmissive = vec3(0);
     float ao = 1.0;
     vec3 light_dir = transform_normal(lightDir);
+    vec3 lUnit = dot(light_dir, light_dir) > 1e-12 ? normalize(light_dir) : vec3(0.0, 0.0, 1.0);
 
     float NdotV = clamp(abs(dot(norm, v)), 0.001, 1.0);
 
@@ -1045,7 +1172,7 @@ void main()
     vec3 diffPunc = vec3(0);
     vec3 specPunc = vec3(0);
 
-    pbrPunctual(diffuseColor, specularColor, perceptualRoughness, metallic, normalize(wavef+up*max(dist, 32.0)/32.0*(1.0-vdu)), v, normalize(light_dir), nl, diffPunc, specPunc);
+    pbrPunctual(diffuseColor, specularColor, perceptualRoughness, metallic, normalize(wavef+up*max(dist, 32.0)/32.0*(1.0-vdu)), v, lUnit, nl, diffPunc, specPunc);
 
     vec3 punctual = clamp(nl * (diffPunc + specPunc), vec3(0), vec3(10)) * sunlit_linear * shadow * atten;
     // [WolfViewer round 11] under the native sky the sun's glint is Cox-Munk (wolftk/seaGlint.glsl), the same model as the dome's
@@ -1056,34 +1183,62 @@ void main()
     if (wolf_phys > 0.5)
     {
         vec3 nGlint = normalize(wavef + up * max(dist, 32.0) / 32.0 * (1.0 - vdu));
-        punctual = wolfSeaGlint(nGlint, v, normalize(light_dir), wolfSeaMss) * sunlit_linear * 3.14159265 * shadow * atten;   // pi: deferredUtil.glsl M_PI (not visible in this unit)
+        float glintBroad = wolfSeaGlint(nGlint, v, lUnit, wolfSeaMss);
+        float nearW = (1.0 - smoothstep(25.0, 90.0, dist2)) * smoothstep(0.001, 0.01, waveAmplitude);
+        float glintNear = nearW > 0.0 ? wolfSeaGlint(norm, v, lUnit, max(wolfSeaMss * 0.35, 0.002)) : 0.0;
+        punctual = mix(glintBroad, glintNear, 0.22 * nearW) * sunlit_linear * 3.14159265 * shadow * atten;   // pi: deferredUtil.glsl M_PI (not visible in this unit)
     }
     radiance *= df2.y;
+#if defined(WOLF_WATER_FULL) && defined(TRANSPARENT_WATER)
+    float ssrMaxDist = min(max(wolf_far_clip, 250.0), 650.0);
+    if (wolfEarlyDepthReject > 0.5 && boundedWaterDepth <= 0.0 && vary_fall <= 0.005 && dist2 < ssrMaxDist)
+    {
+        float nTilt = mix(0.26, 0.09, smoothstep(25.0, 280.0, dist2)) * clamp(0.45 + perceptualRoughness * 1.4, 0.35, 1.0);
+        vec3 reflN = normalize(mix(up, norm, nTilt));
+        vec4 wSsr = wolfTraceWaterSSR(pos.xyz, reflect(viewVec, reflN), up, ssrMaxDist);
+        radiance = mix(radiance, wSsr.rgb, wSsr.a);
+    }
+#endif
+    float baseRefl = min(1.0, df2.x);
+    float reflMix = baseRefl;
+#ifdef WOLF_WATER_FULL
+    if (wolfStream <= 0.0 && vary_fall <= 0.005 && waveAmplitude > 0.001)
+    {
+        float slopeFade = 1.0 - smoothstep(90.0, max(wolf_far_clip * 0.45, 260.0), dist2);
+        vec2 swellSlope = (vary_wave_slope + wolfSwellSlopeLost(vary_world_pos.xy)) * 1.2;
+        vec3 swellN = transform_normal(normalize(vec3(-swellSlope, 1.0)));
+        float fWave = wolfFresnelWater(clamp(dot(v, swellN), 0.0, 1.0));
+        float fFlat = wolfFresnelWater(clamp(dot(v, up), 0.0, 1.0));
+        float reflFloor = max(baseRefl * 0.78, 0.22);
+        reflMix = clamp(baseRefl + (fWave - fFlat) * (0.45 * slopeFade), reflFloor, 0.98);
+    }
+#endif
     //radiance = toneMapNoExposure(radiance);
     vec3 color = vec3(0);
-    color = mix(fb.rgb, radiance, min(1, df2.x)) + punctual.rgb;
+    color = mix(fb.rgb, radiance, reflMix) + punctual.rgb;
     // [W112 WATERFALLS 2026-11-24] what share of fb (the ground behind) is left in `color` - kept for the stream meshes' blend
     // (Transparent Water off) through every step a stream mesh takes below: this mix, the fade, the body tint, the white
-    float wolfBehind = 1.0 - clamp(df2.x, 0.0, 1.0);
+    float wolfBehind = 1.0 - clamp(reflMix, 0.0, 1.0);
 
     // <WolfViewer 2026-09-06> Light through the crests (Water.js [SSS 2026-09-06]): a
     // crest is a thin sheet of water with the sun behind it, so it glows the translucent
     // green-cyan of the water body where a flat surface would only reflect (Atlas GDC
     // 2019, GodotOceanWaves). View direction against the sun direction bent by the
     // surface normal, raised to a power for the lobe, times how high on the crest the
-    // fragment is; tied to the EEP fog colour, scaled by the attenuated sunlight so it
-    // cannot glow at night, suppressed where fresnel says the surface is a mirror.
+    // fragment is; tied to the EEP fog colour, scaled by the shadowed sunlight so storm
+    // clouds, terrain shadows and night extinguish it, suppressed where fresnel reflects.
     if (boundedWaterDepth <= 0.0 && waveAmplitude > 0.001)
     {
         vec3 toEye = -viewVec;
-        vec3 sunE = normalize(vary_light_dir);
+        vec3 sunE = dot(vary_light_dir, vary_light_dir) > 1e-12 ? normalize(vary_light_dir) : vec3(0.0, 0.0, 1.0);
+        float sunUp = smoothstep(0.0, 0.18, dot(lightDir, lightDir) > 1e-12 ? normalize(lightDir).z : 0.0);
         float crestH = clamp(vary_wave_height / (waveAmplitude * 1.2 + 0.001), 0.0, 1.0);
         vec3 sunToEye = normalize(-sunE + norm * 0.35);
-        float lobe = pow(max(0.0, dot(toEye, sunToEye)), 3.0);
+        float lobe = pow(max(0.0, dot(toEye, sunToEye)), 4.0);
         float thin = crestH * crestH;
-        float sss = lobe * thin * (1.0 - clamp(df2.x, 0.0, 1.0)) * clamp(waveAmplitude * 2.5, 0.0, 1.0);
-        vec3 sssColor = waterFogColorLinear * 3.0 + vec3(0.02, 0.10, 0.06);
-        color += sssColor * sunlit_linear * atten * sss * 0.8;
+        float sss = lobe * thin * (1.0 - clamp(reflMix, 0.0, 1.0)) * clamp(waveAmplitude * 2.5, 0.0, 1.0) * clamp(shadow, 0.0, 1.0) * sunUp;
+        vec3 sssColor = waterFogColorLinear * 1.25 + vec3(0.003, 0.016, 0.018);
+        color += sssColor * sunlit_linear * atten * sss * 0.45;
     }
     // </WolfViewer>
 
@@ -1245,8 +1400,6 @@ void main()
     {
         float shallowF = exp(-waterFogDensity * 0.35 * wDepth);
         float depthLight = wolfFoamLight(sunlit_linear, amblit, shadow);
-        vec3 shallowTint = color * 1.25 + vec3(0.03, 0.14, 0.12) * depthLight;
-        color = mix(color, shallowTint, shallowF * 0.25 * (1.0 - clamp(df2.x, 0.0, 1.0) * 0.5));
         float clump = clamp((waveShore.x + waveShore.y) * 0.7 + 0.5, 0.0, 1.0);
         float swash = shoreCos * 0.5 + 0.5;
         float bandW = 0.34 + 1.15 * swash;
@@ -1272,8 +1425,15 @@ void main()
         vec3 foamCol = vec3(0.93, 0.96, 0.98) * depthLight;
         float foamMix = clamp(foamAmt, 0.0, 0.85);
         color = mix(color, foamCol, foamMix);
-        float veins = pow(smoothstep(0.35, 0.85, abs(wave2.x + wave3.y)), 2.0);
-        color += vec3(0.10, 0.14, 0.13) * veins * shallowF * depthLight;
+        float lDirZ = dot(lightDir, lightDir) > 1e-12 ? max(normalize(lightDir).z, 0.0) : 0.0;
+        float sunCaustic = smoothstep(0.08, 0.30, lDirZ) * shadow;
+        if (sunCaustic > 0.001)
+        {
+            float veins = pow(smoothstep(0.40, 0.88, abs(wave2.x + wave3.y)), 2.2);
+            vec3 causticLight = sunlit_linear * lDirZ * shadow * atten;
+            color += (fb.rgb * 0.45 + wolfWaterBody() * 1.5) * veins * shallowF * sunCaustic
+                   * clamp(dot(causticLight, vec3(0.3333)), 0.0, 1.5) * (1.0 - reflMix);
+        }
     }
     else
     // </WolfViewer>

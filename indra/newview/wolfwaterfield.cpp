@@ -1143,6 +1143,17 @@ void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
     }
     upload(f.mExpoTex, E, E, GL_RGBA32F, GL_RGBA, mExpoData.data());
     f.mSurfK0 = k0;
+    f.mSizeX = sx;
+    f.mSizeY = sy;
+    f.mWaterLevel = water_level;
+    f.mExpoX0 = ex0;
+    f.mExpoY0 = ey0;
+    f.mExpoSX = esx;
+    f.mExpoSY = esy;
+    f.mDepth = mDepthData;
+    f.mExpo = mExpoData;
+    f.mExpoSerial = ++mExpoClock;   // [W107 PIPELINE 2026-11-14/] new exposure data (wolfwaterfield.h Field::mExpoSerial)
+    f.mReady = true;                // [W129 WATER BABY 2026-12-05/] ready before WolfWaveZones::fill so defaultZones reads this bake's mExpo, not nullptr
 
     // [WAVES 2026-09-07] The painted wave zones over the same span, one texel per cell.
     // [2026-09-10] The cell is the region's own (16 m, bigger on huge regions — wolfwavezones
@@ -1287,19 +1298,7 @@ void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
         ++mBakes;
     }
 
-    f.mSizeX = sx;
-    f.mSizeY = sy;
-    f.mWaterLevel = water_level;
-    f.mExpoX0 = ex0;
-    f.mExpoY0 = ey0;
-    f.mExpoSX = esx;
-    f.mExpoSY = esy;
     f.mBakedAt = LLFrameTimer::getElapsedSeconds();
-    // Keep both bakes on the CPU for wolfboatrock.cpp's wave sampler.
-    f.mDepth = mDepthData;
-    f.mExpo = mExpoData;
-    f.mExpoSerial = ++mExpoClock;   // [W107 PIPELINE 2026-11-14/] new exposure data (wolfwaterfield.h Field::mExpoSerial)
-    f.mReady = true;
 }
 
 // =====================================================================================================================

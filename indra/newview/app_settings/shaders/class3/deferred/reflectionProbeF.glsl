@@ -769,6 +769,8 @@ void tapHeroProbe(inout vec3 glossenv, vec3 pos, vec3 norm, float glossiness)
 
 
 
+bool wolf_water_probe_only = false;
+
 void doProbeSample(inout vec3 ambenv, inout vec3 glossenv,
         vec2 tc, vec3 pos, vec3 norm, float glossiness, bool transparent, vec3 amblit)
 {
@@ -786,7 +788,7 @@ void doProbeSample(inout vec3 ambenv, inout vec3 glossenv,
     glossenv = sampleProbes(pos, normalize(refnormpersp), lod);
 
 #if defined(SSR)
-    if (cube_snapshot != 1 && glossiness >= 0.9)
+    if (!wolf_water_probe_only && cube_snapshot != 1 && glossiness >= 0.9)
     {
         vec4 ssr = vec4(0);
         if (transparent)
@@ -826,7 +828,11 @@ void sampleReflectionProbesWater(inout vec3 ambenv, inout vec3 glossenv,
     // always include void probe on water
     probeIndex[probeInfluences++] = 0;
 
+    // Water runs its own screenTex/depthMap-based SSR in waterF.glsl; stock mSceneMap SSR samples
+    // the post-water copy / misses distant ships and cliffs across harbours and fjords.
+    wolf_water_probe_only = true;
     doProbeSample(ambenv, glossenv, tc, pos, norm, glossiness, false, amblit);
+    wolf_water_probe_only = false;
 }
 
 void debugTapRefMap(vec3 pos, vec3 dir, float depth, int i, inout vec4 col)

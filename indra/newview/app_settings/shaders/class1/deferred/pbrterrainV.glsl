@@ -56,9 +56,8 @@ in vec2 texcoord1;
 out vec3 vary_position;
 out vec3 vary_normal;
 out vec3 vary_region_pos;   // <WolfViewer 2026-09-06> region-space position, for the caustics
-#if TERRAIN_PLANAR_TEXTURE_SAMPLE_COUNT == 3
-out vec3 vary_vertex_normal; // Used by pbrterrainUtilF.glsl
-#endif
+out vec3 vary_vertex_normal; // Used by pbrterrainUtilF.glsl and surface weather
+out float vary_ao;           // heightmap AO from diffuse_color.r
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)
 out vec3 vary_tangents[4];
 flat out float vary_signs[4];
@@ -94,9 +93,8 @@ void main()
     vary_region_pos = region_pos;   // <WolfViewer 2026-09-06>
 
     vec3 n = normal_matrix * normal;
-#if TERRAIN_PLANAR_TEXTURE_SAMPLE_COUNT == 3
     vary_vertex_normal = normal;
-#endif
+    vary_ao = diffuse_color.r;
     vec3 t = normal_matrix * tangent.xyz;
 
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)

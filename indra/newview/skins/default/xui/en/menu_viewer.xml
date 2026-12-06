@@ -1836,299 +1836,151 @@
          WolfGrid.IsOnWolfTerritories gate, so off Wolf this menu shows only what works on any grid (the
          Lag Detector, Photo Effects, weather, astronomy, the effect switches). -->
     <menu create_jump_keys="true" label="Wolf World" name="WolfWorld" tear_off="true">
-        <!-- [WolfViewer 2026-10-17] Paul: "sort the wolf world menu out please, group things together more so it's easy
-         to work out". The everyday items stay at the top; everything else is in named groups (Games & Stories,
-         Vehicles & Travel, Sky & Weather, Build & Land, Music & Radio, Tools, Display & Effects). Every item is
-         unchanged (same name, callbacks and WolfGrid gates); only where it sits moved. -->
-        <!-- [WolfViewer 2026-10-14] Paul: "organise the Wolf World menu ... group things together and put a line between
-             them". Groups: you and your viewer / sky and weather / building and your land / fun and media / vehicles /
-             effects. -->
-        <!-- [2026-10-24] Paul: "sort the wolf world menu please the top bit is a bit of a mess just the bit at the top".
-             The top now reads in four groups with a line between them: getting started (Experiences, Wolf Chat) / your
-             avatar and making things (Choose an Avatar, WolfAvatars, WolfNPC, Tunnels) / switches (WolfSpeed, Swimming,
-             Compass, Invisible Mode) / Report a Problem. Every item is unchanged; only its place moved. -->
-        <!-- [WolfViewer 2026-10-14] Experiences: the welcome chooser - pick something to do and be taken there
-             (wolffloaterexperiences.cpp). [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
+        <!-- [WOLF MENUS 2026-12-06] Reorganised into clean top-level essentials + domain submenus.
+             Every item keeps its original name, callback, and WolfGrid / WolfStarfold / WolfSteam gate. -->
+        <menu_item_call label="Wolf HUDs..." name="WolfHuds">
+            <menu_item_call.on_click function="Floater.Show" parameter="wolf_huds" />
+            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+        </menu_item_call>
         <menu_item_call label="Wolf Experiences..." name="WolfExperiences">
             <menu_item_call.on_click function="Floater.Show" parameter="wolf_experiences" />
             <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
         </menu_item_call>
-        <!-- [WOLF CHAT 2026-10-20] Paul: "group calls should be like discord" - a group's text channels, voice rooms and
-             who is online in one window (wolffloaterchat.cpp). [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
         <menu_item_call label="Wolf Chat..." name="WolfChat">
             <menu_item_call.on_click function="Floater.Show" parameter="wolf_chat" />
             <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
         </menu_item_call>
-        <!-- [TUTORIALS 2026-11-13] ticket 847: "How to ..." videos that open on YouTube (wolffloatertutorials.cpp), in the
-             getting-started group. Also Help > Wolf Tutorial Videos... and a Wolf HUDs tile. [WOLF GRID GATE] gone (not greyed)
-             off Wolf Territories. -->
         <menu_item_call label="Tutorial Videos..." name="WolfTutorials">
             <menu_item_call.on_click function="Floater.Show" parameter="wolf_tutorials" />
             <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
         </menu_item_call>
-        <menu_item_separator />
-        <!-- [STARTER AVATARS 2026-10-24] Paul's rule: every Wolf feature also under Wolf World. Choose an Avatar (also in the
-             Avatar menu): wear one of the grid's starter looks. Wolf Territories logins only. -->
-        <menu_item_call label="Choose an Avatar..." name="WolfChooseAvatarWW">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_choose_avatar" />
-            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
-        </menu_item_call>
-        <!-- [WOLFAVATARS 2026-10-20] Paul: "WolfAvatars" (release "Character Colin"): describe a character, pick one of four
-             pictures, and a wearable avatar arrives in your inventory (llfloaterwolfavatars.cpp, WOLFAVATARS_API.md "Screen").
-             Wolf residents with credits only: [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_call label="WolfAvatars..." name="WolfAvatars">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_avatars" />
-            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_call>
-        <!-- [WOLF ANIMATOR 2026-11-05] Ticket 547 (Jimmy Olsen, approved by Paul): describe a movement in words and an animation
-             for your avatar arrives in your inventory (wolffloateranimator.cpp). Also Build > Wolf Animator...
-             [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_call label="Wolf Animator..." name="WolfAnimator">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_animator" />
-            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_call>
-        <!-- [WOLFNPC 2026-10-24] Paul: "people can manage an NPC on their region through the viewer" - put one of your
-             WolfAvatars on your land as a living NPC, change or remove the region's NPCs (wolffloaternpc.cpp,
-             region-terrain-work/wolfnpc-release/PROTOCOL.md). [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_call label="WolfNPC..." name="WolfNPC">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_npc" />
-            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_call>
-        <!-- [AI MODE 2026-11-05] Paul: "make your avatar AI ... could he speak and hear over normal voice?" / "just a menu item
-             to turn him on and off is fine" (wolfaimode.cpp). The first time it asks for a personality and a voice
-             (wolffloateraimode.cpp); the second item changes them. [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_check label="AI Mode" name="WolfAIMode">
-            <menu_item_check.on_check function="WolfAIMode.IsOn" />
-            <menu_item_check.on_click function="WolfAIMode.Toggle" />
-            <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_check>
-        <menu_item_call label="AI Mode: Personality and Voice..." name="WolfAIModeSetup">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_aimode" />
-            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_call>
-        <!-- [WOLF TUNNELS 2026-10-21] Paul: "the goal of this is to allow tunneling under terrains we need to add a tool"
-             (wolffloatertunnels.cpp). [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_call label="Tunnels..." name="WolfTunnels">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_tunnels" />
-            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_call>
-        <menu_item_separator />
-        <!-- [WOLFSPEED 2026-10-17] Xenon's WolfSpeed (wolfspeed.cpp): walk, run and fly faster, as fast as the region
-             allows (WolfSim WolfSpeedModule). [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_check label="Xenon's WolfSpeed" name="WolfSpeed">
-            <menu_item_check.on_check function="Floater.Visible" parameter="wolf_speed" />
-            <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_speed" />
-            <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_check>
-        <!-- [WOLF SWIM 2026-10-20] Paul: "implement swimming when an avatar is all the way in the water and is not sitting"
-             (wolfswim.cpp): swim under the water, slower than flying, never up out of it; swim animations everyone sees,
-             a four-legged avatar paddles with its own walk. On by default (WolfSwimming). Wolf regions only - a visitor's
-             too (the swim animations are Wolf grid assets): gone (not greyed) elsewhere. -->
-        <menu_item_check label="Swimming" name="WolfSwimming">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfSwimming" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfSwimming" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [SWIM BUBBLES 2026-11-02] ticket 346: bubbles from the mouths of avatars under the water (wolfswimbubbles.cpp),
-             your own on/off; on by default (WolfViewerSwimBubbles). The bubbling follows the Ambient volume. Wolf regions
-             only, as Swimming: gone (not greyed) elsewhere. -->
-        <menu_item_check label="Bubbles Under Water" name="WolfSwimBubbles">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerSwimBubbles" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerSwimBubbles" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [BIRDS 2026-11-02] ticket 445: the wild birds (wolfbirds.cpp), your own on/off; the region owner's is in
-             Region/Estate > Region. Calls follow the Ambient volume. -->
-        <menu_item_check label="Birds" name="WolfBirds">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerBirds" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerBirds" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [NATURE SOUNDS 2026-11-03] ticket 475: night insects, lapping by still water and surf at the shore
-             (wolfnaturesounds.cpp), your own on/off; the region owner's is in Region/Estate > Region. They follow the
-             Ambient volume. -->
-        <menu_item_check label="Nature Sounds" name="WolfNatureSounds">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerNatureSounds" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerNatureSounds" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [SEA LIFE 2026-11-03] ticket 499: dolphins and whales in the open sea (wolfsealife.cpp), your own on/off; the
-             region owner's is in Region/Estate > Region. Their sounds follow the Ambient volume. -->
-        <menu_item_check label="Dolphins and Whales" name="WolfSeaLife">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerSeaLife" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerSeaLife" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [UNDERSEA 2026-11-09] ticket 652: sea plants, fish and (in warm seas) sharks under the water (wolfundersea.cpp),
-             your own on/off; on by default (WolfViewerUnderSea). The region owner's is in Region/Estate > Region. Wolf
-             regions only, visitors included: gone (not greyed) elsewhere. -->
-        <menu_item_check label="Fish and Sea Plants" name="WolfUnderSea">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerUnderSea" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerUnderSea" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [KRAKEN 2026-11-17] ticket 823: now and then a Kraken rises in the open sea (wolfkraken.cpp), your own on/off; on
-             by default (WolfViewerKraken). The region owner's is in Region/Estate > Region. Wolf regions only, visitors
-             included: gone (not greyed) elsewhere. -->
-        <menu_item_check label="Kraken Sightings" name="WolfKraken">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerKraken" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerKraken" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [METEOR SHOWERS 2026-11-18] ticket 895: the real annual meteor showers in the Wolf night sky (wolfmeteors.cpp), your
-             own on/off; on by default (WolfViewerMeteorShowers). The region owner's is in Region/Estate > Region. Wolf regions
-             only, visitors included: gone (not greyed) elsewhere. -->
-        <menu_item_check label="Meteor Showers" name="WolfMeteorShowers">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerMeteorShowers" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerMeteorShowers" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [FALLING LEAVES 2026-11-10] ticket 718: a few leaves falling from trees whose description contains "wolftree"
-             (wolfleaves.cpp), coloured by the season of the region's place, none in winter; your own on/off, on by default
-             (WolfViewerFallingLeaves). Wolf regions only, visitors included: gone (not greyed) elsewhere. -->
-        <menu_item_check label="Falling Leaves" name="WolfFallingLeaves">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfViewerFallingLeaves" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerFallingLeaves" />
-            <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-        </menu_item_check>
-        <!-- [SOUND EFFECTS 2026-11-06] Paul: "Wolf World -> Sound Effects allows the user to select weather sounds and teleport
-             sounds and volumes" (wolffloatersoundeffects.cpp). Every grid: the teleport sound plays everywhere. -->
-        <!-- [TICKET 673 2026-11-08] "Wolf Sound Effects": the stock Preferences slider for object sounds is also called Sound Effects -->
-        <menu_item_call label="Wolf Sound Effects..." name="WolfSoundEffects">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_sound_effects" />
-        </menu_item_call>
-        <!-- [WOLF COMPASS 2026-10-16] wolffloatercompass.cpp: a Victorian compass showing North
-             and the way you are moving. Every grid. Paul: "anything wolf viewer should be under wolf world". -->
-        <menu_item_check label="Tessa's Compass" name="WolfCompass">
-            <menu_item_check.on_check function="Floater.Visible" parameter="wolf_compass" />
-            <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_compass" />
-        </menu_item_check>
-        <!-- [SUITCASE 2026-10-25] Buzzy: a way to turn off moving things out of My Suitcase after a hypergrid trip
-             (wolfsuitcase.cpp bring_home, WolfSuitcaseBringHome, on by default). Every grid - the trip home happens on
-             whichever grid this viewer logged in to. -->
-        <menu_item_check label="Move Suitcase Arrivals Home" name="WolfSuitcaseBringHome">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfSuitcaseBringHome" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfSuitcaseBringHome" />
-        </menu_item_check>
-        <!-- <WolfViewer 2026-10-11> Paul: Invisible Mode - appear offline to IMs and friend requests
-             (wolfinvisible.cpp tells each Wolf region; the login screen's Wolf World menu has the same
-             switch). [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-        <menu_item_check label="Invisible Mode" name="WolfInvisibleMode">
-            <menu_item_check.on_check function="CheckControl" parameter="WolfInvisibleMode" />
-            <menu_item_check.on_click function="ToggleControl" parameter="WolfInvisibleMode" />
-            <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_check>
-        <!-- [SELECTIVE INVISIBLE MODE 2026-10-30] Paul: "allow certain users to see the person is online even if they are
-             in invisible mode" (wolffloaterinvisallow.cpp). [WOLF GRID GATE] as Invisible Mode above. -->
-        <menu_item_call label="Invisible Mode: People Who Can See Me..." name="WolfInvisibleAllow">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_invis_allow" />
-            <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-        </menu_item_call>
-        <menu_item_separator />
-        <!-- [WOLF BUG REPORT 2026-10-24] Paul: "a little bug icon on the menu that links to tickets and allows them to upload
-             their logs" - the same window as the status bar's bug icon (wolffloaterbugreport.cpp). Paul 10-24 "only wolf
-             residents": shown for a Wolf Territories login wherever they are, gone for other grids' logins. -->
-        <!-- [FLEA REPORT 2026-10-26] Paul: "change bug reports to flea reports! lets have some fun" - resident text only;
-             the name, floater and API stay WolfBugReport / wolf_bug_report / viewerbugreport.php. -->
-        <menu_item_call label="Flea Report (found a bug, or got an idea?)..." name="WolfBugReport">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_bug_report" />
-            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
-        </menu_item_call>
-        <!-- [ADULT CONTENT 2026-10-26] Paul's rule: every Wolf feature under Wolf World. Age Check: your age check status
-             and "Verify my age" for Adult Content regions (wolffloateragecheck.cpp, region-terrain-work/adult-content/
-             PROTOCOL.md). For a Wolf Territories login wherever they are (as Report a Problem); gone for other grids. -->
-        <menu_item_call label="Age Check..." name="WolfAgeCheck">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_age_check" />
-            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
-        </menu_item_call>
-        <!-- [DOB IN THE VIEWER 2026-10-26] Your Date of Birth (wolffloaterdob.cpp): add it once, or see that it is on the
-             account. Also opens by itself after a Wolf login when the account has none. Wolf logins only, as Age Check. -->
-        <menu_item_call label="Date of Birth..." name="WolfDob">
-            <menu_item_call.on_click function="Floater.Show" parameter="wolf_dob" />
-            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
-        </menu_item_call>
-        <!-- [COFFEE 2026-11-25] Paul: "add the buy me a coffee link to the viewers". The grid's virtual coffee shop
-             (wolf-grid.com ?f=coffee, a Stripe purchase) in the system browser (Wolf.BuyCoffee, llviewermenu.cpp). Also
-             Help > Buy us a coffee and the top-bar coffee cup icon. Shown on every grid: coffee.php includes Create a free
-             account so Second Life and other-grid users can create a free Wolf Territories avatar to receive their virtual
-             coffee cup and cake. -->
         <menu_item_call label="Buy us a coffee" name="WolfBuyCoffee">
             <menu_item_call.on_click function="Wolf.BuyCoffee" />
             <menu_item_call.on_visible function="WolfSteam.AllowExternalCheckout" />
         </menu_item_call>
         <menu_item_separator />
-        <menu create_jump_keys="true" label="Games &amp; Stories" name="WolfGroupGames" tear_off="true">
-            <!-- [WOLF FISHING 2026-11-10] Ticket 679 (Jimmy Olsen): cast, reel in, the weekly top 10 (wolffloaterfishing.cpp).
-             Wolf Territories only, as the other Wolf games. [FISHING OVERLAY 2026-11-11] shows Fishing on the screen
-             (wolffishingoverlay.cpp); its Board button opens the window. -->
-            <menu_item_check label="Fishing" name="WolfWorldFishing">
-                <menu_item_check.on_check function="WolfFishing.HudOn" />
-                <menu_item_check.on_click function="WolfFishing.ToggleHud" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <!-- [WOLF ADVENTURE P1 2026-10-16] HUD_MESSAGES_V1.md §3.12: the Roleplay window on Journal >
-             Adventures here (join one, start a party, leave). [WOLF GRID GATE] gone (not greyed) off Wolf. -->
-            <menu_item_call label="Adventures..." name="WolfAdventures">
-                <menu_item_call.on_click function="WolfAdventure.ShowAdventures" />
+        <menu create_jump_keys="true" label="Avatar &amp; Companions" name="WolfGroupAvatar" tear_off="true">
+            <menu_item_call label="Choose an Avatar..." name="WolfChooseAvatarWW">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_choose_avatar" />
+                <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="WolfAvatars..." name="WolfAvatars">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_avatars" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
-            <!-- [WOLF ADVENTURE P1 2026-10-16] STUDIO_AND_CONSOLE_V1.md §2 (P1: Studio Lite - Home, Import,
-             Publish): make, import and publish adventures. Building group, next to Wolf Builder (§3.12).
-             [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
-            <menu_item_call label="Adventure Studio (Experimental)..." name="WolfAdventureStudio">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_adventure_studio" />
+            <menu_item_call label="Wolf Animator..." name="WolfAnimator">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_animator" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
-            <!-- [WOLF ADVENTURE P4 2026-10-16] HUD_MESSAGES_V1.md §3.12 / STUDIO_AND_CONSOLE_V1.md §3: the GM Console
-             (P2 opened the Studio's Run page here until this window existed). -->
-            <menu_item_call label="GM Console..." name="WolfAdventureGm">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_adventure_gm" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [WOLF ADVENTURE P4 2026-10-16] STUDIO_AND_CONSOLE_V1.md §4: classes, live students, answers, reports, LRS. -->
-            <menu_item_call label="Teacher Console..." name="WolfAdventureTeacher">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_adventure_teacher" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <menu_item_separator />
-            <!-- [WOLF GAME 2026-10-09] wolffloaterroleplay.cpp: Wolf Roleplay - your stats, money, level,
-             the game's panel and buttons, items, pets, Leave game; and the region's game
-             (VIEWER_SPEC.md §3.3). -->
-            <!-- [WOLF GAME 2026-10-09] The Game Mode switch (§3.2, off by default), the same one as the
-             toolbar's Game Mode button and the switch at the top of the Roleplay floater. -->
-            <menu_item_check label="Game Mode" name="WolfGameMode">
-                <menu_item_check.on_check function="WolfGame.IsGameMode" />
-                <menu_item_check.on_click function="WolfGame.ToggleGameMode" />
-                <!-- [FORCED 2026-10-09] greyed (and labelled with the reason) while the region
-                 requires Game Mode: wolfgame.cpp updateGameModeButtons -->
-                <menu_item_check.on_enable function="WolfGame.CanSwitch" />
-                <!-- [WOLF GRID GATE 2026-10-09] gone (not greyed) off Wolf Territories -->
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <menu_item_check label="Roleplay" name="WolfRoleplay">
-                <menu_item_check.on_check function="Floater.Visible" parameter="wolf_roleplay" />
-                <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_roleplay" />
-                <!-- [WOLF GRID GATE 2026-10-09] gone (not greyed) off Wolf Territories -->
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-        </menu>
-        <menu create_jump_keys="true" label="Vehicles &amp; Travel" name="WolfGroupVehicles" tear_off="true">
-            <!-- [HUDS BUTTON 2026-11-10] Wolf HUDs (wolffloaterhuds.cpp), the window the HUDs button at the bottom right opens:
-                 a picture tile for every Wolf HUD. Paul's rule: every Wolf feature also under Wolf World. Wolf Territories only. -->
-            <menu_item_call label="Wolf HUDs..." name="WolfHuds">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_huds" />
+            <menu_item_call label="WolfNPC..." name="WolfNPC">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_npc" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
             <menu_item_separator>
                 <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_separator>
-            <!-- [WOLF GRID GATE 2026-10-17] every section here but the border's is Wolf only, so the separators go with them
-             off Wolf (llmenugl.cpp hides no separator by itself): off Wolf the group is Border Warnings and Teleport Across. -->
-            <!-- [WOLF DRIVE 2026-10-09] wolfdrive.cpp / wolfdashboard.cpp: the car / truck / bike dashboard
-             and Driving Controls for a wheel, pedals or gamepad. Both Wolf Territories only, gone (not
-             greyed) elsewhere: Paul, "other grids can't use these interfaces they are only for wolf". -->
-            <!-- <WolfViewer 2026-10-11> w65: checked for the road designs only, and a click while the speedboat or
-             spaceship design shows switches to the car / truck / bike one (WolfDrive::toggleDesign) -->
+            <menu_item_check label="AI Mode" name="WolfAIMode">
+                <menu_item_check.on_check function="WolfAIMode.IsOn" />
+                <menu_item_check.on_click function="WolfAIMode.Toggle" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_call label="AI Mode: Personality and Voice..." name="WolfAIModeSetup">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_aimode" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_separator>
+            <menu_item_check label="Invisible Mode" name="WolfInvisibleMode">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfInvisibleMode" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfInvisibleMode" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_call label="Invisible Mode: People Who Can See Me..." name="WolfInvisibleAllow">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_invis_allow" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_separator />
+            <menu_item_check label="Move Suitcase Arrivals Home" name="WolfSuitcaseBringHome">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfSuitcaseBringHome" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfSuitcaseBringHome" />
+            </menu_item_check>
+        </menu>
+        <menu create_jump_keys="true" label="Build, Land &amp; Roads" name="WolfGroupBuild" tear_off="true">
+            <menu_item_call label="Wolf Builder..." name="WolfBuilder">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_builder" />
+            </menu_item_call>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_separator>
+            <menu_item_call label="Roads, Bridges &amp; Tunnels..." name="WolfWorldRoads">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_roads" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Lay Railway Track..." name="WolfWorldTrack">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_track" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Cable Cars and Ski Lifts..." name="WolfWorldLifts">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_lifts" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_separator>
+            <menu_item_call label="Paint the Ground..." name="WolfWorldTerrainPaint">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_terrain_paint" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Terraform..." name="WolfWorldTerraform">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_terraform" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Make Caves..." name="WolfWorldMakeCaves">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_caves" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Tunnels..." name="WolfTunnels">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_tunnels" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Sea Tunnels..." name="WolfWorldSeaTunnels">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_sea_tunnels" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Sky Land..." name="WolfWorldSkyLand">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_sky_levels" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Wolf Terrain Textures..." name="WolfWorldTerrainTextures">
+                <menu_item_call.on_click function="WolfTerrain.OpenTerrainScreen" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_separator>
+            <menu_item_call label="Building Generator..." name="WolfWorldBuildingGen">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_building_gen" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Ship Builder..." name="WolfWorldShipBuilder">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_ship_builder" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Plane Builder..." name="WolfWorldPlaneBuilder">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_plane_builder" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Train Builder..." name="WolfWorldTrainBuilder">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_train_builder" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Import worlds (Experimental)..." name="WolfWorldImportWorlds">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_import_worlds" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+        </menu>
+        <menu create_jump_keys="true" label="Vehicles, Rail &amp; Space" name="WolfGroupVehicles" tear_off="true">
             <menu_item_check label="Car Dashboard" name="WolfDashboardMode">
                 <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="car" />
                 <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="car" />
@@ -2139,20 +1991,39 @@
                 <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_drive_controls" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
+            <menu_item_check label="Xenon's WolfSpeed" name="WolfSpeed">
+                <menu_item_check.on_check function="Floater.Visible" parameter="wolf_speed" />
+                <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_speed" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_call label="Winter Fun (Skis and Sledges)..." name="WolfSkis">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_skis" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
             <menu_item_separator>
                 <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_separator>
-            <!-- [FLIGHT MODE 2026-10-06] wolfflight.cpp / wolfflightdeck.cpp: Paul, "World, Flight Mode,
-             adds a flight control interface for flying planes including an AUTOPILOT". The flight
-             deck across the bottom of the screen; the bottom toolbar folds away (its arrow brings it
-             back). -->
+            <menu_item_check label="Train Cab (Wolf Rail)" name="WolfTrainCab">
+                <menu_item_check.on_check function="WolfTrain.IsShown" />
+                <menu_item_check.on_click function="WolfTrain.Toggle" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_call label="Train Builder..." name="WolfVehiclesTrainBuilder">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_train_builder" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Railway Departures..." name="WolfWorldRailDepartures">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_rail_departures" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_separator>
             <menu_item_check label="Flight Mode" name="WolfFlightMode">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfFlightMode" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfFlightMode" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
-            <!-- [TOWER 2026-10-11] wolfflight.cpp tower_say / wolfspeech.cpp announce: Paul, "audio announcements from the
-             tower" with the text to speech, "default tower on". The autopilot's tower calls and height callouts, spoken. -->
             <menu_item_check label="Tower Voice (autopilot)" name="WolfTowerVoice">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfTowerVoice" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfTowerVoice" />
@@ -2163,21 +2034,15 @@
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfFlightFollowCam" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
-            <!-- [AIRPORTS 2026-10-10] wolffloaterairports.cpp: find an airport (or type a region) and fly there. The
-             directory is Wolf Territories', so the item is too. -->
             <menu_item_call label="Airports..." name="WolfAirports">
                 <menu_item_call.on_click function="Floater.Toggle" parameter="wolf_airports" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
-            <!-- [WOLF AIR 2026-11-01] wolfair.cpp: the flight deck's dogfight band (it shows by itself in a warplane: Flight Mode
-             comes on when you sit in one, WolfAirAutoDeck), and the guide to dogfights (the air.* wolfCall reference and the
-             Wolf Dogfight kit for any aircraft). Wolf Territories only. -->
             <menu_item_check label="Dogfight Band in Warplanes" name="WolfAirAutoDeck">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfAirAutoDeck" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfAirAutoDeck" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
-            <!-- [WOLF AIR JETS 2026-11-02] wolfair.cpp warnTone: the two-tone missile warning (the MISSILE box always shows) -->
             <menu_item_check label="Missile Warning Tone" name="WolfAirWarnTone">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfAirWarnTone" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfAirWarnTone" />
@@ -2187,62 +2052,16 @@
                 <menu_item_call.on_click function="Advanced.ShowURL" parameter="https://wolf-grid.com/index.php?f=lsl&amp;fn=wolfCall#air" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
-            <menu_item_separator>
-                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_separator>
-            <!-- [SAILING MODE 2026-10-06] Paul: "can we add a sailing one as well — World, Sailing Mode".
-             The same deck with marine instruments and the sailing autopilot (wolfflight.cpp). -->
-            <menu_item_check label="Sailing Mode" name="WolfSailMode">
-                <menu_item_check.on_check function="CheckControl" parameter="WolfSailMode" />
-                <menu_item_check.on_click function="ToggleControl" parameter="WolfSailMode" />
+            <menu_item_check label="Spaceship HUD" name="WolfSpaceshipHud">
+                <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="spaceship" />
+                <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="spaceship" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
-            <!-- [SPEEDBOAT HELM 2026-10-11] w65 Space Rabbit (wolfdashboard.cpp): Paul, the speedboat HUD "goes next
-             to the sailing hud". The dashboard in its speedboat design. Wolf Territories only. -->
-            <menu_item_check label="Speedboat Helm" name="WolfSpeedboatHelm">
-                <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="speedboat" />
-                <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="speedboat" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <!-- [SUBMARINE HELM 2026-10-11] w65: Paul, "add another hud for driving a submarine and lsl commands" - the
-             dashboard in its submarine design (depth, sea bed, ballast, planes, sonar). Wolf Territories only. -->
-            <menu_item_check label="Submarine Helm" name="WolfSubmarineHelm">
-                <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="submarine" />
-                <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="submarine" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <!-- [CAPTAIN'S HELM 2026-10-28] wolfhelmhud.cpp: Paul, "can we add a pirate ship control hud to the viewer" - the
-             sailing ship's helm (wheel, sails, compass, wind, battle), fed by the ship's helm script (pirate-ship
-             DESIGN.md s20). Opens by itself at a ship's wheel; this shows / hides it by hand. Wolf Territories only. -->
-            <menu_item_check label="Captain's Helm (Ships)" name="WolfCaptainsHelm">
-                <menu_item_check.on_check function="WolfHelm.IsShown" />
-                <menu_item_check.on_click function="WolfHelm.Toggle" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <!-- [TRAIN CAB 2026-11-13] wolftraincab.cpp: Paul, "make them drivable with a train driving hud" - the Train Cab
-             of a Wolf Rail train (the wolf-rail plugin's train.driver). Opens by itself in an engine's cab; this shows /
-             hides it, or opens its guide. Wolf Territories only. -->
-            <menu_item_check label="Train Cab (Wolf Rail)" name="WolfTrainCab">
-                <menu_item_check.on_check function="WolfTrain.IsShown" />
-                <menu_item_check.on_click function="WolfTrain.Toggle" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <!-- [TRAIN BUILDER 2026-11-14] Paul: "a whole range of trains and a customiser to build trains" (wolffloatertrainbuilder.cpp),
-             beside the Train Cab: choose a train, make it yours, the yard builds it into your inventory in a train box. The same
-             window and gate as Wolf World > Build & Land > Train Builder... -->
-            <menu_item_call label="Train Builder..." name="WolfVehiclesTrainBuilder">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_train_builder" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [STARFOLD 2026-11-24] wolfstarfold.cpp: Starfold, our space game - the cockpit (flying) or the Launch panel. Only on
-             the Wolf grid AND only on a region whose space is on (WolfStarfold.Available); the owner's setup helper only for its
-             estate owner or managers on a region with the space plugin (WolfStarfold.CanSetUp). -->
             <menu_item_check label="WolfTrek (Space)" name="WolfStarfold">
                 <menu_item_check.on_check function="WolfStarfold.IsShown" />
                 <menu_item_check.on_click function="WolfStarfold.Toggle" />
                 <menu_item_check.on_visible function="WolfStarfold.Available" />
             </menu_item_check>
-            <!-- [STARBASES 2026-11-24] design.html#bases: "under Wolf World > Starfold > My starbase" (wolfstarbase.cpp): where space is on -->
             <menu_item_check label="WolfTrek: My Starbase" name="WolfStarbase">
                 <menu_item_check.on_check function="WolfStarbase.IsShown" />
                 <menu_item_check.on_click function="WolfStarbase.Toggle" />
@@ -2253,38 +2072,34 @@
                 <menu_item_check.on_click function="WolfStarfold.ToggleSetup" />
                 <menu_item_check.on_visible function="WolfStarfold.CanSetUp" />
             </menu_item_check>
-            <!-- [SPACESHIP HUD 2026-10-11] w65 Space Rabbit (wolfdashboard.cpp): Paul, "spaceships are basically
-             aircraft" - the dashboard in its spaceship / rocket design, beside Flight Mode. Wolf Territories
-             only, gone (not greyed) elsewhere, like the Car Dashboard. -->
-            <menu_item_check label="Spaceship HUD" name="WolfSpaceshipHud">
-                <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="spaceship" />
-                <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="spaceship" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <!-- [SKIS 2026-11-06] wolffloaterskis.cpp: Paul, "build skis and snowboards add a new hud for it"; ticket 556.
-             Put on / take off the free Wolf skis or snowboard; the Ski HUD opens while riding. Wolf Territories only. -->
-            <!-- [SLEDGES 2026-11-07] ticket 556 (Indi): a sledge and a snow disc too, so "Winter Fun"; the words in brackets
-                 so a resident looking for the skis still finds them -->
-            <!-- [GREEDY WINDOW 2026-11-10] wolffloatergreedy.cpp: Greedy, the dice game (ticket 721); Paul: "built into the
-             viewer NOT a hud". Wolf Territories logins only (the dice server checks the session). -->
-            <!-- [W104 FEATFIX 2026-11-11] the Greedy HUD on and off (Paul: "a HUD not a floater"); its WINDOW / JOIN / HOW TO PLAY open the window -->
-            <menu_item_check label="Greedy (Dice Game)" name="WolfGreedy">
-                <menu_item_check.on_check function="WolfGreedy.HudOn" />
-                <menu_item_check.on_click function="WolfGreedy.ToggleHud" />
-                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_check>
-            <menu_item_call label="Board Games &amp; Retro Arcade..." name="WolfGames">
-                <menu_item_call.on_click function="Floater.Toggle" parameter="wolf_games" />
-            </menu_item_call>
-            <menu_item_call label="Winter Fun (Skis and Sledges)..." name="WolfSkis">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_skis" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
             <menu_item_separator>
                 <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_separator>
-            <!-- [BORDER GUARD 2026-10-16] wolfborder.cpp: warnings before a region border that refuses you or would stop
-             your vehicle's scripts; any grid (off Wolf Territories from what the regions themselves tell the viewer). -->
+            <menu_item_check label="Sailing Mode" name="WolfSailMode">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfSailMode" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfSailMode" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Speedboat Helm" name="WolfSpeedboatHelm">
+                <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="speedboat" />
+                <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="speedboat" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Submarine Helm" name="WolfSubmarineHelm">
+                <menu_item_check.on_check function="WolfDrive.IsDesign" parameter="submarine" />
+                <menu_item_check.on_click function="WolfDrive.ToggleDesign" parameter="submarine" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Captain's Helm (Ships)" name="WolfCaptainsHelm">
+                <menu_item_check.on_check function="WolfHelm.IsShown" />
+                <menu_item_check.on_click function="WolfHelm.Toggle" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Tessa's Compass" name="WolfCompass">
+                <menu_item_check.on_check function="Floater.Visible" parameter="wolf_compass" />
+                <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_compass" />
+            </menu_item_check>
             <menu_item_check label="Border Warnings" name="WolfBorderWarnings">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfBorderWarnings" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfBorderWarnings" />
@@ -2294,33 +2109,62 @@
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfBorderHop" />
                 <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_check>
-            <!-- the banner's Teleport button from the keyboard (the menus are) -->
             <menu_item_call label="Teleport Across the Border Ahead" name="WolfBorderTeleport">
                 <menu_item_call.on_click function="WolfBorder.TeleportAcross" />
                 <menu_item_call.on_enable function="WolfBorder.CanTeleportAcross" />
             </menu_item_call>
         </menu>
-        <menu create_jump_keys="true" label="Sky &amp; Weather" name="WolfGroupSky" tear_off="true">
-            <!-- [WOLF ENV 2026-10-12] the region's / parcel's Wolf Environment (wolffloaterenvironment.cpp).
-             [WOLF GRID GATE] gone (not greyed) off Wolf Territories. -->
+        <menu create_jump_keys="true" label="Games &amp; Roleplay" name="WolfGroupGames" tear_off="true">
+            <menu_item_call label="Board Games &amp; Retro Arcade..." name="WolfGames">
+                <menu_item_call.on_click function="Floater.Toggle" parameter="wolf_games" />
+            </menu_item_call>
+            <menu_item_check label="Greedy (Dice Game)" name="WolfGreedy">
+                <menu_item_check.on_check function="WolfGreedy.HudOn" />
+                <menu_item_check.on_click function="WolfGreedy.ToggleHud" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Fishing" name="WolfWorldFishing">
+                <menu_item_check.on_check function="WolfFishing.HudOn" />
+                <menu_item_check.on_click function="WolfFishing.ToggleHud" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_separator>
+            <menu_item_check label="Game Mode" name="WolfGameMode">
+                <menu_item_check.on_check function="WolfGame.IsGameMode" />
+                <menu_item_check.on_click function="WolfGame.ToggleGameMode" />
+                <menu_item_check.on_enable function="WolfGame.CanSwitch" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Roleplay" name="WolfRoleplay">
+                <menu_item_check.on_check function="Floater.Visible" parameter="wolf_roleplay" />
+                <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_roleplay" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_call label="Adventures..." name="WolfAdventures">
+                <menu_item_call.on_click function="WolfAdventure.ShowAdventures" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Adventure Studio (Experimental)..." name="WolfAdventureStudio">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_adventure_studio" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="GM Console..." name="WolfAdventureGm">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_adventure_gm" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Teacher Console..." name="WolfAdventureTeacher">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_adventure_teacher" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+        </menu>
+        <menu create_jump_keys="true" label="Sky, Weather &amp; Wildlife" name="WolfGroupSky" tear_off="true">
             <menu_item_call label="Wolf Environment..." name="WolfEnvironment">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_environment" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
-            <!-- [WEATHER PROPS 2026-11-13] ticket 847: an umbrella in the rain, a snow shovel in the snow, a leaf rake in autumn
-                 (wolffloaterweatherprops.cpp, wolfweatherprops.cpp). Also a Wolf HUDs tile. [WOLF GRID GATE] gone (not greyed)
-                 off Wolf Territories. -->
-            <menu_item_call label="Weather Props..." name="WolfWeatherProps">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_weather_props" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- WolfViewer 2026-09-10: World > Weather (wolfweather.cpp). Rain and snow the user
-           turns on and off; a parcel whose prims say "wolfrain" / "wolfsnow" overrides it. -->
             <menu create_jump_keys="true" label="Weather" name="WolfWeather" tear_off="true">
-                <!-- [WOLF GRID GATE 2026-10-17] choosing the weather is Wolf Territories only (llviewermenu.cpp
-                 wolf_grid_tools_allowed refused it elsewhere with an alert): those items and their separators are now
-                 gone (not greyed) off Wolf. The Weather on/off switch and Northern Lights Like a Photo stay on every
-                 grid - local switches only, and weather can still come from a parcel's "wolfrain" prims anywhere. -->
                 <menu_item_check label="Weather" name="WolfWeatherEnabled">
                     <on_check function="WolfWeather.IsEnabled" />
                     <on_click function="WolfWeather.ToggleEnabled" />
@@ -2394,9 +2238,6 @@
                 <menu_item_separator>
                     <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
                 </menu_item_separator>
-                <!-- WolfViewer 2026-09-18: your own fog, with rain, snow or on its own. The parameter is
-             the fog percent; the five steps are weather_profile.js FOG_LEVELS. The tick shows the
-             fog actually in the air, so a region's or a parcel's fog shows here too. -->
                 <menu_item_check label="Fog: Off" name="WolfWeatherFog0">
                     <menu_item_check.on_check function="WolfWeather.IsFog" parameter="0" />
                     <menu_item_check.on_click function="WolfWeather.SetFog" parameter="0" />
@@ -2423,7 +2264,6 @@
                     <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
                 </menu_item_check>
                 <menu_item_separator />
-                <!-- WolfViewer 2026-09-18: the northern lights, night only. weather_profile.js AURORA_LEVELS. -->
                 <menu_item_check label="Northern Lights: Off" name="WolfWeatherAurora0">
                     <menu_item_check.on_check function="WolfWeather.IsAurora" parameter="0" />
                     <menu_item_check.on_click function="WolfWeather.SetAurora" parameter="0" />
@@ -2444,149 +2284,81 @@
                     <menu_item_check.on_click function="WolfWeather.SetAurora" parameter="100" />
                     <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
                 </menu_item_check>
-                <!-- WolfViewer 2026-10-12 [WOLF AURORA]: as the eye sees them (unchecked, the default) or like a
-             photo; the same setting as Preferences > Graphics -->
                 <menu_item_check label="Northern Lights Like a Photo" name="WolfAuroraPhotographic">
                     <menu_item_check.on_check function="CheckControl" parameter="WolfAuroraPhotographic" />
                     <menu_item_check.on_click function="ToggleControl" parameter="WolfAuroraPhotographic" />
                 </menu_item_check>
             </menu>
-            <!-- [WOLF GRID GATE 2026-10-17] only where something follows it: the report (Wolf) or Show Astronomy (a Wolf region) -->
-            <menu_item_separator>
-                <menu_item_separator.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
-            </menu_item_separator>
-            <!-- [WOLF WORLD 2026-10-10] Jimmy's Weather Report (wolffloaterweatherreport.cpp) -->
+            <menu_item_call label="Weather Props..." name="WolfWeatherProps">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_weather_props" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
             <menu_item_call label="Jimmy's Weather Report..." name="WolfWeatherReport">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_weather_report" />
-                <!-- [WOLF VISITOR SEES 2026-10-18] the region's report: hypergrid visitors on a Wolf region too -->
                 <menu_item_call.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
             </menu_item_call>
-            <!-- [ASTRONOMY 2026-10-03] Paul: "show atronomy, where it would show and label the star groups
-             like orion". Constellation figures and names over the real star map (llvowlsky.cpp), on
-             regions following a real place (Jimmy's Weather). -->
             <menu_item_check label="Show Astronomy" name="WolfShowAstronomy">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfShowAstronomy" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfShowAstronomy" />
                 <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
             </menu_item_check>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_separator>
+            <menu_item_check label="Meteor Showers" name="WolfMeteorShowers">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerMeteorShowers" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerMeteorShowers" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Falling Leaves" name="WolfFallingLeaves">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerFallingLeaves" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerFallingLeaves" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Birds" name="WolfBirds">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerBirds" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerBirds" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Nature Sounds" name="WolfNatureSounds">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerNatureSounds" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerNatureSounds" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Swimming" name="WolfSwimming">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfSwimming" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfSwimming" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Bubbles Under Water" name="WolfSwimBubbles">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerSwimBubbles" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerSwimBubbles" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Dolphins and Whales" name="WolfSeaLife">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerSeaLife" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerSeaLife" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Fish and Sea Plants" name="WolfUnderSea">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerUnderSea" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerUnderSea" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
+            <menu_item_check label="Kraken Sightings" name="WolfKraken">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfViewerKraken" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerKraken" />
+                <menu_item_check.on_visible function="WolfGrid.ShowsWolfRegionWeather" />
+            </menu_item_check>
         </menu>
-        <!-- [RAIL BRAIN 2026-11-20] Wolf World > Railways (paul-wolf-features-under-wolf-world-menu): Railway Departures
-             (wolffloaterraildepartures.cpp), a station's board from its railway's one timetable (region-terrain-work/
-             wolf-rail-brain-2026-11-20/DESIGN.md 3.3a). Wolf Territories only. -->
-        <menu create_jump_keys="true" label="Railways" name="WolfGroupRailways" tear_off="true">
-            <menu_item_call label="Railway Departures..." name="WolfWorldRailDepartures">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_rail_departures" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+        <menu create_jump_keys="true" label="Music, Sound &amp; Radio" name="WolfGroupMusic" tear_off="true">
+            <menu_item_call label="Wolf Sound Effects..." name="WolfSoundEffects">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_sound_effects" />
             </menu_item_call>
-        </menu>
-        <menu create_jump_keys="true" label="Build &amp; Land" name="WolfGroupBuild" tear_off="true">
-            <!-- [WOLF BUILDER 2026-10-13] wolffloaterbuilder.cpp: the builder's helper - a grid on the ground,
-             snapping to your own grid origin, floating object names, a card with the selection's prims
-             and the parcel's room. Every grid (also under Build). -->
-            <menu_item_call label="Wolf Builder..." name="WolfBuilder">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_builder" />
-            </menu_item_call>
-            <!-- [IMPORT WORLDS 2026-10-18] GAME_CARD_SPINE_SPEC.md (Paul ~15:20Z): bring in a Minecraft build, a Roblox place or a
-             MagicaVoxel model (wolffloaterimportworlds.cpp). Also under Build. [WOLF GRID GATE] gone (not greyed) off Wolf: the
-             import runs on Wolf's own service. -->
-            <menu_item_call label="Import worlds (Experimental)..." name="WolfWorldImportWorlds">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_import_worlds" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [WolfViewer 2026-10-16] Paul: "anything wolf viewer should be under wolf world". The Wolf building and
-             land tools are here as well as under Build, with the same Wolf Territories gates as their Build items. -->
-            <menu_item_call label="Paint the Ground..." name="WolfWorldTerrainPaint">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_terrain_paint" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <menu_item_call label="Make Caves..." name="WolfWorldMakeCaves">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_caves" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [WOLF TERRAFORM 2026-10-23] Paul: "where is the extra terraforming tools". The Terraform window
-             (wolffloaterterraform.cpp): level, ramp, terraces, smooth, road, river, beach, with a preview and Undo. Also Build >
-             Terraform... and the Build window's land tools. Wolf Territories only (the same gate as Make Caves). -->
-            <!-- [WOLF SEA TUNNEL 2026-10-28] Ticket 319 (Malachi Coltrane), Paul "yes i do want it": glass tubes with air inside
-             under the sea - no murky water, no sea surface inside (wolffloaterseatunnels.cpp, wolfdryvolumes.h). Also Build >
-             Make Sea Tunnels... Wolf Territories only (the same gate as Make Caves). -->
-            <menu_item_call label="Sea Tunnels..." name="WolfWorldSeaTunnels">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_sea_tunnels" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [SHIP BUILDER 2026-10-29] Paul: "in our build thing in wolfviewer could we make a ship builder?" ... "anyone can
-             use it but only wolf grid members" (wolffloatershipbuilder.cpp): design a sailing ship; the shipyard builds her and
-             puts her in your inventory, priced in AI credits. Wolf Territories only (the shipyard also refuses visitors). -->
-            <menu_item_call label="Ship Builder..." name="WolfWorldShipBuilder">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_ship_builder" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [BUILDING GENERATOR 2026-11-01] Paul: "anyone can design a building" (wolffloaterbuildinggen.cpp): describe a
-             building in words; the yard plans it, shows it and its price, and builds it into your inventory on Build it, priced in
-             AI credits. Wolf Territories only, as the Plane Builder. -->
-            <menu_item_call label="Building Generator..." name="WolfWorldBuildingGen">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_building_gen" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [WOLF SKY LEVELS 2026-11-05] ticket 541 (wolffloaterskylevels.cpp): ground high above a region that people walk
-             on - add a level (estate owner and managers), make and shape its ground where you stand. Wolf Territories only;
-             everyone in a region with sky land sees it whatever this menu shows (wolfterrainlevels.cpp). -->
-            <menu_item_call label="Sky Land..." name="WolfWorldSkyLand">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_sky_levels" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [PLANE BUILDER 2026-11-01] Paul: "a plane generator like our boat generator" (wolffloaterplanebuilder.cpp): design a
-             fighter from six real aircraft; the yard builds it and puts it in your inventory, priced in AI credits. Wolf
-             Territories only, as the Ship Builder. -->
-            <menu_item_call label="Plane Builder..." name="WolfWorldPlaneBuilder">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_plane_builder" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [TRAIN BUILDER 2026-11-14] Paul: "the same as boats and planes have a whole range of trains and a customiser to build
-             trains" (wolffloatertrainbuilder.cpp): choose a train - steam, diesel, high-speed, bullet train or shunter - give it your
-             colours, name, logo and company lettering; the yard builds it into your inventory in a train box that puts it on your
-             track, priced in AI credits. Wolf Territories only, as the Plane Builder. -->
-            <menu_item_call label="Train Builder..." name="WolfWorldTrainBuilder">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_train_builder" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [WOLF LIFTS 2026-11-10] Ticket 691 (Indi Moon): "Cable cars and ski lifts that can be laid out in a similar way to
-             how we create the paths for tunnels" (wolffloaterlifts.cpp). Wolf Territories only, as Terraform. -->
-            <menu_item_call label="Cable Cars and Ski Lifts..." name="WolfWorldLifts">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_lifts" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [TRACK TOOL 2026-11-14] Paul: "a track laying tool so people can lay tracks with points just by drawing" (wolffloatertrack.cpp):
-             draw a line on your land, add stations, branches and signals, Lay track. Wolf Territories only, as the Lifts. -->
-            <menu_item_call label="Lay Railway Track..." name="WolfWorldTrack">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_track" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <menu_item_call label="Terraform..." name="WolfWorldTerraform">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_terraform" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [WOLF TERRAIN TEXTURES 2026-10-16] wolfterrainlayers.cpp: eight terrain textures up to 4096 m for this
-             region (read-only for anyone who doesn't hold it). [WOLF TERRAIN SCREEN 2026-11-04] they are the Region /
-             Estate > Terrain tab on Wolf Territories now: this opens that tab. -->
-            <menu_item_call label="Wolf Terrain Textures..." name="WolfWorldTerrainTextures">
-                <menu_item_call.on_click function="WolfTerrain.OpenTerrainScreen" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-        </menu>
-        <menu create_jump_keys="true" label="Music &amp; Radio" name="WolfGroupMusic" tear_off="true">
-            <!-- [RADIO 2026-10-17] Paul: "add the radio station chooser to the menu too - it's the one linked in the stream
-             setting of land". The same Radio Stations floater as About Land > Sound (llpanellandaudio.cpp:112,
-             wolffloaterradio.cpp). Its "Set land" button only enables where you may change the land's media.
-             [WOLF GRID GATE 2026-10-17] the station list is Wolf's own service (wolfradiostations.cpp STATIONS_URL), so the
-             item and its separator are gone (not greyed) off a Wolf Territories login; About Land's presets stay. -->
             <menu_item_call label="Radio Stations..." name="WolfRadioStations">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_radio" />
                 <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
             </menu_item_call>
-            <!-- [WOLF STATIONS 2026-10-25] Paul's rule: every Wolf feature under Wolf World. Residents add their own station
-             to the radio at wolf-grid.com/wolf-stations (gridmanager wolfstations.php; the Radio Stations floater's
-             "Add your station..." opens the same page: wolfradiostations.cpp openAddStationPage). The page needs a Wolf
-             Territories login, so the item has the same gate as Radio Stations above. -->
             <menu_item_call label="Add Your Radio Station..." name="WolfAddRadioStation">
                 <menu_item_call.on_click function="WolfRadio.AddStation" />
                 <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
@@ -2594,99 +2366,32 @@
             <menu_item_separator>
                 <menu_item_separator.on_visible function="WolfGrid.IsWolfTerritories" />
             </menu_item_separator>
-            <!-- [WOLF DJ 2026-10-04] wolffloaterdj.cpp: a mini mixer (in-world voice, mic, programs,
-             the Wolf DJ playlist) to the region owner's own radio stream. -->
             <menu_item_call label="Wolf DJ / Talk Show..." name="WolfDJ">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_dj" />
             </menu_item_call>
-            <!-- [WOLF DJ 2026-10-16] wolffloaterdjshows.cpp: the DJ's own past shows and how many people
-             listened (Paul: "can we have that somewhere in the viewer?"). Wolf Territories only: the
-             numbers come from wolf-grid.com for the signed-in avatar. -->
             <menu_item_call label="Wolf DJ: My Shows..." name="WolfDJShows">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_dj_shows" />
                 <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
             </menu_item_call>
         </menu>
-        <menu create_jump_keys="true" label="Tools" name="WolfGroupTools" tear_off="true">
-            <!-- [WOLF TUNNELS 2026-10-23] Paul: "can we add tunnels and caves to the tools menu please at the top". The same
-                 floaters and the same Wolf Territories gate as Wolf World > Tunnels... and Build & Land > Make Caves... (kept). -->
-            <menu_item_call label="Tunnels..." name="WolfToolsTunnels">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_tunnels" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <menu_item_call label="Cave Builder..." name="WolfToolsCaveBuilder">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_caves" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <menu_item_separator name="WolfToolsTunnelsSep" />
-            <!-- [WATCHWOLF 2026-10-10] who is on the regions you own or manage (wolffloaterwatchwolf.cpp) -->
-            <menu_item_call label="WatchWolf..." name="WolfWatchWolf">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_watchwolf" />
-                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
-            </menu_item_call>
-            <!-- [LAG DETECTOR 2026-09-29] wolffloaterlagdetector.cpp: what on this region is slowing it
-             down that its owner can fix (runaway scripts, heavy scripts, physics hogs). Works only
-             while open. Always offered: estate managers see the region, parcel owners their parcel,
-             and the window says so when neither applies. -->
-            <menu_item_call label="Lag Detector..." name="WolfLagDetector">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_lag_detector" />
-            </menu_item_call>
-            <!-- [GRAPHICS HELPER 2026-10-11] wolffloatergraphicshelper.cpp: what looks wrong, a switch per
-             graphics feature, and a diagnostic file with the logs. Every grid (also Help on the login screen). -->
-            <menu_item_call label="Graphics Helper..." name="WolfGraphicsHelper">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_graphics_helper" />
-            </menu_item_call>
-            <!-- [VULKAN BACKEND 2026-11-08] Paul: "any settings for vulcan should be in a floater attached to wolf world menu".
-             floater_wolf_vulkan.xml / wolffloatervulkan.cpp: OpenGL or Vulkan renderer (next start), the Vulkan device found,
-             what is drawing now, the validation tick box for the support team. Every grid. -->
-            <menu_item_call label="Vulkan Renderer..." name="WolfVulkanRenderer">
-                <menu_item_call.on_click function="Floater.Show" parameter="wolf_vulkan" />
-            </menu_item_call>
-            <!-- WolfViewer 2026-09-18 / PAINTERS 2026-09-20: World > Photo Effects… opens the floater
-           (floater_wolf_photo_effects.xml: a tile per style, strength slider). The WolfPhoto.*
-           listeners in llviewermenu.cpp stay for keybindings; the submenu they served is gone. -->
-            <!-- [W111 VIDEO 2026-11-24] Video Recorder (ticket 1033); every grid. Also Avatar > Video Recorder... -->
-            <menu_item_call label="Video Recorder..." name="WolfToolsVideoRecorder">
-                <menu_item_call.on_click function="Floater.ToggleOrBringToFront" parameter="wolf_recorder" />
-            </menu_item_call>
-            <menu_item_check label="Photo Effects..." name="WolfPhotoEffects">
-                <menu_item_check.on_check function="Floater.Visible" parameter="wolf_photo_effects" />
-                <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_photo_effects" />
-            </menu_item_check>
-        </menu>
         <menu create_jump_keys="true" label="Display &amp; Effects" name="WolfGroupDisplay" tear_off="true">
-            <!-- [SPAN SCREENS 2026-10-10] wolfspanscreens.cpp: Paul, "an option to make the viewer spread
-             across all available screens" - every grid, every system ("make sure everyone gets the
-             feature"). Remembered (WolfSpanAllScreens) and put back at the next start. -->
             <menu_item_check label="Spread Across All Screens" name="WolfSpanAllScreens">
                 <menu_item_check.on_check function="Wolf.SpanScreensOn" />
                 <menu_item_check.on_click function="Wolf.SpanScreensToggle" />
             </menu_item_check>
-            <!-- [WOLF ICONS 2026-10-11] Spax: "how do I disable and completely remove the blue button on the lower right".
-             Unticked, every bottom-right Wolf icon is gone and the toolbar stays showing (lltoolbarview.cpp draw,
-             WolfHideToolbarIcons); ticking it brings them back. Every grid. -->
             <menu_item_check label="Show Wolf Icons (bottom right)" name="WolfShowToolbarIcons">
                 <menu_item_check.on_check function="Wolf.ToolbarIconsShown" />
                 <menu_item_check.on_click function="Wolf.ToggleToolbarIcons" />
             </menu_item_check>
-            <!-- [SINGLE BAR 2026-10-20] Paul: "add a single bar mode for the toolbar at the bottom of the screen". The bottom
-             toolbar becomes one row of icon-only buttons beside the chat bar (WolfViewerToolbarSingleBar,
-             lltoolbarview.cpp bottomShownDim / LLToolBar::setWolfSingleRow). Display only: nobody's saved buttons change.
-             Also on the toolbar's right-click menu (menu_toolbars_horizontal.xml). Every grid. -->
             <menu_item_check label="Single Bar Toolbar" name="WolfToolbarSingleBar">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfViewerToolbarSingleBar" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfViewerToolbarSingleBar" />
             </menu_item_check>
-            <!-- [ADAPTIVE DRAW DISTANCE 2026-11-18] Paul: "i'm not starting the viewer again till adaptive draw distance is
-             done". When frames get slow the draw distance in use is lowered at once and raised slowly when they are smooth;
-             your own draw distance setting never changes (wolfadaptivedrawdistance.cpp, WolfAdaptiveDrawDistance, on by
-             default). Every grid. -->
             <menu_item_check label="Adaptive Draw Distance" name="WolfAdaptiveDrawDistance">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfAdaptiveDrawDistance" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfAdaptiveDrawDistance" />
             </menu_item_check>
             <menu_item_separator />
-            <!-- [WOLF FX 2026-10-10] script effects and camera shake (wolffx.cpp, wolfcamerafx.cpp) -->
             <menu_item_check label="Show Script Effects (explosions, fire...)" name="WolfFXEnabled">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfFXEnabled" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfFXEnabled" />
@@ -2696,12 +2401,29 @@
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfFXCameraShake" />
             </menu_item_check>
         </menu>
-        <!-- [VR MENU 2026-11-03] Paul: "let's put the options under their own VR menu on Wolf World rather than hiding
-             it". Wolf World > VR: the modes (each switches streaming on in that mode and shows the address), and the
-             headset settings (address, allowed headsets, Forget all headsets). A submenu cannot hide itself
-             (llmenugl.h: no on_visible), so wolfvrstream.cpp shows WolfGroupVR on Wolf Territories only, as
-             wolfgame.cpp gate_games_menu does for Games & Stories. VR 3D Mode stays hidden until it is finished
-             (WolfVR3DMode, off). -->
+        <menu create_jump_keys="true" label="Tools &amp; Diagnostics" name="WolfGroupTools" tear_off="true">
+            <menu_item_call label="WatchWolf..." name="WolfWatchWolf">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_watchwolf" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Lag Detector..." name="WolfLagDetector">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_lag_detector" />
+            </menu_item_call>
+            <menu_item_call label="Graphics Helper..." name="WolfGraphicsHelper">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_graphics_helper" />
+            </menu_item_call>
+            <menu_item_call label="Vulkan Renderer..." name="WolfVulkanRenderer">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_vulkan" />
+            </menu_item_call>
+            <menu_item_separator />
+            <menu_item_call label="Video Recorder..." name="WolfToolsVideoRecorder">
+                <menu_item_call.on_click function="Floater.ToggleOrBringToFront" parameter="wolf_recorder" />
+            </menu_item_call>
+            <menu_item_check label="Photo Effects..." name="WolfPhotoEffects">
+                <menu_item_check.on_check function="Floater.Visible" parameter="wolf_photo_effects" />
+                <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_photo_effects" />
+            </menu_item_check>
+        </menu>
         <menu create_jump_keys="true" label="VR" name="WolfGroupVR" tear_off="true">
             <menu_item_check label="VR Big Screen Mode" name="WolfVRStream">
                 <menu_item_check.on_check function="WolfVR.IsMode" parameter="screen" />
@@ -2717,12 +2439,26 @@
                 <menu_item_check.on_check function="Floater.Visible" parameter="wolf_vr_stream" />
                 <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_vr_stream" />
             </menu_item_check>
-            <!-- [VR DRAW DISTANCE 2026-11-05] also on the headset bar (Distance) -->
             <menu_item_check label="VR Draw Distance..." name="WolfVRDrawDistance">
                 <menu_item_check.on_check function="Floater.Visible" parameter="wolf_vr_draw_distance" />
                 <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_vr_draw_distance" />
             </menu_item_check>
         </menu>
+        <menu_item_separator>
+            <menu_item_separator.on_visible function="WolfGrid.IsWolfTerritories" />
+        </menu_item_separator>
+        <menu_item_call label="Age Check..." name="WolfAgeCheck">
+            <menu_item_call.on_click function="Floater.Show" parameter="wolf_age_check" />
+            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
+        </menu_item_call>
+        <menu_item_call label="Date of Birth..." name="WolfDob">
+            <menu_item_call.on_click function="Floater.Show" parameter="wolf_dob" />
+            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
+        </menu_item_call>
+        <menu_item_call label="Flea Report (found a bug, or got an idea?)..." name="WolfBugReport">
+            <menu_item_call.on_click function="Floater.Show" parameter="wolf_bug_report" />
+            <menu_item_call.on_visible function="WolfGrid.IsWolfTerritories" />
+        </menu_item_call>
     </menu>
     <menu
      create_jump_keys="true"
@@ -2741,148 +2477,82 @@
             <menu_item_check.on_enable
              function="Build.EnabledOrActive" />
        </menu_item_check>
-       <!-- [FLOATER SPLIT 2026-09-11] Paul: "under build there is a new menu item for each
-            rather than cluttering up the build floater." Both were tabs in the build floater.
-            BOTH ARE WOLF TERRITORIES ONLY (WolfGrid.IsWolfTerritories, the same gate the
-            dictation and screen-share items use); the AI one additionally needs an account the
-            service will serve, which is WolfAI.CanUse. Hiding a menu item is courtesy — the
-            proxy and the paint service check on every call. -->
-       <menu_item_call
-        label="Create a Model with AI..."
-        name="WolfAIModel">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_ai" />
-         <menu_item_call.on_visible
-          function="WolfAI.CanUse" />
-       </menu_item_call>
-       <!-- [IMPORT WORLDS 2026-10-18] Paul: "Build -> import worlds -> floater Import Minecraft, Roblox etc"
-            (GAME_CARD_SPINE_SPEC.md ~15:20Z; wolffloaterimportworlds.cpp). Wolf Territories only, the same region gate as
-            Make Caves: gone (not greyed) off Wolf. Also in Wolf World > Build & Land. -->
-       <menu_item_call
-        label="Import worlds (Experimental)..."
-        name="WolfImportWorlds">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_import_worlds" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [WolfViewer 2026-10-14] Paul: the Cave Builder was "too difficult to find" (only a button inside Paint the Ground).
-            Its own Build menu item, Wolf Territories only: the same region gate the cave code itself uses (WolfCaves::onWolf,
-            WolfGrid::isOnWolfTerritories - off after a hypergrid jump). -->
-       <menu_item_call
-        label="Make Caves..."
-        name="WolfMakeCaves">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_caves" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [WolfViewer 2026-10-23] Paul: "add the TUNNEL builder to the build menu the tools specifically to us are at the
-            top, sort them and add it there". Same window and gate as Wolf World > Tunnels... and the Build floater's Tunnels...
-            button (wolffloatertunnels.cpp). The Wolf items here are kept in alphabetical order. -->
-       <menu_item_call
-        label="Make Tunnels..."
-        name="WolfMakeTunnels">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_tunnels" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [WOLF SEA TUNNEL 2026-10-28] Sea Tunnels (wolffloaterseatunnels.cpp), in the alphabetical Wolf items here. Same
-            window and gate as Wolf World > Build & Land > Sea Tunnels... -->
-       <menu_item_call
-        label="Make Sea Tunnels..."
-        name="WolfMakeSeaTunnels">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_sea_tunnels" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <menu_item_call
-        label="Paint the Ground..."
-        name="WolfTerrainPaint">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_terrain_paint" />
-         <!-- [WOLF GRID GATE 2026-10-17] IsOnWolfTerritories: the paint is for the region underfoot (was the login grid) -->
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [SHIP BUILDER 2026-10-29] Paul: "it should be on the build menu strictly speaking". The Ship Builder
-            (wolffloatershipbuilder.cpp), in alphabetical order with the Wolf items here. Same window and gate as
-            Wolf World > Build & Land > Ship Builder... -->
-       <!-- [BUILDING GENERATOR 2026-11-01] Paul: "i could find the house/building builder under the build menu??". The Building
-            Generator (wolffloaterbuildinggen.cpp), beside the Plane Builder; same window and gate as Wolf World > Build & Land >
-            Building Generator... -->
-       <!-- [WOLF ANIMATOR 2026-11-05] The Wolf Animator (wolffloateranimator.cpp), beside the Building Generator; same window and
-            gate as Wolf World > Wolf Animator... -->
-       <menu_item_call
-        label="Wolf Animator..."
-        name="WolfAnimatorBuildMenu">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_animator" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <menu_item_call
-        label="Building Generator..."
-        name="WolfBuildingGenBuildMenu">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_building_gen" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [PLANE BUILDER 2026-11-01] The Plane Builder (wolffloaterplanebuilder.cpp), beside the Ship Builder; same window and gate
-            as Wolf World > Build & Land > Plane Builder... -->
-       <menu_item_call
-        label="Plane Builder..."
-        name="WolfPlaneBuilderBuildMenu">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_plane_builder" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <menu_item_call
-        label="Ship Builder..."
-        name="WolfShipBuilderBuildMenu">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_ship_builder" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [TRAIN BUILDER 2026-11-14] The Train Builder (wolffloatertrainbuilder.cpp), beside the Plane and Ship Builders; same
-            window and gate as Wolf World > Build & Land > Train Builder... -->
-       <menu_item_call
-        label="Train Builder..."
-        name="WolfTrainBuilderBuildMenu">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_train_builder" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [WOLF TERRAFORM 2026-10-23] The Terraform window (wolffloaterterraform.cpp), in alphabetical order with the Wolf items
-            here (Make Caves, Make Tunnels, Paint the Ground, Terraform, Wolf Builder). Wolf Territories only, as Make Caves. -->
-       <menu_item_call
-        label="Terraform..."
-        name="WolfTerraform">
-         <menu_item_call.on_click
-          function="Floater.Show"
-          parameter="wolf_terraform" />
-         <menu_item_call.on_visible
-          function="WolfGrid.IsOnWolfTerritories" />
-       </menu_item_call>
-       <!-- [WOLF BUILDER 2026-10-13] wolffloaterbuilder.cpp: the builder's helper. Every grid: it asks
-            nothing of the grid, it reads what the viewer already has. -->
+       <menu_item_separator />
+       <menu create_jump_keys="true" label="Roads, Rail &amp; Lifts" name="WolfBuildTransport" tear_off="true">
+           <menu_item_call label="Roads, Bridges &amp; Tunnels..." name="WolfBuildRoads">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_roads" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Lay Railway Track..." name="WolfBuildTrack">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_track" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Cable Cars and Ski Lifts..." name="WolfBuildLifts">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_lifts" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+       </menu>
+       <menu create_jump_keys="true" label="Terrain &amp; Land" name="WolfBuildLand" tear_off="true">
+           <menu_item_call label="Paint the Ground..." name="WolfTerrainPaint">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_terrain_paint" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Terraform..." name="WolfTerraform">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_terraform" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Make Caves..." name="WolfMakeCaves">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_caves" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Make Tunnels..." name="WolfMakeTunnels">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_tunnels" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Make Sea Tunnels..." name="WolfMakeSeaTunnels">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_sea_tunnels" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Sky Land..." name="WolfBuildSkyLand">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_sky_levels" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Wolf Terrain Textures..." name="WolfBuildTerrainTextures">
+               <menu_item_call.on_click function="WolfTerrain.OpenTerrainScreen" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+       </menu>
+       <menu create_jump_keys="true" label="Generators &amp; Imports" name="WolfBuildGenerators" tear_off="true">
+           <menu_item_call label="Building Generator..." name="WolfBuildingGenBuildMenu">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_building_gen" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Ship Builder..." name="WolfShipBuilderBuildMenu">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_ship_builder" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Plane Builder..." name="WolfPlaneBuilderBuildMenu">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_plane_builder" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Train Builder..." name="WolfTrainBuilderBuildMenu">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_train_builder" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_separator />
+           <menu_item_call label="Create a Model with AI..." name="WolfAIModel">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_ai" />
+               <menu_item_call.on_visible function="WolfAI.CanUse" />
+           </menu_item_call>
+           <menu_item_call label="Import worlds (Experimental)..." name="WolfImportWorlds">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_import_worlds" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Wolf Animator..." name="WolfAnimatorBuildMenu">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_animator" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+       </menu>
        <menu_item_call
         label="Wolf Builder..."
         name="WolfBuilderBuildMenu">
@@ -2890,6 +2560,7 @@
           function="Floater.Show"
           parameter="wolf_builder" />
        </menu_item_call>
+       <menu_item_separator />
        <menu
           create_jump_keys="true"
           label="Select Build Tool"

@@ -76,6 +76,7 @@ void LLDrawPoolGLTFPBR::renderDeferred(S32 pass)
 
     WolfWeather::instance().unbindSnowCover(&gDeferredPBROpaqueProgram);
     gDeferredPBROpaqueProgram.bind(true);
+    WolfWeather::instance().bindAvatarWeather(gDeferredPBROpaqueProgram.mRiggedVariant);
     pushRiggedGLTFBatches(mRenderType + 1);
 }
 

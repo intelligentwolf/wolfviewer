@@ -743,15 +743,28 @@
     <button
      follows="left|top"
      height="19"
-     label="Tunnels..."
+     label="Tunnels"
      layout="topleft"
      left="4"
      name="wolf_tunnels_btn"
      tool_tip="Tunnels: make spaces under the ground walkable (estate owners and managers)"
      top="164"
      visible="false"
-     width="114">
+     width="55">
         <button.commit_callback function="Floater.Show" parameter="wolf_tunnels" />
+    </button>
+    <button
+     follows="left|top"
+     height="19"
+     label="Roads..."
+     layout="topleft"
+     left="62"
+     name="wolf_roads_btn"
+     tool_tip="Build Roads, Bridges &amp; Tunnels along a route across hills and water"
+     top="164"
+     visible="false"
+     width="56">
+        <button.commit_callback function="Floater.Show" parameter="wolf_roads" />
     </button>
     <!-- [WOLF TERRAFORM 2026-10-23] Paul: "where is the extra terraforming tools". The Terraform window (wolffloaterterraform.cpp)
          under Tunnels..., and Flatten's "Level to" height under the brush size buttons (lltoolbrush.cpp wolf_flatten_height:

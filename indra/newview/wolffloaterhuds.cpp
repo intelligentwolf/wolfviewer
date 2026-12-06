@@ -35,32 +35,67 @@
 
 namespace
 {
-    // Source: floater_wolf_huds.xml tile_<id> / state_<id>; the order is ETile's.
     const char* const TILE_IDS[WolfFloaterHuds::T_COUNT] =
     {
         "game", "car", "skis", "plane", "spaceship", "boat", "ship", "speedboat", "submarine",
-        "greedy", "roleplay", "compass", "speed",   // [W104 FEATFIX 2026-11-11]
-        "fishing",   // [FISHING HUD 2026-11-11/]
-        "train",   // [HUDS TRAIN 2026-11-13/] floater_wolf_huds.xml tile_train / state_train
-        "weatherprops", "tutorials",   // [WEATHER PROPS / TUTORIALS 2026-11-13/] floater_wolf_huds.xml row 6
-        "trainbuilder", "track",   // [HUDS TILES 2 2026-11-14/] floater_wolf_huds.xml tile_trainbuilder (row 6 right) / tile_track (row 7)
-        "starfold",   // [STARFOLD 2026-11-24/] floater_wolf_huds.xml tile_starfold (row 7 middle)
-        "games"       // [WOLF GAMES 2026-12-02/] floater_wolf_huds.xml tile_games (row 7 right)
+        "greedy", "roleplay", "compass", "speed",
+        "fishing",
+        "train",
+        "weatherprops", "tutorials",
+        "trainbuilder", "track",
+        "starfold",
+        "games",
+        "roads"
     };
 
-    // [W104 FEATFIX 2026-11-11 A7] each tile's name as floater_wolf_huds.xml name_<id> shows it, for the status line
     const char* const TILE_NAMES[WolfFloaterHuds::T_COUNT] =
     {
         "Game Mode", "The Car Dashboard", "Winter Fun", "The Flight Deck", "The Spaceship HUD", "The Sailing Deck",
         "The Captain's Helm", "The Speedboat helm", "The Submarine helm",
         "Greedy", "The Roleplay console", "Tessa's Compass", "Xenon's WolfSpeed",
-        "Fishing",   // [W104 MERGE 2026-11-11] floater_wolf_huds.xml name_fishing
-        "The Train Cab",   // [HUDS TRAIN 2026-11-13/] floater_wolf_huds.xml name_train
-        "Weather Props", "Tutorial Videos",   // [WEATHER PROPS / TUTORIALS 2026-11-13/] floater_wolf_huds.xml name_weatherprops / name_tutorials
-        "The Train Builder", "Lay Railway Track",   // [HUDS TILES 2 2026-11-14/] floater_wolf_huds.xml name_trainbuilder / name_track
-        "WolfTrek",   // [STARFOLD 2026-11-24/] [WOLFTREK 2026-11-25] the game's name is WolfStarfold::gameName(); this window's XML says it too (name_starfold)
-        "Games & Arcade"   // [WOLF GAMES 2026-12-02/] ticket 820
+        "Fishing",
+        "The Train Cab",
+        "Weather Props", "Tutorial Videos",
+        "The Train Builder", "Lay Railway Track",
+        "WolfTrek",
+        "Games & Arcade",
+        "Build Roads"
     };
+
+    const char* const GROUP_HDR_NAMES[WolfFloaterHuds::G_COUNT] =
+    {
+        "hdr_land", "hdr_air", "hdr_travel", "hdr_games", "hdr_tools"
+    };
+
+    WolfFloaterHuds::EGroup tileGroupOf(WolfFloaterHuds::ETile t)
+    {
+        switch (t)
+        {
+            case WolfFloaterHuds::T_ROADS:
+            case WolfFloaterHuds::T_TRACK:
+            case WolfFloaterHuds::T_TRAINBUILDER:
+            case WolfFloaterHuds::T_TRAIN:        return WolfFloaterHuds::G_LAND;
+            case WolfFloaterHuds::T_PLANE:
+            case WolfFloaterHuds::T_SPACESHIP:
+            case WolfFloaterHuds::T_STARFOLD:     return WolfFloaterHuds::G_AIR;
+            case WolfFloaterHuds::T_CAR:
+            case WolfFloaterHuds::T_SPEED:
+            case WolfFloaterHuds::T_SKIS:
+            case WolfFloaterHuds::T_BOAT:
+            case WolfFloaterHuds::T_SHIP:
+            case WolfFloaterHuds::T_SPEEDBOAT:
+            case WolfFloaterHuds::T_SUBMARINE:
+            case WolfFloaterHuds::T_COMPASS:      return WolfFloaterHuds::G_TRAVEL;
+            case WolfFloaterHuds::T_GAMES:
+            case WolfFloaterHuds::T_GREEDY:
+            case WolfFloaterHuds::T_FISHING:
+            case WolfFloaterHuds::T_GAME:
+            case WolfFloaterHuds::T_ROLEPLAY:     return WolfFloaterHuds::G_GAMES;
+            case WolfFloaterHuds::T_WEATHERPROPS:
+            case WolfFloaterHuds::T_TUTORIALS:
+            default:                              return WolfFloaterHuds::G_TOOLS;
+        }
+    }
 
     // [HUDS SMALL 2026-11-14] the status line's two kinds of words, here once so fitToArea can measure the tallest
     // (they were written in onTile [W104 FEATFIX A7] and refreshTiles, unchanged)
@@ -95,7 +130,8 @@ namespace
         true, true,   // [WEATHER PROPS / TUTORIALS 2026-11-13] Wolf Territories only, as their menu items (menu_viewer.xml WolfWeatherProps / WolfTutorials on_visible WolfGrid.IsOnWolfTerritories)
         true, true,   // [HUDS TILES 2 2026-11-14] Wolf Territories only, as their menu items (menu_viewer.xml WolfWorldTrainBuilder / WolfVehiclesTrainBuilder / WolfWorldTrack on_visible WolfGrid.IsOnWolfTerritories)
         true,   // [STARFOLD 2026-11-24] Wolf Territories only, as its menu item (menu_viewer.xml WolfStarfold on_visible WolfStarfold.Available)
-        false   // [WOLF GAMES 2026-12-02] ticket 820: solo & AI board/arcade games work anywhere; scores & multiplayer sync on Wolf Territories
+        false,  // [WOLF GAMES 2026-12-02] ticket 820: solo & AI board/arcade games work anywhere; scores & multiplayer sync on Wolf Territories
+        true    // [WOLF ROADS 2026-12-06] Roads, Bridges & Tunnels: Wolf Territories only
     };
 
     // [W104 FEATFIX 2026-11-11] the windows these tiles show and hide (menu_viewer.xml WolfRoleplay / WolfCompass / WolfSpeed:
@@ -114,6 +150,7 @@ namespace
             case WolfFloaterHuds::T_TRAINBUILDER: return "wolf_train_builder";
             case WolfFloaterHuds::T_TRACK:        return "wolf_track";
             case WolfFloaterHuds::T_GAMES:        return "wolf_games";
+            case WolfFloaterHuds::T_ROADS:        return "wolf_roads";
             default:                          return nullptr;
         }
     }
@@ -143,6 +180,10 @@ bool WolfFloaterHuds::postBuild()
         mTiles[i]->setCommitCallback([this, t](LLUICtrl*, const LLSD&) { onTile(t); });
         mStates[i] = getChild<LLTextBox>(std::string("state_") + TILE_IDS[i]);
         mPics[i] = findChild<LLIconCtrl>(std::string("pic_") + TILE_IDS[i]);   // [T958 2026-11-21/]
+    }
+    for (S32 g = 0; g < G_COUNT; ++g)
+    {
+        mGroupHeaders[g] = getChild<LLTextBox>(GROUP_HDR_NAMES[g]);
     }
     mStatus = getChild<LLTextBox>("status");
     // [T958 2026-11-21] Choose tiles... (a toggle: Done while choosing) and Show all
@@ -209,10 +250,10 @@ bool WolfFloaterHuds::postBuild()
         {
             mXmlCols = (S32)lefts.size();
             mColStep = lefts[1] - lefts[0];   // 264: a 256-wide tile and its 8 gap
-            mRowStep = tops[0] - tops[1];     // 116: a 108-high tile and its 8 gap
-            mFirstLeft = lefts[0];
-            mFirstTopGap = panel.getHeight() - tops[0];
             mTileH = mTiles[0]->getRect().getHeight();
+            mRowStep = mTileH + 8;            // 116: a 108-high tile and its 8 gap
+            mFirstLeft = lefts[0];
+            mFirstTopGap = 4;
         }
     }
     LLHandle<LLFloater> fh = getHandle();
@@ -301,26 +342,63 @@ void WolfFloaterHuds::fitToArea()
     }
     const S32 narrower = (mXmlCols - cols) * mColStep;
     const S32 width = mXmlWidth - narrower;
-    // [T958 2026-11-21] the tiles laid out: every one while choosing, else the ones not hidden (the rest close up); a hidden
-    // tile's parts are not shown at all, so Tab skips them too
-    std::vector<const TileParts*> shown;
+    // [T958 2026-11-21] the tiles laid out in 5 titled groups; hidden groups collapse neatly
+    std::vector<const TileParts*> grouped[G_COUNT];
     for (const TileParts& tp : mGrid)
     {
         const bool show = mChoosing || !mHidden[tp.tile];
         for (int p = 0; p < TileParts::N; ++p) tp.views[p]->setVisible(show);
-        if (show) shown.push_back(&tp);
+        if (show) grouped[tileGroupOf(tp.tile)].push_back(&tp);
     }
-    const S32 tiles = (S32)shown.size();
-    const S32 rows = llmax(1, (tiles + cols - 1) / cols);   // [T958/] one empty row when every tile is hidden
-    const S32 panel_h = mFirstTopGap + (rows - 1) * mRowStep + mTileH;   // 804 for three columns, as the XML
 
-    // the tiles, in reading order, cols to a row; each part keeps its XML offset from its tile
-    mPanel->reshape(mPanelXmlWidth - narrower, panel_h);
-    for (S32 k = 0; k < tiles; ++k)
+    constexpr S32 HDR_H = 22;
+    constexpr S32 HDR_GAP = 2;
+    constexpr S32 GROUP_GAP = 10;
+    S32 curDown = mFirstTopGap;
+    S32 hdrDown[G_COUNT] = { 0 };
+    std::vector<std::pair<const TileParts*, S32>> placedDown;
+    std::vector<S32> placedCol;
+    bool anyGroupShown = false;
+
+    for (S32 g = 0; g < G_COUNT; ++g)
     {
-        const S32 left = mFirstLeft + (k % cols) * mColStep;
-        const S32 top = panel_h - mFirstTopGap - (k / cols) * mRowStep;
-        const TileParts& tp = *shown[k];
+        const auto& list = grouped[g];
+        if (list.empty()) continue;
+        if (anyGroupShown) curDown += GROUP_GAP;
+        anyGroupShown = true;
+        hdrDown[g] = curDown;
+        curDown += HDR_H + HDR_GAP;
+        const S32 gRows = ((S32)list.size() + cols - 1) / cols;
+        for (S32 k = 0; k < (S32)list.size(); ++k)
+        {
+            placedDown.push_back({ list[k], curDown + (k / cols) * mRowStep });
+            placedCol.push_back(k % cols);
+        }
+        curDown += gRows * mRowStep - 8;
+    }
+
+    const S32 panel_h = anyGroupShown ? llmax(mRowStep, curDown + 8) : mRowStep;
+    const S32 panel_w = mPanelXmlWidth - narrower;
+    mPanel->reshape(panel_w, panel_h);
+
+    for (S32 g = 0; g < G_COUNT; ++g)
+    {
+        if (!mGroupHeaders[g]) continue;
+        const bool showHdr = !grouped[g].empty();
+        mGroupHeaders[g]->setVisible(showHdr);
+        if (showHdr)
+        {
+            LLRect hr;
+            hr.setLeftTopAndSize(mFirstLeft, panel_h - hdrDown[g], llmax(120, panel_w - mFirstLeft * 2), HDR_H);
+            mGroupHeaders[g]->setShape(hr);
+        }
+    }
+
+    for (size_t idx = 0; idx < placedDown.size(); ++idx)
+    {
+        const TileParts& tp = *placedDown[idx].first;
+        const S32 left = mFirstLeft + placedCol[idx] * mColStep;
+        const S32 top = panel_h - placedDown[idx].second;
         for (int p = 0; p < TileParts::N; ++p)
         {
             const LLRect vr = tp.views[p]->getRect();
@@ -436,7 +514,8 @@ bool WolfFloaterHuds::tileOn(ETile t)
         case T_TUTORIALS:
         case T_TRAINBUILDER:   // [HUDS TILES 2 2026-11-14/] lit while its window shows, as the two above
         case T_TRACK:
-        case T_GAMES:     return LLFloaterReg::instanceVisible(floaterOf(t));
+        case T_GAMES:
+        case T_ROADS:     return LLFloaterReg::instanceVisible(floaterOf(t));
         // [FISHING HUD 2026-11-11] on while the Fishing HUD shows (wolffishingoverlay.cpp)
         case T_FISHING:   return WolfFishingSession::instanceExists() && WolfFishingSession::instance().hudWanted();   // (on, or waiting for a vehicle panel)
         // [HUDS TRAIN 2026-11-13] on while the Train Cab shows, as its menu tick (llviewermenu.cpp WolfTrain.IsShown ->
@@ -496,7 +575,8 @@ void WolfFloaterHuds::onTile(ETile t)
         // WolfWorldTrainBuilder / WolfWorldTrack); off (the tile lit, the window showing) hides it, as the tiles above
         case T_TRAINBUILDER:
         case T_TRACK:
-        case T_GAMES:     LLFloaterReg::toggleInstance(floaterOf(t)); break;
+        case T_GAMES:
+        case T_ROADS:     LLFloaterReg::toggleInstance(floaterOf(t)); break;
         // [FISHING HUD 2026-11-11] the same as Wolf World > Fishing (on) and the HUD's CLOSE (off: the rod's touch menu)
         case T_FISHING:   WolfFishingSession::toggleHud(); break;   // on; off; or, while waiting, cancel the wait
         // [HUDS TRAIN 2026-11-13] the same as Wolf World > Vehicles & Travel > Train Cab (llviewermenu.cpp WolfTrain.Toggle ->

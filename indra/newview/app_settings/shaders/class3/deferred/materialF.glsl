@@ -54,9 +54,14 @@ in vec3 vary_position;
 void mirrorClip(vec3 pos);
 vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
-#if (DIFFUSE_ALPHA_MODE != DIFFUSE_ALPHA_MODE_BLEND) && !defined(HAS_SKIN) && !defined(IS_HUD)
+#if (DIFFUSE_ALPHA_MODE != DIFFUSE_ALPHA_MODE_BLEND) && !defined(IS_HUD)
 uniform mat4 inv_modelview;
+#if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
+#else
+uniform float wolf_avatar_snow;
+uniform float wolf_avatar_wet;
+#endif
 #endif
 
 #if (DIFFUSE_ALPHA_MODE == DIFFUSE_ALPHA_MODE_BLEND)
@@ -462,11 +467,46 @@ void main()
     // deferred path               // See: C++: addDeferredAttachment(), shader: softenLightF.glsl
 
 #if !defined(HAS_SKIN) && !defined(IS_HUD)
-    float wolf_sc = wolfSnowCoverView(inv_modelview, vary_position, norm) * (1.0 - clamp(emissive, 0.0, 1.0));
+    float wolf_not_em = 1.0 - clamp(emissive, 0.0, 1.0);
+    float wolf_sc = wolfSnowCoverView(vary_position, norm) * wolf_not_em;
+    float snowGuard = wolfBakedSnowGuard(diffcol.rgb) * (1.0 - wolf_sc);
     diffcol.rgb = mix(diffcol.rgb, vec3(0.92, 0.94, 0.98), wolf_sc);
     spec.rgb = mix(spec.rgb, vec3(0.04), wolf_sc);
     glossiness = mix(glossiness, 0.08, wolf_sc);
     env *= (1.0 - wolf_sc);
+
+    float wetDamp = 0.0, puddleMask = 0.0;
+    vec2 puddleFx = vec2(0.0);
+    vec3 puddleN = norm;
+    wolfRainSurfaceView(vary_position, norm, wolf_sc, wetDamp, puddleMask, puddleN, puddleFx);
+    wetDamp *= wolf_not_em;
+    puddleMask *= wolf_not_em;
+    vec3 wCol = diffcol.rgb;
+    vec3 wSpec = spec.rgb;
+    wolfApplyLegacyPuddle(wCol, norm, puddleN, vary_position, wetDamp, puddleMask, puddleFx, snowGuard, wSpec, glossiness, env);
+    diffcol.rgb = wCol;
+    spec.rgb = wSpec;
+#elif defined(HAS_SKIN) && !defined(IS_HUD)
+    float wolf_not_em = 1.0 - clamp(emissive, 0.0, 1.0);
+    vec3 wnorm = (inv_modelview * vec4(norm, 0.0)).xyz;
+    float wlen = length(wnorm);
+    float up = (wlen > 1e-5) ? clamp(wnorm.z / wlen, 0.0, 1.0) : 0.0;
+    float av_snow = clamp(wolf_avatar_snow * smoothstep(0.32, 0.78, up), 0.0, 0.72) * wolf_not_em;
+    float av_wet  = clamp(wolf_avatar_wet * smoothstep(0.10, 0.65, up), 0.0, 1.0) * wolf_not_em * (1.0 - av_snow);
+    if (av_wet > 0.001)
+    {
+        diffcol.rgb *= mix(1.0, 0.68, av_wet);
+        spec.rgb = mix(spec.rgb, max(spec.rgb, vec3(0.24)), av_wet);
+        glossiness = mix(glossiness, 0.86, av_wet);
+        env = max(env, 0.30 * av_wet);
+    }
+    if (av_snow > 0.001)
+    {
+        diffcol.rgb = mix(diffcol.rgb, vec3(0.92, 0.94, 0.98), av_snow);
+        spec.rgb = mix(spec.rgb, vec3(0.04), av_snow);
+        glossiness = mix(glossiness, 0.08, av_snow);
+        env *= (1.0 - av_snow);
+    }
 #endif
 
     float flag = GBUFFER_FLAG_HAS_ATMOS;

@@ -2747,8 +2747,9 @@ LLColor3 WolfEnvironmentRender::sceneAmblit()
     // (atmosphericsFuncs.glsl mixes 0 -> this by n.up x 0.5 + 0.5: the same function)
     // [WolfViewer 2026-10-13] the stock EEP's ambient (updateLight); [2026-10-25] the sky's light by night as the eye sees it
     // (nightLightColour), as the sky itself is drawn (nightLight.glsl)
-    if (sFrame.llLights) return nightLightColour(sFrame.llAmblit, sFrame.night, sFrame.nightS);
-    return nightLightColour(componentMult(sFrame.skyHorizontal, sFrame.ambTint) * (sFrame.exposure / F_PI), sFrame.night, sFrame.nightS);
+    const LLColor3 aur = WolfAurora::ambientIrradiance() * llclamp(1.f - sFrame.cover * 0.7f, 0.2f, 1.f);
+    if (sFrame.llLights) return nightLightColour(sFrame.llAmblit, sFrame.night, sFrame.nightS) + aur;
+    return nightLightColour(componentMult(sFrame.skyHorizontal, sFrame.ambTint) * (sFrame.exposure / F_PI), sFrame.night, sFrame.nightS) + aur;
 }
 
 // static
@@ -2938,6 +2939,19 @@ void WolfEnvironmentRender::frameUpdate()
     {
         placeOnPlanet((F64)sAtmos->bottomRadiusKm() * 1000.0);
         updateLight(d, dt);   // sNext: drawn from the next frame on (sFrame, latched in tier())
+    }
+    {
+        const bool clouds_wanted = tier() >= 2 && (d.mValid && (sNext.cover > 0.f || LLEnvironment::instance().getCurrentSky() != nullptr));
+        const bool clouds_ready = !clouds_wanted || (sClouds && sClouds->readyForProbes());
+        const bool probe_env_ready = tier() >= 1 && d.mValid && d.mMode == WolfEnvDoc::WOLF && sharedSky() && sAtmos && sAtmos->ready() && sNext.valid && clouds_ready;
+        static bool sProbeEnvReady = false;
+        static bool sProbeCloudsOn = false;
+        if (probe_env_ready && (!sProbeEnvReady || (clouds_wanted && !sProbeCloudsOn)))
+        {
+            gPipeline.mReflectionMapManager.reset();
+        }
+        sProbeEnvReady = probe_env_ready;
+        sProbeCloudsOn = clouds_wanted && sClouds && sClouds->readyForProbes();
     }
     sGpu.lastTime = t;
     timerStamp(SEC_LUTS, 1);
@@ -4392,7 +4406,7 @@ static void APIENTRY wolfSkyGLDebug(GLenum source, GLenum type, GLuint id, GLenu
 static void setNightFloorUniforms(LLGLSLShader& sh)
 {
     static LLStaticHashedString s_on("wolfNightFloorOn"), s_nodes("wolfNightFloorCloudNodes");
-    sh.uniform1f(s_on, (!gCubeSnapshot && WolfEnvironmentRender::eepDriven()) ? 1.f : 0.f);
+    sh.uniform1f(s_on, ((!gCubeSnapshot || gPipeline.mReflectionMapManager.isRadiancePass()) && WolfEnvironmentRender::eepDriven()) ? 1.f : 0.f);
     F32 v[12];
     for (S32 i = 0; i < 4; ++i) for (S32 c = 0; c < 3; ++c) v[i * 3 + c] = sFrame.nightCloudFloor[i].mV[c];
     sh.uniform3fv(s_nodes, 4, v);
@@ -4400,7 +4414,7 @@ static void setNightFloorUniforms(LLGLSLShader& sh)
 
 bool WolfEnvironmentRender::renderSkyDome()
 {
-    sMoonDrawn.on = false;   // [2026-10-27] set again below if this pass draws a moon disc
+    if (!gCubeSnapshot) sMoonDrawn.on = false;   // [2026-10-27] set again below if this pass draws a moon disc
     if (!skyActive()) return false;
     DiagScope diagScope(gCubeSnapshot ? DS_SKY_PROBE : DS_SKY);
     probeSkyTarget();   // [2026-10-31] the EEP probe's target, before any of this pass's textures are bound (sProbeRT)
@@ -4645,12 +4659,15 @@ bool WolfEnvironmentRender::renderSkyDome()
                     sh.uniform1f(s_escale, path.skyHdrScale * (path.classic ? 1.1f : 1.f));
                     sh.uniform1f(s_eclamp, has_emissive() ? 0.f : 1.f);
                     // [2026-10-27] the disc as wolfEepMoon tests it: p = (d.right, d.up) / (d.to x half), inside length(p) <= 1
-                    sMoonDrawn.on = true;
-                    sMoonDrawn.frame = LLFrameTimer::getFrameCount();
-                    sMoonDrawn.to = to_dir;
-                    sMoonDrawn.right = hb_right;
-                    sMoonDrawn.up = hb_up;
-                    sMoonDrawn.half = halfRU;
+                    if (!gCubeSnapshot)
+                    {
+                        sMoonDrawn.on = true;
+                        sMoonDrawn.frame = LLFrameTimer::getFrameCount();
+                        sMoonDrawn.to = to_dir;
+                        sMoonDrawn.right = hb_right;
+                        sMoonDrawn.up = hb_up;
+                        sMoonDrawn.half = halfRU;
+                    }
                 }
             }
         }
@@ -4697,12 +4714,15 @@ bool WolfEnvironmentRender::renderSkyDome()
         LLVector3 up = right % to;
         up.normalize();
         const F32 halfTan = (F32)tan(llmin(WOLF_MOON_RADIUS * moonScale, 1.2));
-        sMoonDrawn.on = true;
-        sMoonDrawn.frame = LLFrameTimer::getFrameCount();
-        sMoonDrawn.to = to;
-        sMoonDrawn.right = right;
-        sMoonDrawn.up = up;
-        sMoonDrawn.half = LLVector2(halfTan, halfTan);
+        if (!gCubeSnapshot)
+        {
+            sMoonDrawn.on = true;
+            sMoonDrawn.frame = LLFrameTimer::getFrameCount();
+            sMoonDrawn.to = to;
+            sMoonDrawn.right = right;
+            sMoonDrawn.up = up;
+            sMoonDrawn.half = LLVector2(halfTan, halfTan);
+        }
     }
 
     // [WolfViewer 2026-10-13] the EEP's own sun (skyF.glsl uSunScaleD / wolfSunMap): its sun_scale sizes the disc, and a sun
@@ -4860,14 +4880,6 @@ bool WolfEnvironmentRender::renderSkyDome()
         sh.uniform1i(s_mn, n);
     }
     WolfAurora::bindUniforms(&sh);
-    if (eepDriven() && !WolfAurora::forced())   // [2026-10-15] WolfForceAurora: shown under an EEP sky too
-    {
-        // [WolfViewer 2026-10-13] an EEP sky has no aurora - the stock renderer draws none - and the dome is measured against
-        // the stock sky only at its 36 probes, so an aurora between them showed as a blue-green band the EEP does not have
-        // (Iceland at dusk: 30,53,79 on screen against the EEP's 39,42,52)
-        static LLStaticHashedString s_aur("wolf_aurora");
-        sh.uniform1f(s_aur, 0.f);
-    }
     sh.uniform1f(s_exp, e);
     sh.uniform1f(s_sea, WolfAltitudeSky::horizonSeaHeight());
 
@@ -5187,7 +5199,7 @@ void WolfEnvironmentRender::postPassInner()
     // ── the clouds: shadow maps, the march at 1/16 of the pixels, the temporal resolves (three-geospatial
     // CloudsEffect.update, CloudsEffect.ts:454-488); in a probe face without temporal upscaling ──
     bool haveClouds = false;
-    if (clouds)
+    if (clouds && (!gCubeSnapshot || gPipeline.mReflectionMapManager.isRadiancePass()))
     {
         timerStamp(SEC_CLOUDS, 0);
         DiagScope diagScope(gCubeSnapshot ? DS_CLOUDS_PROBE : DS_CLOUDS);

@@ -1371,6 +1371,7 @@ with the same filename but different name
 <texture name="WolfHudIcon_tutorials" file_name="wolfhud/icons/tutorials.png" preload="false" use_mips="true" />
 <texture name="WolfHudIcon_trainbuilder" file_name="wolfhud/icons/trainbuilder.png" preload="false" use_mips="true" />
 <texture name="WolfHudIcon_track" file_name="wolfhud/icons/track.png" preload="false" use_mips="true" />
+<texture name="WolfHudIcon_roads" file_name="wolfhud/icons/roads.png" preload="false" use_mips="true" />
 <texture name="WolfHudIcon_starfold" file_name="wolfhud/icons/starfold.png" preload="false" use_mips="true" />
 <texture name="WolfGreedy_Wood" file_name="wolfgreedy/greedy_wood.png" preload="false" />
 <texture name="WolfGreedy_Plate" file_name="wolfgreedy/greedy_plate.png" preload="false" scale.left="4" scale.top="252" scale.right="252" scale.bottom="4" />

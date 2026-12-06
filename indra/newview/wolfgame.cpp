@@ -1327,9 +1327,16 @@ static void gate_games_menu(bool on_wolf)
     static S32 s_applied = -1;
     static const LLView* s_bar = nullptr;
     if (!gMenuBarView || (s_bar == gMenuBarView && s_applied == (on_wolf ? 1 : 0))) return;
+    if (LLMenuGL* build_menu = gMenuBarView->findChildMenuByName("BuildTools", true))
+    {
+        build_menu->setItemVisible("WolfBuildTransport", on_wolf);
+        build_menu->setItemVisible("WolfBuildLand", on_wolf);
+        build_menu->setItemVisible("WolfBuildGenerators", on_wolf);
+    }
     if (LLMenuGL* wolf_world = gMenuBarView->findChildMenuByName("WolfWorld", true))
     {
-        wolf_world->setItemVisible("WolfGroupGames", on_wolf);
+        // Board Games & Retro Arcade works on every grid; Wolf-only game items inside WolfGroupGames hide via WolfGrid.IsOnWolfTerritories.
+        wolf_world->setItemVisible("WolfGroupGames", true);
         s_bar = gMenuBarView;   // recorded only once applied, so a menu not found yet is tried again
         s_applied = on_wolf ? 1 : 0;
     }

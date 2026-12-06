@@ -413,6 +413,7 @@ public:
         WOLF_HULL,                          // "wolfHull" [WOLF DRY HULLS 2026-10-28] waterFogF.glsl, wolfdryvolumes.cpp (vec4[100])
         WOLF_FOG_OVERLAY,                   // "wolfFogOverlay" [WolfViewer 2026-10-29 ticket 349] wolftk/atmosphereLibF.glsl wolfTkNativeFog
         WOLF_FOG_SIGMA,                     // "wolfFogSigma" the same: wolftk/fogSigmaF.glsl's target (wolfenvironmentrender.cpp)
+        WOLF_SNOW_TRACK_MAP,                // "wolfSnowTrackMap" wolfsnowtracks.cpp
         // </WolfViewer>
         END_RESERVED_UNIFORMS
     } eGLSLReservedUniforms;

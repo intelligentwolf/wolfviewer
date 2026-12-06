@@ -17,6 +17,7 @@
 #define WOLF_AURORA_H
 
 #include "stdtypes.h"
+#include "v3color.h"
 
 class LLGLSLShader;
 class LLRenderTarget;
@@ -28,9 +29,9 @@ class LLRenderTarget;
  *
  * Once a frame (frameUpdate, from LLDrawPoolWLSky::render) it works out the aurora from the active
  * weather profile (WolfWeather: the owner's amount and colour, or the live space weather at the
- * region's real place), the sun and moon, and the graphics level, and ray-marches a quarter of the
- * aurora's direction table (gWolfAuroraLUTProgram). A sky shader that draws the aurora attaches
- * deferred/wolfAuroraF.glsl and calls bindUniforms() before it draws.
+ * region's real place), the sun and moon, and the graphics level, and ray-marches a strip of the
+ * aurora's direction table (gWolfAuroraLUTProgram) into ping-pong LUT targets (OpenGL + Native Vulkan).
+ * A sky shader that draws the aurora attaches deferred/wolfAuroraF.glsl and calls bindUniforms().
  */
 class WolfAurora
 {
@@ -38,8 +39,10 @@ public:
     static void frameUpdate();
     /** wolf_aurora this frame: 0..1, the night and the fog; 0 = no aurora (nothing to draw). */
     static F32  gate();
+    /** Subtle sky-averaged linear irradiance from active aurora (for snow/water/ground ambient glow). */
+    static LLColor3 ambientIrradiance();
     /** For a sky shader that attached wolfAuroraF.glsl: wolf_aurora, wolf_aurora_eye, wolf_aurora_arc_w
-     *  and the table (LLShaderMgr::WOLF_AURORA_LUT). 0 in a reflection-probe capture. */
+     *  and the table (LLShaderMgr::WOLF_AURORA_LUT). Active in main view and radiance reflection probes. */
     static void bindUniforms(LLGLSLShader* shader);
     static void releaseGL();
     /** [WolfViewer 2026-10-15] WolfForceAurora (a test switch): the aurora whatever the time or weather. */

@@ -439,7 +439,7 @@ def clamp_terrain_mapping(m):
     return 1 if m == 2 else m
 
 
-def terrain_sampler_count(detail):
+def terrain_sampler_count(detail, budget=0):
     # llviewershadermgr.cpp:100-107
     n = 1 + 4
     if detail >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS:
@@ -448,7 +448,7 @@ def terrain_sampler_count(detail):
         n += 4
     if detail >= TERRAIN_PBR_DETAIL_EMISSIVE:
         n += 4
-    return n + 2 + 7 + 1
+    return n + 2 + 7 + 1 + (1 if (budget <= 0 or budget > 16) else 0)
 
 
 def clamp_terrain_detail_to_texture_units(detail, budget):
@@ -456,7 +456,7 @@ def clamp_terrain_detail_to_texture_units(detail, budget):
     detail = clamp(detail, TERRAIN_PBR_DETAIL_MIN, TERRAIN_PBR_DETAIL_MAX)
     if budget <= 0:
         return detail
-    while detail > TERRAIN_PBR_DETAIL_MIN and terrain_sampler_count(detail) > budget:
+    while detail > TERRAIN_PBR_DETAIL_MIN and terrain_sampler_count(detail, budget) > budget:
         detail -= 1
     return detail
 
@@ -624,6 +624,8 @@ class Enumerator:
                   ("Wolf FFT Final Shader", "environment/wolffftV.glsl", "environment/wolffftFinalF.glsl"),
                   ("Wolf Wake Decay Shader", "environment/wolffftV.glsl", "environment/wolfwakeDecayF.glsl"),
                   ("Wolf Wake Stamp Shader", "environment/wolfwakeStampV.glsl", "environment/wolfwakeStampF.glsl"),
+                  ("Wolf Snow Track Decay Shader", "environment/wolffftV.glsl", "environment/wolfsnowtrackDecayF.glsl"),
+                  ("Wolf Snow Track Stamp Shader", "environment/wolfsnowtrackStampV.glsl", "environment/wolfsnowtrackStampF.glsl"),
                   ("Wolf Surf Curl Shader", "environment/wolfsurfcurlV.glsl", "environment/wolfsurfcurlF.glsl")]
         for name, vs, fs in passes:   # :1355-1378
             q = Program(name, [(vs, VERT), (fs, FRAG)], WATER_CLASS, group="water", src=":1356")
@@ -968,6 +970,8 @@ class Enumerator:
             p.defines["TERRAIN_PAINT_TYPE"] = "%d" % paint_type
             p.defines["TERRAIN_PLANAR_TEXTURE_SAMPLE_COUNT"] = "%d" % mapping
             self.common_permutations(p)
+            if prof.texture_units > 16:
+                p.defines["WOLF_SNOW_TRACKS"] = "1"
             self.add(p)
 
         p = prog("Deferred Tree Shader", "treeV.glsl", "treeF.glsl", ":1999")
@@ -1217,6 +1221,8 @@ class Enumerator:
         self.common_permutations(p)
         if not prof.darwin and prof.texture_units > 16:   # wolfterrainlayers.cpp:622-630 WolfTerrainLayers::supported
             p.defines["WOLF_TERRAIN_LAYERS"] = "1"
+        if prof.texture_units > 16:
+            p.defines["WOLF_SNOW_TRACKS"] = "1"
         self.add(p)
 
         p = prog("Deferred Avatar Shader", "avatarV.glsl", "avatarF.glsl", ":2813")

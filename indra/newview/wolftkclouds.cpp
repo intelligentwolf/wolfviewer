@@ -1683,17 +1683,10 @@ bool Clouds::renderProbe(const Atmosphere& atmosphere, const CloudsFrame& f)
     // its output used directly: a probe face has no history to resolve against. The cascades are selected with the
     // main view's camera, whose frustum they were fitted to (CloudsPass.copyShadow :159-168).
     CloudsFrame pf = f;
-    U32 div = 1u;
-    if (const WolfCoreApi* wc = WolfCoreLoader::api())
-    {
-        WolfCoreFrameInputs in{};
-        in.is_native_vulkan = gGLManager.mIsNativeVulkan ? 1u : 0u;
-        WolfCoreFramePlan plan{};
-        wc->plan_frame_pacing(&in, &plan);
-        div = llmax(1u, static_cast<U32>(plan.probe_cloud_divisor));
-    }
-    pf.width = llmax(1u, f.width / div);
-    pf.height = llmax(1u, f.height / div);
+    const U32 probe_w = (U32)llclamp((S32)f.width, 128, 256);
+    const U32 probe_h = (U32)llclamp((S32)f.height, 128, 256);
+    pf.width = probe_w;
+    pf.height = probe_h;
     if (!marchFullResolution(atmosphere, pf, m.mainView, vp)) return false;
     if (gGLManager.mIsNativeVulkan)
     {
@@ -1748,6 +1741,7 @@ bool Clouds::marchFullResolution(const Atmosphere& atmosphere, const CloudsFrame
 }
 
 // outputBuffer / shadowLengthBuffer (CloudsPass.ts:239-255): the history target after the swap
+bool Clouds::readyForProbes() const { return mImpl && mImpl->loaded && mImpl->proceduralDone; }
 GLuint Clouds::colorTex() const { return mImpl->rColor[1 - mImpl->resolveIndex].id; }
 GLuint Clouds::marchDepthVelocityTex(S32& w, S32& h) const { w = mImpl->cDepthVelocity.w; h = mImpl->cDepthVelocity.h; return mImpl->cDepthVelocity.id; }
 GLuint Clouds::marchColorTex() const { return mImpl->cColor.id; }

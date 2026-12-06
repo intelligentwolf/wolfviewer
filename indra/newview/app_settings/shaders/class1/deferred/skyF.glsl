@@ -179,6 +179,10 @@ vec3 wolfHorizonSea(vec3 dir, vec3 sky)
     // the sky at the mirrored angle (the surface tilts with the curve: cos_i above the horizon)
     vec3 mirror_dir = normalize(vec3(dir.x, max(cos_i, 0.002), dir.z));
     vec3 mirrored = wolfSkyColour(mirror_dir);
+    if (wolf_aurora > 0.0)
+    {
+        mirrored += srgb_to_linear(wolfAuroraDisplay(vec3(mirror_dir.z, mirror_dir.x, mirror_dir.y)));
+    }
     vec3 sunlight = (sun_up_factor == 1) ? sunlight_color : moonlight_color * 0.7;
     vec3 body = waterFogColorLinear * (sunlight * max(lightnorm.y, 0.0) + ambient_color);
     vec3 sea = mix(body, mirrored, fresnel);

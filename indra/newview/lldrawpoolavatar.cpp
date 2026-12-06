@@ -59,6 +59,7 @@
 // void drawBoxOutline(const LLVector3& pos,const LLVector3& size); // llspatialpartition.cpp
 // </FS:Zi>
 #include "llnetmap.h"
+#include "wolfweather.h"
 
 
 static U32 sShaderLevel = 0;
@@ -651,6 +652,7 @@ void LLDrawPoolAvatar::beginDeferredSkinned()
     sRenderingSkinned = true;
 
     sVertexProgram->bind();
+    WolfWeather::instance().bindAvatarWeather(sVertexProgram);
     sVertexProgram->setMinimumAlpha(LLDrawPoolAvatar::sMinimumAlpha);
     sDiffuseChannel = sVertexProgram->enableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
     gGL.getTexUnit(0)->activate();

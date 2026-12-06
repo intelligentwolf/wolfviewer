@@ -65,9 +65,12 @@ vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
 uniform mat3 normal_matrix;
 
-#if !defined(HAS_SKIN)
 uniform mat4 inv_modelview;
+#if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
+#else
+uniform float wolf_avatar_snow;
+uniform float wolf_avatar_wet;
 #endif
 
 void main()
@@ -112,10 +115,35 @@ void main()
 
 #if !defined(HAS_SKIN)
     float wolf_em = clamp(max(emissive.r, max(emissive.g, emissive.b)), 0.0, 1.0);
-    float wolf_sc = wolfSnowCoverView(inv_modelview, vary_position, tnorm) * (1.0 - wolf_em);
+    float wolf_sc = wolfSnowCoverView(vary_position, tnorm) * (1.0 - wolf_em);
+    float snowGuard = wolfBakedSnowGuardLinear(col) * (1.0 - wolf_sc);
     col = mix(col, srgb_to_linear(vec3(0.92, 0.94, 0.98)), wolf_sc);
     spec.g = mix(spec.g, 0.85, wolf_sc);
     spec.b = mix(spec.b, 0.0, wolf_sc);
+
+    float wetDamp = 0.0, puddleMask = 0.0;
+    vec2 puddleFx = vec2(0.0);
+    vec3 puddleN = tnorm;
+    wolfRainSurfaceView(vary_position, tnorm, wolf_sc, wetDamp, puddleMask, puddleN, puddleFx);
+    wolfApplyPbrPuddle(col, tnorm, puddleN, wetDamp, puddleMask, puddleFx, (1.0 - wolf_em) * (1.0 - snowGuard), spec);
+#else
+    float wolf_em = clamp(max(emissive.r, max(emissive.g, emissive.b)), 0.0, 1.0);
+    vec3 wnorm = (inv_modelview * vec4(tnorm, 0.0)).xyz;
+    float wlen = length(wnorm);
+    float up = (wlen > 1e-5) ? clamp(wnorm.z / wlen, 0.0, 1.0) : 0.0;
+    float av_snow = clamp(wolf_avatar_snow * smoothstep(0.32, 0.78, up), 0.0, 0.72) * (1.0 - wolf_em);
+    float av_wet  = clamp(wolf_avatar_wet * smoothstep(0.10, 0.65, up), 0.0, 1.0) * (1.0 - wolf_em) * (1.0 - av_snow);
+    if (av_wet > 0.001)
+    {
+        col *= mix(1.0, 0.56, av_wet);
+        spec.g = mix(spec.g, min(spec.g * 0.40, 0.14), av_wet);
+    }
+    if (av_snow > 0.001)
+    {
+        col = mix(col, srgb_to_linear(vec3(0.92, 0.94, 0.98)), av_snow);
+        spec.g = mix(spec.g, 0.85, av_snow);
+        spec.b = mix(spec.b, 0.0, av_snow);
+    }
 #endif
 
     // See: C++: addDeferredAttachments(), GLSL: softenLightF

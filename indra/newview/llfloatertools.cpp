@@ -1214,6 +1214,7 @@ void LLFloaterTools::updatePopup(LLCoordGL center, MASK mask)
     if (mWolfBrushScaleText) mWolfBrushScaleText->setVisible(land_visible);
     // [WOLF TUNNELS 2026-10-21] the Tunnel tool beside the land tools, Wolf Territories only
     if (LLView* tunnels = findChild<LLView>("wolf_tunnels_btn")) tunnels->setVisible(land_visible && WolfGrid::isOnWolfTerritories());
+    if (LLView* roads = findChild<LLView>("wolf_roads_btn")) roads->setVisible(land_visible && WolfGrid::isOnWolfTerritories());
     // [WOLF TERRAFORM 2026-10-23] the Terraform window, Wolf Territories only (the same gate as Tunnels and Make Caves); Flatten's
     // Level to row on any grid (it is the region's own ModifyLand)
     if (LLView* terraform = findChild<LLView>("wolf_terraform_btn")) terraform->setVisible(land_visible && WolfGrid::isOnWolfTerritories());

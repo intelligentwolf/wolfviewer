@@ -78,6 +78,7 @@ in float vary_ao;
 in float vary_up;
 in vec3 vary_region_pos;
 in vec3 vary_region_normal;
+uniform mat3 normal_matrix;
 uniform float wolf_terrain_look;
 // <WolfViewer 2026-09-06> Sunlight caustics on submerged ground, focused through the
 // spectral ocean's actual wave field (lldrawpoolterrain.cpp wolf_bind_caustics; the
@@ -548,6 +549,7 @@ void main()
     outColor.rgb = wolfTerrainPaint(outColor.rgb, vary_region_pos.xy);
     // </WolfViewer>
 
+    float snowLineW = 0.0;
     if (wolf_terrain_look > 0.5)
     {
         // <WolfViewer> terrain look, steps 2 and 3
@@ -561,14 +563,38 @@ void main()
                                      vary_region_pos.z + (n1 - 0.5) * 8.0)
                           * (1.0 - smoothstep(0.30, 0.55, steep));
             outColor.rgb = mix(outColor.rgb, vec3(0.92, 0.94, 0.98), snowW);
+            snowLineW = snowW;
         }
     }
 
     // <WolfViewer 2026-09-18> snow that has settled from the weather
     float cover = wolfSnowCoverWeight(vary_region_pos, vary_up, wolf_noise_offset);
+    float snowGuard = max(snowLineW, wolfBakedSnowGuard(outColor.rgb) * (1.0 - cover));
+    vec3 nvn = normalize(vary_normal);
+    vec4 wolf_spec = vec4(0.0, 0.0, 0.0, -1.0);
+    float wolf_env = 0.0;
     if (cover > 0.0)
     {
-        outColor.rgb = mix(outColor.rgb, vec3(0.92, 0.94, 0.98), cover);
+        float sparkle = wolfSnowSparkle(vary_region_pos, pos);
+        vec3 snowCol = vec3(0.92, 0.94, 0.98) + vec3(sparkle * 0.4);
+#ifdef WOLF_SNOW_TRACKS
+        float rut = 0.0, berm = 0.0, glaze = 0.0;
+        vec2 trackGrad = vec2(0.0);
+        wolfSampleSnowTracks(vary_region_pos, cover, rut, berm, glaze, trackGrad);
+        if (rut > 0.005 || berm > 0.005 || glaze > 0.005)
+        {
+            snowCol = mix(snowCol, vec3(0.73, 0.81, 0.93), clamp(rut * 0.55, 0.0, 0.65));
+            snowCol = mix(snowCol, vec3(0.97, 0.98, 1.00), clamp(berm * 0.45, 0.0, 0.50));
+            vec3 trackN = normalize(normal_matrix * normalize(vec3(-trackGrad * 2.2, 1.0)));
+            nvn = normalize(mix(nvn, trackN, clamp((rut + berm) * 0.85, 0.0, 0.90)));
+            if (glaze > 0.02)
+            {
+                wolf_spec = vec4(vec3(0.18 * glaze), mix(-1.0, 0.68, glaze));
+                wolf_env = max(wolf_env, 0.16 * glaze);
+            }
+        }
+#endif
+        outColor.rgb = mix(outColor.rgb, snowCol, cover);
     }
     // </WolfViewer>
 
@@ -576,12 +602,20 @@ void main()
     outColor.rgb *= 1.0 + wolfCaustic(vary_region_pos);
     // </WolfViewer>
 
+    float wetDamp = 0.0, puddleMask = 0.0;
+    vec2 rippleSlope = vec2(0.0), puddleFx = vec2(0.0);
+    wolfRainSurface(vary_region_pos, vary_up, vary_ao, max(cover, snowLineW), length(pos), wetDamp, puddleMask, rippleSlope, puddleFx);
+    vec3 puddleN = normalize(normal_matrix * normalize(vec3(-rippleSlope, 1.0)));
+    vec3 wSpec = wolf_spec.rgb;
+    float wGloss = wolf_spec.a;
+    wolfApplyLegacyPuddle(outColor.rgb, nvn, puddleN, pos, wetDamp, puddleMask, puddleFx, snowGuard, wSpec, wGloss, wolf_env);
+    wolf_spec = vec4(wSpec, wGloss);
+
     outColor.a = 0.0; // yes, downstream atmospherics
 
     frag_data[0] = max(outColor, vec4(0));
-    frag_data[1] = vec4(0.0,0.0,0.0,-1.0);
-    vec3 nvn = normalize(vary_normal);
-    frag_data[2] = encodeNormal(nvn.xyz, 0, GBUFFER_FLAG_HAS_ATMOS);
+    frag_data[1] = wolf_spec;
+    frag_data[2] = encodeNormal(nvn.xyz, wolf_env, GBUFFER_FLAG_HAS_ATMOS);
 
 #if defined(HAS_EMISSIVE)
     frag_data[3] = vec4(0);

@@ -270,16 +270,21 @@ public:
     // WHERE NOT: a roof grid of SHELTER_N x SHELTER_N cells round the camera, each rayed from
     // above (the precipitation's own roof test, kept here so it lives on while the cover melts);
     // ground with something above it gets none. Beyond the grid the ground counts as open.
-    static constexpr S32 SHELTER_N = 32;
+    static constexpr S32 SHELTER_N = 64;
     static constexpr F32 SHELTER_HALF_M = 70.f;      // the snow box: 140 m round the camera
-    static constexpr S32 SHELTER_RAYS_PER_FRAME = 12;
+    static constexpr S32 SHELTER_RAYS_PER_FRAME = 48;
     static constexpr F32 SHELTER_HEADROOM_M = 0.6f;  // a hit this far above the ground is a roof
     static F32  snowCoverStep(F32 cover, bool snowing, S32 level, F32 dt, bool hold_cold = false, F32 melt_scale = 1.f);   // pure, for tests
     static bool sheltered(F32 landing_z, F32 ground_z);
     F32  snowCover() const { return mSnowCover; }
-    /** Terrain draw pools: the cover, the roof grid and where it sits, region metres. */
+    F32  rainWetness() const { return mRainWetness; }
+    F32  rainIntensity() const { return mRainIntensity; }
+    F32  avatarSnow() const { return mAvatarSnow; }
+    /** Terrain draw pools: the cover, rain wetness/puddles, the roof grid and where it sits, region metres. */
     void bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp);
     void unbindSnowCover(LLGLSLShader* shader);
+    /** Avatar/attachment shaders: outdoor snowfall accumulation + active rain sheen. */
+    void bindAvatarWeather(LLGLSLShader* shader);
     // </WolfViewer>
     /** Menu tick: is this mode what is ACTUALLY falling now (preview, parcel, region or user)? */
     bool isOn(Mode m) const { return modeOf(mActive.mKind) == m; }
@@ -371,6 +376,9 @@ private:
     bool mSharedEnv = true;
     void updateShelter();
     F32  mSnowCover = 0.f;
+    F32  mRainWetness = 0.f;
+    F32  mRainIntensity = 0.f;
+    F32  mAvatarSnow = 0.f;
     F64  mCoverLast = 0.0;
     // <WolfViewer 2026-09-26> The snow on the ground belongs to the region it fell in. After a
     // region change it is HELD (neither building nor melting) until the new region's weather

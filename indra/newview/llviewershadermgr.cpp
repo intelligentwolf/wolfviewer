@@ -42,6 +42,7 @@
 #include "llsky.h"
 
 #include "pipeline.h"
+#include "wolfsnowtracks.h"
 #include "wolfstaticshadowbatch.h"   // [W107 STATIC BATCH 2026-11-14/] supported(): whether its shader is built
 
 #include "llfile.h"
@@ -104,7 +105,7 @@ static S32 terrain_sampler_count(S32 detail)
     if (detail >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS) { n += 4; }
     if (detail >= TERRAIN_PBR_DETAIL_NORMAL)             { n += 4; }
     if (detail >= TERRAIN_PBR_DETAIL_EMISSIVE)           { n += 4; }
-    return n + 2 + 7 + 1;                                       // WolfViewer caustics + paint + shelter
+    return n + 2 + 7 + 1 + (WolfSnowTracks::supported() ? 1 : 0); // caustics + paint + shelter + snow tracks
 }
 
 // Lower the PBR terrain detail level until the fragment shader fits the GPU's sampler budget.
@@ -350,6 +351,8 @@ LLGLSLShader        gWolfFFTButterflyProgram;
 LLGLSLShader        gWolfFFTFinalProgram;
 LLGLSLShader        gWolfWakeDecayProgram;
 LLGLSLShader        gWolfWakeStampProgram;
+LLGLSLShader        gWolfSnowTrackDecayProgram;
+LLGLSLShader        gWolfSnowTrackStampProgram;
 LLGLSLShader        gWolfSurfCurlProgram;
 LLGLSLShader        gWolfGodRaysProgram;
 LLGLSLShader        gWolfCloudDeckProgram;   // <WolfViewer 2026-10-07/>
@@ -1286,6 +1289,8 @@ bool LLViewerShaderMgr::loadShadersWater()
         gWolfFFTFinalProgram.unload();
         gWolfWakeDecayProgram.unload();
         gWolfWakeStampProgram.unload();
+        gWolfSnowTrackDecayProgram.unload();
+        gWolfSnowTrackStampProgram.unload();
         gWolfSurfCurlProgram.unload();
         // </WolfViewer>
         return true;
@@ -1389,6 +1394,8 @@ bool LLViewerShaderMgr::loadShadersWater()
         { &gWolfFFTFinalProgram,     "Wolf FFT Final Shader",     "environment/wolffftV.glsl",       "environment/wolffftFinalF.glsl" },
         { &gWolfWakeDecayProgram,    "Wolf Wake Decay Shader",    "environment/wolffftV.glsl",       "environment/wolfwakeDecayF.glsl" },
         { &gWolfWakeStampProgram,    "Wolf Wake Stamp Shader",    "environment/wolfwakeStampV.glsl", "environment/wolfwakeStampF.glsl" },
+        { &gWolfSnowTrackDecayProgram, "Wolf Snow Track Decay Shader", "environment/wolffftV.glsl",         "environment/wolfsnowtrackDecayF.glsl" },
+        { &gWolfSnowTrackStampProgram, "Wolf Snow Track Stamp Shader", "environment/wolfsnowtrackStampV.glsl", "environment/wolfsnowtrackStampF.glsl" },
         // [SURF 2026-09-07 phase 2] the barrel ribbons, drawn in the scene (wolfsurfcurl.cpp)
         { &gWolfSurfCurlProgram,     "Wolf Surf Curl Shader",     "environment/wolfsurfcurlV.glsl",  "environment/wolfsurfcurlF.glsl" },
     };
@@ -2071,6 +2078,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
             shader->addPermutation("TERRAIN_PLANAR_TEXTURE_SAMPLE_COUNT", llformat("%d", mapping));
 
             add_common_permutations(shader);
+            if (WolfSnowTracks::supported())
+            {
+                shader->addPermutation("WOLF_SNOW_TRACKS", "1");
+            }
 
             success = success && shader->createShader();
             llassert(success);
@@ -2901,6 +2912,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         if (WolfTerrainLayers::supported())
         {
             gDeferredTerrainProgram.addPermutation("WOLF_TERRAIN_LAYERS", "1");
+        }
+        if (WolfSnowTracks::supported())
+        {
+            gDeferredTerrainProgram.addPermutation("WOLF_SNOW_TRACKS", "1");
         }
 
         gDeferredTerrainProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];

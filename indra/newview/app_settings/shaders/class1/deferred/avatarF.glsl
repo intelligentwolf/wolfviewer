@@ -30,6 +30,9 @@ out vec4 frag_data[4];
 uniform sampler2D diffuseMap;
 
 uniform float minimum_alpha;
+uniform mat4 inv_modelview;
+uniform float wolf_avatar_snow;
+uniform float wolf_avatar_wet;
 
 in vec3 vary_normal;
 in vec2 vary_texcoord0;
@@ -49,10 +52,21 @@ void main()
         discard;
     }
 
-    frag_data[0] = vec4(diff.rgb, 0.0);
-    frag_data[1] = vec4(0,0,0,0);
     vec3 nvn = normalize(vary_normal);
-    frag_data[2] = encodeNormal(nvn.xyz, 0, GBUFFER_FLAG_HAS_ATMOS);
+    vec3 wnorm = (inv_modelview * vec4(nvn, 0.0)).xyz;
+    float wlen = length(wnorm);
+    float up = (wlen > 1e-5) ? clamp(wnorm.z / wlen, 0.0, 1.0) : 0.0;
+    float av_snow = clamp(wolf_avatar_snow * smoothstep(0.32, 0.78, up), 0.0, 0.72);
+    float av_wet  = clamp(wolf_avatar_wet * smoothstep(0.10, 0.65, up), 0.0, 1.0) * (1.0 - av_snow);
+
+    vec3 col = diff.rgb * mix(1.0, 0.72, av_wet);
+    col = mix(col, vec3(0.92, 0.94, 0.98), av_snow);
+    vec4 spec_out = (av_wet > 0.001) ? vec4(vec3(0.24 * av_wet), mix(0.0, 0.86, av_wet)) : vec4(0.0);
+    float env = 0.30 * av_wet;
+
+    frag_data[0] = vec4(col, 0.0);
+    frag_data[1] = spec_out;
+    frag_data[2] = encodeNormal(nvn.xyz, env, GBUFFER_FLAG_HAS_ATMOS);
 
 #if defined(HAS_EMISSIVE)
     frag_data[3] = vec4(0);

@@ -38,7 +38,6 @@ vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 vec3 linear_to_srgb(vec3 c);
 
 #if !defined(HAS_SKIN) && !defined(IS_HUD)
-uniform mat4 inv_modelview;
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
 #endif
 
@@ -48,17 +47,25 @@ void main()
     vec3 col = vertex_color.rgb * diffuseLookup(vary_texcoord0.xy).rgb;
     vec3 nvn = normalize(vary_normal);
     float wolf_env = vertex_color.a;
+    vec3 spec = vec3(wolf_env);
+    float wolf_gloss = wolf_env;
 #if !defined(HAS_SKIN) && !defined(IS_HUD)
-    float wolf_sc = wolfSnowCoverView(inv_modelview, vary_position, nvn);
+    float wolf_sc = wolfSnowCoverView(vary_position, nvn);
+    float snowGuard = wolfBakedSnowGuard(col) * (1.0 - wolf_sc);
     col = mix(col, vec3(0.92, 0.94, 0.98), wolf_sc);
     wolf_env *= (1.0 - wolf_sc);
+    spec = vec3(wolf_env);
+    wolf_gloss = wolf_env;
+
+    float wetDamp = 0.0, puddleMask = 0.0;
+    vec2 puddleFx = vec2(0.0);
+    vec3 puddleN = nvn;
+    wolfRainSurfaceView(vary_position, nvn, wolf_sc, wetDamp, puddleMask, puddleN, puddleFx);
+    wolfApplyLegacyPuddle(col, nvn, puddleN, vary_position, wetDamp, puddleMask, puddleFx, snowGuard, spec, wolf_gloss, wolf_env);
 #endif
 
-    vec3 spec;
-    spec.rgb = vec3(wolf_env);
-
     frag_data[0] = vec4(col, 0.0);
-    frag_data[1] = vec4(spec, wolf_env); // spec
+    frag_data[1] = vec4(spec, wolf_gloss); // spec
     frag_data[2] = encodeNormal(nvn.xyz, wolf_env, GBUFFER_FLAG_HAS_ATMOS);
 
 #if defined(HAS_EMISSIVE)

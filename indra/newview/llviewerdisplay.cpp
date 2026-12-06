@@ -2297,7 +2297,8 @@ void render_disconnected_background()
     gUIProgram.bind();
 
     gGL.color4f(1.f, 1.f, 1.f, 1.f);
-    if (!gDisconnectedImagep && gDisconnected)
+    static bool s_disconnected_bg_load_failed = false;
+    if (!gDisconnectedImagep && gDisconnected && !s_disconnected_bg_load_failed && !LLAppViewer::outOfMemorySignaled())
     {
         LL_INFOS() << "Loading last bitmap..." << LL_ENDL;
 
@@ -2307,13 +2308,15 @@ void render_disconnected_background()
         LLPointer<LLImagePNG> image_png = new LLImagePNG;
         if( !image_png->load(temp_str) )
         {
+            s_disconnected_bg_load_failed = true;
             //LL_INFOS() << "Bitmap load failed" << LL_ENDL;
             return;
         }
 
         LLPointer<LLImageRaw> raw = new LLImageRaw;
-        if (!image_png->decode(raw, 0.0f))
+        if (!image_png->decode(raw, 0.0f) || !raw->getData())
         {
+            s_disconnected_bg_load_failed = true;
             LL_INFOS() << "Bitmap decode failed" << LL_ENDL;
             gDisconnectedImagep = NULL;
             return;

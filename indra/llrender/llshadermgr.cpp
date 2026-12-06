@@ -1814,6 +1814,7 @@ void LLShaderMgr::initAttribsAndUniforms()
     mReservedUniforms.push_back("wolfHull");            // [WOLF DRY HULLS 2026-10-28] waterFogF.glsl, wolfdryvolumes.cpp
     mReservedUniforms.push_back("wolfFogOverlay");      // [WolfViewer 2026-10-29 ticket 349] wolftk/atmosphereLibF.glsl wolfTkNativeFog
     mReservedUniforms.push_back("wolfFogSigma");
+    mReservedUniforms.push_back("wolfSnowTrackMap");
     // </WolfViewer>
 
     llassert(mReservedUniforms.size() == END_RESERVED_UNIFORMS);

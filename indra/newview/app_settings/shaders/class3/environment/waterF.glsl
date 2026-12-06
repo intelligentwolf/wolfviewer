@@ -544,6 +544,49 @@ vec4 wolfTraceWaterSSR(vec3 pos, vec3 reflDir, vec3 upN, float maxDist)
     float conf = clamp(vig.x * vig.y * backFade * distFade * 0.85, 0.0, 0.85);
     return vec4(hitCol, conf);
 }
+
+vec4 wolfSampleScreenSky(vec3 pos, vec3 skyRefl)
+{
+    if (skyRefl.z > 0.88)
+    {
+        return vec4(0.0);
+    }
+    vec4 clip = projection_matrix * vec4(pos + skyRefl * 2400.0, 1.0);
+    if (clip.w <= 0.0)
+    {
+        return vec4(0.0);
+    }
+    vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
+    if (uv.x <= 0.006 || uv.x >= 0.994 || uv.y <= 0.006 || uv.y >= 0.994)
+    {
+        return vec4(0.0);
+    }
+    const float r = 0.006;
+    if (textureLod(depthMap, uv, 0.0).r < 0.99995
+        || textureLod(depthMap, uv + vec2( r, 0.0), 0.0).r < 0.99995
+        || textureLod(depthMap, uv + vec2(-r, 0.0), 0.0).r < 0.99995
+        || textureLod(depthMap, uv + vec2(0.0,  r), 0.0).r < 0.99995
+        || textureLod(depthMap, uv + vec2(0.0, -r), 0.0).r < 0.99995)
+    {
+        return vec4(0.0);
+    }
+    vec3 skyCol = textureLod(screenTex, uv, 0.0).rgb;
+#if __VERSION__ >= 330
+    if (any(equal(floatBitsToUint(skyCol) & uvec3(0x7F800000u), uvec3(0x7F800000u))))
+    {
+        return vec4(0.0);
+    }
+#else
+    if (any(isnan(skyCol)) || any(isinf(skyCol)))
+    {
+        return vec4(0.0);
+    }
+#endif
+    skyCol = max(skyCol, vec3(0.0));
+    vec2 vig = smoothstep(vec2(0.01), vec2(0.11), uv) * (vec2(1.0) - smoothstep(vec2(0.88), vec2(0.99), uv));
+    float backFade = 1.0 - smoothstep(0.20, 0.82, skyRefl.z);
+    return vec4(skyCol, clamp(vig.x * vig.y * backFade * 0.92, 0.0, 0.92));
+}
 #endif
 
 void generateWaveNormals(out vec3 wave1, out vec3 wave2, out vec3 wave3)
@@ -1142,6 +1185,8 @@ void main()
     float metallic = 1.0;
     float perceptualRoughness = blurMultiplier;
     float gloss      = 1 - perceptualRoughness;
+    // lldrawpoolwater.cpp doubles blurMultiplier; preserve sharp cloud/sky features in cubemap probes
+    float probeGloss = clamp(1.0 - perceptualRoughness * 0.45, 0.74, 0.98);
 
     vec3  irradiance = vec3(0);
     vec3  radiance  = vec3(0);
@@ -1149,9 +1194,9 @@ void main()
 
     // TODO: Make this an option.
 #ifdef WATER_MINIMAL
-    sampleReflectionProbesWater(irradiance, radiance, distort2, pos.xyz, wave_ibl.xyz, gloss, amblit);
+    sampleReflectionProbesWater(irradiance, radiance, distort2, pos.xyz, wave_ibl.xyz, probeGloss, amblit);
 #elif WATER_MINIMAL_PLUS
-    sampleReflectionProbes(irradiance, radiance, distort2, pos.xyz, wave_ibl.xyz, gloss, false, amblit);
+    sampleReflectionProbes(irradiance, radiance, distort2, pos.xyz, wave_ibl.xyz, probeGloss, false, amblit);
 #endif
 
     vec3 diffuseColor = vec3(0);
@@ -1188,15 +1233,26 @@ void main()
         float glintNear = nearW > 0.0 ? wolfSeaGlint(norm, v, lUnit, max(wolfSeaMss * 0.35, 0.002)) : 0.0;
         punctual = mix(glintBroad, glintNear, 0.22 * nearW) * sunlit_linear * 3.14159265 * shadow * atten;   // pi: deferredUtil.glsl M_PI (not visible in this unit)
     }
-    radiance *= df2.y;
+    radiance *= mix(df2.y, 0.94, clamp(wolf_phys, 0.0, 1.0));
 #if defined(WOLF_WATER_FULL) && defined(TRANSPARENT_WATER)
     float ssrMaxDist = min(max(wolf_far_clip, 250.0), 650.0);
-    if (wolfEarlyDepthReject > 0.5 && boundedWaterDepth <= 0.0 && vary_fall <= 0.005 && dist2 < ssrMaxDist)
+    if (wolfEarlyDepthReject > 0.5 && boundedWaterDepth <= 0.0 && vary_fall <= 0.005)
     {
-        float nTilt = mix(0.26, 0.09, smoothstep(25.0, 280.0, dist2)) * clamp(0.45 + perceptualRoughness * 1.4, 0.35, 1.0);
-        vec3 reflN = normalize(mix(up, norm, nTilt));
-        vec4 wSsr = wolfTraceWaterSSR(pos.xyz, reflect(viewVec, reflN), up, ssrMaxDist);
-        radiance = mix(radiance, wSsr.rgb, wSsr.a);
+        vec4 wSsr = vec4(0.0);
+        if (dist2 < ssrMaxDist)
+        {
+            float nTilt = mix(0.26, 0.09, smoothstep(25.0, 280.0, dist2)) * clamp(0.45 + perceptualRoughness * 1.4, 0.35, 1.0);
+            vec3 reflN = normalize(mix(up, norm, nTilt));
+            wSsr = wolfTraceWaterSSR(pos.xyz, reflect(viewVec, reflN), up, ssrMaxDist);
+        }
+        vec3 envRefl = radiance;
+        if (wSsr.a < 0.99)
+        {
+            vec3 skyN = normalize(mix(up, norm, mix(0.16, 0.06, smoothstep(20.0, 260.0, dist2))));
+            vec4 wSky = wolfSampleScreenSky(pos.xyz, reflect(viewVec, skyN));
+            envRefl = mix(radiance, wSky.rgb, wSky.a);
+        }
+        radiance = mix(envRefl, wSsr.rgb, wSsr.a);
     }
 #endif
     float baseRefl = min(1.0, df2.x);

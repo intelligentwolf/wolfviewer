@@ -169,6 +169,7 @@
 #include "wolfaltitudesky.h"  // <WolfViewer 2026-10-07/> the cloud layer to fly through
 #include "wolfenvironmentrender.h"   // [WOLF ENV 2026-10-12/] the Wolf Environment's clouds, fog and zones
 #include "wolfaurora.h"   // [WOLF AURORA 2026-10-12/]
+#include "wolfsnowtracks.h"
 #include "wolfgrid.h"   // [WOLF GRID GATE 2026-10-17/] god-ray caustics on Wolf only
 
 extern bool gSnapshot;
@@ -1450,6 +1451,7 @@ void LLPipeline::releaseGLBuffers()
     releaseLUTBuffers();
     WolfEnvironmentRender::releaseGL();   // [WOLF ENV 2026-10-12/]
     WolfAurora::releaseGL();   // [WOLF AURORA 2026-10-12/] the aurora's direction table
+    WolfSnowTracks::instance().release();
 
     mWaterDis.release();
 

@@ -3141,6 +3141,17 @@ void wolfExitProgramFilesMissing(const std::string& detail)
     _exit(WOLF_EXIT_PROGRAM_FILES_MISSING);
 }
 
+namespace
+{
+    std::atomic<bool> gOutOfMemorySignaled{false};
+    std::atomic<bool> gOutOfMemoryDialogShown{false};
+}
+
+bool LLAppViewer::outOfMemorySignaled()
+{
+    return gOutOfMemorySignaled.load(std::memory_order_acquire);
+}
+
 // Callback for LLError::LLUserWarningMsg
 void errorHandler(const std::string& title_string, const std::string& message_string, S32 code)
 {
@@ -3151,11 +3162,16 @@ void errorHandler(const std::string& title_string, const std::string& message_st
         LLAppViewer::instance()->createErrorMarker(LAST_EXEC_OTHER_CRASH);
         break;
     case LLError::LLUserWarningMsg::ERROR_BAD_ALLOC:
+        gOutOfMemorySignaled.store(true, std::memory_order_release);
         LLAppViewer::instance()->createErrorMarker(LAST_EXEC_BAD_ALLOC);
         // When system run out of memory and errorHandler gets called from a thread,
         // main thread might keep going while OSMessageBox freezes the caller.
         // Todo: handle it better, but for now disconnect to avoid making things worse
         gDisconnected = true;
+        if (gOutOfMemoryDialogShown.exchange(true, std::memory_order_acq_rel))
+        {
+            return;
+        }
         break;
     case LLError::LLUserWarningMsg::ERROR_MISSING_FILES:
         // [T943 2026-11-20] was: createErrorMarker(LAST_EXEC_MISSING_FILES), this message box, then the caller's LL_ERRS

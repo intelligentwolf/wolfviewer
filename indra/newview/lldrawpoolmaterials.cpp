@@ -98,6 +98,10 @@ void LLDrawPoolMaterials::beginDeferredPass(S32 pass)
     {
         WolfWeather::instance().bindSnowCover(mShader, gAgent.getRegion());
     }
+    else
+    {
+        WolfWeather::instance().bindAvatarWeather(mShader);
+    }
 }
 
 void LLDrawPoolMaterials::endDeferredPass(S32 pass)

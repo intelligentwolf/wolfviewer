@@ -121,10 +121,10 @@ def main() -> None:
         mac_keys = (
             "b2f45372a782c6f88734b9335755624b",  # Water Shader (#version 400, WOLF_WATER_FULL=1)
             "f72020eb49ee1e7ba49c6be54c3af6f8",  # Underwater Shader (#version 400, WOLF_WATER_FULL=1)
-            "3c5cd9f2f66b7794e0b433b771a05be6",  # Deferred PBR Terrain Shader -1 heightmap-with-noise flat
-            "8c56bb9b9ceb43c96c7d0c4023a0214d",  # Deferred PBR Terrain Shader -1 paintmap flat
-            "58ec1174dc6222af370e04134d930261",  # Deferred PBR Terrain Shader 0 heightmap-with-noise triplanar
-            "73d5155726cf6a85d9f9a505d3aa53c0",  # Deferred PBR Terrain Shader 0 paintmap triplanar
+            "fb94ce56e473dea02cb1a56350594424",  # Deferred PBR Terrain Shader -1 heightmap-with-noise flat (WOLF_SNOW_TRACKS=1)
+            "ea608986fb5bef416c75c99373f22b91",  # Deferred PBR Terrain Shader -1 paintmap flat (WOLF_SNOW_TRACKS=1)
+            "ffdf6857000381ef2f42b2341968d9ee",  # Deferred PBR Terrain Shader 0 heightmap-with-noise triplanar (WOLF_SNOW_TRACKS=1)
+            "c0f69cd46c5bf06dec339d02e2dd75c3",  # Deferred PBR Terrain Shader 0 paintmap triplanar (WOLF_SNOW_TRACKS=1)
         )
         for key in mac_keys:
             assert key in manifest, f"Missing macOS 32-unit SPIR-V key {key} in spv/manifest.json"

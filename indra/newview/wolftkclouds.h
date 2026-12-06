@@ -217,6 +217,7 @@ namespace WolfTk
         bool loadShaders(S32 shader_level);
         void unloadShaders();
         bool shadersReady() const;
+        bool readyForProbes() const;
 
         /** The main view: shadow pass + its resolve, clouds pass + its resolve (CloudsEffect.update). */
         bool render(const Atmosphere& atmosphere, const CloudsFrame& frame);

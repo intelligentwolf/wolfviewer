@@ -71,6 +71,7 @@ static LLGLSLShader* sShader = NULL;
 #include "wolfterrainlayers.h"  // [WOLF TERRAIN TEXTURES 2026-10-16]
 #include "wolfgrid.h"           // [WOLF GRID GATE 2026-10-17/] caustics on Wolf only
 #include "wolfweather.h"   // <WolfViewer 2026-09-18/> snow cover on the terrain
+#include "wolfsnowtracks.h"
 extern bool gCubeSnapshot;   // Source: lldrawpoolwater.cpp:56 — the same extern the water pool uses
 static void wolf_bind_caustics(LLGLSLShader* shader, LLViewerRegion* regionp)
 {
@@ -178,6 +179,7 @@ void LLDrawPoolTerrain::prerender()
     static LLCachedControl<S32> render_terrain_pbr_detail(gSavedSettings, "RenderTerrainPBRDetail");
     // <WolfViewer 2026-09-12> must match the level the shader was compiled at
     sPBRDetailMode = clamp_terrain_detail_to_texture_units(render_terrain_pbr_detail);
+    WolfSnowTracks::instance().update(gFrameIntervalSeconds);
 }
 
 void LLDrawPoolTerrain::boostTerrainDetailTextures()
@@ -497,6 +499,7 @@ void LLDrawPoolTerrain::renderFullShaderTextures()
     WolfTerrainPaint::instance().bind(shader, regionp);
     WolfTerrainLayers::instance().bind(shader, regionp);   // <WolfViewer 2026-10-16/> the eight Wolf layers, or wolf_layers_on = 0
     WolfWeather::instance().bindSnowCover(shader, regionp);   // <WolfViewer 2026-09-18/> snow on the ground   // [TERRAIN PAINT 2026-09-10] painted roads/tracks
+    WolfSnowTracks::instance().bind(shader, regionp);
     // </WolfViewer>
 
     LLSettingsWater::ptr_t pwater = LLEnvironment::instance().getCurrentWater();
@@ -537,6 +540,7 @@ void LLDrawPoolTerrain::renderFullShaderTextures()
     WolfTerrainPaint::instance().unbind(sShader);
     WolfTerrainLayers::instance().unbind(sShader);   // <WolfViewer 2026-10-16/>
     WolfWeather::instance().unbindSnowCover(sShader);   // <WolfViewer 2026-09-18/>   // [TERRAIN PAINT 2026-09-10]
+    WolfSnowTracks::instance().unbind(sShader);
     // Disable multitexture
     sShader->disableTexture(LLViewerShaderMgr::TERRAIN_ALPHARAMP);
     sShader->disableTexture(LLViewerShaderMgr::TERRAIN_DETAIL0);
@@ -758,6 +762,7 @@ void LLDrawPoolTerrain::renderFullShaderPBR(bool use_local_materials)
     WolfTunnels::bindTerrain(shader, regionp);   // <WolfViewer 2026-10-21/> no ground drawn inside tunnel boxes
     WolfTerrainPaint::instance().bind(shader, regionp);
     WolfWeather::instance().bindSnowCover(shader, regionp);   // <WolfViewer 2026-09-18/> snow on the ground
+    WolfSnowTracks::instance().bind(shader, regionp);
 
     //
     // GLTF uniforms
@@ -806,6 +811,7 @@ void LLDrawPoolTerrain::renderFullShaderPBR(bool use_local_materials)
 
     WolfTerrainPaint::instance().unbind(sShader);
     WolfWeather::instance().unbindSnowCover(sShader);   // <WolfViewer 2026-09-18/>   // [TERRAIN PAINT 2026-09-10]
+    WolfSnowTracks::instance().unbind(sShader);
 
     // Disable multitexture
 

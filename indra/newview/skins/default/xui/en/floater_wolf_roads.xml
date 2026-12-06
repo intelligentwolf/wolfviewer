@@ -1,0 +1,301 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!--
+  WolfViewer: Build Roads, Bridges & Tunnels (wolffloaterroads.cpp)
+  Persona: A landowner or builder on Wolf Territories who wants to connect hills, rivers, and valleys with smooth roads.
+  Story: "I click out a road route across hills, rivers, or ravines — seeing bridges and tunnels previewed automatically — and click Build Road to lay it in under a minute."
+  Flow: 1. Click waypoints on the land (Look down toggles overhead view, Backspace/Undo removes last point).
+        2. Pick Mode (Auto Bridges & Tunnels / Ground / Bridge / Tunnel), Surface Style, Width, and Max Grade.
+        3. Click Build Road (bottom right). Click Undo Last Road (bottom left, separated) to cleanly remove it if needed.
+-->
+<floater
+ can_close="true"
+ can_minimize="true"
+ can_resize="false"
+ height="476"
+ layout="topleft"
+ name="wolf_roads"
+ help_topic="wolf_roads"
+ save_rect="true"
+ single_instance="true"
+ title="Build Roads, Bridges &amp; Tunnels"
+ width="500">
+    <scroll_container
+     border_visible="false"
+     follows="all"
+     height="476"
+     layout="topleft"
+     left="0"
+     mouse_opaque="false"
+     name="roads_scroll"
+     opaque="false"
+     reserve_scroll_corner="false"
+     top="0"
+     width="500">
+        <panel
+         background_visible="false"
+         follows="left|top"
+         height="476"
+         layout="topleft"
+         left="0"
+         mouse_opaque="false"
+         name="roads_content"
+         top="0"
+         width="500">
+            <text
+             follows="left|top"
+             font="SansSerifBold"
+             height="38"
+             layout="topleft"
+             left="16"
+             name="roads_hint"
+             top="24"
+             width="468"
+             word_wrap="true">1. Click points on the ground to lay out your road, across rivers, valleys, or hills.</text>
+
+            <button
+             follows="left|top"
+             height="26"
+             label="Undo last point"
+             layout="topleft"
+             left="16"
+             name="roads_undo_pt"
+             top="68"
+             width="136"
+             tool_tip="Remove the most recent waypoint (Backspace)" />
+            <button
+             follows="left|top"
+             height="26"
+             label="Start over"
+             layout="topleft"
+             left="160"
+             name="roads_clear"
+             top="68"
+             width="104"
+             tool_tip="Clear all waypoints from this plan (asks inside the window first)" />
+            <button
+             follows="left|top"
+             height="26"
+             label="Look down"
+             layout="topleft"
+             left="356"
+             name="roads_top_view"
+             top="68"
+             width="128"
+             tool_tip="Tilt camera overhead so clicks land cleanly on terrain" />
+
+            <!-- Inline confirmation bar (never a modal dialog) -->
+            <text
+             follows="left|top"
+             font="SansSerifBold"
+             height="32"
+             layout="topleft"
+             left="16"
+             name="roads_ask_text"
+             top="102"
+             visible="false"
+             width="320"
+             word_wrap="true" />
+            <button
+             follows="left|top"
+             height="26"
+             label="Yes"
+             layout="topleft"
+             left="344"
+             name="roads_ask_yes"
+             top="104"
+             visible="false"
+             width="66" />
+            <button
+             follows="left|top"
+             height="26"
+             label="No"
+             layout="topleft"
+             left="418"
+             name="roads_ask_no"
+             top="104"
+             visible="false"
+             width="66" />
+
+            <text
+             follows="left|top"
+             font="SansSerifBold"
+             height="18"
+             layout="topleft"
+             left="16"
+             name="roads_setup_heading"
+             top="142"
+             width="468">2. Road, Bridge &amp; Tunnel Settings</text>
+
+            <text
+             follows="left|top"
+             height="20"
+             layout="topleft"
+             left="16"
+             name="roads_mode_label"
+             top="168"
+             width="92">Span mode:</text>
+            <combo_box
+             follows="left|top"
+             height="22"
+             layout="topleft"
+             left="112"
+             name="roads_mode"
+             top="166"
+             width="206"
+             tool_tip="Auto places bridges over water or deep valleys and tunnels under steep mountain ridges">
+                <combo_box.item label="Auto (Bridges &amp; Tunnels)" name="auto" value="0" />
+                <combo_box.item label="Road on Ground" name="ground" value="1" />
+                <combo_box.item label="Bridge Span" name="bridge" value="2" />
+                <combo_box.item label="Mountain Tunnel" name="tunnel" value="3" />
+            </combo_box>
+
+            <text
+             follows="left|top"
+             height="20"
+             layout="topleft"
+             left="328"
+             name="roads_width_label"
+             top="168"
+             width="74">Width (m):</text>
+            <spinner
+             decimal_digits="1"
+             follows="left|top"
+             height="22"
+             increment="0.5"
+             label_width="0"
+             layout="topleft"
+             left="406"
+             max_val="16.0"
+             min_val="4.0"
+             name="roads_width"
+             top="166"
+             value="6.5"
+             width="78"
+             tool_tip="Carriageway width in metres (4.0 to 16.0 m)" />
+
+            <text
+             follows="left|top"
+             height="20"
+             layout="topleft"
+             left="16"
+             name="roads_style_label"
+             top="198"
+             width="92">Surface style:</text>
+            <combo_box
+             follows="left|top"
+             height="22"
+             layout="topleft"
+             left="112"
+             name="roads_style"
+             top="196"
+             width="206"
+             tool_tip="Choose road surface finish and architectural trim">
+                <combo_box.item label="Asphalt Highway" name="asphalt" value="0" />
+                <combo_box.item label="Cobblestone Street" name="cobble" value="1" />
+                <combo_box.item label="Timber Deck" name="timber" value="2" />
+                <combo_box.item label="Country Gravel" name="gravel" value="3" />
+            </combo_box>
+
+            <text
+             follows="left|top"
+             height="20"
+             layout="topleft"
+             left="328"
+             name="roads_grade_label"
+             top="198"
+             width="74">Max slope:</text>
+            <spinner
+             decimal_digits="0"
+             follows="left|top"
+             height="22"
+             increment="1"
+             label_width="0"
+             layout="topleft"
+             left="406"
+             max_val="30"
+             min_val="6"
+             name="roads_max_grade"
+             top="196"
+             value="16"
+             width="78"
+             tool_tip="Steeper slopes than this percentage trigger warnings and bridge/tunnel grading" />
+
+            <check_box
+             follows="left|top"
+             height="20"
+             initial_value="true"
+             label="Sidewalks &amp; raised kerbs"
+             layout="topleft"
+             left="16"
+             name="roads_sidewalks"
+             top="230"
+             width="220"
+             tool_tip="Add raised stone or timber kerbs along road edges" />
+            <check_box
+             follows="left|top"
+             height="20"
+             initial_value="true"
+             label="Street &amp; tunnel lights"
+             layout="topleft"
+             left="248"
+             name="roads_lights"
+             top="230"
+             width="236"
+             tool_tip="Place warm streetlamps and tunnel vault lights automatically along the route" />
+            <check_box
+             follows="left|top"
+             height="20"
+             initial_value="true"
+             label="Smooth &amp; grade terrain under ground sections"
+             layout="topleft"
+             left="16"
+             name="roads_terraform"
+             top="256"
+             width="468"
+             tool_tip="Level terrain neatly to meet the road bed on land you hold" />
+
+            <text
+             follows="left|top"
+             height="52"
+             layout="topleft"
+             left="16"
+             name="roads_summary"
+             top="288"
+             width="468"
+             word_wrap="true">No waypoints placed yet.</text>
+
+            <text
+             follows="left|top"
+             height="48"
+             layout="topleft"
+             left="16"
+             name="roads_status"
+             top="346"
+             width="468"
+             word_wrap="true" />
+
+            <!-- Fitts's law separation between destructive Undo and primary Build Road CTA -->
+            <button
+             follows="left|top"
+             height="34"
+             label="Undo Last Road"
+             layout="topleft"
+             left="16"
+             name="roads_undo_build"
+             top="410"
+             width="148"
+             tool_tip="Move the last built road, bridge, and tunnel parts to Trash and restore terrain" />
+            <button
+             follows="left|top"
+             font="SansSerifLarge"
+             height="34"
+             label="Build Road"
+             layout="topleft"
+             left="336"
+             name="roads_build"
+             top="410"
+             width="148"
+             tool_tip="Grade terrain, open tunnels, and construct the planned road in-world" />
+        </panel>
+    </scroll_container>
+</floater>

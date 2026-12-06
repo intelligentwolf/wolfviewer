@@ -80,6 +80,8 @@ uniform vec4  wolf_aurora_arc_pos;  // xyz: the three arcs' footpoint distances 
 uniform vec4  wolf_aurora_vert[64]; // (G, R, B, P) kR per km per erg cm-2 s-1 at h_i = 80 + 320 (i/63)^2 km
 uniform vec3  wolf_aurora_main;     // the owner's colour for the main (green line) band, linear, Y = 1; 0 = natural
 uniform vec4  wolf_aurora_lut;      // x, y: the band's footpoint extent km; z: the pass number (the jitter); w: the table's size
+uniform sampler2D uPrev;            // ping-pong previous LUT strip/accumulation
+uniform vec4  wolf_aurora_accum;    // x y0, y y1, z alpha, w 1=accumulate previous rows
 
 #define WA_R      6371.0             // km, mean Earth radius (as skyF.glsl's sea)
 #define WA_H0     80.0               // km, the shell's bottom (Pfaff 2012 section 5.1: 80-250 km)
@@ -162,7 +164,10 @@ float waFold(float u, float k, float act, float t, float fu)
 {
     float m = waNoise(u / 150.0 + k * 13.17 - t * mix(0.2, 2.0, act) / 150.0) * 2.0 - 1.0;
     float f = waNoise(u / 10.0 + k * 7.73 + t * mix(0.5, 3.0, act) / 10.0) * 2.0 - 1.0;
-    return m * mix(3.0, 40.0, act) * exp(-fu * fu / (150.0 * 150.0)) + f * mix(0.3, 4.0, act) * exp(-fu * fu / 100.0);
+    float v = waNoise(u / 42.0 - k * 5.31 + t * mix(0.6, 2.8, act) / 42.0) * 2.0 - 1.0;
+    return m * mix(3.0, 40.0, act) * exp(-fu * fu / (150.0 * 150.0))
+         + f * mix(0.3, 4.0, act) * exp(-fu * fu / 100.0)
+         + v * smoothstep(0.35, 0.95, act) * 9.0 * exp(-fu * fu / (42.0 * 42.0));
 }
 
 // Rays: field-aligned striations of km scale (curls ~1 km, Trondsen & Cogger 1998; vortices seen
@@ -229,7 +234,10 @@ void waArc(inout vec4 e, inout vec3 rgbMain, float da, float db, float w, float 
     float sv = sqrt(WA_SIG_ENV * WA_SIG_ENV + foot * foot);
     float tc = clamp(da / (da - db + 1e-9), 0.0, 1.0);    // where the ray crosses the sheet
     float ux = mix(ua, ub, tc);
-    vec4 vv = waVert(mix(ha, hb, tc));
+    float hx = mix(ha, hb, tc);
+    vec4 vv = waVert(hx);
+    // High-altitude sunlit/substorm 427.8 nm N2+ violet-blue rays intensify on tall curtains
+    vv.z *= 1.0 + smoothstep(0.35, 0.95, act) * smoothstep(180.0, 320.0, hx) * 0.45;
     float sheet = ((1.0 - WA_W_FIL) * waSheet(da, db, sv, ds) + WA_W_FIL * waSheet(da, db, sf, ds)) * waRays(ux, k, act, t, foot);
     vec4 c = w * vv * vec4(sheet, waSheet(da, db, sr, ds), sheet, sheet);
     if (fantasy)
@@ -335,14 +343,23 @@ vec3 waMarch(vec3 dir, out float scotopic)
 
 void main()
 {
-    // WolfAurora::frameUpdate draws a strip of the table's rows a frame (its viewport), the whole
-    // table when it is new
+    if (wolf_aurora_accum.w > 0.5 && (gl_FragCoord.y < wolf_aurora_accum.x || gl_FragCoord.y >= wolf_aurora_accum.y))
+    {
+        frag_color = texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0);
+        return;
+    }
     vec2 uv = gl_FragCoord.xy / wolf_aurora_lut.w;
     if (dot(uv * 2.0 - 1.0, uv * 2.0 - 1.0) > 1.0 + 4.0 / wolf_aurora_lut.w) { frag_color = vec4(0.0); return; }   // below the horizon
     vec3 dir = waLutDir(uv);
     float scot;
     vec3 rad = waMarch(dir, scot);
-    frag_color = vec4(rad, scot) * WA_LUT_SCALE;
+    vec4 cur = vec4(rad, scot) * WA_LUT_SCALE;
+    if (wolf_aurora_accum.w > 0.5)
+    {
+        vec4 prev = texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0);
+        cur = mix(prev, cur, wolf_aurora_accum.z);
+    }
+    frag_color = cur;
 }
 
 #else   // the sky shaders: read the table

@@ -223,6 +223,8 @@ extern LLGLSLShader         gWolfFFTButterflyProgram;
 extern LLGLSLShader         gWolfFFTFinalProgram;
 extern LLGLSLShader         gWolfWakeDecayProgram;
 extern LLGLSLShader         gWolfWakeStampProgram;
+extern LLGLSLShader         gWolfSnowTrackDecayProgram;
+extern LLGLSLShader         gWolfSnowTrackStampProgram;
 extern LLGLSLShader         gWolfSurfCurlProgram;   // [SURF 2026-09-07 phase 2] wolfsurfcurl.cpp
 extern LLGLSLShader         gWolfGodRaysProgram;
 extern LLGLSLShader         gWolfCloudDeckProgram;   // <WolfViewer 2026-10-07/> the cloud layer to fly through

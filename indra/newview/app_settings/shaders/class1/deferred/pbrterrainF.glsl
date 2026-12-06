@@ -143,6 +143,10 @@ uniform vec4 minimum_alphas; // PBR alphaMode: MASK, See: mAlphaCutoff, setAlpha
 
 in vec3 vary_position;
 in vec3 vary_region_pos;   // <WolfViewer 2026-09-06>
+in vec3 vary_vertex_normal;
+in float vary_ao;
+uniform mat3 normal_matrix;
+vec3 srgb_to_linear(vec3 col);
 // <WolfViewer 2026-09-06> caustics — see terrainF.glsl for the derivation; same function.
 uniform sampler2D wolfCausticTex0;
 uniform sampler2D wolfCausticTex1;
@@ -628,10 +632,41 @@ void main()
 // Matte plastic potato terrain
 #define mix_orm vec3(1.0, 1.0, 0.0)
 #endif
-    // <WolfViewer> painted roads, then the snow settled on them and the ground, then caustics
-    vec3 wolf_col = wolfSnowCover(wolfTerrainPaint(pbr_mix.col.xyz, vary_region_pos.xy), vary_region_pos, vary_normal.z);
+    // <WolfViewer> painted roads, snow settled on terrain/roads, micro-sparkle, and rain wetness/puddles
+    vec3 wolf_col = wolfTerrainPaint(pbr_mix.col.xyz, vary_region_pos.xy);
+    vec3 wolf_orm = mix_orm.rgb;
+    float wolf_up = clamp(normalize(vary_vertex_normal).z, 0.0, 1.0);
+    float wolf_sc = wolfSnowCoverWeight(vary_region_pos, wolf_up, vec2(0.0));
+    float snowGuard = wolfBakedSnowGuardLinear(wolf_col) * (1.0 - wolf_sc);
+    if (wolf_sc > 0.0)
+    {
+        float sparkle = wolfSnowSparkle(vary_region_pos, vary_position);
+        vec3 snow_lin = srgb_to_linear(vec3(0.92, 0.94, 0.98)) + vec3(sparkle * 0.45);
+        float snow_rough = 0.72 - sparkle * 0.35;
+#ifdef WOLF_SNOW_TRACKS
+        float rut = 0.0, berm = 0.0, glaze = 0.0;
+        vec2 trackGrad = vec2(0.0);
+        wolfSampleSnowTracks(vary_region_pos, wolf_sc, rut, berm, glaze, trackGrad);
+        if (rut > 0.005 || berm > 0.005 || glaze > 0.005)
+        {
+            snow_lin = mix(snow_lin, srgb_to_linear(vec3(0.73, 0.81, 0.93)), clamp(rut * 0.55, 0.0, 0.65));
+            snow_lin = mix(snow_lin, srgb_to_linear(vec3(0.97, 0.98, 1.00)), clamp(berm * 0.45, 0.0, 0.50));
+            snow_rough = mix(snow_rough, 0.14, clamp(glaze * 0.85, 0.0, 0.90));
+            vec3 trackN = normalize(normal_matrix * normalize(vec3(-trackGrad * 2.2, 1.0)));
+            tnorm = normalize(mix(tnorm, trackN, clamp((rut + berm) * 0.85 * wolf_sc, 0.0, 0.90)));
+        }
+#endif
+        wolf_col = mix(wolf_col, snow_lin, wolf_sc);
+        wolf_orm.g = mix(wolf_orm.g, snow_rough, wolf_sc);
+        wolf_orm.b = mix(wolf_orm.b, 0.0, wolf_sc);
+    }
+    float wetDamp = 0.0, puddleMask = 0.0;
+    vec2 rippleSlope = vec2(0.0), puddleFx = vec2(0.0);
+    wolfRainSurface(vary_region_pos, wolf_up, vary_ao, wolf_sc, length(vary_position), wetDamp, puddleMask, rippleSlope, puddleFx);
+    vec3 puddleN = normalize(normal_matrix * normalize(vec3(-rippleSlope, 1.0)));
+    wolfApplyPbrPuddle(wolf_col, tnorm, puddleN, wetDamp, puddleMask, puddleFx, 1.0 - snowGuard, wolf_orm);
     frag_data[0] = max(vec4(wolf_col * (1.0 + wolfCaustic(vary_region_pos)), 0.0), vec4(0));   // Diffuse
-    frag_data[1] = max(vec4(mix_orm.rgb, base_color_factor_alpha), vec4(0));                                    // PBR linear packed Occlusion, Roughness, Metal.
+    frag_data[1] = max(vec4(wolf_orm, base_color_factor_alpha), vec4(0));                     // PBR linear packed Occlusion, Roughness, Metal.
     frag_data[2] = encodeNormal(tnorm, 0, GBUFFER_FLAG_HAS_PBR); // normal, flags
 
 #if defined(HAS_EMISSIVE)

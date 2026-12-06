@@ -264,6 +264,7 @@ public:
     // Good chance of viewer crashing either way, but better than alternatives.
     // Note: mQuitRequested can be aborted by user.
     void outOfMemorySoftQuit();
+    static bool outOfMemorySignaled();
 
 #ifdef LL_DISCORD
     static void initDiscordSocial();

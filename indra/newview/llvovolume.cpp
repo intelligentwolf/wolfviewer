@@ -32,6 +32,7 @@
 
 #include <sstream>
 
+#include "indra_constants.h"
 #include "llviewercontrol.h"
 #include "lldir.h"
 #include "llflexibleobject.h"
@@ -5070,7 +5071,17 @@ bool LLVOVolume::lineSegmentIntersect(const LLVector4a& start, const LLVector4a&
 
         for (S32 i = start_face; i < end_face; ++i)
         {
-            if (!special_cursor && !pick_transparent && getTE(i) && getTE(i)->getColor().mV[3] == 0.f)
+            const LLTextureEntry* pre_te = getTE(i);
+            if (LLVOVolume::sWolfRoofProbe && pre_te)
+            {
+                const LLUUID& tid = pre_te->getID();
+                static const LLUUID sUiInvisible("f54a0c32-3cd1-d49a-5b4f-7b792bebc204");
+                if (pre_te->getColor().mV[3] <= 0.05f || tid == IMG_TRANSPARENT || tid == IMG_INVISIBLE || tid == sUiInvisible)
+                {
+                    continue;
+                }
+            }
+            if (!special_cursor && !pick_transparent && pre_te && pre_te->getColor().mV[3] == 0.f)
             { //don't attempt to pick completely transparent faces unless
                 //pick_transparent is true
                 continue;
@@ -5107,8 +5118,9 @@ bool LLVOVolume::lineSegmentIntersect(const LLVector4a& start, const LLVector4a&
 
                 bool no_texture = !face->getTexture() || !face->getTexture()->hasGLTexture();
                 bool mask       = no_texture ? false : face->getTexture()->getMask(face->surfaceToTexture(tc, p, n));
+                const bool effective_pick_transparent = pick_transparent && !LLVOVolume::sWolfRoofProbe;
                 if (face &&
-                    (ignore_alpha || pick_transparent || no_texture || mask))
+                    (ignore_alpha || effective_pick_transparent || no_texture || mask))
                 {
                     local_end = p;
                     if (face_hitp != NULL)

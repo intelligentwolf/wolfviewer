@@ -4082,6 +4082,11 @@ public:
                     return false;
                 }
 
+                if (LLVOVolume::sWolfRoofProbe && (vobj->isAvatar() || vobj->isAttachment()))
+                {
+                    return false;
+                }
+
                 LLVector4a intersection;
                 bool skip_check = false;
                 if (vobj->isAvatar())

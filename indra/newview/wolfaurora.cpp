@@ -40,6 +40,7 @@
 #include "pipeline.h"
 #include "wolfweather.h"
 #include "wolfenvironmentrender.h"
+#include "wolfregionweather.h"
 #include "wolfweatherprofile.h"
 
 extern bool gCubeSnapshot;
@@ -320,9 +321,12 @@ namespace
         bool tableFresh = false;   // the table has been started (cleared)
         U32 part = 0;
         U32 sweep = 0;             // whole passes over the table since it was started
+        F32 ambientStrength = 0.f; // zenith-weighted relative storm intensity (0..1)
+        LLColor3 ambientTint = LLColor3::black;
     };
     State sState;
-    LLRenderTarget sLut;
+    LLRenderTarget sLut[2];
+    S32 sLutCur = 0;
 
     S32 colorMode(const std::string& id)
     {
@@ -352,7 +356,8 @@ namespace
         // a test switch (the w66 Windows aurora crash hunt): night sun, clear air, and an aurora even with no live data
         const bool force = WolfAurora::forced();
         const S32 mode = colorMode(p.mAuroraColor);
-        const F64 t = fmod(LLDate::now().secondsSinceEpoch(), 86400.0);
+        static const F64 s_epochOffset = fmod(LLDate::now().secondsSinceEpoch(), 86400.0);
+        const F64 t = s_epochOffset + LLFrameTimer::getElapsedSeconds();
         const WolfWeatherProfile::AuroraLive& live_in = p.mAuroraLive;
         const bool live = mode == 6 && live_in.mValid && !force;   // forced: always the storm below, never tonight's real oval
         if (force) amount = std::max(amount, FORCE_AMOUNT);   // forced: a storm, whatever the region's own data
@@ -396,6 +401,11 @@ namespace
         }
         else
         {
+            F64 place_lat = 60.0;
+            if (WolfRegionWeather::instance().autoEnvPlaceLat(place_lat) && place_lat < 0.0)
+            {
+                bearing = 180.0;   // Aurora Australis oval sits equatorward-south of the observer
+            }
             act = amount;
             const F64 c = 220.0 - 160.0 * amount, w = 90.0 + 160.0 * amount;
             first = c - 2.5 * w; step = 5.0 * w / 23.0;
@@ -475,16 +485,29 @@ namespace
         s.eye[3] = (F32)q[1];
         s.lut[0] = (F32)sup_min; s.lut[1] = (F32)sup_max; s.lut[2] = (F32)(s.frame % 4096); s.lut[3] = (F32)q[0];
         for (S32 c = 0; c < 3; ++c) s.main[c] = MAIN[mode][c];
+        s.ambientStrength = (F32)clampd(act * (in_sight ? 1.0 : 0.0), 0.0, 1.0);
+        if (MAIN[mode][0] + MAIN[mode][1] + MAIN[mode][2] > 0.f)
+        {
+            s.ambientTint = LLColor3(MAIN[mode][0], MAIN[mode][1], MAIN[mode][2]);
+            const F32 top = llmax(s.ambientTint.mV[0], llmax(s.ambientTint.mV[1], s.ambientTint.mV[2]));
+            if (top > 0.f) s.ambientTint *= (1.f / top);
+        }
+        else
+        {
+            // Natural green OI 557.7 nm + upper red/violet hints
+            s.ambientTint = LLColor3(0.18f, 0.92f, 0.34f);
+        }
         s.width = q[0];
         s.parts = q[2];
     }
 
-    void setPassUniforms(LLGLSLShader& sh)
+    void setPassUniforms(LLGLSLShader& sh, const F32 accum[4])
     {
         static LLStaticHashedString s_gate("wolf_aurora"), s_time("wolf_aurora_time"), s_color("wolf_aurora_color");
         static LLStaticHashedString s_band("wolf_aurora_band"), s_geo("wolf_aurora_geo"), s_morph("wolf_aurora_morph");
         static LLStaticHashedString s_pos("wolf_aurora_arc_pos"), s_w("wolf_aurora_arc_w"), s_eye("wolf_aurora_eye");
         static LLStaticHashedString s_vert("wolf_aurora_vert"), s_main("wolf_aurora_main"), s_lut("wolf_aurora_lut");
+        static LLStaticHashedString s_accum("wolf_aurora_accum");
         const State& s = sState;
         sh.uniform1f(s_gate, s.gate);
         sh.uniform1f(s_time, s.time);
@@ -498,13 +521,14 @@ namespace
         sh.uniform4fv(s_vert, NODES, s.vert);
         sh.uniform3fv(s_main, 1, s.main);
         sh.uniform4fv(s_lut, 1, s.lut);
+        sh.uniform4fv(s_accum, 1, accum);
     }
 }
 
 // static
 void WolfAurora::frameUpdate()
 {
-    if (gCubeSnapshot || gGLManager.mIsNativeVulkan) return;
+    if (gCubeSnapshot) return;
     const U32 frame = LLFrameTimer::getFrameCount();
     if (frame == sState.frame) return;
     sState.frame = frame;
@@ -515,12 +539,16 @@ void WolfAurora::frameUpdate()
         return;
     }
     const U32 w = (U32)sState.width, h = w;   // square: the stereographic hemisphere
-    if (!sLut.isComplete() || sLut.getWidth() != w || sLut.getHeight() != h)
+    if (!sLut[0].isComplete() || !sLut[1].isComplete() || sLut[0].getWidth() != w || sLut[0].getHeight() != h)
     {
-        sLut.release();
-        if (!sLut.allocate(w, h, GL_RGBA16F, false))
+        sLut[0].release();
+        sLut[1].release();
+        sLutCur = 0;
+        if (!sLut[0].allocate(w, h, GL_RGBA16F, false) || !sLut[1].allocate(w, h, GL_RGBA16F, false))
         {
-            LL_WARNS("WolfAurora") << "the aurora's " << w << " x " << h << " table could not be allocated" << LL_ENDL;
+            LL_WARNS("WolfAurora") << "the aurora's " << w << " x " << h << " ping-pong tables could not be allocated" << LL_ENDL;
+            sLut[0].release();
+            sLut[1].release();
             sState.gate = 0.f;
             return;
         }
@@ -530,88 +558,59 @@ void WolfAurora::frameUpdate()
     LLGLDisable blend(GL_BLEND);
     LLGLDisable cull(GL_CULL_FACE);
     LLGLDisable scissor(GL_SCISSOR_TEST);
-    sLut.bindTarget();
+    gGL.setColorMask(true, true);
     if (!sState.tableFresh)
     {
-        // a new table, or the aurora back after a gap: start from nothing rather than march the whole
-        // table in one frame (~10 ms at the top levels on an integrated GPU); it fills in `parts` frames
-        if (gGLManager.mIsNativeVulkan)
+        // Clear both ping-pong tables cleanly (GL + Native Vulkan) before filling strip-by-strip.
+        for (S32 i = 0; i < 2; ++i)
         {
-            sLut.clear();
-        }
-        else
-        {
-            GLfloat prev[4];
-            glGetFloatv(GL_COLOR_CLEAR_VALUE, prev);
-            glClearColor(0.f, 0.f, 0.f, 0.f);
-            sLut.clear();
-            glClearColor(prev[0], prev[1], prev[2], prev[3]);
+            sLut[i].bindTarget();
+            if (gGLManager.mIsNativeVulkan)
+            {
+                sLut[i].clear();
+            }
+            else
+            {
+                GLfloat prev[4];
+                glGetFloatv(GL_COLOR_CLEAR_VALUE, prev);
+                glClearColor(0.f, 0.f, 0.f, 0.f);
+                sLut[i].clear();
+                glClearColor(prev[0], prev[1], prev[2], prev[3]);
+            }
+            sLut[i].flush();
         }
         sState.part = 0;
         sState.sweep = 0;
     }
-    // one strip of rows this frame (a whole pass over the table costs `parts` times this)
     const U32 parts = (U32)llmax(sState.parts, 1);
     const U32 part = sState.part % parts;
-    // [WolfViewer 2026-10-15] THE WINDOWS AURORA CRASH: glBlendColor is OpenGL 1.4 and LL's loader (llgl.cpp initExtensions,
-    // the GL_VERSION_1_4 block) never fetches it - LL itself never calls it. On Linux libGL exports it; on Windows the call
-    // bound to some other export at link time, so it crashed the moment the first sweep was done and blending began
-    // (GTX 1650 / driver 457.34 and Hydra's RTX 3060, ~1 s after the gate opened). It is fetched here as LL fetches the
-    // rest of 1.4 (wglGetProcAddress, what GLH_EXT_GET_PROC_ADDRESS is on Windows: glh_genext.h); without it the table is rewritten instead of blended.
-    // [2026-10-16] the pointer TYPE is per platform too: macOS builds with Apple's OpenGL/gl.h + LL's old GL/glext.h
-    // (llglheaders.h LL_DARWIN), which has no PFNGLBLENDCOLORPROC ("unknown type name" - the Mac CI build since
-    // 3725952c4d), while gl.h declares glBlendColor itself; so off Windows the type is glBlendColor's own.
-#if LL_WINDOWS
-    static PFNGLBLENDCOLORPROC s_blendColor = (PFNGLBLENDCOLORPROC)wglGetProcAddress("glBlendColor");
-#else
-    static decltype(&glBlendColor) s_blendColor = &glBlendColor;
-#endif
-    const bool accumulate = !gGLManager.mIsNativeVulkan && sState.sweep > 0 && s_blendColor;   // the first sweep writes the table, the later ones blend
+    const bool accumulate = sState.sweep > 0;
     if (++sState.part % parts == 0) ++sState.sweep;
     const U32 y0 = part * h / parts, y1 = (part + 1) * h / parts;
-    glViewport(0, (GLint)y0, (GLsizei)w, (GLsizei)(y1 - y0));
-    // After the first sweep, blend the jittered march into what is there: new x ACCUMULATE + old x
-    // (1 - ACCUMULATE) (wolfAuroraF.glsl: a moving average, as clouds accumulate theirs). The constant
-    // blend factor is not in LLRender's set, so the GL state is set and put back exactly as found,
-    // keeping LLRender's cache true.
-    GLint src_rgb = GL_ONE, dst_rgb = GL_ZERO, src_a = GL_ONE, dst_a = GL_ZERO;
-    GLfloat blend_col[4] = { 0.f, 0.f, 0.f, 0.f };
-    GLboolean was_blend = GL_FALSE;
-    if (accumulate)
-    {
-        was_blend = glIsEnabled(GL_BLEND);
-        glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb); glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
-        glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a); glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a);
-        glGetFloatv(GL_BLEND_COLOR, blend_col);
-        glEnable(GL_BLEND);
-        s_blendColor(0.f, 0.f, 0.f, ACCUMULATE);
-        glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
-    }
+    const F32 accum[4] = { (F32)y0, (F32)y1, accumulate ? ACCUMULATE : 1.f, accumulate ? 1.f : 0.f };
+
+    const S32 dstIdx = 1 - sLutCur;
+    sLut[dstIdx].bindTarget();
     gWolfAuroraLUTProgram.bind();
-    setPassUniforms(gWolfAuroraLUTProgram);
+    gWolfAuroraLUTProgram.bindTexture(LLShaderMgr::WOLF_FFT_PREV, &sLut[sLutCur], false, LLTexUnit::TFO_POINT, 0);
+    setPassUniforms(gWolfAuroraLUTProgram, accum);
     gPipeline.mScreenTriangleVB->setBuffer();
     gPipeline.mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
     gWolfAuroraLUTProgram.unbind();
-    if (accumulate)
-    {
-        glBlendFuncSeparate(src_rgb, dst_rgb, src_a, dst_a);
-        s_blendColor(blend_col[0], blend_col[1], blend_col[2], blend_col[3]);
-        if (!was_blend) glDisable(GL_BLEND);
-    }
-    sLut.flush();
+    sLut[dstIdx].flush();
+    sLutCur = dstIdx;
     sState.tableFresh = true;
-    // [WolfViewer 2026-10-15] WolfForceAurora: is the marched table empty, or full and drawn too dim? (Paul: "still no
-    // aurora" with gate 1, in sight, 20 kR) - its largest value and lit texels, every 5 s, a synchronous read (test only)
-    if (forced())
+
+    if (forced() && !gGLManager.mIsNativeVulkan)
     {
         static F64 s_next_read = 0.0;
         if (LLFrameTimer::getElapsedSeconds() >= s_next_read)
         {
             s_next_read = LLFrameTimer::getElapsedSeconds() + 5.0;
             std::vector<F32> px((size_t)w * h * 4, 0.f);
-            sLut.bindTarget();
+            sLut[sLutCur].bindTarget();
             glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_FLOAT, px.data());
-            sLut.flush();
+            sLut[sLutCur].flush();
             F32 mx[4] = { 0.f, 0.f, 0.f, 0.f };
             size_t lit = 0, bad = 0;
             for (size_t i = 0; i < px.size(); i += 4)
@@ -636,7 +635,14 @@ void WolfAurora::frameUpdate()
 // static
 F32 WolfAurora::gate()
 {
-    return gCubeSnapshot ? 0.f : sState.gate;
+    return sState.gate;
+}
+
+// static
+LLColor3 WolfAurora::ambientIrradiance()
+{
+    if (sState.gate <= 0.f || sState.ambientStrength <= 0.f) return LLColor3::black;
+    return sState.ambientTint * (0.045f * sState.gate * sState.ambientStrength);
 }
 
 // static
@@ -644,11 +650,11 @@ void WolfAurora::bindUniforms(LLGLSLShader* shader)
 {
     if (!shader) return;
     static LLStaticHashedString s_gate("wolf_aurora"), s_w("wolf_aurora_arc_w"), s_eye("wolf_aurora_eye");
-    const bool on = gate() > 0.f && sLut.isComplete() && sState.tableFresh;
+    const bool on = gate() > 0.f && sLut[sLutCur].isComplete() && sState.tableFresh;
     shader->uniform1f(s_gate, on ? sState.gate : 0.f);
     shader->uniform4fv(s_w, 1, sState.arcW);
     shader->uniform4fv(s_eye, 1, sState.eye);
-    if (on) shader->bindTexture(LLShaderMgr::WOLF_AURORA_LUT, &sLut);
+    if (on) shader->bindTexture(LLShaderMgr::WOLF_AURORA_LUT, &sLut[sLutCur]);
 }
 
 // static
@@ -699,6 +705,8 @@ void WolfAurora::idle()
 // static
 void WolfAurora::releaseGL()
 {
-    sLut.release();
+    sLut[0].release();
+    sLut[1].release();
+    sLutCur = 0;
     sState.tableFresh = false;
 }

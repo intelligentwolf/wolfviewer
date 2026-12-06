@@ -48,8 +48,11 @@ public:
                  T_WEATHERPROPS, T_TUTORIALS,   // [WEATHER PROPS / TUTORIALS 2026-11-13] ticket 847: their windows (row 6)
                  T_TRAINBUILDER, T_TRACK,       // [HUDS TILES 2 2026-11-14] the Train Builder and Lay Railway Track windows (row 6 right, row 7)
                  T_STARFOLD,                    // [STARFOLD 2026-11-24] Paul: "not on the hud menu it should be on there" (row 7 middle)
-                 T_GAMES,                       // [WOLF GAMES 2026-12-02] ticket 820: Board Games & Retro Arcade (row 7 right)
+                 T_GAMES,                       // [WOLF GAMES 2026-12-02] ticket 820: Board Games & Retro Arcade
+                 T_ROADS,                       // [WOLF ROADS 2026-12-06] Roads, Bridges & Tunnels builder
                  T_COUNT };
+
+    enum EGroup { G_LAND = 0, G_AIR, G_TRAVEL, G_GAMES, G_TOOLS, G_COUNT };
 
     /** Lit as its old icon was (the HUD shows). */
     static bool tileOn(ETile t);
@@ -75,6 +78,7 @@ private:
     LLButton*  mTiles[T_COUNT] = { nullptr };
     LLTextBox* mStates[T_COUNT] = { nullptr };
     LLIconCtrl* mPics[T_COUNT] = { nullptr };   // [T958 2026-11-21/] pic_<id>, dimmed while choosing when hidden
+    LLTextBox* mGroupHeaders[G_COUNT] = { nullptr };
     LLTextBox* mStatus = nullptr;
     LLScrollContainer* mScroll = nullptr;   // [HUDS TILES 2 2026-11-14] floater_wolf_huds.xml tiles_scroll
 

@@ -26,6 +26,7 @@
 #include "llvovolume.h"      // <WolfViewer 2026-09-20/> sWolfRoofProbe
 
 #include <cmath>           // cosf / sinf for the wind direction
+#include <glm/gtc/type_ptr.hpp>
 
 #include "llagent.h"
 #include "lldate.h"         // [HURRICANE 2026-10-29/] the storm's wall clock
@@ -934,11 +935,29 @@ void WolfWeather::updateSnowCover(F64 now)
     const F32 dt = mCoverLast > 0.0 ? (F32)llclamp(now - mCoverLast, 0.0, 0.5) : 0.f;
     mCoverLast = now;
     const bool snowing = mActive.mKind == WolfWeatherProfile::SNOW && mSource.notNull() && !mSource->isDead();
+    const bool raining = mActive.mKind == WolfWeatherProfile::RAIN && mSource.notNull() && !mSource->isDead();
+    const S32 rain_lvl = llclamp(mActive.mLevel, 1, 4);
+    static constexpr F32 RAIN_INT_BY_LEVEL[5] = { 0.f, 0.30f, 0.56f, 0.80f, 1.00f };
+    static constexpr F32 MAX_WET_BY_LEVEL[5]  = { 0.f, 0.42f, 0.68f, 0.86f, 1.00f };
+    if (snowing)
+    {
+        mRainIntensity = 0.f;
+    }
+    else
+    {
+        const F32 dens_k = llclamp(0.92f + 0.08f * ((F32)mActive.mDensity / 100.f - 1.f), 0.85f, 1.08f);
+        const F32 target_rain_int = raining ? llclamp(RAIN_INT_BY_LEVEL[rain_lvl] * dens_k, 0.22f, 1.0f) : 0.f;
+        mRainIntensity += (target_rain_int - mRainIntensity) * (dt > 0.f ? (1.f - expf(-dt / 1.5f)) : 1.f);
+        if (!raining && mRainIntensity < 0.002f) mRainIntensity = 0.f;
+    }
+
     const WolfRegionWeather& rw = WolfRegionWeather::instance();
     F32 eff_temp_c = 0.f;
     const bool has_temp = rw.effectiveTempC(eff_temp_c);
-    uint8_t hold_cold_u8 = rw.snowPersist() ? 1u : 0u;
-    const bool hold_cold = rw.snowPersist() || (has_temp && eff_temp_c <= 0.5f);
+    const bool allow_cold_hold = !raining;
+    uint8_t hold_cold_u8 = (allow_cold_hold && rw.snowPersist()) ? 1u : 0u;
+    const bool hold_cold = allow_cold_hold && (rw.snowPersist() || (has_temp && eff_temp_c <= 0.5f));
+    const F32 step_temp_c = raining ? llmax(eff_temp_c, 6.0f) : eff_temp_c;
     F32 next_cover = 0.f;
     if (const WolfCoreApi* wc = WolfCoreLoader::api())
     {
@@ -946,8 +965,8 @@ void WolfWeather::updateSnowCover(F64 now)
             wc->eval_snow_cover_step)
         {
             next_cover = wc->eval_snow_cover_step(mSnowCover, snowing ? 1u : 0u, mActive.mLevel, dt,
-                                                  eff_temp_c, has_temp ? 1u : 0u,
-                                                  rw.snowPersist() ? 1u : 0u, -1.0f, &hold_cold_u8);
+                                                  step_temp_c, has_temp ? 1u : 0u,
+                                                  (allow_cold_hold && rw.snowPersist()) ? 1u : 0u, -1.0f, &hold_cold_u8);
         }
         else
         {
@@ -958,14 +977,51 @@ void WolfWeather::updateSnowCover(F64 now)
     {
         next_cover = snowCoverStep(mSnowCover, snowing, mActive.mLevel, dt, hold_cold, 1.f);
     }
+    if (raining && next_cover > 0.f)
+    {
+        next_cover = llmin(next_cover, llmax(0.f, mSnowCover - dt / 20.f));
+    }
 
-    // <WolfViewer 2026-09-26> Region change: hold the cover until the destination's weather is
-    // known, then keep it (snowing or sub-zero there too) or clear it (not). See mCoverRegion in the header.
+    F32 next_wetness = mRainWetness;
+    if (raining)
+    {
+        const F32 max_wet = MAX_WET_BY_LEVEL[rain_lvl];
+        if (mRainWetness < max_wet)
+        {
+            const F32 wet_secs = 18.f / (0.65f + 0.35f * (F32)rain_lvl);
+            next_wetness = llmin(max_wet, mRainWetness + dt / wet_secs);
+        }
+        else
+        {
+            next_wetness = llmax(max_wet, mRainWetness - dt / 35.f);
+        }
+    }
+    else
+    {
+        const F32 dry_secs = snowing ? 2.5f : ((has_temp && eff_temp_c > 20.f) ? 120.f : 200.f);
+        next_wetness = llmax(0.f, mRainWetness - dt / dry_secs);
+    }
+
+    const bool outdoor_snow = snowing && (mIndoors < 0.5f);
+    F32 next_avatar_snow = mAvatarSnow;
+    if (outdoor_snow)
+    {
+        const F32 build_s = 55.f / (0.65f + 0.35f * (F32)llclamp(mActive.mLevel, 1, 4));
+        next_avatar_snow = llmin(1.f, mAvatarSnow + dt / build_s);
+    }
+    else
+    {
+        const F32 melt_s = (mIndoors >= 0.5f) ? 18.f : 45.f;
+        next_avatar_snow = llmax(0.f, mAvatarSnow - dt / melt_s);
+    }
+
+    // <WolfViewer 2026-09-26> Region change: hold the cover/wetness until the destination's weather is
+    // known, then keep it (snowing/raining there too) or clear it (not). See mCoverRegion in the header.
     LLViewerRegion* regionp = gAgent.getRegion();
     const U64 handle = regionp ? regionp->getHandle() : 0;
     if (handle != mCoverRegion)
     {
-        if (mSnowCover <= 0.f)
+        if (mSnowCover <= 0.f && mRainWetness <= 0.f && mAvatarSnow <= 0.f)
         {
             mCoverRegion = handle;   // nothing on the ground to carry or clear
             mCoverPending = false;
@@ -988,20 +1044,31 @@ void WolfWeather::updateSnowCover(F64 now)
         }
         mCoverPending = false;
         mCoverRegion = handle;
-        if (!snowing && !hold_cold)
+        if (!snowing && !hold_cold && mSnowCover > 0.f)
         {
             LL_INFOS("WolfWeather") << "snow cover cleared: it does not snow in the region we moved to ("
                                     << (S32)(mSnowCover * 100.f) << "% left behind)" << LL_ENDL;
             mSnowCover = 0.f;
-            return;
         }
-        LL_INFOS("WolfWeather") << "snow cover kept: " << (snowing ? "it snows in the region we moved to" : "region temperature is below freezing") << LL_ENDL;
+        if (!raining)
+        {
+            mRainWetness = 0.f;
+            mRainIntensity = 0.f;
+        }
+        if (!snowing)
+        {
+            mAvatarSnow = 0.f;
+        }
+        if (mSnowCover <= 0.f && mRainWetness <= 0.f) return;
+        LL_INFOS("WolfWeather") << "surface weather kept after region change" << LL_ENDL;
     }
     // </WolfViewer>
 
     const F32 before = mSnowCover;
     mSnowCover = next_cover;
-    if (mSnowCover > 0.f && gAgent.getRegion()) updateShelter();
+    mRainWetness = next_wetness;
+    mAvatarSnow = next_avatar_snow;
+    if ((mSnowCover > 0.f || mRainWetness > 0.f) && gAgent.getRegion()) updateShelter();
     if ((S32)(mSnowCover * 10.f) != (S32)(before * 10.f))
     {
         S32 sheltered_cells = 0;
@@ -1070,7 +1137,16 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
     static LLStaticHashedString s_size("wolf_shelter_size");
     static LLStaticHashedString s_level("wolf_water_level");
     static LLStaticHashedString s_region_origin("wolf_region_origin");
+    static LLStaticHashedString s_inv_view("wolf_inv_view");
+    static LLStaticHashedString s_rain_wet("wolf_rain_wetness");
+    static LLStaticHashedString s_rain_int("wolf_rain_intensity");
+    static LLStaticHashedString s_weather_time("wolf_weather_time");
+    static LLStaticHashedString s_indoors("wolf_indoors");
     if (!shader) return;
+    {
+        const glm::mat4 iview = glm::inverse(glm::make_mat4(gGLModelView));
+        shader->uniformMatrix4fv(s_inv_view, 1, GL_FALSE, glm::value_ptr(iview));
+    }
     if (regionp)
     {
         const LLVector3 origin = regionp->getOriginAgent();
@@ -1078,9 +1154,14 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
         shader->uniform3f(s_region_origin, origin.mV[VX], origin.mV[VY], origin.mV[VZ]);
     }
     const S32 unit = shader->enableTexture(LLShaderMgr::WOLF_SHELTER_MAP);
-    if (mSnowCover <= 0.f || !regionp || !mShelterInit || !mShelter.ready())
+    const bool surface_active = (mSnowCover > 0.f || mRainWetness > 0.f) && regionp && mShelterInit && mShelter.ready();
+    if (!surface_active)
     {
         shader->uniform1f(s_cover, 0.f);
+        shader->uniform1f(s_rain_wet, 0.f);
+        shader->uniform1f(s_rain_int, 0.f);
+        shader->uniform1f(s_weather_time, 0.f);
+        shader->uniform1f(s_indoors, 0.f);
         if (unit > -1 && LLViewerFetchedTexture::sWhiteImagep.notNull())
         {
             gGL.getTexUnit(unit)->bind(LLViewerFetchedTexture::sWhiteImagep.get());
@@ -1119,12 +1200,29 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
     if (!mBindLogged)
     {
         mBindLogged = true;
-        LL_INFOS("WolfWeather") << "snow cover bound to '" << shader->mName << "': sampler unit " << unit << ", cover " << mSnowCover
+        LL_INFOS("WolfWeather") << "weather surface bound to '" << shader->mName << "': sampler unit " << unit
+                                << ", snow " << mSnowCover << ", rainWet " << mRainWetness
                                 << ", origin " << (grid.mV[VX] - origin.mV[VX]) << "," << (grid.mV[VY] - origin.mV[VY]) << LL_ENDL;
     }
+    const bool active_snow = (mActive.mKind == WolfWeatherProfile::SNOW && mSource.notNull() && !mSource->isDead());
     shader->uniform1f(s_cover, mSnowCover);
+    shader->uniform1f(s_rain_wet, active_snow ? 0.f : mRainWetness);
+    shader->uniform1f(s_rain_int, active_snow ? 0.f : mRainIntensity);
+    shader->uniform1f(s_weather_time, (F32)fmod(LLFrameTimer::getElapsedSeconds(), 3600.0));
+    shader->uniform1f(s_indoors, llclamp(mIndoors, 0.f, 1.f));
     shader->uniform2f(s_origin, grid.mV[VX] - origin.mV[VX], grid.mV[VY] - origin.mV[VY]);
     shader->uniform1f(s_size, 2.f * SHELTER_HALF_M);
+}
+
+void WolfWeather::bindAvatarWeather(LLGLSLShader* shader)
+{
+    if (!shader) return;
+    static LLCachedControl<bool> snow_on_avatars(gSavedSettings, "WolfSnowOnAvatars", true);
+    static LLStaticHashedString s_av_snow("wolf_avatar_snow"), s_av_wet("wolf_avatar_wet");
+    const F32 outdoor = llclamp(1.f - mIndoors, 0.f, 1.f);
+    const bool active_snow = (mActive.mKind == WolfWeatherProfile::SNOW && mSource.notNull() && !mSource->isDead());
+    shader->uniform1f(s_av_snow, snow_on_avatars ? (mAvatarSnow * outdoor) : 0.f);
+    shader->uniform1f(s_av_wet, active_snow ? 0.f : (mRainIntensity * outdoor));
 }
 
 void WolfWeather::unbindSnowCover(LLGLSLShader* shader)

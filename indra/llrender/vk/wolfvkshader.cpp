@@ -360,7 +360,7 @@ namespace
 std::string WolfVkShaderMirror::shaderTreeMD5(const std::string& shaders_dir)
 {
     namespace fs = std::filesystem;
-    std::vector<std::pair<std::string, fs::path>> files;   // (relative path with '/', file)
+    std::map<std::string, fs::path> disk_files;   // relative path with '/' -> disk path
     std::error_code ec;
     for (fs::directory_iterator top(fsyspath(shaders_dir), ec), end; !ec && top != end; top.increment(ec))
     {
@@ -379,26 +379,61 @@ std::string WolfVkShaderMirror::shaderTreeMD5(const std::string& shaders_dir)
             if (name.size() < 5 || name.compare(name.size() - 5, 5, ".glsl") != 0) continue;
             // generic_u8string: '/' separators on every platform (C++20 [fs.path.generic.obs])
             const auto rel = it->path().lexically_relative(top->path()).generic_u8string();
-            files.emplace_back(class_name + "/" + std::string(rel.begin(), rel.end()), it->path());
+            disk_files[class_name + "/" + std::string(rel.begin(), rel.end())] = it->path();
         }
         if (walk_ec) return std::string();
     }
-    if (ec || files.empty()) return std::string();
-    std::sort(files.begin(), files.end());   // byte order = Python's sorted() on these ASCII paths
+    if (ec) return std::string();
+
+    // Include vaulted class-1 shaders from WolfCore that are not present on disk (matching shader_vulkan.py tree_md5).
+    std::map<std::string, std::string> vault_files;
+    if (WolfCoreLoader::hasShaderVault())
+    {
+        const WolfCoreApi* wc = WolfCoreLoader::api();
+        const uint32_t count = wc->shader_count();
+        char name_buf[512];
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const int32_t nlen = wc->shader_name_at(i, name_buf, sizeof(name_buf));
+            if (nlen <= 0 || static_cast<size_t>(nlen) >= sizeof(name_buf)) continue;
+            const std::string rel = "class1/" + std::string(name_buf, static_cast<size_t>(nlen));
+            if (disk_files.find(rel) != disk_files.end()) continue;
+            std::string src;
+            if (!WolfCoreLoader::readVaultShader(name_buf, src)) return std::string();
+            vault_files[rel] = std::move(src);
+        }
+    }
+
+    std::vector<std::string> all_rels;
+    all_rels.reserve(disk_files.size() + vault_files.size());
+    for (const auto& kv : disk_files) all_rels.push_back(kv.first);
+    for (const auto& kv : vault_files) all_rels.push_back(kv.first);
+    if (all_rels.empty()) return std::string();
+    std::sort(all_rels.begin(), all_rels.end());   // byte order = Python's sorted() on these ASCII paths
+
     LLMD5 md5;
     const uint8_t nul = 0;
     std::vector<char> bytes;
-    for (const auto& f : files)
+    for (const std::string& rel : all_rels)
     {
-        md5.update(reinterpret_cast<const uint8_t*>(f.first.data()), f.first.size());
+        md5.update(reinterpret_cast<const uint8_t*>(rel.data()), rel.size());
         md5.update(&nul, 1);
-        std::ifstream in(f.second, std::ios::binary | std::ios::ate);
-        if (!in.is_open()) return std::string();
-        const std::streamsize size = in.tellg();
-        bytes.resize(size > 0 ? static_cast<size_t>(size) : 0u);
-        in.seekg(0);
-        if (size > 0 && !in.read(bytes.data(), size)) return std::string();
-        if (!bytes.empty()) md5.update(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+        auto dit = disk_files.find(rel);
+        if (dit != disk_files.end())
+        {
+            std::ifstream in(dit->second, std::ios::binary | std::ios::ate);
+            if (!in.is_open()) return std::string();
+            const std::streamsize size = in.tellg();
+            bytes.resize(size > 0 ? static_cast<size_t>(size) : 0u);
+            in.seekg(0);
+            if (size > 0 && !in.read(bytes.data(), size)) return std::string();
+            if (!bytes.empty()) md5.update(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+        }
+        else
+        {
+            const std::string& src = vault_files.at(rel);
+            if (!src.empty()) md5.update(reinterpret_cast<const uint8_t*>(src.data()), src.size());
+        }
         md5.update(&nul, 1);
     }
     md5.finalize();

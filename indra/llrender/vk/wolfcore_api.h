@@ -360,6 +360,25 @@ struct WolfCoreApi
         uint8_t*       out_rgba,
         int32_t        out_w,
         int32_t        out_h);
+
+    /** Number of protected shaders embedded in WolfCore's vault. */
+    uint32_t (WOLFCORE_CALL *shader_count)(void);
+
+    /** Copy the relative class-1 shader path at `index` into `out_buf`. Returns length or -1. */
+    int32_t (WOLFCORE_CALL *shader_name_at)(
+        uint32_t index,
+        char*    out_buf,
+        size_t   out_cap);
+
+    /**
+     * Retrieve a protected shader's GLSL source by relative path (e.g. "wolftk/skyF.glsl").
+     * Returns byte length on success, or -1 if absent. When out_buf != NULL and out_cap > length,
+     * writes the decoded bytes plus a trailing NUL terminator.
+     */
+    int32_t (WOLFCORE_CALL *shader_get_source)(
+        const char* rel_path,
+        char*       out_buf,
+        size_t      out_cap);
 };
 
 typedef const WolfCoreApi* (WOLFCORE_CALL *PFN_wolfcore_get_api)(uint32_t requested_abi_version);

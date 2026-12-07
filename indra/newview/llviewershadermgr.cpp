@@ -27,6 +27,7 @@
 
 #include "llviewerprecompiledheaders.h"
 
+#include "vk/wolfcoreloader.h"
 #include <boost/lexical_cast.hpp>
 #include <algorithm>
 
@@ -531,7 +532,7 @@ static bool make_rigged_variant(LLGLSLShader& shader, LLGLSLShader& riggedShader
 // reloads the shaders when it changes, llviewercontrol.cpp).
 static bool wolf_native_sky_on()
 {
-    return gSavedSettings.getBOOL("WolfEnvironmentNativeSky");
+    return WolfCoreLoader::hasShaderVault() && gSavedSettings.getBOOL("WolfEnvironmentNativeSky");
 }
 
 static void wolf_tk_attach(LLGLSLShader& shader)

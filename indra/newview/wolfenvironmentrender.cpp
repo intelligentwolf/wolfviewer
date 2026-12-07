@@ -2612,7 +2612,7 @@ S32 WolfEnvironmentRender::tierNow()
     // every native path is inert (tier 0: skyActive() / volumetricActive() false, wolf_phys = 0 in every
     // shader) and the EEP draws exactly as before.
     static LLCachedControl<bool> native_sky(gSavedSettings, "WolfEnvironmentNativeSky", false);
-    if (!native_sky) return 0;
+    if (!native_sky || !WolfCoreLoader::hasShaderVault()) return 0;
     // [WOLF VISITOR SEES 2026-10-18/] visitors on a Wolf region too; [BASIC WOLF SKY 2026-10-19/] every OpenSim grid (wolfgrid.h)
     if (sGpu.failed || !WolfGrid::showsBasicWolfSky()) return 0;
     if (gGLManager.mGLVersion < 3.29f) return 0;

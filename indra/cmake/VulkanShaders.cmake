@@ -39,56 +39,81 @@ macro (wolfvk_compile_shaders _target)
       endif ()
       message(WARNING "glslangValidator not found: no Vulkan SPIR-V is built (the Vulkan renderer will report missing shaders)")
     else ()
-      set(WOLFVK_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/app_settings/shaders")
-      set(WOLFVK_SPV_DIR "${WOLFVK_SHADERS_DIR}/spv")
-      # The running viewer compares this fingerprint with stamp.json before it accepts the
-      # generated store. Keep it derived from shader_vulkan.py itself so its input list and
-      # line-ending normalisation exactly match the store writer.
-      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-          "${SCRIPTS_DIR}/shader_check.py"
-          "${SCRIPTS_DIR}/shader_vulkan.py"
-          "${SCRIPTS_DIR}/spv_reflect.py")
-      execute_process(
-          COMMAND "${PYTHON_EXECUTABLE}" "${SCRIPTS_DIR}/shader_vulkan.py" --transform-md5
-          RESULT_VARIABLE WOLFVK_TRANSFORM_MD5_RESULT
-          OUTPUT_VARIABLE WOLFVK_TRANSFORM_MD5
-          OUTPUT_STRIP_TRAILING_WHITESPACE
-          )
-      string(LENGTH "${WOLFVK_TRANSFORM_MD5}" WOLFVK_TRANSFORM_MD5_LENGTH)
-      if (NOT WOLFVK_TRANSFORM_MD5_RESULT EQUAL 0 OR NOT WOLFVK_TRANSFORM_MD5_LENGTH EQUAL 32 OR NOT WOLFVK_TRANSFORM_MD5 MATCHES "^[0-9a-f]+$")
-        message(FATAL_ERROR "Cannot calculate the Vulkan shader-transform fingerprint: ${WOLFVK_TRANSFORM_MD5}")
+      set(WOLFVK_WOLFCORE_DIR "" CACHE PATH "Optional WolfCore distribution directory containing tools/shader_vulkan.py")
+      set(_WOLFVK_WC_DIR "")
+      if (WOLFVK_WOLFCORE_DIR AND EXISTS "${WOLFVK_WOLFCORE_DIR}/tools/shader_vulkan.py")
+        set(_WOLFVK_WC_DIR "${WOLFVK_WOLFCORE_DIR}")
+      elseif (DEFINED ENV{WOLF_WOLFCORE_DIR} AND NOT "$ENV{WOLF_WOLFCORE_DIR}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{WOLF_WOLFCORE_DIR}" _WOLFVK_ENV_WC_DIR)
+        if (EXISTS "${_WOLFVK_ENV_WC_DIR}/tools/shader_vulkan.py")
+          set(_WOLFVK_WC_DIR "${_WOLFVK_ENV_WC_DIR}")
+        endif ()
+      else ()
+        foreach (_wc_cand "${CMAKE_SOURCE_DIR}/../../wolfcore/dist" "${CMAKE_SOURCE_DIR}/../../../../wolfcore/dist")
+          get_filename_component(_wc_abs "${_wc_cand}" ABSOLUTE)
+          if (EXISTS "${_wc_abs}/tools/shader_vulkan.py")
+            set(_WOLFVK_WC_DIR "${_wc_abs}")
+            break ()
+          endif ()
+        endforeach ()
       endif ()
-      target_compile_definitions(llrender PRIVATE WOLFVK_TRANSFORM_MD5=\"${WOLFVK_TRANSFORM_MD5}\")
-      file(GLOB_RECURSE WOLFVK_GLSL_INPUTS CONFIGURE_DEPENDS "${WOLFVK_SHADERS_DIR}/*.glsl")
-      set(WOLFVK_STAMP "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.stamp")
-      # --no-fail: GL compile failures are the check_shaders target's to report (ShaderCheck.cmake, which fails the build on
-      # any outside scripts/shader_check_known.txt). [G7 2026-11-11] --vulkan-min-ratio fails THIS step, whatever --no-fail
-      # says, when the SPIR-V store would be mostly missing (scripts/spv_store_check.py MIN_RATIO, the packaging check).
-      set(WOLFVK_ARGS --glslang "${GLSLANG_VALIDATOR}" --shaders "${WOLFVK_SHADERS_DIR}" --vulkan-out "${WOLFVK_SPV_DIR}"
-          --vulkan-min-ratio 0.6
-          --json "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.json")
-      if (SHADER_CHECK)
-        list(APPEND WOLFVK_ARGS --no-fail)
+
+      if (NOT _WOLFVK_WC_DIR)
+        message(STATUS "WolfCore not found: skipping proprietary Vulkan SPIR-V build (open-source OpenGL fallback active)")
+      else ()
+        message(STATUS "Vulkan shaders: using WolfCore tools from ${_WOLFVK_WC_DIR}")
+        set(WOLFVK_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/app_settings/shaders")
+        set(WOLFVK_SPV_DIR "${WOLFVK_SHADERS_DIR}/spv")
+        # The running viewer compares this fingerprint with stamp.json before it accepts the
+        # generated store. Keep it derived from shader_vulkan.py itself so its input list and
+        # line-ending normalisation exactly match the store writer.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${SCRIPTS_DIR}/shader_check.py"
+            "${_WOLFVK_WC_DIR}/tools/shader_vulkan.py"
+            "${_WOLFVK_WC_DIR}/tools/spv_reflect.py")
+        execute_process(
+            COMMAND "${PYTHON_EXECUTABLE}" "${_WOLFVK_WC_DIR}/tools/shader_vulkan.py"
+                    --transform-md5 --shader-check "${SCRIPTS_DIR}/shader_check.py"
+            RESULT_VARIABLE WOLFVK_TRANSFORM_MD5_RESULT
+            OUTPUT_VARIABLE WOLFVK_TRANSFORM_MD5
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            )
+        string(LENGTH "${WOLFVK_TRANSFORM_MD5}" WOLFVK_TRANSFORM_MD5_LENGTH)
+        if (NOT WOLFVK_TRANSFORM_MD5_RESULT EQUAL 0 OR NOT WOLFVK_TRANSFORM_MD5_LENGTH EQUAL 32 OR NOT WOLFVK_TRANSFORM_MD5 MATCHES "^[0-9a-f]+$")
+          message(FATAL_ERROR "Cannot calculate the Vulkan shader-transform fingerprint: ${WOLFVK_TRANSFORM_MD5}")
+        endif ()
+        target_compile_definitions(llrender PRIVATE WOLFVK_TRANSFORM_MD5=\"${WOLFVK_TRANSFORM_MD5}\")
+        file(GLOB _WOLFVK_WC_LIBS CONFIGURE_DEPENDS "${_WOLFVK_WC_DIR}/*wolfcore*")
+        file(GLOB_RECURSE WOLFVK_GLSL_INPUTS CONFIGURE_DEPENDS "${WOLFVK_SHADERS_DIR}/*.glsl")
+        set(WOLFVK_STAMP "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.stamp")
+        # --no-fail: GL compile failures are the check_shaders target's to report (ShaderCheck.cmake, which fails the build on
+        # any outside scripts/shader_check_known.txt). [G7 2026-11-11] --vulkan-min-ratio fails THIS step, whatever --no-fail
+        # says, when the SPIR-V store would be mostly missing (scripts/spv_store_check.py MIN_RATIO, the packaging check).
+        set(WOLFVK_ARGS --glslang "${GLSLANG_VALIDATOR}" --shaders "${WOLFVK_SHADERS_DIR}" --vulkan-out "${WOLFVK_SPV_DIR}"
+            --wolfcore-dir "${_WOLFVK_WC_DIR}"
+            --vulkan-min-ratio 0.6
+            --json "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.json")
+        if (SHADER_CHECK)
+          list(APPEND WOLFVK_ARGS --no-fail)
+        endif ()
+        if (APPLE AND NOT WOLF_VULKAN_SHADERS_QUICK)
+          list(APPEND WOLFVK_ARGS --profile apple-gl41 --profile apple-vk41 --profile intelmac-gl41 --profile intelmac-vk41)
+        endif ()
+        if (WOLF_VULKAN_SHADERS_QUICK)
+          list(APPEND WOLFVK_ARGS --quick)
+        endif ()
+        add_custom_command(
+            OUTPUT "${WOLFVK_STAMP}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${WOLFVK_SPV_DIR}"
+            COMMAND ${PYTHON_EXECUTABLE} "${SCRIPTS_DIR}/shader_check.py" ${WOLFVK_ARGS}
+            COMMAND ${CMAKE_COMMAND} -E touch "${WOLFVK_STAMP}"
+            DEPENDS "${SCRIPTS_DIR}/shader_check.py" "${_WOLFVK_WC_DIR}/tools/shader_vulkan.py" "${_WOLFVK_WC_DIR}/tools/spv_reflect.py" ${_WOLFVK_WC_LIBS} ${WOLFVK_GLSL_INPUTS}
+            COMMENT "Compiling every shader program variant to Vulkan SPIR-V (scripts/shader_check.py --vulkan-out)"
+            VERBATIM
+            )
+        add_custom_target(wolfvk_shaders ALL DEPENDS "${WOLFVK_STAMP}")
+        add_dependencies(${_target} wolfvk_shaders)
       endif ()
-      if (APPLE AND NOT WOLF_VULKAN_SHADERS_QUICK)
-        list(APPEND WOLFVK_ARGS --profile apple-gl41 --profile apple-vk41 --profile intelmac-gl41 --profile intelmac-vk41)
-      endif ()
-      if (WOLF_VULKAN_SHADERS_QUICK)
-        list(APPEND WOLFVK_ARGS --quick)
-      endif ()
-      add_custom_command(
-          OUTPUT "${WOLFVK_STAMP}"
-          COMMAND ${CMAKE_COMMAND} -E make_directory "${WOLFVK_SPV_DIR}"
-          COMMAND ${PYTHON_EXECUTABLE} "${SCRIPTS_DIR}/shader_check.py" ${WOLFVK_ARGS}
-          COMMAND ${GLSLANG_VALIDATOR} -V -S vert -o "${WOLFVK_SPV_DIR}/wolfvk_composite.vert.spv" "${WOLFVK_SHADERS_DIR}/class1/wolfvk/compositeV.glsl"
-          COMMAND ${GLSLANG_VALIDATOR} -V -S frag -o "${WOLFVK_SPV_DIR}/wolfvk_composite.frag.spv" "${WOLFVK_SHADERS_DIR}/class1/wolfvk/compositeF.glsl"
-          COMMAND ${CMAKE_COMMAND} -E touch "${WOLFVK_STAMP}"
-          DEPENDS "${SCRIPTS_DIR}/shader_check.py" "${SCRIPTS_DIR}/shader_vulkan.py" "${SCRIPTS_DIR}/spv_reflect.py" ${WOLFVK_GLSL_INPUTS}
-          COMMENT "Compiling every shader program variant to Vulkan SPIR-V (scripts/shader_check.py --vulkan-out)"
-          VERBATIM
-          )
-      add_custom_target(wolfvk_shaders ALL DEPENDS "${WOLFVK_STAMP}")
-      add_dependencies(${_target} wolfvk_shaders)
     endif ()
   endif ()
 endmacro (wolfvk_compile_shaders)

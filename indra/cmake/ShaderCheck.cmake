@@ -48,10 +48,36 @@ macro (check_shaders _target)
       set(SHADER_CHECK_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/app_settings/shaders")
       file(GLOB_RECURSE SHADER_CHECK_INPUTS CONFIGURE_DEPENDS "${SHADER_CHECK_SHADERS_DIR}/*.glsl")
       set(SHADER_CHECK_STAMP "${CMAKE_CURRENT_BINARY_DIR}/shader_check.stamp")
+      set(_SHADER_CHECK_WC_DIR "")
+      if (DEFINED ENV{WOLF_WOLFCORE_DIR} AND NOT "$ENV{WOLF_WOLFCORE_DIR}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{WOLF_WOLFCORE_DIR}" _SHADER_CHECK_ENV_WC_DIR)
+        if (EXISTS "${_SHADER_CHECK_ENV_WC_DIR}/tools/shader_vulkan.py")
+          set(_SHADER_CHECK_WC_DIR "${_SHADER_CHECK_ENV_WC_DIR}")
+        endif ()
+      else ()
+        foreach (_wc_cand "${CMAKE_SOURCE_DIR}/../../wolfcore/dist" "${CMAKE_SOURCE_DIR}/../../../../wolfcore/dist")
+          get_filename_component(_wc_abs "${_wc_cand}" ABSOLUTE)
+          if (EXISTS "${_wc_abs}/tools/shader_vulkan.py")
+            set(_SHADER_CHECK_WC_DIR "${_wc_abs}")
+            break ()
+          endif ()
+        endforeach ()
+      endif ()
       set(SHADER_CHECK_ARGS
           --glslang "${GLSLANG_VALIDATOR}"
           --shaders "${SHADER_CHECK_SHADERS_DIR}"
           --json "${CMAKE_CURRENT_BINARY_DIR}/shader_check.json")
+      set(_SHADER_CHECK_EXTRA_DEPS "")
+      if (_SHADER_CHECK_WC_DIR)
+        file(GLOB _SHADER_CHECK_WC_LIBS CONFIGURE_DEPENDS "${_SHADER_CHECK_WC_DIR}/*wolfcore*")
+        list(APPEND SHADER_CHECK_ARGS --wolfcore-dir "${_SHADER_CHECK_WC_DIR}")
+        list(APPEND _SHADER_CHECK_EXTRA_DEPS
+            "${_SHADER_CHECK_WC_DIR}/tools/shader_vulkan.py"
+            "${_SHADER_CHECK_WC_DIR}/tools/spv_reflect.py"
+            ${_SHADER_CHECK_WC_LIBS})
+      else ()
+        list(APPEND SHADER_CHECK_ARGS --no-wolfcore)
+      endif ()
       if (SHADER_CHECK_QUICK)
         list(APPEND SHADER_CHECK_ARGS --quick)
       endif ()
@@ -59,7 +85,7 @@ macro (check_shaders _target)
           OUTPUT "${SHADER_CHECK_STAMP}"
           COMMAND ${PYTHON_EXECUTABLE} "${SCRIPTS_DIR}/shader_check.py" ${SHADER_CHECK_ARGS}
           COMMAND ${CMAKE_COMMAND} -E touch "${SHADER_CHECK_STAMP}"
-          DEPENDS "${SCRIPTS_DIR}/shader_check.py" ${SHADER_CHECK_INPUTS}
+          DEPENDS "${SCRIPTS_DIR}/shader_check.py" ${_SHADER_CHECK_EXTRA_DEPS} ${SHADER_CHECK_INPUTS}
           COMMENT "Checking that every shader program variant compiles and links (scripts/shader_check.py)"
           VERBATIM
           )

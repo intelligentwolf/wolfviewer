@@ -12,6 +12,7 @@ Verifies that when LLWindow::sWolfNativeVulkan / gGLManager.mIsNativeVulkan is a
 
 from pathlib import Path
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -91,8 +92,16 @@ def main() -> None:
     assert "std::min<uint32_t>(device.limits().maxPushConstantsSize, MAX_PROMOTED_PUSH_CONSTANT_BYTES)" in pipe_src
     assert "tryPromoteVertexUniformsToPushConstants(vert, max_pc_bytes, promoted_vert)" in pipe_src
 
-    sh_vk = read("scripts/shader_vulkan.py")
-    assert "wolf_frag_out_%s_%d" in sh_vk
+    wc_env = os.environ.get("WOLF_WOLFCORE_DIR", "").strip()
+    wc_cands = ([Path(wc_env) / "tools/shader_vulkan.py"] if wc_env else []) + [
+        ROOT.parent / "wolfcore/tools/shader_vulkan.py",
+        ROOT.parent.parent / "wolfcore/tools/shader_vulkan.py",
+        ROOT.parent.parent / "wolfcore/dist/tools/shader_vulkan.py",
+    ]
+    sh_vk_path = next((p for p in wc_cands if p.is_file()), None)
+    if sh_vk_path is not None:
+        sh_vk = sh_vk_path.read_text(encoding="utf-8")
+        assert "wolf_frag_out_%s_%d" in sh_vk
     sh_chk = read("scripts/shader_check.py")
     assert '"apple-vk41"' in sh_chk
     assert '"intelmac-vk41"' in sh_chk

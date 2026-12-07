@@ -27,6 +27,7 @@
 #include "linden_common.h"
 #include "llshadermgr.h"
 #include "vk/wolfvkshader.h"   // [VULKAN BACKEND 2026-11-08/] WolfVkShaderMirror::unitRecipe
+#include "vk/wolfcoreloader.h"
 #include "llrender.h"
 #include "llfile.h"
 #include "lldir.h"
@@ -514,6 +515,18 @@ void LLShaderMgr::hashShaderFileContents(HBXXH128& hash_obj, const std::string& 
         hashWolfIncludes(hash_obj, text, 0);
         return;
     }
+
+    std::string vault_text;
+    if (WolfCoreLoader::readVaultShader(filename, vault_text))
+    {
+        const std::string vname = getShaderDirPrefix() + "1" + gDirUtilp->getDirDelimiter() + filename;
+        hash_obj.update(vname);
+        if (!vault_text.empty())
+        {
+            hash_obj.update(vault_text);
+        }
+        hashWolfIncludes(hash_obj, vault_text, 0);
+    }
 }
 
 void LLShaderMgr::hashWolfIncludes(HBXXH128& hash_obj, const std::string& text, S32 depth)
@@ -526,24 +539,217 @@ void LLShaderMgr::hashWolfIncludes(HBXXH128& hash_obj, const std::string& text, 
         const size_t start = pos + KEY.size();
         const size_t end = text.find('"', start);
         if (end == std::string::npos) break;
-        const std::string path = getShaderDirPrefix() + "1" + gDirUtilp->getDirDelimiter() + text.substr(start, end - start);
+        const std::string rel = text.substr(start, end - start);
+        const std::string path = getShaderDirPrefix() + "1" + gDirUtilp->getDirDelimiter() + rel;
         pos = end + 1;
         LLFILE* file = LLFile::fopen(path, "rb");
-        if (!file) continue;
-        hash_obj.update(path);
-        std::string inc;
-        U8 buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), file)) > 0)
+        if (file)
         {
-            hash_obj.update(buf, n);
-            inc.append((const char*)buf, n);
+            hash_obj.update(path);
+            std::string inc;
+            U8 buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), file)) > 0)
+            {
+                hash_obj.update(buf, n);
+                inc.append((const char*)buf, n);
+            }
+            fclose(file);
+            hashWolfIncludes(hash_obj, inc, depth + 1);
+            continue;
         }
-        fclose(file);
-        hashWolfIncludes(hash_obj, inc, depth + 1);
+        std::string inc;
+        if (WolfCoreLoader::readVaultShader(rel, inc))
+        {
+            hash_obj.update(path);
+            if (!inc.empty())
+            {
+                hash_obj.update(inc);
+            }
+            hashWolfIncludes(hash_obj, inc, depth + 1);
+        }
     }
 }
 // </WolfViewer>
+
+namespace
+{
+    bool wolfOpenSourceShaderStub(const std::string& filename, std::string& out_text)
+    {
+        if (WolfCoreLoader::hasShaderVault())
+        {
+            return false;
+        }
+        std::string norm = filename;
+        for (char& ch : norm)
+        {
+            if (ch == '\\') ch = '/';
+        }
+        if (norm == "wolftk/wolfSnowCoverF.glsl")
+        {
+            out_text =
+                "uniform float wolf_snow_cover;\n"
+                "uniform float wolf_rain_wetness;\n"
+                "uniform float wolf_rain_intensity;\n"
+                "uniform float wolf_weather_time;\n"
+                "uniform float wolf_indoors;\n"
+                "uniform sampler2D wolfShelterMap;\n"
+                "uniform vec2 wolf_shelter_origin;\n"
+                "uniform float wolf_shelter_size;\n"
+                "#ifndef WOLF_WATER_LEVEL_DEFINED\n"
+                "uniform float wolf_water_level;\n"
+                "#define WOLF_WATER_LEVEL_DEFINED 1\n"
+                "#endif\n"
+                "uniform vec3 wolf_region_origin;\n"
+                "uniform mat4 wolf_inv_view;\n"
+                "float wolfHash12I(ivec2 p) { return 0.0; }\n"
+                "float wolfHash13I(ivec3 p) { return 0.0; }\n"
+                "float wolfSnowNoise(vec2 p) { return 0.0; }\n"
+                "vec2 wolfRainDropLayer(vec2 xy, float t, float active_prob, out float out_h, out float out_crown) { out_h = 0.0; out_crown = 0.0; return vec2(0.0); }\n"
+                "float wolfSnowSparkle(vec3 region_pos, vec3 view_pos) { return 0.0; }\n"
+                "float wolfShelterCellOpen(vec2 texelCoord, float worldZ) { return 1.0; }\n"
+                "float wolfShelterOpenAt(vec3 region_pos) { return 1.0; }\n"
+                "float wolfSnowCoverWeight(vec3 region_pos, float world_up, vec2 noise_offset) { return 0.0; }\n"
+                "float wolfSnowCoverView(vec3 view_pos, vec3 view_norm) { return 0.0; }\n"
+                "void wolfRainSurface(vec3 region_pos, float world_up, float ao_val, float snow_cover, float view_dist, out float wet_damp, out float puddle_mask, out vec2 ripple_slope, out vec2 puddle_fx) { wet_damp = 0.0; puddle_mask = 0.0; ripple_slope = vec2(0.0); puddle_fx = vec2(0.0); }\n"
+                "vec3 wolfGeoViewNormal(vec3 view_pos, vec3 fallback_n) { return fallback_n; }\n"
+                "void wolfRainSurfaceView(vec3 view_pos, vec3 view_norm, float snow_cover, out float wet_damp, out float puddle_mask, out vec3 puddle_view_n, out vec2 puddle_fx) { wet_damp = 0.0; puddle_mask = 0.0; puddle_view_n = view_norm; puddle_fx = vec2(0.0); }\n"
+                "float wolfBakedSnowGuard(vec3 col_srgb) { return 0.0; }\n"
+                "float wolfBakedSnowGuardLinear(vec3 col_lin) { return 0.0; }\n"
+                "void wolfApplyLegacyPuddle(inout vec3 col, inout vec3 nvn, vec3 puddleN, vec3 view_pos, float wetDamp, float puddleMask, vec2 puddleFx, float snow_guard, inout vec3 spec_rgb, inout float gloss, inout float env_int) {}\n"
+                "void wolfApplyPbrPuddle(inout vec3 col_lin, inout vec3 tnorm, vec3 puddleN, float wetDamp, float puddleMask, vec2 puddleFx, float keep, inout vec3 orm) {}\n"
+                "#ifdef WOLF_SNOW_TRACKS\n"
+                "uniform sampler2D wolfSnowTrackMap;\n"
+                "uniform vec4 wolf_snow_track_rect;\n"
+                "void wolfSampleSnowTracks(vec3 region_pos, float snow_cover, out float rut, out float berm, out float glaze, out vec2 grad) { rut = 0.0; berm = 0.0; glaze = 0.0; grad = vec2(0.0); }\n"
+                "#endif\n";
+            return true;
+        }
+        if (norm == "wolftk/filamentAgx.glsl")
+        {
+            out_text =
+                "uniform vec3 wolf_white_point;\n"
+                "uniform float wolf_tone_contrast;\n"
+                "uniform float wolf_tone_sat;\n"
+                "uniform float wolf_tone_pivot;\n"
+                "vec3 wolfFilamentAgx(vec3 exposedLinearSrgb) { return clamp(exposedLinearSrgb, vec3(0.0), vec3(1.0)); }\n";
+            return true;
+        }
+        if (norm == "wolftk/seaGlint.glsl")
+        {
+            out_text =
+                "float wolfCoxMunkMss(float windSpeed) { return 0.0; }\n"
+                "float wolfFresnelWater(float cosI) { return 0.02 + 0.98 * pow(1.0 - clamp(cosI, 0.0, 1.0), 5.0); }\n"
+                "float wolfSeaGlint(vec3 n, vec3 v, vec3 l, float mss) { return 0.0; }\n";
+            return true;
+        }
+        if (norm == "wolftk/starfoldPlanet.glsl")
+        {
+            out_text =
+                "float wolfStarfoldCloud(vec3 km) { return 0.0; }\n"
+                "vec3 wolfStarfoldSurface(float cloud, vec3 lightOverPi) { return vec3(0.0); }\n";
+            return true;
+        }
+        if (norm == "deferred/wolfAuroraF.glsl")
+        {
+            out_text =
+                "vec3 wolfAuroraRadiance(vec3 dir, out float scotopic) { scotopic = 0.0; return vec3(0.0); }\n"
+                "vec3 wolfAuroraRadiance(vec3 dir) { return vec3(0.0); }\n"
+                "vec3 wolfAuroraDisplay(vec3 dir) { return vec3(0.0); }\n";
+            return true;
+        }
+        if (norm == "deferred/wolfStarfoldSkyF.glsl")
+        {
+            out_text =
+                "vec4 wolfStarfoldPlanet(vec3 dir) { return vec4(0.0); }\n";
+            return true;
+        }
+        return false;
+    }
+
+    bool wolfReadDiskFileText(const std::string& path, std::string& out_raw)
+    {
+        LLFILE* f = LLFile::fopen(path, "r");   /* Flawfinder: ignore */
+        if (!f)
+        {
+            return false;
+        }
+        out_raw.clear();
+        char buf[4096];
+        while (NULL != fgets(buf, sizeof(buf), f))
+        {
+            out_raw.append(buf);
+        }
+        fclose(f);
+        return true;
+    }
+
+    bool wolfReadClassShaderText(const std::string& dir_prefix, S32 want_level, const std::string& filename, S32& found_level, std::string& out_raw, std::string& out_open_name)
+    {
+        for (S32 gpu_class = want_level; gpu_class > 0; --gpu_class)
+        {
+            std::stringstream fname;
+            fname << dir_prefix << gpu_class << gDirUtilp->getDirDelimiter() << filename;
+            out_open_name = fname.str();
+            if (wolfReadDiskFileText(out_open_name, out_raw))
+            {
+                found_level = gpu_class;
+                return true;
+            }
+        }
+        if (WolfCoreLoader::readVaultShader(filename, out_raw) || wolfOpenSourceShaderStub(filename, out_raw))
+        {
+            found_level = 1;
+            out_open_name = dir_prefix + "1" + gDirUtilp->getDirDelimiter() + filename;
+            return true;
+        }
+        found_level = 0;
+        return false;
+    }
+
+    void wolfExpandLines(const std::string& dir_prefix, const std::string& raw, S32 depth, std::vector<std::string>& out_lines, const std::string& parent_name)
+    {
+        const std::string wolf_dir = dir_prefix + "1" + gDirUtilp->getDirDelimiter();
+        size_t pos = 0;
+        while (pos < raw.size())
+        {
+            const size_t nl = raw.find('\n', pos);
+            const size_t line_end = (nl == std::string::npos) ? raw.size() : (nl + 1);
+            // Match fgets(line, 1024, f): split lines longer than 1023 bytes into 1023-byte chunks.
+            for (size_t off = pos; off < line_end; off += 1023)
+            {
+                const size_t chunk_len = std::min<size_t>(1023, line_end - off);
+                std::string chunk = raw.substr(off, chunk_len);
+                if (off == pos && depth < 8)
+                {
+                    const char* p = chunk.c_str();
+                    while (*p == ' ' || *p == '\t') ++p;
+                    static const char KEY[] = "#wolf_include \"";
+                    if (strncmp(p, KEY, sizeof(KEY) - 1) == 0)
+                    {
+                        const char* name = p + sizeof(KEY) - 1;
+                        const char* end = strchr(name, '"');
+                        if (end)
+                        {
+                            const std::string rel(name, static_cast<size_t>(end - name));
+                            const std::string path = wolf_dir + rel;
+                            std::string inc;
+                            if (wolfReadDiskFileText(path, inc) || WolfCoreLoader::readVaultShader(rel, inc) || wolfOpenSourceShaderStub(rel, inc))
+                            {
+                                wolfExpandLines(dir_prefix, inc, depth + 1, out_lines, parent_name);
+                                out_lines.emplace_back("\n");
+                                continue;
+                            }
+                            LL_WARNS("ShaderLoading") << "wolf_include not found: " << path << " (in " << parent_name << ")" << LL_ENDL;
+                        }
+                    }
+                }
+                out_lines.push_back(std::move(chunk));
+            }
+            pos = line_end;
+        }
+    }
+} // namespace
 
 GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_level, GLenum type, std::map<std::string, std::string>* defines, S32 texture_index_channels)
 {
@@ -574,66 +780,15 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
     }
 
 
-    //read in from file
-    LLFILE* file = NULL;
-
+    //read in from file (disk class N..1, or encrypted WolfCore vault / open-source fallback stub)
     S32 try_gpu_class = shader_level;
-    S32 gpu_class;
+    S32 gpu_class = 0;
 
     std::string open_file_name;
+    std::string raw_shader_source;
+    const bool found_shader = wolfReadClassShaderText(getShaderDirPrefix(), try_gpu_class, filename, gpu_class, raw_shader_source, open_file_name);
 
-#if 0  // WIP -- try to come up with a way to fallback to an error shader without needing debug stubs all over the place in the shader tree
-    if (shader_level == -1)
-    {
-        // use "error" fallback
-        if (type == GL_VERTEX_SHADER)
-        {
-            open_file_name = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "shaders/errorV.glsl");
-        }
-        else
-        {
-            llassert(type == GL_FRAGMENT_SHADER);  // type must be vertex or fragment shader
-            open_file_name = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "shaders/errorF.glsl");
-        }
-
-        file = LLFile::fopen(open_file_name, "r");
-    }
-    else
-#endif
-    {
-        //find the most relevant file
-        for (gpu_class = try_gpu_class; gpu_class > 0; gpu_class--)
-        {   //search from the current gpu class down to class 1 to find the most relevant shader
-            std::stringstream fname;
-            fname << getShaderDirPrefix();
-            fname << gpu_class << gDirUtilp->getDirDelimiter() << filename;
-
-            open_file_name = fname.str();
-
-            /*
-            Would be awesome, if we didn't have shaders that re-use files
-            with different environments to say, add skinning, etc
-            can't depend on cached version to have evaluate ifdefs identically...
-            if we can define a deterministic hash for the shader based on
-            all the inputs, maybe we can save some time here.
-            if (mShaderObjects.count(filename) > 0)
-            {
-                return mShaderObjects[filename];
-            }
-
-            */
-
-            LL_DEBUGS("ShaderLoading") << "Looking in " << open_file_name << LL_ENDL;
-            file = LLFile::fopen(open_file_name, "r");      /* Flawfinder: ignore */
-            if (file)
-            {
-                LL_DEBUGS("ShaderLoading") << "Loading file: " << open_file_name << " (Want class " << gpu_class << ")" << LL_ENDL;
-                break; // done
-            }
-        }
-    }
-
-    if (file == NULL)
+    if (!found_shader)
     {
         if (gDirUtilp->fileExists(open_file_name))
         {
@@ -674,7 +829,6 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
     if (gGLManager.mIsNativeVulkan)
     {
         // [NATIVE VULKAN 2026-11-26] Skip OpenGL shader compilation; SPIR-V is loaded from the precompiled store.
-        fclose(file);
         static GLuint sWolfNativeShaderHandle = 1;
         GLuint ret = sWolfNativeShaderHandle++;
         if (type == GL_VERTEX_SHADER)
@@ -909,39 +1063,7 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
     // stock shader's `#include` (fxaaF.glsl:83, inside a comment) is touched; anything else reads as before
     // (fgets in 1024-byte pieces).
     std::vector<std::string> wolf_lines;
-    {
-        const std::string wolf_dir = getShaderDirPrefix() + "1" + gDirUtilp->getDirDelimiter();
-        std::function<void(LLFILE*, S32)> wolf_read = [&](LLFILE* f, S32 depth)
-        {
-            GLchar line[1024];
-            while (NULL != fgets((char*)line, 1024, f))
-            {
-                const char* p = line;
-                while (*p == ' ' || *p == '\t') ++p;
-                static const char KEY[] = "#wolf_include \"";
-                if (depth < 8 && strncmp(p, KEY, sizeof(KEY) - 1) == 0)
-                {
-                    const char* name = p + sizeof(KEY) - 1;
-                    const char* end = strchr(name, '"');
-                    if (end)
-                    {
-                        const std::string path = wolf_dir + std::string(name, end - name);
-                        LLFILE* inc = LLFile::fopen(path, "r");   /* Flawfinder: ignore */
-                        if (inc)
-                        {
-                            wolf_read(inc, depth + 1);
-                            fclose(inc);
-                            wolf_lines.emplace_back("\n");
-                            continue;
-                        }
-                        LL_WARNS("ShaderLoading") << "wolf_include not found: " << path << " (in " << open_file_name << ")" << LL_ENDL;
-                    }
-                }
-                wolf_lines.emplace_back(line);
-            }
-        };
-        wolf_read(file, 0);
-    }
+    wolfExpandLines(getShaderDirPrefix(), raw_shader_source, 0, wolf_lines, open_file_name);
     size_t wolf_next = 0;
 
     while(wolf_next < wolf_lines.size()
@@ -1028,15 +1150,6 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
 
         extra_code_count = 0;
     }
-
-#if TOUCH_SHADERS
-    if (!touched)
-    {
-        fprintf(file, "\n%s\n", marker);
-    }
-#endif
-
-    fclose(file);
 
     //create shader object
     GLuint ret = glCreateShader(type);
@@ -1839,41 +1952,21 @@ const std::set<std::string>* LLShaderMgr::wolfVkFileWords(const std::string& fil
     if (it != mWolfVkFileWords.end()) return &it->second;
     std::stringstream fname;
     fname << getShaderDirPrefix() << found_level << gDirUtilp->getDirDelimiter() << filename;   // as loadShaderFile opens it
-    LLFILE* file = LLFile::fopen(fname.str(), "r");   /* Flawfinder: ignore */
-    if (!file) return nullptr;
-    // The text loadShaderFile's wolf_read assembles (the same fgets pieces and `#wolf_include "path"` rule, path relative to
-    // class 1, depth below 8; an included file is followed by one "\n"); only its words matter here.
-    std::string body;
-    const std::string wolf_dir = getShaderDirPrefix() + "1" + gDirUtilp->getDirDelimiter();
-    std::function<void(LLFILE*, S32)> read = [&](LLFILE* f, S32 depth)
+    std::string raw;
+    if (!wolfReadDiskFileText(fname.str(), raw))
     {
-        char line[1024];
-        while (NULL != fgets(line, 1024, f))
+        if (found_level != 1 || (!WolfCoreLoader::readVaultShader(filename, raw) && !wolfOpenSourceShaderStub(filename, raw)))
         {
-            const char* p = line;
-            while (*p == ' ' || *p == '\t') ++p;
-            static const char KEY[] = "#wolf_include \"";
-            if (depth < 8 && strncmp(p, KEY, sizeof(KEY) - 1) == 0)
-            {
-                const char* name = p + sizeof(KEY) - 1;
-                const char* end = strchr(name, '"');
-                if (end)
-                {
-                    LLFILE* inc = LLFile::fopen(wolf_dir + std::string(name, static_cast<size_t>(end - name)), "r");   /* Flawfinder: ignore */
-                    if (inc)
-                    {
-                        read(inc, depth + 1);
-                        fclose(inc);
-                        body += "\n";
-                        continue;
-                    }
-                }
-            }
-            body += line;
+            return nullptr;
         }
-    };
-    read(file, 0);
-    fclose(file);
+    }
+    std::vector<std::string> lines;
+    wolfExpandLines(getShaderDirPrefix(), raw, 0, lines, fname.str());
+    std::string body;
+    for (const std::string& l : lines)
+    {
+        body += l;
+    }
     // shader_check.py _name_in: a name is used when it is not preceded or followed by [A-Za-z0-9_], i.e. it is one of
     // the maximal runs of those characters
     std::set<std::string> words;
@@ -1907,6 +2000,12 @@ bool LLShaderMgr::wolfVkFindShaderClass(const std::string& filename, S32 shader_
             found_level = gpu_class;
             return true;
         }
+    }
+    std::string tmp;
+    if (WolfCoreLoader::readVaultShader(filename, tmp) || wolfOpenSourceShaderStub(filename, tmp))
+    {
+        found_level = 1;
+        return true;
     }
     found_level = 0;
     return false;

@@ -17,7 +17,7 @@ if [ -z "${WOLFCORE_READ_TOKEN:-}" ]; then
 fi
 
 WOLFCORE_REPO="${WOLFCORE_REPO:-intelligentwolf/wolfcore}"
-WOLFCORE_VERSION="${WOLFCORE_VERSION:-v1.1.1}"
+WOLFCORE_VERSION="${WOLFCORE_VERSION:-v1.2.0}"
 
 case "${RUNNER_OS:-$(uname -s)}" in
   Linux)
@@ -67,6 +67,8 @@ fi
 # Relative paths avoid GNU tar on Git-for-Windows treating "D:\..." in RUNNER_TEMP as HOST:ARCHIVE.
 (cd ../out && tar -xzf "../dl/$ASSET")
 test -s "../out/$LIB" || { echo "::error::install-wolfcore.sh: archive missing $LIB"; exit 1; }
+test -s "../out/tools/shader_vulkan.py" || { echo "::error::install-wolfcore.sh: archive missing tools/shader_vulkan.py"; exit 1; }
+test -s "../out/tools/spv_reflect.py" || { echo "::error::install-wolfcore.sh: archive missing tools/spv_reflect.py"; exit 1; }
 
 if [ "${RUNNER_OS:-$(uname -s)}" = "macOS" ] || [ "$(uname -s)" = "Darwin" ]; then
   ARCHS=$(lipo -archs "../out/$LIB")

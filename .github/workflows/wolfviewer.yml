@@ -12,13 +12,9 @@ on:
         default: all
         # "linux" = both Linux builds plus the job that bundles them into one tarball.
         options: [all, linux, linux64, linux64-avx2, windows64, windows64-avx2, macos64]
-  # [2026-10-07] Branch pushes only, no `tags: ["v*"]`. Creating the release tag started a SECOND
-  # full build of the same commit (w59: 07:06-08:58Z, after the branch run 21:33-00:14Z), and from
-  # cold, because a tag run cannot restore the branch's caches (0 ccache hits). It was unsigned as
-  # well (WV_SIGN needs refs/heads/wolfviewer), so its artifacts were never the ones to ship. A
-  # release publishes the branch run's artifacts (collect_artifacts.sh <run-id>).
-  push:
-    branches: ["wolfviewer"]
+  # [2026-12-07] Manual dispatch only (`gh workflow run wolfviewer.yml --ref wolfviewer`), so pushes
+  # to `wolfviewer` (including `[skip ci]` or migration commits) never kick off unrequested 3-hour builds.
+  # Dispatching on `refs/heads/wolfviewer` still preserves cache reuse and Azure code signing (WV_SIGN).
 
 env:
   # [2026-10-02] NO "-wN" IN THE CHANNEL ANY MORE. viewer_manifest.py app_name() makes the

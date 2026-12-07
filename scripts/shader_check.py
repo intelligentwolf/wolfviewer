@@ -65,9 +65,8 @@ CI runs it in .github/workflows/wolfviewer.yml (job "shaders" and every build).
 """
 
 import argparse
-import os as _os, sys as _sys
-_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))   # the module beside this script, also under python3 -I
-import shader_vulkan   # [VULKAN BACKEND 2026-11-08] the Vulkan GLSL transform and SPIR-V output (--vulkan-out)
+import ctypes
+import importlib.util
 import concurrent.futures
 import hashlib
 import json
@@ -84,6 +83,175 @@ VERT, FRAG, GEOM = "vert", "frag", "geom"   # GL_VERTEX_SHADER, GL_FRAGMENT_SHAD
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SHADERS_DIR = os.path.normpath(os.path.join(HERE, "..", "indra", "newview", "app_settings", "shaders"))
 SHADERS_ROOT = DEFAULT_SHADERS_DIR   # set from --shaders in main(); used to shorten paths in the report
+shader_vulkan = None   # loaded dynamically from <WOLF_WOLFCORE_DIR>/tools/shader_vulkan.py when WolfCore is present
+
+
+class _WolfCoreApi(ctypes.Structure):
+    _fields_ = [
+        ("abi_version", ctypes.c_uint32),
+        ("struct_size", ctypes.c_uint32),
+        ("version_string", ctypes.c_char_p),
+        ("pack_uniform_member", ctypes.c_void_p),
+        ("spv_collect_used_ids", ctypes.c_void_p),
+        ("plan_frame_pacing", ctypes.c_void_p),
+        ("eval_catmull_rom_2d", ctypes.c_void_p),
+        ("eval_snow_cover_step", ctypes.c_void_p),
+        ("games_synth_sfx_wav", ctypes.c_void_p),
+        ("games_create", ctypes.c_void_p),
+        ("games_destroy", ctypes.c_void_p),
+        ("games_set_skin_image", ctypes.c_void_p),
+        ("games_action", ctypes.c_void_p),
+        ("games_step_and_render", ctypes.c_void_p),
+        ("games_render_watch", ctypes.c_void_p),
+        ("shader_count", ctypes.CFUNCTYPE(ctypes.c_uint32)),
+        ("shader_name_at", ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t)),
+        ("shader_get_source", ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t)),
+    ]
+
+
+class WolfCoreVault:
+    """In-memory view over WolfCore's embedded class1 proprietary GLSL shaders."""
+
+    def __init__(self, wolfcore_dir):
+        self.wolfcore_dir = os.path.abspath(wolfcore_dir)
+        lib_path = None
+        for cand in ("libwolfcore.so", "libwolfcore.dylib", "wolfcore.dll"):
+            p = os.path.join(self.wolfcore_dir, cand)
+            if os.path.isfile(p):
+                lib_path = p
+                break
+        if not lib_path:
+            raise FileNotFoundError("no WolfCore shared library in %s" % self.wolfcore_dir)
+        self._lib = ctypes.CDLL(lib_path)
+        get_api = self._lib.wolfcore_get_api
+        get_api.argtypes = [ctypes.c_uint32]
+        get_api.restype = ctypes.POINTER(_WolfCoreApi)
+        api_ptr = get_api(1)
+        if not api_ptr or api_ptr.contents.abi_version != 1 or api_ptr.contents.struct_size < ctypes.sizeof(_WolfCoreApi):
+            raise RuntimeError("WolfCore ABI in %s is missing shader vault entrypoints (need v1.2.0+)" % lib_path)
+        self._api = api_ptr.contents
+        count = int(self._api.shader_count())
+        self._shaders = {}
+        name_buf = ctypes.create_string_buffer(512)
+        for i in range(count):
+            nlen = self._api.shader_name_at(i, name_buf, len(name_buf))
+            if nlen <= 0:
+                continue
+            rel = name_buf.raw[:nlen].decode("utf-8").replace("\\", "/")
+            slen = self._api.shader_get_source(rel.encode("utf-8"), None, 0)
+            if slen < 0:
+                raise RuntimeError("WolfCore shader_get_source failed for %s" % rel)
+            src_buf = ctypes.create_string_buffer(slen + 1)
+            if self._api.shader_get_source(rel.encode("utf-8"), src_buf, len(src_buf)) != slen:
+                raise RuntimeError("WolfCore shader_get_source length mismatch for %s" % rel)
+            self._shaders[rel] = src_buf.raw[:slen]
+
+    def names(self):
+        return sorted(self._shaders.keys())
+
+    def has(self, rel):
+        return rel.replace("\\", "/") in self._shaders
+
+    def read_bytes(self, rel):
+        return self._shaders[rel.replace("\\", "/")]
+
+
+OPEN_SOURCE_STUBS = {
+    "wolftk/wolfSnowCoverF.glsl": (
+        "uniform float wolf_snow_cover;\n"
+        "uniform float wolf_rain_wetness;\n"
+        "uniform float wolf_rain_intensity;\n"
+        "uniform float wolf_weather_time;\n"
+        "uniform float wolf_indoors;\n"
+        "uniform sampler2D wolfShelterMap;\n"
+        "uniform vec2 wolf_shelter_origin;\n"
+        "uniform float wolf_shelter_size;\n"
+        "#ifndef WOLF_WATER_LEVEL_DEFINED\n"
+        "uniform float wolf_water_level;\n"
+        "#define WOLF_WATER_LEVEL_DEFINED 1\n"
+        "#endif\n"
+        "uniform vec3 wolf_region_origin;\n"
+        "uniform mat4 wolf_inv_view;\n"
+        "float wolfHash12I(ivec2 p) { return 0.0; }\n"
+        "float wolfHash13I(ivec3 p) { return 0.0; }\n"
+        "float wolfSnowNoise(vec2 p) { return 0.0; }\n"
+        "vec2 wolfRainDropLayer(vec2 xy, float t, float active_prob, out float out_h, out float out_crown) { out_h = 0.0; out_crown = 0.0; return vec2(0.0); }\n"
+        "float wolfSnowSparkle(vec3 region_pos, vec3 view_pos) { return 0.0; }\n"
+        "float wolfShelterCellOpen(vec2 texelCoord, float worldZ) { return 1.0; }\n"
+        "float wolfShelterOpenAt(vec3 region_pos) { return 1.0; }\n"
+        "float wolfSnowCoverWeight(vec3 region_pos, float world_up, vec2 noise_offset) { return 0.0; }\n"
+        "float wolfSnowCoverView(vec3 view_pos, vec3 view_norm) { return 0.0; }\n"
+        "void wolfRainSurface(vec3 region_pos, float world_up, float ao_val, float snow_cover, float view_dist, out float wet_damp, out float puddle_mask, out vec2 ripple_slope, out vec2 puddle_fx) { wet_damp = 0.0; puddle_mask = 0.0; ripple_slope = vec2(0.0); puddle_fx = vec2(0.0); }\n"
+        "vec3 wolfGeoViewNormal(vec3 view_pos, vec3 fallback_n) { return fallback_n; }\n"
+        "void wolfRainSurfaceView(vec3 view_pos, vec3 view_norm, float snow_cover, out float wet_damp, out float puddle_mask, out vec3 puddle_view_n, out vec2 puddle_fx) { wet_damp = 0.0; puddle_mask = 0.0; puddle_view_n = view_norm; puddle_fx = vec2(0.0); }\n"
+        "float wolfBakedSnowGuard(vec3 col_srgb) { return 0.0; }\n"
+        "float wolfBakedSnowGuardLinear(vec3 col_lin) { return 0.0; }\n"
+        "void wolfApplyLegacyPuddle(inout vec3 col, inout vec3 nvn, vec3 puddleN, vec3 view_pos, float wetDamp, float puddleMask, vec2 puddleFx, float snow_guard, inout vec3 spec_rgb, inout float gloss, inout float env_int) {}\n"
+        "void wolfApplyPbrPuddle(inout vec3 col_lin, inout vec3 tnorm, vec3 puddleN, float wetDamp, float puddleMask, vec2 puddleFx, float keep, inout vec3 orm) {}\n"
+        "#ifdef WOLF_SNOW_TRACKS\n"
+        "uniform sampler2D wolfSnowTrackMap;\n"
+        "uniform vec4 wolf_snow_track_rect;\n"
+        "void wolfSampleSnowTracks(vec3 region_pos, float snow_cover, out float rut, out float berm, out float glaze, out vec2 grad) { rut = 0.0; berm = 0.0; glaze = 0.0; grad = vec2(0.0); }\n"
+        "#endif\n"
+    ),
+    "wolftk/filamentAgx.glsl": (
+        "uniform vec3 wolf_white_point;\n"
+        "uniform float wolf_tone_contrast;\n"
+        "uniform float wolf_tone_sat;\n"
+        "uniform float wolf_tone_pivot;\n"
+        "vec3 wolfFilamentAgx(vec3 exposedLinearSrgb) { return clamp(exposedLinearSrgb, vec3(0.0), vec3(1.0)); }\n"
+    ),
+    "wolftk/seaGlint.glsl": (
+        "float wolfCoxMunkMss(float windSpeed) { return 0.0; }\n"
+        "float wolfFresnelWater(float cosI) { return 0.02 + 0.98 * pow(1.0 - clamp(cosI, 0.0, 1.0), 5.0); }\n"
+        "float wolfSeaGlint(vec3 n, vec3 v, vec3 l, float mss) { return 0.0; }\n"
+    ),
+    "wolftk/starfoldPlanet.glsl": (
+        "float wolfStarfoldCloud(vec3 km) { return 0.0; }\n"
+        "vec3 wolfStarfoldSurface(float cloud, vec3 lightOverPi) { return vec3(0.0); }\n"
+    ),
+    "deferred/wolfAuroraF.glsl": (
+        "vec3 wolfAuroraRadiance(vec3 dir, out float scotopic) { scotopic = 0.0; return vec3(0.0); }\n"
+        "vec3 wolfAuroraRadiance(vec3 dir) { return vec3(0.0); }\n"
+        "vec3 wolfAuroraDisplay(vec3 dir) { return vec3(0.0); }\n"
+    ),
+    "deferred/wolfStarfoldSkyF.glsl": (
+        "vec4 wolfStarfoldPlanet(vec3 dir) { return vec4(0.0); }\n"
+    ),
+}
+
+
+def resolve_wolfcore_dir(explicit, no_wolfcore):
+    if no_wolfcore:
+        return None
+    if explicit and explicit.strip():
+        return os.path.abspath(explicit.strip())
+    env_dir = os.environ.get("WOLF_WOLFCORE_DIR", "").strip()
+    if env_dir:
+        return os.path.abspath(env_dir)
+    for rel in (
+        os.path.join(HERE, "..", "..", "wolfcore", "dist"),
+        os.path.join(HERE, "..", "..", "..", "..", "wolfcore", "dist"),
+    ):
+        cand = os.path.normpath(rel)
+        if os.path.isdir(cand) and os.path.isfile(os.path.join(cand, "tools", "shader_vulkan.py")):
+            return cand
+    return None
+
+
+def load_shader_vulkan(wolfcore_dir):
+    global shader_vulkan
+    tools_dir = os.path.join(os.path.abspath(wolfcore_dir), "tools")
+    vk_py = os.path.join(tools_dir, "shader_vulkan.py")
+    if not os.path.isfile(vk_py):
+        raise FileNotFoundError("shader_vulkan.py not found under %s" % tools_dir)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    spec = importlib.util.spec_from_file_location("shader_vulkan", vk_py)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    shader_vulkan = mod
+    return mod
 
 
 # ---------------------------------------------------------------------------
@@ -477,14 +645,15 @@ def wolftk_atmosphere_defines():
 class Enumerator:
     """Everything LLViewerShaderMgr::setShaders would build for one GPU profile and one settings set."""
 
-    def __init__(self, prof, st):
+    def __init__(self, prof, st, has_wolfcore=True):
         self.prof = prof
-        self.st = st
+        self.has_wolfcore = has_wolfcore
+        self.st = st if has_wolfcore else replace(st, native_sky=False)
         self.programs = []
         self.shared = []   # [(filename, level, stage, index_channels)] - loadBasicShaders
         self.attribs = {}
-        self.use_sun_shadow = DEFERRED_CLASS > 1 and st.shadow_detail > 0   # :1243, :1507
-        self.has_reflection_probes = st.reflections_enabled and prof.gl_version > 3.99   # :1124
+        self.use_sun_shadow = DEFERRED_CLASS > 1 and self.st.shadow_detail > 0   # :1243, :1507
+        self.has_reflection_probes = self.st.reflections_enabled and prof.gl_version > 3.99   # :1124
         self.wolf_water_full = True
 
     # -- helpers ---------------------------------------------------------------
@@ -619,19 +788,20 @@ class Enumerator:
             u.defines["TRANSPARENT_WATER"] = "1"
         self.add(u)
 
-        passes = [("Wolf FFT Time Shader", "environment/wolffftV.glsl", "environment/wolffftTimeF.glsl"),
-                  ("Wolf FFT Butterfly Shader", "environment/wolffftV.glsl", "environment/wolffftButterflyF.glsl"),
-                  ("Wolf FFT Final Shader", "environment/wolffftV.glsl", "environment/wolffftFinalF.glsl"),
-                  ("Wolf Wake Decay Shader", "environment/wolffftV.glsl", "environment/wolfwakeDecayF.glsl"),
-                  ("Wolf Wake Stamp Shader", "environment/wolfwakeStampV.glsl", "environment/wolfwakeStampF.glsl"),
-                  ("Wolf Snow Track Decay Shader", "environment/wolffftV.glsl", "environment/wolfsnowtrackDecayF.glsl"),
-                  ("Wolf Snow Track Stamp Shader", "environment/wolfsnowtrackStampV.glsl", "environment/wolfsnowtrackStampF.glsl"),
-                  ("Wolf Surf Curl Shader", "environment/wolfsurfcurlV.glsl", "environment/wolfsurfcurlF.glsl")]
-        for name, vs, fs in passes:   # :1355-1378
-            q = Program(name, [(vs, VERT), (fs, FRAG)], WATER_CLASS, group="water", src=":1356")
-            if name == "Wolf Surf Curl Shader":
-                self.wolf_tk_attach(q)
-            self.wolf_tk_create(q)
+        if self.has_wolfcore:
+            passes = [("Wolf FFT Time Shader", "environment/wolffftV.glsl", "environment/wolffftTimeF.glsl"),
+                      ("Wolf FFT Butterfly Shader", "environment/wolffftV.glsl", "environment/wolffftButterflyF.glsl"),
+                      ("Wolf FFT Final Shader", "environment/wolffftV.glsl", "environment/wolffftFinalF.glsl"),
+                      ("Wolf Wake Decay Shader", "environment/wolffftV.glsl", "environment/wolfwakeDecayF.glsl"),
+                      ("Wolf Wake Stamp Shader", "environment/wolfwakeStampV.glsl", "environment/wolfwakeStampF.glsl"),
+                      ("Wolf Snow Track Decay Shader", "environment/wolffftV.glsl", "environment/wolfsnowtrackDecayF.glsl"),
+                      ("Wolf Snow Track Stamp Shader", "environment/wolfsnowtrackStampV.glsl", "environment/wolfsnowtrackStampF.glsl"),
+                      ("Wolf Surf Curl Shader", "environment/wolfsurfcurlV.glsl", "environment/wolfsurfcurlF.glsl")]
+            for name, vs, fs in passes:   # :1355-1378
+                q = Program(name, [(vs, VERT), (fs, FRAG)], WATER_CLASS, group="water", src=":1356")
+                if name == "Wolf Surf Curl Shader":
+                    self.wolf_tk_attach(q)
+                self.wolf_tk_create(q)
 
     # -- loadShadersEffects ------------------------------------------------------
     def effects(self):
@@ -649,12 +819,13 @@ class Enumerator:
                          group="effects", src=":1462"))
         self.add(Program("Snapshot Frame Post", [("post/exoPostBaseV.glsl", VERT), ("post/snapshotFrameF.glsl", FRAG)], lvl,
                          group="effects", src=":1473"))
-        self.add(Program("Wolf Photo Filter Post", [("post/exoPostBaseV.glsl", VERT), ("post/wolfPhotoFilterF.glsl", FRAG)], lvl,
-                         group="effects", tolerated=True, src=":1488"))
-        # [STARFOLD 2026-11-24] llviewershadermgr.cpp loadShadersEffects: the wormhole's lens and the jump's tunnel (tolerated:
-        # it is kept out of `success`, the pass steps aside without it)
-        self.add(Program("Wolf Starfold Lens Post", [("post/exoPostBaseV.glsl", VERT), ("post/wolfStarfoldLensF.glsl", FRAG)], lvl,
-                         group="effects", tolerated=True, src=":1541"))
+        if self.has_wolfcore:
+            self.add(Program("Wolf Photo Filter Post", [("post/exoPostBaseV.glsl", VERT), ("post/wolfPhotoFilterF.glsl", FRAG)], lvl,
+                             group="effects", tolerated=True, src=":1488"))
+            # [STARFOLD 2026-11-24] llviewershadermgr.cpp loadShadersEffects: the wormhole's lens and the jump's tunnel (tolerated:
+            # it is kept out of `success`, the pass steps aside without it)
+            self.add(Program("Wolf Starfold Lens Post", [("post/exoPostBaseV.glsl", VERT), ("post/wolfStarfoldLensF.glsl", FRAG)], lvl,
+                             group="effects", tolerated=True, src=":1541"))
 
     # -- loadShadersInterface ----------------------------------------------------
     def interface(self):
@@ -836,17 +1007,19 @@ class Enumerator:
         self.common_permutations(p)
         self.add(p)
         # [W107 FAR HLOD 2026-11-14] llviewershadermgr.cpp "Wolf Far Proxy Shader" (wolffarproxy.cpp), right after the program above
-        p = prog("Wolf Far Proxy Shader", "diffuseV.glsl", "wolfFarProxyF.glsl", ":1722")
-        self.common_permutations(p)
-        self.add(p)
+        if self.has_wolfcore:
+            p = prog("Wolf Far Proxy Shader", "diffuseV.glsl", "wolfFarProxyF.glsl", ":1722")
+            self.common_permutations(p)
+            self.add(p)
         p = prog("Deferred Diffuse Non-Indexed Alpha Mask No Color Shader", "diffuseNoColorV.glsl", "diffuseAlphaMaskNoColorF.glsl", ":1681")
         self.common_permutations(p)
         self.add(p)
         # [UNDERSEA 2026-11-09] ticket 652: the sea plants' sway program (llviewershadermgr.cpp after the No Color one);
         # its failing only loses the sway, but it must compile like every other program
-        p = prog("Wolf Under Sea Plants Shader", "wolfUnderSeaV.glsl", "diffuseAlphaMaskF.glsl", ":1726")
-        self.common_permutations(p)
-        self.add(p)
+        if self.has_wolfcore:
+            p = prog("Wolf Under Sea Plants Shader", "wolfUnderSeaV.glsl", "diffuseAlphaMaskF.glsl", ":1726")
+            self.common_permutations(p)
+            self.add(p)
         p = prog("Deferred Bump Shader", "bumpV.glsl", "bumpF.glsl", ":1693")
         self.common_permutations(p)
         self.rigged_variant(p)
@@ -1175,7 +1348,8 @@ class Enumerator:
 
         self.add(prog("Deferred Shadow Shader", "shadowV.glsl", "shadowF.glsl", ":2639"))
         # [W107 STATIC BATCH 2026-11-14] llviewershadermgr.cpp:2704-2715 (built where WolfStaticShadowBatch::supported())
-        self.add(prog("Wolf Static Shadow Batch Shader", "wolfShadowBatchV.glsl", "shadowF.glsl", ":2706"))
+        if self.has_wolfcore:
+            self.add(prog("Wolf Static Shadow Batch Shader", "wolfShadowBatchV.glsl", "shadowF.glsl", ":2706"))
         p = prog("Deferred Skinned Shadow Shader", "shadowSkinnedV.glsl", "shadowF.glsl", ":2651")
         p.features.isDeferred = True
         p.features.hasShadows = True
@@ -1257,8 +1431,9 @@ class Enumerator:
         self.add(post("Exposure (no fade)", "exposureF.glsl", ":2883"))
         self.add(post("Luminance", "luminanceF.glsl", ":2897", srgb=False, deferred=False))
         self.add(post("Deferred Gamma Correction Post Process", "postDeferredGammaCorrect.glsl", ":2909"))
-        self.add(post("Wolf God Rays Post Process", "wolfGodRaysF.glsl", ":2924", srgb=False, deferred=False))
-        self.add(post("Wolf Cloud Deck Post Process", "wolfCloudDeckF.glsl", ":2939", srgb=False, deferred=False, tolerated=True))
+        if self.has_wolfcore:
+            self.add(post("Wolf God Rays Post Process", "wolfGodRaysF.glsl", ":2924", srgb=False, deferred=False))
+            self.add(post("Wolf Cloud Deck Post Process", "wolfCloudDeckF.glsl", ":2939", srgb=False, deferred=False, tolerated=True))
 
         if st.native_sky:   # :2957-3048 (+ WolfEnvironmentRender::loadShaders -> WolfTk)
             self.wolftk_programs()
@@ -1361,9 +1536,10 @@ class Enumerator:
                 p.defines["HAS_HDRI"] = "1"
             self.common_permutations(p)
             self.add(p)
-        p = post("Wolf Aurora LUT", "wolfAuroraF.glsl", ":3479", srgb=False, deferred=False, tolerated=True,
-                 defines={"WOLF_AURORA_LUT_PASS": "1"})
-        self.add(p)
+        if self.has_wolfcore:
+            p = post("Wolf Aurora LUT", "wolfAuroraF.glsl", ":3479", srgb=False, deferred=False, tolerated=True,
+                     defines={"WOLF_AURORA_LUT_PASS": "1"})
+            self.add(p)
 
         p = prog("Deferred Windlight Cloud Program", "cloudsV.glsl", "cloudsF.glsl", ":3494")
         for q in (p,):
@@ -1525,21 +1701,36 @@ WOLF_INCLUDE_KEY = '#wolf_include "'
 
 
 class ShaderFiles:
-    """The class N..1 shader tree, read once."""
+    """The class N..1 shader tree, read once, with optional WolfCore vault and open-source fallback stubs."""
 
-    def __init__(self, root):
+    def __init__(self, root, vault=None):
         self.root = root
+        self.vault = vault
+        self.has_wolfcore = vault is not None
         self.cache = {}
         self.bodies = {}
         self.name_cache = {}
 
     def find(self, filename, level):
         """llshadermgr.cpp:600-629: class `level` down to class 1, the first that exists."""
+        norm = filename.replace("\\", "/")
         for gpu_class in range(level, 0, -1):
-            path = os.path.join(self.root, "class%d" % gpu_class, filename)
+            path = os.path.join(self.root, "class%d" % gpu_class, norm)
             if os.path.isfile(path):
                 return gpu_class, path
+        if self.vault is not None and self.vault.has(norm):
+            return 1, "wolfcore://class1/" + norm
+        if not self.has_wolfcore and norm in OPEN_SOURCE_STUBS:
+            return 1, "wolfstub://class1/" + norm
         return 0, None
+
+    def _read_bytes(self, path):
+        if path.startswith("wolfcore://class1/"):
+            return self.vault.read_bytes(path[len("wolfcore://class1/"):])
+        if path.startswith("wolfstub://class1/"):
+            return OPEN_SOURCE_STUBS[path[len("wolfstub://class1/"):]].encode("utf-8")
+        with open(path, "rb") as fh:
+            return fh.read()
 
     def names(self, path, name):
         """True when `name` appears as a whole word anywhere in the file (after #wolf_include). Memoised."""
@@ -1559,8 +1750,7 @@ class ShaderFiles:
         key = (path, depth)
         if key in self.cache:
             return self.cache[key]
-        with open(path, "rb") as fh:
-            data = fh.read()
+        data = self._read_bytes(path)
         pieces = []
         warnings = []
         line_no = 0
@@ -1577,9 +1767,18 @@ class ShaderFiles:
                         name = stripped[len(WOLF_INCLUDE_KEY):]
                         end = name.find('"')
                         if end >= 0:
-                            inc_path = os.path.join(self.root, "class1", name[:end])
+                            inc_rel = name[:end].replace("\\", "/")
+                            inc_path = os.path.join(self.root, "class1", inc_rel)
                             if os.path.isfile(inc_path):
-                                sub, sub_warn = self.read_pieces(inc_path, depth + 1)
+                                inc_key = inc_path
+                            elif self.vault is not None and self.vault.has(inc_rel):
+                                inc_key = "wolfcore://class1/" + inc_rel
+                            elif not self.has_wolfcore and inc_rel in OPEN_SOURCE_STUBS:
+                                inc_key = "wolfstub://class1/" + inc_rel
+                            else:
+                                inc_key = None
+                            if inc_key is not None:
+                                sub, sub_warn = self.read_pieces(inc_key, depth + 1)
                                 pieces.extend(sub)
                                 warnings.extend(sub_warn)
                                 pieces.append(("\n", path, line_no))
@@ -1639,7 +1838,9 @@ def used_defines(files, path, defines):
 def recipe_defines(files, filename, found_level, defines):
     """[SPV KEY 2026-11-26] The defines a unit's Vulkan recipe key carries: the used ones (used_defines), whatever
     --no-prune says, so the key is the viewer's."""
-    path = os.path.join(files.root, "class%d" % found_level, filename)
+    _, path = files.find(filename, found_level)
+    if not path:
+        return {}
     return used_defines(files, path, defines)
 
 
@@ -1782,7 +1983,8 @@ class Builder:
         return u
 
     def scenario(self, prof, st, name_filter=None):
-        self.scenario_enum(prof, Enumerator(prof, st).run(), "%s/%s" % (prof.name, st.name), name_filter)
+        self.scenario_enum(prof, Enumerator(prof, st, has_wolfcore=self.files.has_wolfcore).run(),
+                           "%s/%s" % (prof.name, st.name), name_filter)
 
     def scenario_enum(self, prof, en, scen, name_filter=None):
         """scenario() for an Enumerator result (or an object with its programs, shared and attribs)."""
@@ -1809,22 +2011,22 @@ class Builder:
                     units.append(u)
                     if u.missing:
                         ok = False
-                    else:
+                    elif shader_vulkan is not None:
                         recipes.append(shader_vulkan.unit_recipe(stage, filename, u.found_level, version_line(prof, stage)[0], recipe_defines(self.files, filename, u.found_level, p.defines), channels, prof.is_amd, prof.old_select))
                 for name in vobj:
                     u = shared[(name, VERT)]
                     units.append(u)
-                    if not u.missing:
+                    if not u.missing and shader_vulkan is not None:
                         recipes.append(shader_vulkan.unit_recipe(VERT, name, u.found_level, version_line(prof, VERT)[0], recipe_defines(self.files, name, u.found_level, en.attribs), [ich for f, l, st, ich in en.shared if f == name and st == VERT][0], prof.is_amd, prof.old_select))
                 for name in fobj:
                     u = shared[(name, FRAG)]
                     units.append(u)
-                    if not u.missing:
+                    if not u.missing and shader_vulkan is not None:
                         recipes.append(shader_vulkan.unit_recipe(FRAG, name, u.found_level, version_line(prof, FRAG)[0], recipe_defines(self.files, name, u.found_level, en.attribs), [ich for f, l, st, ich in en.shared if f == name and st == FRAG][0], prof.is_amd, prof.old_select))
                 for name in tail_vobj:   # llshadermgr.cpp:283-294, attached last
                     u = shared[(name, VERT)]
                     units.append(u)
-                    if not u.missing:
+                    if not u.missing and shader_vulkan is not None:
                         recipes.append(shader_vulkan.unit_recipe(VERT, name, u.found_level, version_line(prof, VERT)[0], recipe_defines(self.files, name, u.found_level, en.attribs), [ich for f, l, st, ich in en.shared if f == name and st == VERT][0], prof.is_amd, prof.old_select))
                 key = tuple(u.sha if not u.missing else "MISSING:" + u.filename for u in units)
                 if key in seen:
@@ -1837,7 +2039,7 @@ class Builder:
                     continue
                 tag = "" if level == p.level else " [fallback level %d]" % level
                 job = self.add_link(units, scen, p.name + tag, level, p.tolerated, p.group, p.src)
-                if ok and job is not None:
+                if ok and job is not None and shader_vulkan is not None:
                     job.recipes[shader_vulkan.program_key(recipes)] = recipes
 
     def add_link(self, units, scen, name, level, tolerated, group, src, compile_only=False):
@@ -1995,6 +2197,8 @@ def main(argv=None):
                     help="[STORE STAMP 2026-11-26] no check, no compile: exit 0 when DIR/stamp.json says the store there was made from "
                          "these scripts, this shader tree, this glslang and these options (--quick, --vulkan-strip-unused, "
                          "--profile, --scenario, --filter), else say why and exit 3. The build runs it first and regenerates on 3.")
+    ap.add_argument("--wolfcore-dir", help="directory containing libwolfcore + tools/shader_vulkan.py (default: $WOLF_WOLFCORE_DIR)")
+    ap.add_argument("--no-wolfcore", action="store_true", help="ignore any WolfCore install and verify open-source shader fallback stubs only")
     ap.add_argument("--no-fail", action="store_true",
                     help="[VULKAN BACKEND 2026-11-08] exit 0 whatever the GL results (the Vulkan SPIR-V output step runs this way, so a GL failure is reported by the check target, not twice)")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -2008,15 +2212,29 @@ def main(argv=None):
         print("shader_check: no class1/ under %s" % args.shaders, file=sys.stderr)
         return 2
 
+    wc_dir = resolve_wolfcore_dir(args.wolfcore_dir, args.no_wolfcore)
+    vault = None
+    if wc_dir:
+        try:
+            vault = WolfCoreVault(wc_dir)
+            load_shader_vulkan(wc_dir)
+        except Exception as e:
+            print("shader_check: failed to load WolfCore from %s: %s" % (wc_dir, e), file=sys.stderr)
+            return 2
+
     # [STORE STAMP 2026-11-26] the options that change what a --vulkan-out run writes
     vk_options = {"quick": bool(args.quick), "strip_unused": bool(args.vulkan_strip_unused), "profiles": sorted(args.profile or []),
                   "scenarios": sorted(args.scenario or []), "filter": args.filter or ""}
     if args.vulkan_fresh:
+        if shader_vulkan is None or vault is None:
+            print("shader_check: --vulkan-fresh requires WolfCore (--wolfcore-dir or WOLF_WOLFCORE_DIR)", file=sys.stderr)
+            return 2
         glslang, glslang_version = find_glslang(args.glslang)
         if not glslang:
             print("shader_check: glslangValidator not found", file=sys.stderr)
             return 2
-        want = shader_vulkan.store_stamp(args.shaders, glslang_version, vk_options)
+        want = shader_vulkan.store_stamp(args.shaders, glslang_version, vk_options,
+                                         vault=vault, shader_check_path=os.path.abspath(__file__))
         stamp_path = os.path.join(args.vulkan_fresh, "stamp.json")
         try:
             with open(stamp_path, encoding="utf-8") as fh:
@@ -2031,6 +2249,10 @@ def main(argv=None):
             return 3
         print("shader_check: SPIR-V store %s is current (transform %s, shaders %s)" % (args.vulkan_fresh, want["transform"], want["shaders"]))
         return 0
+
+    if args.vulkan_out and (shader_vulkan is None or vault is None):
+        print("shader_check: --vulkan-out requires WolfCore (--wolfcore-dir or WOLF_WOLFCORE_DIR)", file=sys.stderr)
+        return 2
 
     profiles = GPU_PROFILES
     scenarios = settings_scenarios()
@@ -2049,7 +2271,7 @@ def main(argv=None):
             return 2
     name_filter = re.compile(args.filter) if args.filter else None
 
-    files = ShaderFiles(args.shaders)
+    files = ShaderFiles(args.shaders, vault=vault)
     b = Builder(files)
     for prof in profiles:
         for st in scenarios:
@@ -2170,6 +2392,24 @@ def main(argv=None):
                                           # [W114-VULKAN spv2 2026-11-26] per stage: the samplers (name: descriptor count) and
                                           # blocks the module statically uses, and what --vulkan-strip-unused removed
                                           "used": t.used, "stripped": t.stripped}
+        os.makedirs(vk_work, exist_ok=True)
+        for comp_rel, stage, spv_name in (
+            ("wolfvk/compositeV.glsl", "vert", "wolfvk_composite.vert.spv"),
+            ("wolfvk/compositeF.glsl", "frag", "wolfvk_composite.frag.spv"),
+        ):
+            if not vault.has(comp_rel):
+                vk_too_few = "missing vaulted Vulkan composite shader: %s" % comp_rel
+                print("shader_check: ERROR: " + vk_too_few)
+                break
+            comp_src = os.path.join(vk_work, os.path.basename(comp_rel))
+            with open(comp_src, "wb") as fh:
+                fh.write(vault.read_bytes(comp_rel))
+            r_comp = subprocess.run([glslang, "-V", "-S", stage, "-o", os.path.join(vk_dir, spv_name), comp_src],
+                                    capture_output=True, text=True, timeout=60)
+            if r_comp.returncode != 0:
+                vk_too_few = "failed to compile %s: %s" % (comp_rel, (r_comp.stdout or "") + (r_comp.stderr or ""))
+                print("shader_check: ERROR: " + vk_too_few)
+                break
         shader_vulkan.write_manifest(os.path.join(vk_dir, "manifest.json"), manifest)
         n_ok = sum(1 for ok, _ in vk_results.values() if ok)
         print("shader_check: Vulkan SPIR-V output: %d of %d linked programs transformed and compiled, %d recipe keys in %s/manifest.json (%.1fs)"
@@ -2181,12 +2421,13 @@ def main(argv=None):
                        "recipes": len(manifest), "min_ratio": args.vulkan_min_ratio, "quick": bool(args.quick)}, fh, indent=1, sort_keys=True)
         # [STORE STAMP 2026-11-26] what the store was made from; the viewer reads it at start-up (WolfVkShaderMirror::
         # checkStore) and the build's freshness test (--vulkan-fresh) compares it
-        stamp = shader_vulkan.store_stamp(args.shaders, glslang_version, vk_options)
-        stamp["complete"] = True
+        stamp = shader_vulkan.store_stamp(args.shaders, glslang_version, vk_options,
+                                          vault=vault, shader_check_path=os.path.abspath(__file__))
+        stamp["complete"] = vk_too_few is None
         stamp["programs"], stamp["compiled"], stamp["recipes"] = len(good), n_ok, len(manifest)
         with open(os.path.join(vk_dir, "stamp.json"), "w", encoding="utf-8") as fh:
             json.dump(stamp, fh, indent=1, sort_keys=True)
-        if vk_ratio < args.vulkan_min_ratio:
+        if vk_too_few is None and vk_ratio < args.vulkan_min_ratio:
             vk_too_few = "only %d of %d linked programs got SPIR-V (%.0f%%, --vulkan-min-ratio %.0f%%)" % (n_ok, len(good), vk_ratio * 100, args.vulkan_min_ratio * 100)
             print("shader_check: ERROR: " + vk_too_few)
         if n_ok < len(good):

@@ -35,6 +35,12 @@ namespace WolfCoreLoader
 
     /** Path of the loaded WolfCore library, or empty when not present. */
     const std::string& loadedPath();
+
+    /** True when WolfCore is loaded with the v1.2.0+ encrypted shader vault API. */
+    bool hasShaderVault();
+
+    /** Load a class-1 shader source from WolfCore's vault; returns false when absent. */
+    bool readVaultShader(const std::string& rel_path, std::string& out_source);
 }
 
 #endif // WOLF_CORELOADER_H

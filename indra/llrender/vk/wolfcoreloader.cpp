@@ -16,6 +16,7 @@
 #include "linden_common.h"
 #include "wolfcoreloader.h"
 
+#include <cstddef>
 #include <mutex>
 #include <vector>
 
@@ -225,5 +226,37 @@ namespace WolfCoreLoader
     {
         std::call_once(sInitFlag, initOnce);
         return sLoadedPath;
+    }
+
+    bool hasShaderVault()
+    {
+        const WolfCoreApi* wc = api();
+        if (!wc || wc->struct_size < offsetof(WolfCoreApi, shader_get_source) + sizeof(wc->shader_get_source))
+        {
+            return false;
+        }
+        return wc->shader_count != nullptr && wc->shader_name_at != nullptr && wc->shader_get_source != nullptr;
+    }
+
+    bool readVaultShader(const std::string& rel_path, std::string& out_source)
+    {
+        if (!hasShaderVault() || rel_path.empty())
+        {
+            return false;
+        }
+        const WolfCoreApi* wc = api();
+        const int32_t len = wc->shader_get_source(rel_path.c_str(), nullptr, 0u);
+        if (len <= 0)
+        {
+            return false;
+        }
+        out_source.assign(static_cast<size_t>(len), '\0');
+        const int32_t got = wc->shader_get_source(rel_path.c_str(), out_source.data(), static_cast<size_t>(len) + 1u);
+        if (got != len)
+        {
+            out_source.clear();
+            return false;
+        }
+        return true;
     }
 } // namespace WolfCoreLoader

@@ -30,6 +30,7 @@
 #include "pipeline.h"
 
 #include "vk/wolfvkloader.h"
+#include "vk/wolfcoreloader.h"
 #include "vk/wolfvkdevice.h"
 #include "vk/wolfvksurface.h"
 #include "vk/wolfvkswapchain.h"
@@ -1430,6 +1431,12 @@ void decideBackend()
     sRequested = false;
     if (backend != "vulkan")
     {
+        return;
+    }
+    if (!WolfCoreLoader::hasShaderVault())
+    {
+        LL_INFOS("Vulkan") << "WolfCore shader runtime not present; using open-source OpenGL backend" << LL_ENDL;
+        sState = State::OPENGL;
         return;
     }
     if (!gSavedSettings.getBOOL("WolfVulkanStartOK"))

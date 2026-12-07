@@ -54,6 +54,13 @@ extern std::string self_av_string();
 
 // static
 S32 LLViewerTexLayerSetBuffer::sGLByteCount = 0;
+S32 LLViewerTexLayerSetBuffer::sBakedUploadsThisFrame = 0;
+
+// static
+void LLViewerTexLayerSetBuffer::resetFrameUploadCount()
+{
+    sBakedUploadsThisFrame = 0;
+}
 
 LLViewerTexLayerSetBuffer::LLViewerTexLayerSetBuffer(LLTexLayerSet* const owner,
                                          S32 width, S32 height) :
@@ -513,6 +520,7 @@ bool LLViewerTexLayerSetBuffer::isReadyToUpload() const
 {
     if (!gAgentQueryManager.hasNoPendingQueries()) return false; // Can't upload if there are pending queries.
     if (isAgentAvatarValid() && gAgentAvatarp->isEditingAppearance()) return false; // Don't upload if avatar is being edited.
+    if (sBakedUploadsThisFrame > 0) return false; // Stagger expensive J2K encode + readback to at most 1 layer per frame.
 
     bool ready{ false };
     if (getViewerTexLayerSet()->isLocalTextureDataFinal())
@@ -613,6 +621,7 @@ public:
 // back so we can switch to using it.
 void LLViewerTexLayerSetBuffer::doUpload(LLRenderTarget* bound_target)
 {
+    ++sBakedUploadsThisFrame;
     LLViewerTexLayerSet* layer_set = getViewerTexLayerSet();
     LL_DEBUGS("Avatar") << "Uploading baked " << layer_set->getBodyRegionName() << LL_ENDL;
     add(LLStatViewer::TEX_BAKES, 1);

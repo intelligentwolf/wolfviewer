@@ -3089,10 +3089,13 @@ LLViewerFetchedTexture *LLVOAvatar::getBakedTextureImage(const U8 te, const LLUU
                 uuid, FTT_HOST_BAKE, true, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE, 0, 0, host);
             // </FS:Ansariel> [Legacy Bake]
         }
-        LL_DEBUGS("Avatar") << avString() << "get server-bake image from URL " << url << LL_ENDL;
-        result = LLViewerTextureManager::getFetchedTextureFromUrl(
-            url, FTT_SERVER_BAKE, true, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE, 0, 0, uuid);
-        if (result->isMissingAsset())
+        else
+        {
+            LL_DEBUGS("Avatar") << avString() << "get server-bake image from URL " << url << LL_ENDL;
+            result = LLViewerTextureManager::getFetchedTextureFromUrl(
+                url, FTT_SERVER_BAKE, true, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE, 0, 0, uuid);
+        }
+        if (result && result->isMissingAsset())
         {
             result->setIsMissingAsset(false);
         }

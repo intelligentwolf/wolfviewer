@@ -125,6 +125,7 @@ protected:
     // Uploads
     //--------------------------------------------------------------------
 public:
+    static void             resetFrameUploadCount();
     void                    requestUpload();
     void                    cancelUpload();
     bool                    uploadNeeded() const;           // We need to upload a new texture
@@ -138,6 +139,7 @@ protected:
     void                    doUpload(LLRenderTarget* bound_target);                     // Does a read back and upload.
     void                    conditionalRestartUploadTimer();
 private:
+    static S32              sBakedUploadsThisFrame;
     bool                    mNeedsUpload;                   // Whether we need to send our baked textures to the server
     U32                     mNumLowresUploads;              // Number of times we've sent a lowres version of our baked textures to the server
     bool                    mUploadPending;                 // Whether we have received back the new baked textures

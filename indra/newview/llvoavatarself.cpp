@@ -81,6 +81,7 @@
 
 #include <boost/lexical_cast.hpp>
 #include <set>
+#include <utility>
 
 LLPointer<LLVOAvatarSelf> gAgentAvatarp = NULL;
 
@@ -3657,6 +3658,52 @@ void LLVOAvatarSelf::checkForUnsupportedServerBakeAppearance()
     LLCoreHttpUtil::HttpCoroutineAdapter::callbackHttpGet( image_url, CheckAgentAppearanceService_httpSuccess, CheckAgentAppearanceService_httpFailure );
 }
 
+namespace
+{
+constexpr F64 RECENTLY_REPLACED_BAKE_TTL_SEC = 15.0;
+constexpr F32 UNMATCHED_REBAKE_COOLDOWN_SEC = 10.0f;
+
+std::vector<std::pair<LLUUID, F64>> sRecentlyReplacedBakedIDs;
+
+void pruneReplacedBakedTextureIDs(F64 now)
+{
+    while (!sRecentlyReplacedBakedIDs.empty() &&
+           (now - sRecentlyReplacedBakedIDs.front().second) > RECENTLY_REPLACED_BAKE_TTL_SEC)
+    {
+        sRecentlyReplacedBakedIDs.erase(sRecentlyReplacedBakedIDs.begin());
+    }
+}
+
+void recordReplacedBakedTextureID(const LLUUID& old_id)
+{
+    if (old_id.isNull() || old_id == IMG_DEFAULT_AVATAR || old_id == IMG_DEFAULT || old_id == IMG_INVISIBLE)
+    {
+        return;
+    }
+    const F64 now = LLFrameTimer::getElapsedSeconds();
+    pruneReplacedBakedTextureIDs(now);
+    sRecentlyReplacedBakedIDs.emplace_back(old_id, now);
+}
+
+bool wasRecentlyReplacedBakedTextureID(const LLUUID& id)
+{
+    if (id.isNull())
+    {
+        return false;
+    }
+    const F64 now = LLFrameTimer::getElapsedSeconds();
+    pruneReplacedBakedTextureIDs(now);
+    for (const auto& entry : sRecentlyReplacedBakedIDs)
+    {
+        if (entry.first == id)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 void LLVOAvatarSelf::setNewBakedTexture(LLAvatarAppearanceDefines::EBakedTextureIndex i, const LLUUID &uuid)
 {
     ETextureIndex index = LLAvatarAppearance::getDictionary()->bakedToLocalTextureIndex(i);
@@ -3670,6 +3717,15 @@ void LLVOAvatarSelf::setNewBakedTexture(LLAvatarAppearanceDefines::EBakedTexture
 //-----------------------------------------------------------------------------
 void LLVOAvatarSelf::setNewBakedTexture( ETextureIndex te, const LLUUID& uuid )
 {
+    if (LLViewerTexture* prev_img = getTEImage(te))
+    {
+        const LLUUID prev_id = prev_img->getID();
+        if (prev_id != uuid)
+        {
+            recordReplacedBakedTextureID(prev_id);
+        }
+    }
+
     // Baked textures live on other sims.
     LLHost target_host = getObjectHost();
     setTEImage( te, LLViewerTextureManager::getFetchedTextureFromHost( uuid, FTT_HOST_BAKE, target_host ) );
@@ -3871,18 +3927,50 @@ void LLVOAvatarSelf::processRebakeAvatarTextures(LLMessageSystem* msg, void**)
                 LLViewerTexLayerSet* layer_set = gAgentAvatarp->getLayerSet(index);
                 if (layer_set)
                 {
-                    LL_INFOS() << "TAT: rebake - matched entry " << (S32)index << LL_ENDL;
-                    gAgentAvatarp->invalidateComposite(layer_set, true);
+                    LLViewerTexLayerSetBuffer* composite = layer_set->getViewerComposite();
+                    if (!composite || (!composite->uploadNeeded() && !composite->uploadInProgress()))
+                    {
+                        LL_INFOS() << "TAT: rebake - matched entry " << (S32)index << LL_ENDL;
+                        gAgentAvatarp->invalidateComposite(layer_set, true);
+                        add(LLStatViewer::TEX_REBAKES, 1);
+                    }
+                    else
+                    {
+                        LL_DEBUGS("Avatar") << "TAT: rebake - matched entry " << (S32)index
+                                            << " already queued/uploading" << LL_ENDL;
+                    }
                     found = true;
-                    add(LLStatViewer::TEX_REBAKES, 1);
                 }
             }
         }
     }
 
-    // If texture not found, rebake all entries.
+    // If texture not found, rebake all entries (unless this is a stale ID we just replaced,
+    // a bake upload is already pending, or we just forced a full rebake).
     if (!found)
     {
+        if (wasRecentlyReplacedBakedTextureID(texture_id))
+        {
+            LL_DEBUGS("Avatar") << "TAT: ignoring stale RebakeAvatarTextures for recently replaced baked UUID "
+                                << texture_id << LL_ENDL;
+            return;
+        }
+        if (gAgentAvatarp->hasPendingBakedUploads())
+        {
+            LL_DEBUGS("Avatar") << "TAT: ignoring unmatched RebakeAvatarTextures while bake upload is already pending for "
+                                << texture_id << LL_ENDL;
+            return;
+        }
+        static bool sHasForcedRebake = false;
+        static LLFrameTimer sLastForcedRebakeTimer;
+        if (sHasForcedRebake && sLastForcedRebakeTimer.getElapsedTimeF32() < UNMATCHED_REBAKE_COOLDOWN_SEC)
+        {
+            LL_DEBUGS("Avatar") << "TAT: ignoring duplicate unmatched RebakeAvatarTextures within cooldown for "
+                                << texture_id << LL_ENDL;
+            return;
+        }
+        sHasForcedRebake = true;
+        sLastForcedRebakeTimer.reset();
         gAgentAvatarp->forceBakeAllTextures();
     }
     else

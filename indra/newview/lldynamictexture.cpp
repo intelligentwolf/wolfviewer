@@ -37,6 +37,7 @@
 #include "llviewercamera.h"
 #include "llviewercontrol.h"
 #include "llviewertexture.h"
+#include "llviewertexlayer.h"
 #include "llvertexbuffer.h"
 #include "llviewerdisplay.h"
 #include "llrender.h"
@@ -191,6 +192,7 @@ bool LLViewerDynamicTexture::updateAllInstances()
     LL_PROFILE_ZONE_SCOPED_CATEGORY_UI;
 
     sNumRenders = 0;
+    LLViewerTexLayerSetBuffer::resetFrameUploadCount();
     if (gGLManager.mIsDisabled)
     {
         return true;

@@ -19,6 +19,7 @@
 #include "wolfvkshader.h"
 #include "wolfcoreloader.h"
 #include "wolfvkdevice.h"
+#include "wolfvkhandlecast.h"
 #include "llglslshader.h"
 #include "llshadermgr.h"
 #include <algorithm>   // std::sort (describeUniforms)
@@ -44,187 +45,121 @@
 // ---------------------------------------------------------------------------------------------------------------
 // WolfVkFrameUniforms
 
-bool WolfVkFrameUniforms::init(WolfVkDevice& device, VkDeviceSize bytes_per_frame, std::string& error)
+WolfVkFrameUniforms::~WolfVkFrameUniforms()
 {
-    destroy();
-    mDevice = &device;
-    mBytes = bytes_per_frame;
-    mAlignment = std::max<VkDeviceSize>(16, device.limits().minUniformBufferOffsetAlignment);   // vulkan_core.h:3653
-    const uint32_t frames = device.framesInFlight();
-    for (uint32_t i = 0; i < frames; ++i)
+    if (mImpl)
     {
-        std::unique_ptr<WolfVkBuffer> b(new WolfVkBuffer());
-        if (!b->create(device, bytes_per_frame, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true /*host only*/, error))   // :3062
+        if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi())
         {
-            destroy();
-            return false;
+            vk->frame_uniforms_destroy_handle(mImpl);
         }
-        mBuffers.push_back(std::move(b));
-        VkDescriptorPool p = createPool(error);
-        if (p == VK_NULL_HANDLE)
-        {
-            destroy();
-            return false;
-        }
-        mPools.push_back(std::vector<VkDescriptorPool>(1, p));
+        mImpl = nullptr;
     }
-    return true;
 }
 
-VkDescriptorPool WolfVkFrameUniforms::createPool(std::string& error)
+bool WolfVkFrameUniforms::init(WolfVkDevice& device, VkDeviceSize bytes_per_frame, std::string& error)
 {
-    // Source: vulkan_core.h:4185 VkDescriptorPoolSize { type, descriptorCount }; :4190 VkDescriptorPoolCreateInfo { sType, pNext, flags, maxSets, poolSizeCount, pPoolSizes }
-    // Enough for a few thousand draws: two dynamic uniform descriptors and up to eight samplers each. [V6 2026-11-11] a
-    // frame that needs more chains another pool of the same size (allocate)
-    const VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8192 }, { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 32768 } };
-    VkDescriptorPoolCreateInfo pool{};
-    pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;   // :240
-    if (mDevice->updateAfterBindSamplers())
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    WolfCoreVkDevice* dev_handle = device.nativeHandle();
+    if (!vk || !dev_handle)
     {
-        pool.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+        error = "WolfCore Vulkan runtime not available";
+        return false;
     }
-    pool.maxSets = 8192;
-    pool.poolSizeCount = 2;
-    pool.pPoolSizes = sizes;
-    VkDescriptorPool p = VK_NULL_HANDLE;
-    VkResult res = gVk.vkCreateDescriptorPool(mDevice->device(), &pool, nullptr, &p);
-    if (res != VK_SUCCESS)
+    if (!mImpl) mImpl = vk->frame_uniforms_create_handle();
+    if (!mImpl)
     {
-        error = std::string("vkCreateDescriptorPool: ") + WolfVkLoader::resultString(res);
-        return VK_NULL_HANDLE;
+        error = "failed to allocate WolfCore frame uniforms handle";
+        return false;
     }
-    return p;
+    char err[512] = {};
+    const bool ok = vk->frame_uniforms_init(mImpl, dev_handle, static_cast<uint64_t>(bytes_per_frame), err, sizeof(err)) != 0u;
+    if (!ok) error = WolfVkCast::copyError(err, "frame uniforms init failed");
+    return ok;
 }
 
 void WolfVkFrameUniforms::destroy()
 {
-    // [HANG GUARD 2026-11-08 8.2k] bounded idle (WolfVkDevice::waitIdle) instead of vkDeviceWaitIdle; a hung device keeps its objects
-    if (mDevice && mDevice->hasDevice() && mDevice->waitIdle())
+    if (mImpl)
     {
-        for (const std::vector<VkDescriptorPool>& chain : mPools)
-            for (VkDescriptorPool p : chain) gVk.vkDestroyDescriptorPool(mDevice->device(), p, nullptr);
+        if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi()) vk->frame_uniforms_destroy(mImpl);
     }
-    mPools.clear();
-    mBuffers.clear();
-    mDevice = nullptr;
-    mUsed = 0;
 }
 
 void WolfVkFrameUniforms::beginFrame(uint32_t frame_index)
 {
-    mFrame = frame_index % static_cast<uint32_t>(mBuffers.size());
-    mEpoch++;   // [S2 2026-11-26] every set and ring offset of the slot's last use goes with the reset below
-    mUsed = 0;
-    mWarnedFull = false;
-    mWarnedPools = false;
-    mPoolInUse = 0;
-    // Source: vulkan_core.h:4626 PFN_vkResetDescriptorPool(device, pool, flags): every set of the previous use of this frame slot goes
-    for (VkDescriptorPool p : mPools[mFrame]) gVk.vkResetDescriptorPool(mDevice->device(), p, 0);
+    if (mImpl)
+    {
+        if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi()) vk->frame_uniforms_begin_frame(mImpl, frame_index);
+    }
 }
 
 void WolfVkFrameUniforms::resetPools()
 {
-    if (!mDevice || !mDevice->hasDevice()) return;
-    for (const std::vector<VkDescriptorPool>& chain : mPools)
+    if (mImpl)
     {
-        // Source: vulkan_core.h:4626 PFN_vkResetDescriptorPool
-        for (VkDescriptorPool p : chain) gVk.vkResetDescriptorPool(mDevice->device(), p, 0);
+        if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi()) vk->frame_uniforms_reset_pools(mImpl);
     }
 }
 
 bool WolfVkFrameUniforms::needBind(VkCommandBuffer cmd, uint32_t set_index, VkPipelineLayout layout, VkDescriptorSet set, const uint32_t* offsets, uint32_t offset_count)
 {
-    if (set_index >= 3 || offset_count > 8) return true;   // not tracked: always bind
-    if (cmd != mBoundCmd || mEpoch != mBoundEpoch || layout != mBoundLayout)
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (!vk || !mImpl) || vk->frame_uniforms_need_bind(mImpl, static_cast<void*>(cmd), set_index, WolfVkCast::toU64(layout), WolfVkCast::toU64(set), offsets, offset_count) != 0u;
+}
+
+bool WolfVkFrameUniforms::needPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout)
+{
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (!vk || !mImpl) || vk->frame_uniforms_need_push_constants(mImpl, static_cast<void*>(cmd), WolfVkCast::toU64(layout)) != 0u;
+}
+
+void WolfVkFrameUniforms::forgetBound()
+{
+    if (mImpl)
     {
-        // another command buffer, frame or pipeline layout: nothing is known to be bound
-        mBoundCmd = cmd;
-        mBoundEpoch = mEpoch;
-        mBoundLayout = layout;
-        mPushLayout = VK_NULL_HANDLE;
-        for (BoundSlot& b : mBound) b = BoundSlot();
+        if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi()) vk->frame_uniforms_forget_bound(mImpl);
     }
-    BoundSlot& b = mBound[set_index];
-    if (b.mSet == set && b.mCount == offset_count && (offset_count == 0 || memcmp(b.mOffsets, offsets, offset_count * sizeof(uint32_t)) == 0))
-    {
-        return false;
-    }
-    b.mSet = set;
-    b.mCount = offset_count;
-    if (offset_count) memcpy(b.mOffsets, offsets, offset_count * sizeof(uint32_t));
-    return true;
 }
 
 bool WolfVkFrameUniforms::push(const void* data, VkDeviceSize size, VkDeviceSize& offset, bool essential)
 {
-    const VkDeviceSize start = (mUsed + mAlignment - 1) / mAlignment * mAlignment;
-    // [V6 2026-11-11] the last ESSENTIAL_RESERVE bytes are kept for the frame's composite (essential), so a frame whose
-    // scene draws filled the ring still shows its picture instead of a black frame
-    const VkDeviceSize limit = essential ? mBytes : (mBytes > ESSENTIAL_RESERVE ? mBytes - ESSENTIAL_RESERVE : 0);
-    if (start + size > limit)
-    {
-        if (!mWarnedFull)
-        {
-            // once per frame that overflows, at WARN: the G-buffer pass reports itself incomplete and OpenGL draws it
-            // whole (WolfVkScene::gbufferPassComplete), so nothing goes missing from the picture
-            LL_WARNS("Vulkan") << "Frame uniform ring full (" << mBytes << " bytes" << (essential ? "" : ", the composite's reserve kept")
-                               << "); later Vulkan draws this frame are skipped and drawn by OpenGL" << LL_ENDL;
-            mWarnedFull = true;
-        }
-        return false;
-    }
-    mBuffers[mFrame]->write(start, data, size);
-    offset = start;
-    mUsed = start + size;
-    return true;
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    if (!vk || !mImpl) return false;
+    uint64_t off_u64 = 0;
+    const bool ok = vk->frame_uniforms_push(mImpl, data, static_cast<uint64_t>(size), &off_u64, essential ? 1u : 0u) != 0u;
+    offset = static_cast<VkDeviceSize>(off_u64);
+    return ok;
+}
+
+VkBuffer WolfVkFrameUniforms::buffer() const
+{
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (vk && mImpl) ? WolfVkCast::fromU64<VkBuffer>(vk->frame_uniforms_buffer(mImpl)) : VK_NULL_HANDLE;
 }
 
 VkDescriptorSet WolfVkFrameUniforms::allocate(VkDescriptorSetLayout layout)
 {
-    // [V6 2026-11-11] Was one pool of 8192 sets per frame slot (about 4096 draws): past that every allocation failed with
-    // VK_ERROR_OUT_OF_POOL_MEMORY, logged once a session, and the frame's composite could find no set at all (a black
-    // frame). Now a full pool chains the next one of the slot (made on first need, kept and reset with the slot), up to
-    // MAX_POOLS_PER_FRAME; only past that cap does an allocation fail, logged at WARN once per frame.
-    // vkAllocateDescriptorSets "VK_ERROR_OUT_OF_POOL_MEMORY" / "VK_ERROR_FRAGMENTED_POOL": the pool cannot hold the set
-    // (vulkan_core.h:161 / :158); any other error is not a full pool and is not retried.
-    std::vector<VkDescriptorPool>& chain = mPools[mFrame];
-    while (true)
-    {
-        // Source: vulkan_core.h:4199 VkDescriptorSetAllocateInfo { sType, pNext, descriptorPool, descriptorSetCount, pSetLayouts }
-        VkDescriptorSetAllocateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;   // :241
-        info.descriptorPool = chain[mPoolInUse];
-        info.descriptorSetCount = 1;
-        info.pSetLayouts = &layout;
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        VkResult res = gVk.vkAllocateDescriptorSets(mDevice->device(), &info, &set);
-        if (res == VK_SUCCESS) return set;
-        const bool full = res == VK_ERROR_OUT_OF_POOL_MEMORY || res == VK_ERROR_FRAGMENTED_POOL;
-        if (full && mPoolInUse + 1 < chain.size())
-        {
-            mPoolInUse++;
-            continue;
-        }
-        std::string error;
-        if (full && chain.size() < MAX_POOLS_PER_FRAME)
-        {
-            VkDescriptorPool p = createPool(error);
-            if (p != VK_NULL_HANDLE)
-            {
-                chain.push_back(p);
-                mPoolInUse = static_cast<uint32_t>(chain.size() - 1);
-                LL_INFOS("Vulkan") << "Descriptor pool " << chain.size() << " added to frame slot " << mFrame << " (a busy frame)" << LL_ENDL;
-                continue;
-            }
-        }
-        if (!mWarnedPools)
-        {
-            LL_WARNS("Vulkan") << "vkAllocateDescriptorSets: " << WolfVkLoader::resultString(res) << " with " << chain.size() << " pool(s) in this frame slot"
-                               << (error.empty() ? std::string() : " (" + error + ")") << "; later Vulkan draws this frame are skipped and drawn by OpenGL" << LL_ENDL;
-            mWarnedPools = true;
-        }
-        return VK_NULL_HANDLE;
-    }
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (vk && mImpl) ? WolfVkCast::fromU64<VkDescriptorSet>(vk->frame_uniforms_allocate(mImpl, WolfVkCast::toU64(layout))) : VK_NULL_HANDLE;
+}
+
+VkDeviceSize WolfVkFrameUniforms::used() const
+{
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (vk && mImpl) ? static_cast<VkDeviceSize>(vk->frame_uniforms_used(mImpl)) : 0;
+}
+
+VkDeviceSize WolfVkFrameUniforms::capacity() const
+{
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (vk && mImpl) ? static_cast<VkDeviceSize>(vk->frame_uniforms_capacity(mImpl)) : 0;
+}
+
+uint64_t WolfVkFrameUniforms::epoch() const
+{
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return (vk && mImpl) ? vk->frame_uniforms_epoch(mImpl) : 0u;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

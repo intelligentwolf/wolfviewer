@@ -227,6 +227,9 @@ namespace WolfVkLoader
     // Closes the library and clears the table. Only after the instance has been destroyed.
     void unloadLibrary();
 
+    // Copies the active function table from WolfCore into gVk.
+    void syncFunctions();
+
     // The file name that was opened (for the log and About box), empty when not loaded.
     const std::string& libraryName();
 

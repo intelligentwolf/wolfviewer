@@ -86,6 +86,7 @@ set(llrender_HEADER_FILES
     llglcommonfunc.h
     vk/wolfcore_api.h
     vk/wolfcoreloader.h
+    vk/wolfvkhandlecast.h
     vk/wolfvkloader.h
     vk/wolfvkallocator.h
     vk/wolfvkdevice.h

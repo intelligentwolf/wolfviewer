@@ -61,77 +61,34 @@
 
 class LLGLSLShader;
 class WolfVkDevice;
+struct WolfCoreVkFrameUniforms;
 
 // Per-frame uniform ring buffer and descriptor pool: beginFrame() resets them; push() copies a block image in and
 // returns its offset; allocate() gives a descriptor set from this frame's pool.
 class WolfVkFrameUniforms
 {
 public:
+    WolfVkFrameUniforms() = default;
+    ~WolfVkFrameUniforms();
+    WolfVkFrameUniforms(const WolfVkFrameUniforms&) = delete;
+    WolfVkFrameUniforms& operator=(const WolfVkFrameUniforms&) = delete;
+
     bool init(WolfVkDevice& device, VkDeviceSize bytes_per_frame, std::string& error);
     void destroy();
     void beginFrame(uint32_t frame_index);
-    // Resets every frame's descriptor pool (device idle): before the images the sets name are destroyed.
     void resetPools();
-    // Copies size bytes into the ring; false when the frame's ring is full (the draw is skipped, logged once a frame).
-    // [V6 2026-11-11] essential: may use the reserve kept at the end of the ring (the frame's composite)
     bool push(const void* data, VkDeviceSize size, VkDeviceSize& offset, bool essential = false);
-    VkBuffer buffer() const { return mBuffers[mFrame] ? mBuffers[mFrame]->buffer() : VK_NULL_HANDLE; }
+    VkBuffer buffer() const;
     VkDescriptorSet allocate(VkDescriptorSetLayout layout);
-    VkDeviceSize used() const { return mUsed; }
-    VkDeviceSize capacity() const { return mBytes; }
-    // [VULKAN G-BUFFER S2 2026-11-26] The lean draw path. epoch(): changes at every beginFrame, so anything made from this
-    // frame's ring or pools (a descriptor set, a ring offset) is reused only while the epoch is the same. needBind():
-    // false when exactly this set with these dynamic offsets is already bound at set_index on cmd with this pipeline
-    // layout (then the vkCmdBindDescriptorSets is skipped); otherwise it records them as bound and returns true. A bind
-    // with another pipeline layout forgets every slot (sets bound with an incompatible layout are disturbed, Vulkan spec
-    // 14.2.2 "Pipeline Layouts", "Pipeline Layout Compatibility").
-    uint64_t epoch() const { return mEpoch; }
+    VkDeviceSize used() const;
+    VkDeviceSize capacity() const;
+    uint64_t epoch() const;
     bool needBind(VkCommandBuffer cmd, uint32_t set_index, VkPipelineLayout layout, VkDescriptorSet set, const uint32_t* offsets, uint32_t offset_count);
-    bool needPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout)
-    {
-        if (cmd != mPushCmd || mEpoch != mPushEpoch || layout != mPushLayout)
-        {
-            mPushCmd = cmd;
-            mPushEpoch = mEpoch;
-            mPushLayout = layout;
-            return true;
-        }
-        return false;
-    }
-    // [S2] a caller that binds descriptor sets itself (the composite) calls this first: nothing is assumed bound after it
-    void forgetBound()
-    {
-        mBoundCmd = VK_NULL_HANDLE;
-        mBoundLayout = VK_NULL_HANDLE;
-        mPushCmd = VK_NULL_HANDLE;
-        mPushLayout = VK_NULL_HANDLE;
-        for (BoundSlot& b : mBound) b = BoundSlot();
-    }
+    bool needPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout);
+    void forgetBound();
 
 private:
-    WolfVkDevice* mDevice = nullptr;
-    std::vector<std::unique_ptr<WolfVkBuffer>> mBuffers;   // one host-visible buffer per frame in flight
-    // [V6 2026-11-11] per frame slot, a chain of descriptor pools: the first made at init, more when a frame needs them
-    std::vector<std::vector<VkDescriptorPool>> mPools;
-    uint32_t mPoolInUse = 0;
-    bool mWarnedPools = false;
-    static constexpr size_t MAX_POOLS_PER_FRAME = 16;            // 16 x 8192 sets: ~65,000 draws in one frame
-    static constexpr VkDeviceSize ESSENTIAL_RESERVE = 64 * 1024; // ring bytes only the composite may use
-    VkDescriptorPool createPool(std::string& error);
-    VkDeviceSize mBytes = 0;
-    VkDeviceSize mUsed = 0;
-    VkDeviceSize mAlignment = 256;   // VkPhysicalDeviceLimits::minUniformBufferOffsetAlignment (vulkan_core.h:3653)
-    uint32_t mFrame = 0;
-    bool mWarnedFull = false;
-    uint64_t mEpoch = 0;   // [S2]
-    struct BoundSlot { VkDescriptorSet mSet = VK_NULL_HANDLE; uint32_t mCount = 0; uint32_t mOffsets[8] = {}; };
-    VkCommandBuffer mBoundCmd = VK_NULL_HANDLE;
-    uint64_t mBoundEpoch = 0;
-    VkPipelineLayout mBoundLayout = VK_NULL_HANDLE;
-    BoundSlot mBound[3];
-    VkCommandBuffer mPushCmd = VK_NULL_HANDLE;
-    uint64_t mPushEpoch = 0;
-    VkPipelineLayout mPushLayout = VK_NULL_HANDLE;
+    WolfCoreVkFrameUniforms* mImpl = nullptr;
 };
 
 class WolfVkShaderMirror

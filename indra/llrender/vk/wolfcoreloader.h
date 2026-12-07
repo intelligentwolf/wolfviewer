@@ -41,6 +41,9 @@ namespace WolfCoreLoader
 
     /** Load a class-1 shader source from WolfCore's vault; returns false when absent. */
     bool readVaultShader(const std::string& rel_path, std::string& out_source);
+
+    /** Vulkan RHI C ABI table (WolfCore v1.3.0+); returns nullptr when unavailable. */
+    const WolfCoreVkApi* vkApi();
 }
 
 #endif // WOLF_CORELOADER_H

@@ -38,6 +38,9 @@
 #include <string>
 #include <vector>
 
+struct WolfCoreVkApi;
+struct WolfCoreVkSpirvModule;
+
 namespace WolfVkSpirv
 {
     enum class BaseType { kUnknown, kBool, kInt, kUInt, kFloat, kDouble };   // [CI 2026-11-09] prefixed: Windows headers define BOOL/INT, and X11 (Xlib.h) defines Bool - CI runs 42595764440 (MSVC) and 42603921168 (gcc, linux64)
@@ -115,6 +118,9 @@ namespace WolfVkSpirv
 
     // Size in bytes of one element of a member (a vec3 is 12, a mat4 column-major 64 with its stride, etc.)
     uint32_t memberElementSize(const BlockMember& m);
+
+    // Populates Module from an already-reflected native WolfCore SPIR-V handle.
+    void hydrateFromNative(const WolfCoreVkApi* vk, WolfCoreVkSpirvModule* native_mod, Module& out);
 }
 
 #endif // WOLF_VK_SPIRV_H

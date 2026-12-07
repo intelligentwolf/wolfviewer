@@ -21,7 +21,8 @@
 extern "C" {
 #endif
 
-#define WOLFCORE_ABI_VERSION 1u
+#define WOLFCORE_ABI_VERSION    1u
+#define WOLFCORE_VK_ABI_VERSION 1u
 
 #if defined(_WIN32)
 #  if defined(WOLFCORE_BUILDING_DLL)
@@ -379,7 +380,531 @@ struct WolfCoreApi
         const char* rel_path,
         char*       out_buf,
         size_t      out_cap);
+
+    /**
+     * Return the WolfCore Vulkan RHI C ABI table (v1.3.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreVkApi* (WOLFCORE_CALL *vk_api)(void);
 };
+
+/* ============================================================================
+ * Vulkan RHI C ABI (v1.3.0+)
+ *
+ * Pure C types — never pulls <vulkan/vulkan.h>. Dispatchable Vulkan handles are
+ * passed as void*; non-dispatchable Vulkan handles as uint64_t.
+ * ========================================================================== */
+
+typedef struct WolfCoreVkDevice        WolfCoreVkDevice;
+typedef struct WolfCoreVkAllocator     WolfCoreVkAllocator;
+typedef struct WolfCoreVkBuffer        WolfCoreVkBuffer;
+typedef struct WolfCoreVkStagingRing   WolfCoreVkStagingRing;
+typedef struct WolfCoreVkVertexBuffer  WolfCoreVkVertexBuffer;
+typedef struct WolfCoreVkImage         WolfCoreVkImage;
+typedef struct WolfCoreVkSamplerCache  WolfCoreVkSamplerCache;
+typedef struct WolfCoreVkRenderTarget  WolfCoreVkRenderTarget;
+typedef struct WolfCoreVkSwapchain     WolfCoreVkSwapchain;
+typedef struct WolfCoreVkSpirvModule   WolfCoreVkSpirvModule;
+typedef struct WolfCoreVkProgram       WolfCoreVkProgram;
+typedef struct WolfCoreVkPipelineCache WolfCoreVkPipelineCache;
+typedef struct WolfCoreVkFrameUniforms WolfCoreVkFrameUniforms;
+
+typedef void (WOLFCORE_CALL *PFN_wolfcore_vk_log_cb)(
+    int32_t     level,
+    const char* tag,
+    const char* message,
+    void*       user_data);
+
+typedef void (WOLFCORE_CALL *PFN_wolfcore_vk_deferred_cb)(
+    void*   user_data,
+    uint8_t invoke_vk);
+
+typedef void (WOLFCORE_CALL *PFN_wolfcore_vk_bytes_sink)(
+    const uint8_t* data,
+    size_t         size,
+    void*          user_data);
+
+typedef struct WolfCoreVkAllocation
+{
+    uint64_t memory;
+    uint64_t offset;
+    uint64_t size;
+    uint8_t* mapped;
+    uint32_t memory_type;
+    uint32_t block;
+    uint8_t  dedicated;
+    uint8_t  coherent;
+} WolfCoreVkAllocation;
+
+typedef struct WolfCoreVkDeviceConfig
+{
+    uint8_t     validation;
+    const char* device_override;
+    uint8_t     have_gl_device_uuid;
+    uint8_t     gl_device_uuid[16];
+    uint32_t    gl_vendor_id;
+    const char* gl_renderer;
+    uint32_t    frames_in_flight;
+    const char* application_name;
+    uint32_t    application_version;
+} WolfCoreVkDeviceConfig;
+
+typedef struct WolfCoreVkPhysicalDeviceInfo
+{
+    void*    handle;
+    uint32_t graphics_present_family;
+    uint32_t vendor_id;
+    uint32_t device_id;
+    uint32_t device_type;
+    uint32_t api_version;
+    uint32_t driver_id;
+    uint8_t  device_uuid[16];
+    uint8_t  is_integrated;
+    uint8_t  is_legacy_intel_integrated;
+    uint8_t  has_swapchain;
+    uint8_t  has_timeline_semaphore;
+    uint8_t  has_portability_subset;
+    uint8_t  has_driver_properties;
+    uint8_t  has_dedicated_allocation;
+    uint8_t  has_external_sharing;
+    uint8_t  has_depth_clip_control;
+    uint8_t  has_image_compression_control;
+    uint8_t  image_compression_control_feature;
+    uint8_t  triangle_fans;
+    uint32_t min_vertex_stride_alignment;
+    uint8_t  has_host_query_reset;
+    uint8_t  has_update_after_bind_samplers;
+    uint32_t max_update_after_bind_per_stage_samplers;
+    uint32_t max_update_after_bind_per_stage_sampled_images;
+    uint32_t max_update_after_bind_per_stage_resources;
+    uint32_t max_update_after_bind_descriptor_set_samplers;
+    uint32_t max_update_after_bind_descriptor_set_sampled_images;
+    float    max_sampler_anisotropy;
+    float    timestamp_period;
+    uint64_t min_uniform_buffer_offset_alignment;
+    char     name[256];
+    char     driver_string[128];
+    char     api_version_string[32];
+    char     type_string[32];
+    char     swapchain_maintenance1[64];
+} WolfCoreVkPhysicalDeviceInfo;
+
+typedef struct WolfCoreVkDeviceCaps
+{
+    uint8_t  has_instance;
+    uint8_t  has_device;
+    void*    instance;
+    void*    physical;
+    void*    device;
+    void*    queue;
+    uint32_t queue_family;
+    uint32_t api_version;
+    uint8_t  has_timeline;
+    uint8_t  cube_arrays;
+    uint8_t  depth_clamp;
+    uint8_t  multi_draw_indirect;
+    uint8_t  host_query_reset;
+    uint8_t  update_after_bind_samplers;
+    uint32_t max_per_stage_samplers;
+    uint32_t max_per_stage_sampled_images;
+    uint32_t max_per_stage_resources;
+    uint32_t max_descriptor_set_samplers;
+    uint32_t max_descriptor_set_sampled_images;
+    uint8_t  triangle_fans;
+    uint32_t min_vertex_stride_alignment;
+    uint8_t  validation_enabled;
+    uint32_t frames_in_flight;
+    uint32_t frame_index;
+    uint64_t frame_counter;
+    uint64_t last_timeline_value;
+    uint8_t  external_sharing;
+    uint32_t external_handle_type;
+    uint8_t  present_fences;
+    uint8_t  gl_depth_range;
+    uint8_t  geometry_shaders;
+    uint8_t  compression_query;
+    uint8_t  hung;
+    uint8_t  no_candidates;
+    uint32_t validation_messages;
+} WolfCoreVkDeviceCaps;
+
+typedef struct WolfCoreVkFrameInfo
+{
+    uint64_t cmd_pool;
+    void*    cmd;
+    void*    pre_cmd;
+    uint8_t  pre_cmd_active;
+    uint64_t fence;
+    uint64_t acquire_semaphore;
+    uint64_t timeline_value;
+    uint8_t  submitted;
+    uint8_t  fence_submitted;
+} WolfCoreVkFrameInfo;
+
+typedef struct WolfCoreVkExtraSync
+{
+    const uint64_t* waits;
+    uint32_t        wait_count;
+    const uint32_t* wait_stages;
+    uint32_t        wait_stage_count;
+    const uint64_t* signals;
+    uint32_t        signal_count;
+} WolfCoreVkExtraSync;
+
+typedef struct WolfCoreVkExternalHandle
+{
+    int32_t fd;
+    void*   win32;
+} WolfCoreVkExternalHandle;
+
+typedef struct WolfCoreVkImageFormat
+{
+    uint32_t vk_format;
+    uint32_t texel_bytes;
+    uint32_t block_bytes;
+    uint32_t source_channels;
+    uint32_t source_bytes_per_channel;
+    uint8_t  expand_rgb;
+    uint8_t  depth;
+    uint8_t  stencil;
+    uint32_t swizzle[4];
+} WolfCoreVkImageFormat;
+
+typedef struct WolfCoreVkImageInfo
+{
+    uint64_t              image;
+    uint64_t              view;
+    uint32_t              usage;
+    WolfCoreVkImageFormat format;
+    uint32_t              width;
+    uint32_t              height;
+    uint32_t              layers;
+    uint32_t              mip_levels;
+    uint32_t              kind;
+    uint32_t              aspect;
+    uint32_t              layout;
+    WolfCoreVkAllocation  allocation;
+    uint8_t               dedicated_allocation;
+} WolfCoreVkImageInfo;
+
+typedef struct WolfCoreVkRenderTargetInfo
+{
+    uint8_t  is_complete;
+    uint32_t width;
+    uint32_t height;
+    uint32_t num_textures;
+    uint32_t color_layout;
+    uint64_t render_pass_rw;
+    uint64_t render_pass_ro;
+    uint64_t framebuffer;
+    uint8_t  has_depth;
+} WolfCoreVkRenderTargetInfo;
+
+typedef struct WolfCoreVkSwapchainInfo
+{
+    uint8_t  is_valid;
+    uint8_t  no_size;
+    uint32_t format;
+    uint32_t usage;
+    uint8_t  is_srgb;
+    uint32_t extent_w;
+    uint32_t extent_h;
+    uint32_t image_count;
+    uint32_t present_mode;
+} WolfCoreVkSwapchainInfo;
+
+typedef struct WolfCoreVkPipelineState
+{
+    uint8_t  blend_src_color;
+    uint8_t  blend_dst_color;
+    uint8_t  blend_src_alpha;
+    uint8_t  blend_dst_alpha;
+    uint8_t  blend_enable;
+    uint8_t  color_mask[4];
+    uint8_t  depth_test;
+    uint8_t  depth_write;
+    uint32_t depth_func;
+    uint8_t  cull_face;
+    uint8_t  cull_front;
+    uint8_t  wireframe;
+    uint8_t  topology;
+    uint32_t attribute_mask;
+    uint32_t zero_instance_mask;
+    uint32_t color_attachments;
+    uint8_t  coverage_attachment;
+    float    depth_bias_constant;
+    float    depth_bias_slope;
+    uint8_t  depth_clamp;
+} WolfCoreVkPipelineState;
+
+typedef struct WolfCoreVkSamplerSlot
+{
+    uint32_t binding;
+    uint32_t count;
+    uint32_t stages;
+} WolfCoreVkSamplerSlot;
+
+typedef struct WolfCoreVkBlockBinding
+{
+    char     name[128];
+    uint32_t binding;
+    uint32_t size;
+    uint8_t  used;
+} WolfCoreVkBlockBinding;
+
+typedef struct WolfCoreVkApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    void (WOLFCORE_CALL *set_log_callback)(PFN_wolfcore_vk_log_cb cb, void* user_data);
+
+    /* Loader */
+    uint8_t     (WOLFCORE_CALL *loader_load_library)(uint8_t for_validation, char* err, size_t err_cap);
+    uint8_t     (WOLFCORE_CALL *loader_is_loaded)(void);
+    uint8_t     (WOLFCORE_CALL *loader_load_instance_functions)(void* instance, char* err, size_t err_cap);
+    uint8_t     (WOLFCORE_CALL *loader_load_device_functions)(void* vk_device, char* err, size_t err_cap);
+    void        (WOLFCORE_CALL *loader_unload_library)(void);
+    const char* (WOLFCORE_CALL *loader_library_name)(void);
+    const char* (WOLFCORE_CALL *loader_result_string)(int32_t vk_result);
+    int32_t     (WOLFCORE_CALL *loader_version_string)(uint32_t packed, char* out_buf, size_t out_cap);
+    uint32_t    (WOLFCORE_CALL *loader_copy_functions)(void** out_ptrs, uint32_t ptr_count);
+
+    /* Allocator */
+    uint8_t  (WOLFCORE_CALL *allocator_allocate)(WolfCoreVkAllocator* a, uint64_t req_size, uint64_t req_alignment, uint32_t req_memory_type_bits, uint32_t required, uint32_t preferred, uint8_t linear, uint8_t dedicated, uint64_t dedicated_buffer, uint64_t dedicated_image, uint32_t export_types, WolfCoreVkAllocation* out, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *allocator_free)(WolfCoreVkAllocator* a, WolfCoreVkAllocation* alloc);
+    void     (WOLFCORE_CALL *allocator_abandon)(WolfCoreVkAllocator* a);
+    uint64_t (WOLFCORE_CALL *allocator_bytes_allocated)(WolfCoreVkAllocator* a);
+    uint64_t (WOLFCORE_CALL *allocator_bytes_used)(WolfCoreVkAllocator* a);
+    uint32_t (WOLFCORE_CALL *allocator_allocation_count)(WolfCoreVkAllocator* a);
+    uint32_t (WOLFCORE_CALL *allocator_max_allocation_count)(WolfCoreVkAllocator* a);
+    uint64_t (WOLFCORE_CALL *allocator_buffer_image_granularity)(WolfCoreVkAllocator* a);
+    uint32_t (WOLFCORE_CALL *allocator_find_memory_type)(WolfCoreVkAllocator* a, uint32_t type_bits, uint32_t required, uint32_t preferred);
+    void     (WOLFCORE_CALL *allocator_flush)(WolfCoreVkAllocator* a, const WolfCoreVkAllocation* alloc, uint64_t offset, uint64_t size);
+    void     (WOLFCORE_CALL *allocator_invalidate)(WolfCoreVkAllocator* a, const WolfCoreVkAllocation* alloc, uint64_t offset, uint64_t size);
+
+    /* Device */
+    WolfCoreVkDevice*    (WOLFCORE_CALL *device_create)(void);
+    void                 (WOLFCORE_CALL *device_destroy_handle)(WolfCoreVkDevice* d);
+    void                 (WOLFCORE_CALL *device_set_compression_query_wanted)(uint8_t on);
+    uint8_t              (WOLFCORE_CALL *device_create_instance)(WolfCoreVkDevice* d, const WolfCoreVkDeviceConfig* cfg, char* err, size_t err_cap);
+    uint8_t              (WOLFCORE_CALL *device_choose_only)(WolfCoreVkDevice* d, uint64_t surface, char* err, size_t err_cap);
+    uint8_t              (WOLFCORE_CALL *device_create_device)(WolfCoreVkDevice* d, uint64_t surface, char* err, size_t err_cap);
+    void                 (WOLFCORE_CALL *device_destroy)(WolfCoreVkDevice* d);
+    void                 (WOLFCORE_CALL *device_abandon)(WolfCoreVkDevice* d, const char* why);
+    void                 (WOLFCORE_CALL *device_set_frames_in_flight)(WolfCoreVkDevice* d, uint32_t count);
+    void                 (WOLFCORE_CALL *device_set_staging_ring)(WolfCoreVkDevice* d, WolfCoreVkStagingRing* ring);
+    WolfCoreVkAllocator* (WOLFCORE_CALL *device_get_allocator)(WolfCoreVkDevice* d);
+    void                 (WOLFCORE_CALL *device_get_caps)(WolfCoreVkDevice* d, WolfCoreVkDeviceCaps* out);
+    void                 (WOLFCORE_CALL *device_get_chosen_info)(WolfCoreVkDevice* d, WolfCoreVkPhysicalDeviceInfo* out);
+    uint32_t             (WOLFCORE_CALL *device_get_physical_device_count)(WolfCoreVkDevice* d);
+    uint8_t              (WOLFCORE_CALL *device_get_physical_device_info)(WolfCoreVkDevice* d, uint32_t index, WolfCoreVkPhysicalDeviceInfo* out);
+    int32_t              (WOLFCORE_CALL *device_get_about_line)(WolfCoreVkDevice* d, char* out_buf, size_t out_cap);
+    int32_t              (WOLFCORE_CALL *device_get_hung_reason)(WolfCoreVkDevice* d, char* out_buf, size_t out_cap);
+    int32_t              (WOLFCORE_CALL *device_get_last_validation_message)(WolfCoreVkDevice* d, char* out_buf, size_t out_cap);
+    void                 (WOLFCORE_CALL *device_begin_frame)(WolfCoreVkDevice* d, WolfCoreVkFrameInfo* out);
+    void                 (WOLFCORE_CALL *device_current_frame)(WolfCoreVkDevice* d, WolfCoreVkFrameInfo* out);
+    void                 (WOLFCORE_CALL *device_flush_deferred)(WolfCoreVkDevice* d);
+    uint8_t              (WOLFCORE_CALL *device_end_frame)(WolfCoreVkDevice* d, uint8_t wait_acquire, uint64_t render_done, const WolfCoreVkExtraSync* extra, char* err, size_t err_cap);
+    uint8_t              (WOLFCORE_CALL *device_check_or_wait_frame_submit)(WolfCoreVkDevice* d, uint64_t submit_frame_counter, uint64_t timeline_value, uint32_t frame_slot, uint64_t timeout_ns, uint8_t* out_done);
+    void                 (WOLFCORE_CALL *device_defer_destroy)(WolfCoreVkDevice* d, PFN_wolfcore_vk_deferred_cb cb, void* user_data);
+    void*                (WOLFCORE_CALL *device_begin_one_time)(WolfCoreVkDevice* d);
+    uint8_t              (WOLFCORE_CALL *device_end_one_time_and_wait)(WolfCoreVkDevice* d, void* cmd, char* err, size_t err_cap);
+    void                 (WOLFCORE_CALL *device_take_one_time_stats)(WolfCoreVkDevice* d, uint32_t* count, double* ms);
+    uint8_t              (WOLFCORE_CALL *device_export_memory)(WolfCoreVkDevice* d, uint64_t memory, WolfCoreVkExternalHandle* out, char* err, size_t err_cap);
+    uint8_t              (WOLFCORE_CALL *device_create_exported_semaphore)(WolfCoreVkDevice* d, uint64_t* out_sem, WolfCoreVkExternalHandle* out_handle, char* err, size_t err_cap);
+    void                 (WOLFCORE_CALL *device_close_external_handle)(WolfCoreVkDevice* d, WolfCoreVkExternalHandle* handle);
+    void*                (WOLFCORE_CALL *device_begin_mid_frame)(WolfCoreVkDevice* d);
+    void*                (WOLFCORE_CALL *device_pre_pass_transfer_cmd)(WolfCoreVkDevice* d);
+    uint8_t              (WOLFCORE_CALL *device_submit_mid_frame)(WolfCoreVkDevice* d, void* cmd, const WolfCoreVkExtraSync* extra, char* err, size_t err_cap);
+    void                 (WOLFCORE_CALL *device_discard_mid_frame)(WolfCoreVkDevice* d, void* cmd);
+    uint8_t              (WOLFCORE_CALL *device_submit_sync)(WolfCoreVkDevice* d, void* cmd, const WolfCoreVkExtraSync* extra, uint8_t wait, char* err, size_t err_cap);
+    uint8_t              (WOLFCORE_CALL *device_submit_tracked)(WolfCoreVkDevice* d, void* cmd, const WolfCoreVkExtraSync* extra, uint64_t fence, char* err, size_t err_cap);
+    void                 (WOLFCORE_CALL *device_wait_idle_and_flush_deferred)(WolfCoreVkDevice* d);
+    uint8_t              (WOLFCORE_CALL *device_wait_idle)(WolfCoreVkDevice* d);
+    uint8_t              (WOLFCORE_CALL *device_queue_wait_idle_bounded)(WolfCoreVkDevice* d, const char* what);
+    void                 (WOLFCORE_CALL *device_declare_hung)(WolfCoreVkDevice* d, const char* reason);
+    uint8_t              (WOLFCORE_CALL *device_lost)(WolfCoreVkDevice* d, int32_t vk_result, const char* what);
+    void                 (WOLFCORE_CALL *device_on_validation_message)(WolfCoreVkDevice* d, uint32_t severity, uint32_t types, const char* id, const char* message);
+
+    /* Buffer */
+    WolfCoreVkBuffer* (WOLFCORE_CALL *buffer_create_handle)(void);
+    void              (WOLFCORE_CALL *buffer_destroy_handle)(WolfCoreVkBuffer* b);
+    uint8_t           (WOLFCORE_CALL *buffer_create)(WolfCoreVkBuffer* b, WolfCoreVkDevice* d, uint64_t size, uint32_t usage, uint8_t host_only, char* err, size_t err_cap);
+    void              (WOLFCORE_CALL *buffer_destroy)(WolfCoreVkBuffer* b);
+    uint8_t           (WOLFCORE_CALL *buffer_is_valid)(WolfCoreVkBuffer* b);
+    uint64_t          (WOLFCORE_CALL *buffer_vk_handle)(WolfCoreVkBuffer* b);
+    uint64_t          (WOLFCORE_CALL *buffer_size)(WolfCoreVkBuffer* b);
+    uint8_t*          (WOLFCORE_CALL *buffer_host_data)(WolfCoreVkBuffer* b);
+    void              (WOLFCORE_CALL *buffer_invalidate_for_read)(WolfCoreVkBuffer* b);
+    void              (WOLFCORE_CALL *buffer_write)(WolfCoreVkBuffer* b, uint64_t offset, const void* data, uint64_t size);
+    void              (WOLFCORE_CALL *buffer_mark_dirty)(WolfCoreVkBuffer* b, uint64_t offset, uint64_t size);
+    uint8_t           (WOLFCORE_CALL *buffer_has_pending_uploads)(WolfCoreVkBuffer* b);
+    void              (WOLFCORE_CALL *buffer_record_uploads)(WolfCoreVkBuffer* b, void* cmd, uint32_t dst_stages, uint32_t dst_access, WolfCoreVkStagingRing* ring);
+    uint8_t           (WOLFCORE_CALL *buffer_upload_now)(WolfCoreVkBuffer* b, uint32_t dst_stages, uint32_t dst_access, char* err, size_t err_cap);
+
+    /* Staging ring */
+    WolfCoreVkStagingRing* (WOLFCORE_CALL *staging_ring_create_handle)(void);
+    void                   (WOLFCORE_CALL *staging_ring_destroy_handle)(WolfCoreVkStagingRing* r);
+    uint8_t                (WOLFCORE_CALL *staging_ring_init)(WolfCoreVkStagingRing* r, WolfCoreVkDevice* d, uint64_t bytes_per_frame, char* err, size_t err_cap);
+    void                   (WOLFCORE_CALL *staging_ring_destroy)(WolfCoreVkStagingRing* r);
+    void                   (WOLFCORE_CALL *staging_ring_begin_frame)(WolfCoreVkStagingRing* r, uint32_t frame_index);
+    uint8_t                (WOLFCORE_CALL *staging_ring_allocate)(WolfCoreVkStagingRing* r, uint64_t size, uint64_t* out_buf, uint64_t* out_offset, uint8_t** out_host);
+    void                   (WOLFCORE_CALL *staging_ring_flush)(WolfCoreVkStagingRing* r, uint64_t offset, uint64_t size);
+    uint64_t               (WOLFCORE_CALL *staging_ring_used)(WolfCoreVkStagingRing* r);
+    uint64_t               (WOLFCORE_CALL *staging_ring_bytes_per_frame)(WolfCoreVkStagingRing* r);
+
+    /* Vertex buffer */
+    WolfCoreVkVertexBuffer* (WOLFCORE_CALL *vbuf_create_handle)(void);
+    void                    (WOLFCORE_CALL *vbuf_destroy_handle)(WolfCoreVkVertexBuffer* vb);
+    void                    (WOLFCORE_CALL *vbuf_init)(WolfCoreVkVertexBuffer* vb, WolfCoreVkDevice* d, uint32_t typemask);
+    void                    (WOLFCORE_CALL *vbuf_init_external)(WolfCoreVkVertexBuffer* vb, uint32_t typemask, uint32_t nverts, uint32_t nindices, uint64_t vbuf, uint64_t voff, uint64_t ibuf, uint64_t ioff, uint32_t index_type);
+    uint8_t                 (WOLFCORE_CALL *vbuf_allocate)(WolfCoreVkVertexBuffer* vb, uint32_t nverts, uint32_t nindices, char* err, size_t err_cap);
+    void                    (WOLFCORE_CALL *vbuf_destroy)(WolfCoreVkVertexBuffer* vb);
+    uint8_t*                (WOLFCORE_CALL *vbuf_map_vertex)(WolfCoreVkVertexBuffer* vb, uint32_t attr_type, uint32_t index, int32_t count);
+    uint8_t*                (WOLFCORE_CALL *vbuf_map_index)(WolfCoreVkVertexBuffer* vb, uint32_t index, int32_t count);
+    void                    (WOLFCORE_CALL *vbuf_unmap)(WolfCoreVkVertexBuffer* vb);
+    uint8_t                 (WOLFCORE_CALL *vbuf_has_pending_uploads)(WolfCoreVkVertexBuffer* vb);
+    void                    (WOLFCORE_CALL *vbuf_record_uploads)(WolfCoreVkVertexBuffer* vb, void* cmd, WolfCoreVkStagingRing* ring);
+    void                    (WOLFCORE_CALL *vbuf_bind)(WolfCoreVkVertexBuffer* vb, void* cmd, uint32_t attrib_mask);
+    void                    (WOLFCORE_CALL *vbuf_draw_range)(WolfCoreVkVertexBuffer* vb, void* cmd, uint32_t count, uint32_t indices_offset);
+    void                    (WOLFCORE_CALL *vbuf_draw_arrays)(WolfCoreVkVertexBuffer* vb, void* cmd, uint32_t first, uint32_t count);
+    uint32_t                (WOLFCORE_CALL *vbuf_calc_offsets)(uint32_t typemask, uint32_t* offsets_out, uint32_t num_vertices);
+    void                    (WOLFCORE_CALL *vbuf_attrib_format)(uint32_t attr_type, uint32_t* out_vk_format, uint32_t* out_size, uint8_t* out_integer);
+    void                    (WOLFCORE_CALL *vbuf_get_stats)(WolfCoreVkVertexBuffer* vb, uint32_t* out_nverts, uint32_t* out_nindices, uint32_t* out_typemask, uint32_t* out_vsize, uint32_t* out_isize, uint8_t* out_external, uint64_t* out_vbuf, uint64_t* out_ibuf, uint8_t** out_mapped_data, uint8_t** out_mapped_indices);
+    uint32_t                (WOLFCORE_CALL *vbuf_get_offset)(WolfCoreVkVertexBuffer* vb, uint32_t attr_type);
+
+    /* Image & SamplerCache */
+    uint8_t         (WOLFCORE_CALL *image_format_for)(uint32_t gl_internal_fmt, uint32_t gl_pixel_type, WolfCoreVkImageFormat* out);
+    const char*     (WOLFCORE_CALL *image_format_name)(uint32_t vk_format);
+    void            (WOLFCORE_CALL *image_shared_depth_format)(WolfCoreVkDevice* d, uint32_t kind, uint32_t usage, WolfCoreVkImageFormat* out_fmt, uint32_t* out_gl_internal_fmt, uint8_t* out_is_d24);
+    uint8_t         (WOLFCORE_CALL *image_external_format_supported)(WolfCoreVkDevice* d, uint32_t kind, const WolfCoreVkImageFormat* fmt, uint32_t usage, uint8_t* out_dedicated_only, char* err, size_t err_cap);
+    WolfCoreVkImage*(WOLFCORE_CALL *image_create_handle)(void);
+    void            (WOLFCORE_CALL *image_destroy_handle)(WolfCoreVkImage* img);
+    uint8_t         (WOLFCORE_CALL *image_create)(WolfCoreVkImage* img, WolfCoreVkDevice* d, uint32_t kind, const WolfCoreVkImageFormat* fmt, uint32_t w, uint32_t h, uint32_t layers, uint32_t mips, uint32_t usage, uint8_t dedicated, char* err, size_t err_cap);
+    uint8_t         (WOLFCORE_CALL *image_create_external)(WolfCoreVkImage* img, WolfCoreVkDevice* d, uint32_t kind, const WolfCoreVkImageFormat* fmt, uint32_t w, uint32_t h, uint32_t layers, uint32_t mips, uint32_t usage, char* err, size_t err_cap);
+    uint64_t        (WOLFCORE_CALL *image_create_view)(WolfCoreVkImage* img, uint32_t view_type, uint32_t base_mip, uint32_t mip_count, uint32_t base_layer, uint32_t layer_count, uint8_t attachment, char* err, size_t err_cap);
+    uint8_t         (WOLFCORE_CALL *image_export_memory)(WolfCoreVkImage* img, WolfCoreVkExternalHandle* out, char* err, size_t err_cap);
+    void            (WOLFCORE_CALL *image_destroy)(WolfCoreVkImage* img);
+    uint8_t         (WOLFCORE_CALL *image_upload)(WolfCoreVkImage* img, void* cmd, uint32_t mip, uint32_t layer, uint32_t w, uint32_t h, const void* data, uint32_t gl_pixel_type, uint8_t swap_bytes, char* err, size_t err_cap);
+    uint8_t         (WOLFCORE_CALL *image_upload_sub_rect)(WolfCoreVkImage* img, void* cmd, uint32_t mip, uint32_t layer, uint32_t x_off, uint32_t y_off, uint32_t w, uint32_t h, uint32_t src_row_pixels, const void* data, uint32_t gl_pixel_fmt, uint32_t gl_pixel_type, uint8_t swap_bytes, char* err, size_t err_cap);
+    void            (WOLFCORE_CALL *image_generate_mipmaps)(WolfCoreVkImage* img, void* cmd);
+    void            (WOLFCORE_CALL *image_transition)(WolfCoreVkImage* img, void* cmd, uint32_t new_layout, uint32_t dst_stages, uint32_t dst_access);
+    void            (WOLFCORE_CALL *image_note_layout)(WolfCoreVkImage* img, uint32_t layout, uint32_t stages, uint32_t access);
+    uint8_t         (WOLFCORE_CALL *image_read_back)(WolfCoreVkImage* img, PFN_wolfcore_vk_bytes_sink sink, void* user_data, char* err, size_t err_cap);
+    void            (WOLFCORE_CALL *image_get_info)(WolfCoreVkImage* img, WolfCoreVkImageInfo* out);
+    WolfCoreVkSamplerCache* (WOLFCORE_CALL *sampler_cache_create_handle)(void);
+    void            (WOLFCORE_CALL *sampler_cache_destroy_handle)(WolfCoreVkSamplerCache* sc);
+    void            (WOLFCORE_CALL *sampler_cache_init)(WolfCoreVkSamplerCache* sc, WolfCoreVkDevice* d, float max_anisotropy);
+    void            (WOLFCORE_CALL *sampler_cache_destroy)(WolfCoreVkSamplerCache* sc);
+    uint64_t        (WOLFCORE_CALL *sampler_cache_get)(WolfCoreVkSamplerCache* sc, uint32_t filter, uint32_t address, uint8_t has_mips, uint8_t shadow_compare);
+
+    /* RenderTarget */
+    WolfCoreVkRenderTarget* (WOLFCORE_CALL *rt_create_handle)(void);
+    void     (WOLFCORE_CALL *rt_destroy_handle)(WolfCoreVkRenderTarget* rt);
+    void     (WOLFCORE_CALL *rt_init)(WolfCoreVkRenderTarget* rt, WolfCoreVkDevice* d);
+    uint8_t  (WOLFCORE_CALL *rt_allocate)(WolfCoreVkRenderTarget* rt, uint32_t resx, uint32_t resy, uint32_t gl_color_fmt, uint8_t depth, uint8_t shared, char* err, size_t err_cap);
+    uint8_t  (WOLFCORE_CALL *rt_add_color_attachment)(WolfCoreVkRenderTarget* rt, uint32_t gl_color_fmt, char* err, size_t err_cap);
+    uint8_t  (WOLFCORE_CALL *rt_allocate_depth)(WolfCoreVkRenderTarget* rt, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *rt_set_external_depth)(WolfCoreVkRenderTarget* rt, WolfCoreVkImage* depth);
+    void     (WOLFCORE_CALL *rt_release)(WolfCoreVkRenderTarget* rt);
+    uint8_t  (WOLFCORE_CALL *rt_resize)(WolfCoreVkRenderTarget* rt, uint32_t resx, uint32_t resy, char* err, size_t err_cap);
+    uint8_t  (WOLFCORE_CALL *rt_add_external_layer_attachment)(WolfCoreVkRenderTarget* rt, WolfCoreVkImage* img, uint32_t layer, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *rt_set_color_layout)(WolfCoreVkRenderTarget* rt, uint32_t layout);
+    uint8_t  (WOLFCORE_CALL *rt_ensure_pass)(WolfCoreVkRenderTarget* rt, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *rt_begin)(WolfCoreVkRenderTarget* rt, void* cmd, uint8_t clear_color, uint8_t clear_depth, const float clear_rgba[4], float depth_value, uint8_t has_viewport, int32_t vx, int32_t vy, uint32_t vw, uint32_t vh, uint8_t secondary_contents, uint64_t* out_pass, uint64_t* out_fb, uint8_t depth_read_only);
+    void     (WOLFCORE_CALL *rt_end)(WolfCoreVkRenderTarget* rt, void* cmd);
+    uint8_t  (WOLFCORE_CALL *rt_read_pixels)(WolfCoreVkRenderTarget* rt, uint32_t attachment, PFN_wolfcore_vk_bytes_sink sink, void* user_data, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *rt_get_info)(WolfCoreVkRenderTarget* rt, WolfCoreVkRenderTargetInfo* out);
+    WolfCoreVkImage* (WOLFCORE_CALL *rt_get_image)(WolfCoreVkRenderTarget* rt, uint32_t i);
+    WolfCoreVkImage* (WOLFCORE_CALL *rt_get_depth_image)(WolfCoreVkRenderTarget* rt);
+    uint32_t (WOLFCORE_CALL *rt_color_format)(WolfCoreVkRenderTarget* rt, uint32_t i);
+
+    /* Swapchain */
+    WolfCoreVkSwapchain* (WOLFCORE_CALL *swapchain_create_handle)(void);
+    void        (WOLFCORE_CALL *swapchain_destroy_handle)(WolfCoreVkSwapchain* s);
+    uint8_t     (WOLFCORE_CALL *swapchain_create)(WolfCoreVkSwapchain* s, WolfCoreVkDevice* d, uint64_t surface, uint32_t w, uint32_t h, uint8_t vsync, char* err, size_t err_cap);
+    uint8_t     (WOLFCORE_CALL *swapchain_recreate)(WolfCoreVkSwapchain* s, uint32_t w, uint32_t h, uint8_t vsync, char* err, size_t err_cap);
+    void        (WOLFCORE_CALL *swapchain_set_present_mode_override)(WolfCoreVkSwapchain* s, uint32_t mode);
+    uint8_t     (WOLFCORE_CALL *swapchain_destroy)(WolfCoreVkSwapchain* s);
+    void        (WOLFCORE_CALL *swapchain_forget)(WolfCoreVkSwapchain* s);
+    uint8_t     (WOLFCORE_CALL *swapchain_acquire)(WolfCoreVkSwapchain* s, uint64_t signal_sem, uint32_t* out_img_idx, uint8_t* out_of_date, uint8_t* out_timed_out, char* err, size_t err_cap);
+    uint8_t     (WOLFCORE_CALL *swapchain_present)(WolfCoreVkSwapchain* s, void* queue, uint64_t render_done, uint32_t img_idx, uint8_t* out_of_date, char* err, size_t err_cap);
+    void        (WOLFCORE_CALL *swapchain_get_info)(WolfCoreVkSwapchain* s, WolfCoreVkSwapchainInfo* out);
+    uint64_t    (WOLFCORE_CALL *swapchain_get_image)(WolfCoreVkSwapchain* s, uint32_t i);
+    uint64_t    (WOLFCORE_CALL *swapchain_get_view)(WolfCoreVkSwapchain* s, uint32_t i);
+    uint64_t    (WOLFCORE_CALL *swapchain_get_render_done)(WolfCoreVkSwapchain* s, uint32_t i);
+    const char* (WOLFCORE_CALL *swapchain_present_mode_string)(WolfCoreVkSwapchain* s);
+    const char* (WOLFCORE_CALL *swapchain_format_string)(WolfCoreVkSwapchain* s);
+
+    /* SPIR-V reflection */
+    WolfCoreVkSpirvModule* (WOLFCORE_CALL *spirv_reflect_create)(const uint32_t* words, size_t word_count, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *spirv_reflect_destroy)(WolfCoreVkSpirvModule* m);
+    void     (WOLFCORE_CALL *spirv_module_info)(WolfCoreVkSpirvModule* m, uint32_t* out_exec_model, const char** out_entry, uint32_t* out_blocks, uint32_t* out_samplers, uint32_t* out_inputs, uint32_t* out_outputs);
+    void     (WOLFCORE_CALL *spirv_get_block)(WolfCoreVkSpirvModule* m, uint32_t idx, const char** out_name, uint32_t* out_set, uint32_t* out_binding, uint32_t* out_size, uint8_t* out_push, uint8_t* out_used, uint32_t* out_member_count);
+    void     (WOLFCORE_CALL *spirv_get_block_member)(WolfCoreVkSpirvModule* m, uint32_t block_idx, uint32_t member_idx, const char** out_name, uint32_t* out_base, uint32_t* out_cols, uint32_t* out_rows, uint32_t* out_arr_size, uint32_t* out_offset, uint32_t* out_arr_stride, uint32_t* out_mat_stride, uint8_t* out_row_major);
+    void     (WOLFCORE_CALL *spirv_get_sampler)(WolfCoreVkSpirvModule* m, uint32_t idx, const char** out_name, uint32_t* out_set, uint32_t* out_binding, uint32_t* out_arr_size, uint32_t* out_dim, uint8_t* out_arrayed, uint8_t* out_shadow, uint8_t* out_ms, uint8_t* out_used);
+    void     (WOLFCORE_CALL *spirv_get_input)(WolfCoreVkSpirvModule* m, uint32_t idx, const char** out_name, uint32_t* out_loc, uint32_t* out_base, uint32_t* out_comps, uint32_t* out_locs);
+    void     (WOLFCORE_CALL *spirv_get_output)(WolfCoreVkSpirvModule* m, uint32_t idx, const char** out_name, uint32_t* out_loc, uint32_t* out_arr_size);
+    uint32_t (WOLFCORE_CALL *spirv_member_element_size)(uint32_t base, uint32_t cols, uint32_t rows, uint32_t arr_stride, uint32_t mat_stride, uint8_t row_major);
+
+    /* Topology, Program & PipelineCache */
+    uint32_t (WOLFCORE_CALL *topology_fan_to_triangle_list_u16)(uint32_t first, uint32_t count, const uint16_t* indices, uint32_t* out_indices, uint32_t out_cap);
+    uint32_t (WOLFCORE_CALL *topology_fan_to_triangle_list_u32)(uint32_t first, uint32_t count, const uint32_t* indices, uint32_t* out_indices, uint32_t out_cap);
+
+    WolfCoreVkProgram* (WOLFCORE_CALL *program_create_handle)(void);
+    void     (WOLFCORE_CALL *program_destroy_handle)(WolfCoreVkProgram* p);
+    uint8_t  (WOLFCORE_CALL *program_create)(WolfCoreVkProgram* p, WolfCoreVkDevice* d, const char* name, const uint32_t* vert, size_t vert_words, const uint32_t* geom, size_t geom_words, const uint32_t* frag, size_t frag_words, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *program_destroy)(WolfCoreVkProgram* p);
+    uint8_t  (WOLFCORE_CALL *program_is_valid)(WolfCoreVkProgram* p);
+    void     (WOLFCORE_CALL *program_set_spec_constant)(WolfCoreVkProgram* p, uint32_t id, float value);
+    uint8_t  (WOLFCORE_CALL *program_has_spec_constant)(WolfCoreVkProgram* p, uint32_t id);
+    uint64_t (WOLFCORE_CALL *program_pipeline_layout)(WolfCoreVkProgram* p);
+    uint64_t (WOLFCORE_CALL *program_uniform_set_layout)(WolfCoreVkProgram* p);
+    uint64_t (WOLFCORE_CALL *program_sampler_set_layout)(WolfCoreVkProgram* p);
+    uint64_t (WOLFCORE_CALL *program_block_set_layout)(WolfCoreVkProgram* p);
+    uint32_t (WOLFCORE_CALL *program_stage_resources)(WolfCoreVkProgram* p, uint32_t stage);
+    int32_t  (WOLFCORE_CALL *program_input_location)(WolfCoreVkProgram* p, const char* attrib_name);
+    uint32_t (WOLFCORE_CALL *program_attribute_mask)(WolfCoreVkProgram* p);
+    int32_t  (WOLFCORE_CALL *program_sampler_binding)(WolfCoreVkProgram* p, const char* name);
+    uint8_t  (WOLFCORE_CALL *program_sampler_in_layout)(WolfCoreVkProgram* p, uint32_t binding);
+    uint32_t (WOLFCORE_CALL *program_sampler_slot_count)(WolfCoreVkProgram* p);
+    void     (WOLFCORE_CALL *program_get_sampler_slot)(WolfCoreVkProgram* p, uint32_t idx, WolfCoreVkSamplerSlot* out);
+    uint32_t (WOLFCORE_CALL *program_block_count)(WolfCoreVkProgram* p);
+    void     (WOLFCORE_CALL *program_get_block)(WolfCoreVkProgram* p, uint32_t idx, WolfCoreVkBlockBinding* out);
+    void     (WOLFCORE_CALL *program_get_stage_info)(WolfCoreVkProgram* p, uint32_t stage, uint64_t* out_module, int32_t* out_uniform_block_idx, int32_t* out_push_block_idx);
+    WolfCoreVkSpirvModule* (WOLFCORE_CALL *program_copy_stage_spirv)(WolfCoreVkProgram* p, uint32_t stage);
+    uint32_t (WOLFCORE_CALL *program_sampler_count)(WolfCoreVkProgram* p);
+    void     (WOLFCORE_CALL *program_get_sampler)(WolfCoreVkProgram* p, uint32_t idx, const char** out_name, uint32_t* out_set, uint32_t* out_binding, uint32_t* out_arr_size, uint32_t* out_dim, uint8_t* out_arrayed, uint8_t* out_shadow, uint8_t* out_ms, uint8_t* out_used);
+
+    uint64_t (WOLFCORE_CALL *pipeline_state_hash)(const WolfCoreVkPipelineState* st);
+    WolfCoreVkPipelineCache* (WOLFCORE_CALL *pipeline_cache_create_handle)(void);
+    void     (WOLFCORE_CALL *pipeline_cache_destroy_handle)(WolfCoreVkPipelineCache* pc);
+    void     (WOLFCORE_CALL *pipeline_cache_init)(WolfCoreVkPipelineCache* pc, WolfCoreVkDevice* d, const char* disk_file);
+    void     (WOLFCORE_CALL *pipeline_cache_save_if_due)(WolfCoreVkPipelineCache* pc, double now_seconds);
+    void     (WOLFCORE_CALL *pipeline_cache_destroy)(WolfCoreVkPipelineCache* pc);
+    void     (WOLFCORE_CALL *pipeline_cache_abandon)(WolfCoreVkPipelineCache* pc);
+    uint64_t (WOLFCORE_CALL *pipeline_cache_get)(WolfCoreVkPipelineCache* pc, WolfCoreVkProgram* prog, const WolfCoreVkPipelineState* st, uint64_t render_pass);
+    uint32_t (WOLFCORE_CALL *pipeline_cache_count)(WolfCoreVkPipelineCache* pc);
+    void     (WOLFCORE_CALL *pipeline_cache_forget_render_pass)(uint64_t pass);
+    void     (WOLFCORE_CALL *pipeline_cache_forget_program)(WolfCoreVkProgram* prog);
+
+    /* Frame uniforms */
+    WolfCoreVkFrameUniforms* (WOLFCORE_CALL *frame_uniforms_create_handle)(void);
+    void     (WOLFCORE_CALL *frame_uniforms_destroy_handle)(WolfCoreVkFrameUniforms* fu);
+    uint8_t  (WOLFCORE_CALL *frame_uniforms_init)(WolfCoreVkFrameUniforms* fu, WolfCoreVkDevice* d, uint64_t bytes_per_frame, char* err, size_t err_cap);
+    void     (WOLFCORE_CALL *frame_uniforms_destroy)(WolfCoreVkFrameUniforms* fu);
+    void     (WOLFCORE_CALL *frame_uniforms_begin_frame)(WolfCoreVkFrameUniforms* fu, uint32_t frame_index);
+    void     (WOLFCORE_CALL *frame_uniforms_reset_pools)(WolfCoreVkFrameUniforms* fu);
+    uint8_t  (WOLFCORE_CALL *frame_uniforms_push)(WolfCoreVkFrameUniforms* fu, const void* data, uint64_t size, uint64_t* out_offset, uint8_t essential);
+    uint64_t (WOLFCORE_CALL *frame_uniforms_buffer)(WolfCoreVkFrameUniforms* fu);
+    uint64_t (WOLFCORE_CALL *frame_uniforms_allocate)(WolfCoreVkFrameUniforms* fu, uint64_t layout);
+    uint64_t (WOLFCORE_CALL *frame_uniforms_used)(WolfCoreVkFrameUniforms* fu);
+    uint64_t (WOLFCORE_CALL *frame_uniforms_capacity)(WolfCoreVkFrameUniforms* fu);
+    uint64_t (WOLFCORE_CALL *frame_uniforms_epoch)(WolfCoreVkFrameUniforms* fu);
+    uint8_t  (WOLFCORE_CALL *frame_uniforms_need_bind)(WolfCoreVkFrameUniforms* fu, void* cmd, uint32_t set_index, uint64_t layout, uint64_t set, const uint32_t* offsets, uint32_t offset_count);
+    uint8_t  (WOLFCORE_CALL *frame_uniforms_need_push_constants)(WolfCoreVkFrameUniforms* fu, void* cmd, uint64_t layout);
+    void     (WOLFCORE_CALL *frame_uniforms_forget_bound)(WolfCoreVkFrameUniforms* fu);
+} WolfCoreVkApi;
 
 typedef const WolfCoreApi* (WOLFCORE_CALL *PFN_wolfcore_get_api)(uint32_t requested_abi_version);
 

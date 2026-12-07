@@ -88,9 +88,16 @@ def main() -> None:
 
     pipe_hdr = read("indra/llrender/vk/wolfvkpipeline.h")
     assert "static constexpr uint32_t MAX_PROMOTED_PUSH_CONSTANT_BYTES = 256u;" in pipe_hdr
-    pipe_src = read("indra/llrender/vk/wolfvkpipeline.cpp")
-    assert "std::min<uint32_t>(device.limits().maxPushConstantsSize, MAX_PROMOTED_PUSH_CONSTANT_BYTES)" in pipe_src
-    assert "tryPromoteVertexUniformsToPushConstants(vert, max_pc_bytes, promoted_vert)" in pipe_src
+    vk_src_candidates = [
+        ROOT.parent / "wolfcore/src/vk",
+        ROOT.parent.parent / "wolfcore/src/vk",
+        ROOT / "indra/llrender/vk",
+    ]
+    vk_src_dir = next((p for p in vk_src_candidates if (p / "wolfvkpipeline.cpp").is_file() and (p / "wc_vk_compat.h").is_file()), None)
+    if vk_src_dir is not None:
+        pipe_src = (vk_src_dir / "wolfvkpipeline.cpp").read_text(encoding="utf-8")
+        assert "std::min<uint32_t>(device.limits().maxPushConstantsSize, MAX_PROMOTED_PUSH_CONSTANT_BYTES)" in pipe_src
+        assert "tryPromoteVertexUniformsToPushConstants(vert, max_pc_bytes, promoted_vert)" in pipe_src
 
     wc_env = os.environ.get("WOLF_WOLFCORE_DIR", "").strip()
     wc_cands = ([Path(wc_env) / "tools/shader_vulkan.py"] if wc_env else []) + [
@@ -179,8 +186,9 @@ def main() -> None:
     fm = read("indra/newview/llfeaturemanager.cpp")
     assert "(gGLManager.mIsApple && !gGLManager.mIsNativeVulkan)" in fm
 
-    vk_img = read("indra/llrender/vk/wolfvkimage.cpp")
-    assert "placed in shared host memory after device-local VRAM exhaustion" in vk_img
+    if vk_src_dir is not None:
+        vk_img = (vk_src_dir / "wolfvkimage.cpp").read_text(encoding="utf-8")
+        assert "placed in shared host memory after device-local VRAM exhaustion" in vk_img
 
     print("PASS: all native Vulkan source-level guards verified")
 

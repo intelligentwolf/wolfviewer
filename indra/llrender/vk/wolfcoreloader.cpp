@@ -259,4 +259,43 @@ namespace WolfCoreLoader
         }
         return true;
     }
+
+    const WolfCoreVkApi* vkApi()
+    {
+        static const WolfCoreVkApi* sVkApi = []() -> const WolfCoreVkApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, vk_api) + sizeof(wc->vk_api) || !wc->vk_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreVkApi* vk = wc->vk_api();
+            if (!vk || vk->abi_version != WOLFCORE_VK_ABI_VERSION || vk->struct_size < sizeof(WolfCoreVkApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore Vulkan RHI ABI mismatch; falling back to OpenGL" << LL_ENDL;
+                return nullptr;
+            }
+            if (vk->set_log_callback)
+            {
+                auto log_cb = +[](int32_t level, const char* tag, const char* msg, void*) {
+                    const char* t = (tag && *tag) ? tag : "Vulkan";
+                    const char* m = msg ? msg : "";
+                    if (level >= 2)
+                    {
+                        LL_WARNS(t) << m << LL_ENDL;
+                    }
+                    else if (level == 1)
+                    {
+                        LL_INFOS(t) << m << LL_ENDL;
+                    }
+                    else
+                    {
+                        LL_DEBUGS(t) << m << LL_ENDL;
+                    }
+                };
+                vk->set_log_callback(log_cb, nullptr);
+            }
+            return vk;
+        }();
+        return sVkApi;
+    }
 } // namespace WolfCoreLoader

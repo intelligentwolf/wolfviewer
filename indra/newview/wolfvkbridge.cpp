@@ -1433,9 +1433,9 @@ void decideBackend()
     {
         return;
     }
-    if (!WolfCoreLoader::hasShaderVault())
+    if (!WolfCoreLoader::hasShaderVault() || !WolfCoreLoader::vkApi())
     {
-        LL_INFOS("Vulkan") << "WolfCore shader runtime not present; using open-source OpenGL backend" << LL_ENDL;
+        LL_INFOS("Vulkan") << "WolfCore runtime not present; using open-source OpenGL backend" << LL_ENDL;
         sState = State::OPENGL;
         return;
     }

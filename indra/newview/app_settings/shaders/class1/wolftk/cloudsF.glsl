@@ -1022,13 +1022,16 @@ vec4 marchClouds(
       vec3 surfaceNormal = normalize(position);
 
       // March optical depth to the sun for finer details, which BSM lacks.
+      // Decorrelate the secondary shadow/sun march jitter from the primary step jitter to prevent
+      // constructive single-ray corona spikes when jitter is near zero.
+      float sunJitter = fract(jitter + 0.5);
       float sunRayDistance = 0.0;
       float opticalDepth = marchOpticalDepth(
         position,
         sunDirection,
         maxIterationCountToSun,
         mipLevel,
-        jitter,
+        sunJitter,
         sunRayDistance
       );
 
@@ -1041,7 +1044,7 @@ vec4 marchClouds(
           sunRayDistance,
           // Apply PCF only when the sun is close to the horizon.
           maxShadowFilterRadius * remapClamped(dot(sunDirection, surfaceNormal), 0.1, 0.0),
-          jitter
+          sunJitter
         );
       }
 
@@ -1069,7 +1072,7 @@ vec4 marchClouds(
           surfaceNormal,
           height,
           mipLevel,
-          jitter
+          sunJitter
         );
         radiance += groundRadiance * RECIPROCAL_PI4 * groundBounceScale;
       }
@@ -1429,7 +1432,7 @@ vec2 getHazeRayNearFar(const IntersectionResult intersections) {
 // Source: three-geospatial packages/clouds/src/shaders/clouds.frag:812-821 getRayDistanceToScene
 float getRayDistanceToScene(const vec3 rayDirection, out float viewZ) {
   float depth = readDepthValue(depthBuffer, vUv * targetUvScale + temporalJitter);
-  if (depth < 1.0 - 1e-7) {
+  if (depth < 1.0) {
     depth = reverseLogDepth(depth, cameraNear, cameraFar);
     viewZ = getViewZ(depth);
     return -viewZ / dot(rayDirection, vCameraDirection);

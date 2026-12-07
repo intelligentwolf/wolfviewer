@@ -26,6 +26,16 @@ StartupWMClass=do-not-directly-run-wolfviewer-bin"
     echo " - Installing menu entries in ${desktop_entries_dir}"
     mkdir -vp "${desktop_entries_dir}"
     echo -e $desktop_entry > "${desktop_entries_dir}/wolfviewer.desktop" || "Failed to install application menu!"
+
+    # Remove legacy Firestorm-named desktop entries that actually point to WolfViewer (never touch a real Firestorm install)
+    for legacy in firestorm-viewer.desktop do-not-directly-run-firestorm-bin.desktop; do
+        local legacy_path="${desktop_entries_dir}/${legacy}"
+        if [ -f "$legacy_path" ] && grep -Eq '(StartupWMClass=do-not-directly-run-wolfviewer-bin|/wolfviewer([[:space:]]|$))' "$legacy_path"; then
+            rm -f -- "$legacy_path"
+        fi
+    done
+
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${desktop_entries_dir}" >/dev/null 2>&1 || true
 }
 
 if [ "$UID" == "0" ]; then

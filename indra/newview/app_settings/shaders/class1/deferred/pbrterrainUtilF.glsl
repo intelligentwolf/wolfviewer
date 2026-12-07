@@ -55,8 +55,23 @@
 #define TERRAIN_PAINT_TYPE_PBR_PAINTMAP 1
 
 in vec3 vary_vertex_normal;
+uniform float wolf_terrain_look;
 
 vec3 srgb_to_linear(vec3 c);
+
+vec3 wsHexHash3(ivec2 p)
+{
+    uvec3 v = uvec3(uvec2(p), uint(p.x) ^ (uint(p.y) * 1664525u + 1013904223u));
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3(v) * (1.0 / 4294967296.0);
+}
 
 // A relatively agressive threshold for terrain material mixing sampling
 // cutoff. This ensures that only one or two materials are used in most places,
@@ -139,6 +154,9 @@ PBRMix mix_pbr(PBRMix mix1, PBRMix mix2, float mix2_weight)
 
 PBRMix sample_pbr(
     vec2 uv
+    , vec2 ddx
+    , vec2 ddy
+    , float rotScale
     , sampler2D tex_col
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
     , sampler2D tex_orm
@@ -152,18 +170,104 @@ PBRMix sample_pbr(
     )
 {
     PBRMix mix;
-    mix.col = texture(tex_col, uv);
-    mix.col.rgb = srgb_to_linear(mix.col.rgb);
+    if (wolf_terrain_look <= 0.5)
+    {
+        mix.col = textureGrad(tex_col, uv, ddx, ddy);
+        mix.col.rgb = srgb_to_linear(mix.col.rgb);
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_OCCLUSION)
-    mix.orm = texture(tex_orm, uv).xyz;
+        mix.orm = textureGrad(tex_orm, uv, ddx, ddy).xyz;
 #elif (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
-    mix.rm = texture(tex_orm, uv).yz;
+        mix.rm = textureGrad(tex_orm, uv, ddx, ddy).yz;
 #endif
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)
-    mix.vNt = texture(tex_vNt, uv).xyz*2.0-1.0;
+        mix.vNt = textureGrad(tex_vNt, uv, ddx, ddy).xyz * 2.0 - 1.0;
 #endif
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_EMISSIVE)
-    mix.emissive = srgb_to_linear(texture(tex_emissive, uv).xyz);
+        mix.emissive = srgb_to_linear(textureGrad(tex_emissive, uv, ddx, ddy).xyz);
+#endif
+        return mix;
+    }
+
+    const float HEX_SCALE = 1.25;
+    const float INV_HEX = 1.0 / HEX_SCALE;
+    vec2 skew = vec2(uv.x - 0.57735027 * uv.y, 1.15470054 * uv.y) * HEX_SCALE;
+    vec2 fl = floor(skew);
+    ivec2 i0 = ivec2(fl);
+    vec2 f = skew - fl;
+    bool lower = (f.x + f.y) <= 1.0;
+    ivec2 iv0 = i0 + (lower ? ivec2(0, 0) : ivec2(1, 1));
+    ivec2 iv1 = i0 + ivec2(1, 0);
+    ivec2 iv2 = i0 + ivec2(0, 1);
+    vec2 v0 = vec2(iv0);
+    vec2 v1 = vec2(iv1);
+    vec2 v2 = vec2(iv2);
+    vec3 b = lower ? vec3(1.0 - f.x - f.y, f.x, f.y) : vec3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x);
+    vec3 w = b * b * b;
+    w /= max(w.x + w.y + w.z, 1e-6);
+
+    vec2 c0 = vec2(v0.x + 0.5 * v0.y, 0.86602540 * v0.y) * INV_HEX;
+    vec2 c1 = vec2(v1.x + 0.5 * v1.y, 0.86602540 * v1.y) * INV_HEX;
+    vec2 c2 = vec2(v2.x + 0.5 * v2.y, 0.86602540 * v2.y) * INV_HEX;
+
+    vec3 h0 = wsHexHash3(iv0);
+    vec3 h1 = wsHexHash3(iv1);
+    vec3 h2 = wsHexHash3(iv2);
+
+    float a0 = (h0.z - 0.5) * 6.2831853 * rotScale;
+    float a1 = (h1.z - 0.5) * 6.2831853 * rotScale;
+    float a2 = (h2.z - 0.5) * 6.2831853 * rotScale;
+
+    float ca0 = cos(a0), sa0 = sin(a0);
+    float ca1 = cos(a1), sa1 = sin(a1);
+    float ca2 = cos(a2), sa2 = sin(a2);
+
+    mat2 r0 = mat2(ca0, sa0, -sa0, ca0);
+    mat2 r1 = mat2(ca1, sa1, -sa1, ca1);
+    mat2 r2 = mat2(ca2, sa2, -sa2, ca2);
+
+    vec2 uv0 = r0 * (uv - c0) + h0.xy; vec2 gx0 = r0 * ddx; vec2 gy0 = r0 * ddy;
+    vec2 uv1 = r1 * (uv - c1) + h1.xy; vec2 gx1 = r1 * ddx; vec2 gy1 = r1 * ddy;
+    vec2 uv2 = r2 * (uv - c2) + h2.xy; vec2 gx2 = r2 * ddx; vec2 gy2 = r2 * ddy;
+
+    float contrast = 1.0 + 0.55 * (inversesqrt(max(dot(w, w), 0.333333)) - 1.0);
+
+    vec4 col0 = textureGrad(tex_col, uv0, gx0, gy0); col0.rgb = srgb_to_linear(col0.rgb);
+    vec4 col1 = textureGrad(tex_col, uv1, gx1, gy1); col1.rgb = srgb_to_linear(col1.rgb);
+    vec4 col2 = textureGrad(tex_col, uv2, gx2, gy2); col2.rgb = srgb_to_linear(col2.rgb);
+    mix.col = col0 * w.x + col1 * w.y + col2 * w.z;
+    vec3 mu_col = srgb_to_linear(textureLod(tex_col, uv, 5.5).rgb);
+    mix.col.rgb = max(mu_col + (mix.col.rgb - mu_col) * contrast, vec3(0.0));
+
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_OCCLUSION)
+    vec3 orm_sum = textureGrad(tex_orm, uv0, gx0, gy0).xyz * w.x
+                 + textureGrad(tex_orm, uv1, gx1, gy1).xyz * w.y
+                 + textureGrad(tex_orm, uv2, gx2, gy2).xyz * w.z;
+    vec3 mu_orm = textureLod(tex_orm, uv, 5.5).xyz;
+    mix.orm = clamp(mu_orm + (orm_sum - mu_orm) * contrast, vec3(0.0), vec3(1.0));
+#elif (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
+    vec2 rm_sum = textureGrad(tex_orm, uv0, gx0, gy0).yz * w.x
+                + textureGrad(tex_orm, uv1, gx1, gy1).yz * w.y
+                + textureGrad(tex_orm, uv2, gx2, gy2).yz * w.z;
+    vec2 mu_rm = textureLod(tex_orm, uv, 5.5).yz;
+    mix.rm = clamp(mu_rm + (rm_sum - mu_rm) * contrast, vec2(0.0), vec2(1.0));
+#endif
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)
+    vec3 n0 = textureGrad(tex_vNt, uv0, gx0, gy0).xyz * 2.0 - 1.0;
+    vec3 n1 = textureGrad(tex_vNt, uv1, gx1, gy1).xyz * 2.0 - 1.0;
+    vec3 n2 = textureGrad(tex_vNt, uv2, gx2, gy2).xyz * 2.0 - 1.0;
+    // Counter-rotate unpacked XY normal slopes by R(-ang) back into unrotated UV tangent space.
+    n0.xy = vec2(ca0 * n0.x + sa0 * n0.y, -sa0 * n0.x + ca0 * n0.y);
+    n1.xy = vec2(ca1 * n1.x + sa1 * n1.y, -sa1 * n1.x + ca1 * n1.y);
+    n2.xy = vec2(ca2 * n2.x + sa2 * n2.y, -sa2 * n2.x + ca2 * n2.y);
+    vec3 n_sum = n0 * w.x + n1 * w.y + n2 * w.z;
+    float nl = length(n_sum);
+    mix.vNt = nl > 1e-6 ? (n_sum / nl) : vec3(0.0, 0.0, 1.0);
+#endif
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_EMISSIVE)
+    vec3 em0 = srgb_to_linear(textureGrad(tex_emissive, uv0, gx0, gy0).xyz);
+    vec3 em1 = srgb_to_linear(textureGrad(tex_emissive, uv1, gx1, gy1).xyz);
+    vec3 em2 = srgb_to_linear(textureGrad(tex_emissive, uv2, gx2, gy2).xyz);
+    mix.emissive = em0 * w.x + em1 * w.y + em2 * w.z;
 #endif
     return mix;
 }
@@ -323,6 +427,8 @@ vec3 _t_normal_post_z(vec3 vNt0)
 
 PBRMix terrain_sample_pbr(
     TerrainCoord terrain_coord
+    , TerrainCoord terrain_ddx
+    , TerrainCoord terrain_ddy
     , TerrainTriplanar tw
     , sampler2D tex_col
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
@@ -340,13 +446,22 @@ PBRMix terrain_sample_pbr(
     PBRMix mix = init_pbr_mix();
 
 #define get_uv_x() _t_uv(terrain_coord[0].zw, terrain_coord[1].zw, sign(vary_vertex_normal.x))
+#define get_ddx_x() _t_uv(terrain_ddx[0].zw, terrain_ddx[1].zw, sign(vary_vertex_normal.x))
+#define get_ddy_x() _t_uv(terrain_ddy[0].zw, terrain_ddy[1].zw, sign(vary_vertex_normal.x))
 #define get_uv_y() _t_uv(terrain_coord[1].xy, terrain_coord[2].xy, sign(vary_vertex_normal.y))
+#define get_ddx_y() _t_uv(terrain_ddx[1].xy, terrain_ddx[2].xy, sign(vary_vertex_normal.y))
+#define get_ddy_y() _t_uv(terrain_ddy[1].xy, terrain_ddy[2].xy, sign(vary_vertex_normal.y))
 #define get_uv_z() _t_uv(terrain_coord[0].xy, vec2(0),             sign(vary_vertex_normal.z))
+#define get_ddx_z() _t_uv(terrain_ddx[0].xy, vec2(0),             sign(vary_vertex_normal.z))
+#define get_ddy_z() _t_uv(terrain_ddy[0].xy, vec2(0),             sign(vary_vertex_normal.z))
     switch (tw.type & SAMPLE_X)
     {
     case SAMPLE_X:
         PBRMix mix_x = sample_pbr(
             get_uv_x()
+            , get_ddx_x()
+            , get_ddy_x()
+            , 0.08
             , tex_col
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
             , tex_orm
@@ -373,6 +488,9 @@ PBRMix terrain_sample_pbr(
     case SAMPLE_Y:
         PBRMix mix_y = sample_pbr(
             get_uv_y()
+            , get_ddx_y()
+            , get_ddy_y()
+            , 0.08
             , tex_col
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
             , tex_orm
@@ -399,6 +517,9 @@ PBRMix terrain_sample_pbr(
     case SAMPLE_Z:
         PBRMix mix_z = sample_pbr(
             get_uv_z()
+            , get_ddx_z()
+            , get_ddy_z()
+            , 1.0
             , tex_col
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
             , tex_orm
@@ -428,7 +549,39 @@ PBRMix terrain_sample_pbr(
 
 #define TerrainCoord vec2
 
-#define terrain_sample_pbr sample_pbr
+PBRMix terrain_sample_pbr(
+    TerrainCoord terrain_coord
+    , TerrainCoord terrain_ddx
+    , TerrainCoord terrain_ddy
+    , sampler2D tex_col
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
+    , sampler2D tex_orm
+#endif
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)
+    , sampler2D tex_vNt
+#endif
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_EMISSIVE)
+    , sampler2D tex_emissive
+#endif
+    )
+{
+    return sample_pbr(
+        terrain_coord
+        , terrain_ddx
+        , terrain_ddy
+        , 1.0
+        , tex_col
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
+        , tex_orm
+#endif
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)
+        , tex_vNt
+#endif
+#if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_EMISSIVE)
+        , tex_emissive
+#endif
+        );
+}
 
 #endif
 
@@ -460,6 +613,8 @@ PBRMix multiply_factors_pbr(
 
 PBRMix terrain_sample_and_multiply_pbr(
     TerrainCoord terrain_coord
+    , TerrainCoord terrain_ddx
+    , TerrainCoord terrain_ddy
     , sampler2D tex_col
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_METALLIC_ROUGHNESS)
     , sampler2D tex_orm
@@ -486,6 +641,8 @@ PBRMix terrain_sample_and_multiply_pbr(
 {
     PBRMix mix = terrain_sample_pbr(
         terrain_coord
+        , terrain_ddx
+        , terrain_ddy
 #if TERRAIN_PLANAR_TEXTURE_SAMPLE_COUNT == 3
         , _t_triplanar()
 #endif

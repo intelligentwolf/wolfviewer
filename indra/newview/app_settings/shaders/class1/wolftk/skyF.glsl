@@ -126,6 +126,7 @@ uniform float uNight;               // [2026-10-25] WolfEnvironmentRender::night
 uniform float uNightSky;            // the natural night-sky background, cd/m2 x pre-exposure (0 = none)
 uniform float wolf_aurora;
 vec3 wolfAuroraRadiance(vec3 dir);  // wolfAuroraF.glsl: linear sRGB cd/m2 (east, north, up)
+vec3 wolfAuroraDisplay(vec3 dir);   // wolfAuroraF.glsl: display-referred sRGB 0..1 (east, north, up)
 // [STARFOLD 2026-11-24] deferred/wolfStarfoldSkyF.glsl (attached to this program): the space system's planet, and the vacuum
 // above the owner's space line (README "client look rules": 0 = the air as it is, 1 = none above the camera; unset reads 0)
 vec4 wolfStarfoldPlanet(vec3 dir);
@@ -334,6 +335,21 @@ vec3 wolfTkSkyRadiance(
   return radiance;
 }
 
+uniform float uEepSkyScale;      // sky_hdr_scale x (1.1 classic)
+uniform float uEepGbufClamp;     // 1: the G-buffer colour target is RGBA8 (no emissive buffer) and clamps to 0..1
+
+// Source: class1/environment/srgbF.glsl srgb_to_linear / linear_to_srgb (the clamp only where the target clamps)
+vec3 wolfSrgbToLin(vec3 cs)
+{
+    return mix(pow((cs + vec3(0.055)) / vec3(1.055), vec3(2.4)), cs / vec3(12.92), vec3(lessThanEqual(cs, vec3(0.04045))));
+}
+vec3 wolfLinToSrgb(vec3 cl)
+{
+    cl = max(cl, vec3(0.0));
+    if (uEepGbufClamp > 0.5) cl = min(cl, vec3(1.0));
+    return mix(1.055 * pow(cl, vec3(0.41666)) - 0.055, cl * 12.92, vec3(lessThan(cl, vec3(0.0031308))));
+}
+
 // The sky in one direction with the Wolf Environment's additions (bodies, nebula, the natural night sky, the
 // aurora, the moon), all seen through the same transmittance: for the view ray and for the sea's mirrored ray.
 // `originKm` ECEF km, `rayDirection` ECEF, `dirWorld` the same direction in the world (east, north, up).
@@ -390,7 +406,7 @@ vec3 wolfSkyWithBodies(vec3 originKm, vec3 rayDirection, vec3 dirWorld, float sh
     // the transmittance again; it is a ground observation, applied to the sky above the horizon
     // (transmittance > 0) only.
     if (uNightSky > 0.0 && any(greaterThan(transmittance, vec3(0.0)))) color += vec3(uNightSky) * (1.0 - cover);
-    if (wolf_aurora > 0.0) aureole += wolfAuroraRadiance(dirWorld) * uExposure * transmittance;   // [2026-10-26] outside the gain (above)
+    if (wolf_aurora > 0.0 && uEepSkyScale <= 0.0) aureole += wolfAuroraRadiance(dirWorld) * uExposure * transmittance;   // [2026-10-26] physical camera mode only; eepDriven adds wolfEepAurora below
     vec4 moon = wolfMoonDisc(dirWorld, transmittance);
     // [2026-10-30 ticket #391] the disc behind the weather's cloud: its share of what is seen (the stars and the night sky behind it
     // show again as it fades - all of it is behind that same cloud)
@@ -436,19 +452,16 @@ uniform vec3  uEepMoonPhase;     // moonF.glsl wolf_moon_phase.xyz
 uniform vec3  uEepMoonNorth;     // moonF.glsl wolf_moon_north.xyz (xy lunar north on the disc, z night)
 uniform float uEepMoonFade;      // moonF.glsl fade
 uniform float uEepMoonBright;    // moon_brightness
-uniform float uEepSkyScale;      // sky_hdr_scale x (1.1 classic)
-uniform float uEepGbufClamp;     // 1: the G-buffer colour target is RGBA8 (no emissive buffer) and clamps to 0..1
 
-// Source: class1/environment/srgbF.glsl srgb_to_linear / linear_to_srgb (the clamp only where the target clamps)
-vec3 wolfSrgbToLin(vec3 cs)
+// Display-referred aurora in EEP G-buffer units (matching class1/deferred/skyF.glsl + softenLightF.glsl):
+// avoids physical cd/m2 * uExposure (250-550x) blowout under EEP exposure and runs after wolfNightLight so aurora chroma stays vivid.
+vec3 wolfEepAurora(vec3 dirWorld, vec3 color)
 {
-    return mix(pow((cs + vec3(0.055)) / vec3(1.055), vec3(2.4)), cs / vec3(12.92), vec3(lessThanEqual(cs, vec3(0.04045))));
-}
-vec3 wolfLinToSrgb(vec3 cl)
-{
-    cl = max(cl, vec3(0.0));
-    if (uEepGbufClamp > 0.5) cl = min(cl, vec3(1.0));
-    return mix(1.055 * pow(cl, vec3(0.41666)) - 0.055, cl * 12.92, vec3(lessThan(cl, vec3(0.0031308))));
+    if (uEepSkyScale <= 0.0 || wolf_aurora <= 0.0 || dirWorld.z <= 0.0) return color;
+    vec3 aur = wolfAuroraDisplay(dirWorld);
+    if (dot(aur, aur) <= 0.0) return color;
+    vec3 skyG = wolfLinToSrgb(color / max(uEepSkyScale, 1e-4));
+    return wolfSrgbToLin(skyG + wolfSrgbToLin(aur)) * uEepSkyScale;
 }
 
 vec3 wolfEepMoon(vec3 dirWorld, vec3 color)
@@ -776,6 +789,7 @@ void main()
             vec3 mirroredSky = wolfSkyWithBodies(seaPointKm, mirrorDir, mirrorWorld, 0.0, fragmentAngle, mirroredAureole);
             if (wolfEepDomeGain > 0.5) mirroredSky *= wolfEepGainDirCore(seaPointKm, mirrorDir);
             mirroredSky += mirroredAureole;   // [2026-10-25] the moon's aureole (and since 2026-10-26 the aurora) outside the gain, as in the sky branch
+            mirroredSky = wolfEepAurora(mirrorWorld, mirroredSky);
             mirrored = wolfEepMoon(mirrorWorld, mirroredSky);
         }
         vec3 body = waterFogColorLinear * RECIPROCAL_PI * (sunIrradiance + skyIrradiance);
@@ -842,7 +856,8 @@ void main()
     // [STARFOLD 2026-11-24] not above a Starfold line: space is black (the floor lets go through the line's 300 m edge)
     if (wolfNightFloorOn > 0.5 && uProbe < 0.5 && !(intersectsGround && distanceToGround >= 0.0))
         color = mix(wolfNightFloorLift(color, wolfNightFloorSky(dirWorld.z)), color, clamp(sf_space_on, 0.0, 1.0));
-    // the EEP's moon over the corrected sky (not in a probe: the probes measure the sky alone, as the reference is)
+    // the EEP's aurora (after nightLight/nightFloor so rod desaturation never strips its chroma) and moon over the corrected sky
+    if (uProbe < 0.5 && !(intersectsGround && distanceToGround >= 0.0)) color = wolfEepAurora(dirWorld, color);
     if (uProbe < 0.5 && !(intersectsGround && distanceToGround >= 0.0)) color = wolfEepMoon(dirWorld, color);
     // the shooting stars, over the sky only (not in a probe, not on the sea)
     if (uProbe < 0.5 && !(intersectsGround && distanceToGround >= 0.0)) color += wolfMeteors(dirWorld, fragmentAngle);

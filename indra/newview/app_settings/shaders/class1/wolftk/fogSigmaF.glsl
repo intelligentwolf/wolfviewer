@@ -27,8 +27,8 @@ void main()
 {
     ivec2 px = ivec2(gl_FragCoord.xy);
     float depth = texelFetch(depthBuffer, px, 0).r;
-    // compositeF.glsl mainImage: depth >= 1 - 1e-8 is the sky (no surface; the overlay there has no scene distance)
-    if (depth >= 1.0 - 1e-8)
+    // compositeF.glsl mainImage: depth >= 1.0 is the sky (no surface; the overlay there has no scene distance)
+    if (depth >= 1.0)
     {
         frag_color = vec4(0.0);
         return;

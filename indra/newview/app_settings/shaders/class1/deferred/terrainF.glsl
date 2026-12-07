@@ -132,39 +132,120 @@ uniform vec2 wolf_noise_offset;
 // <WolfViewer 2026-09-18> SNOW ON THE GROUND (shared helper wolftk/wolfSnowCoverF.glsl)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
 
-float wsTerrainHash(vec2 p)
+float wsTerrainHash(ivec2 p)
 {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    uvec2 q = uvec2(p) * uvec2(1597334673u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334673u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return float(n) * (1.0 / 4294967296.0);
 }
 
 float wsTerrainNoise(vec2 p)
 {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
+    vec2 fl = floor(p);
+    ivec2 i = ivec2(fl);
+    vec2 f = p - fl;
     f = f * f * (3.0 - 2.0 * f);
     float a = wsTerrainHash(i);
-    float b = wsTerrainHash(i + vec2(1.0, 0.0));
-    float c = wsTerrainHash(i + vec2(0.0, 1.0));
-    float d = wsTerrainHash(i + vec2(1.0, 1.0));
+    float b = wsTerrainHash(i + ivec2(1, 0));
+    float c = wsTerrainHash(i + ivec2(0, 1));
+    float d = wsTerrainHash(i + ivec2(1, 1));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// One detail texture at the near scale cross-faded to the 4.3x coarser one by distance.
-vec4 wsDetail(sampler2D d, vec2 uv, float farB)
+vec3 wsHexHash3(ivec2 p)
 {
-    return mix(texture(d, uv), texture(d, uv * 0.23), farB);
+    uvec3 v = uvec3(uvec2(p), uint(p.x) ^ (uint(p.y) * 1664525u + 1013904223u));
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3(v) * (1.0 / 4294967296.0);
 }
 
-// One detail texture, triplanar: top projection (the stock texgen coordinates) plus the
-// X and Y projections at the same scale, weighted by the sharpened normal.
-vec4 wsTriplanar(sampler2D d, vec2 uvTop, vec2 uvX, vec2 uvY, vec3 w, float farB)
+vec3 wsSafeNormalize(vec3 v)
 {
-    vec4 c = wsDetail(d, uvTop, farB) * w.z;
+    float l2 = dot(v, v);
+    return l2 > 1e-6 ? v * inversesqrt(l2) : vec3(0.0, 0.0, 1.0);
+}
+
+// Compute equilateral simplex triangle-grid stochastic hex-tiling coordinates, rotated gradients,
+// and C^2 seam-free interior weights (w = b^3 / sum(b^3)) with unit Jacobian (|det R| = 1).
+void wsHexSetup(
+    vec2 uv, vec2 ddx, vec2 ddy, float rotScale,
+    out vec3 w,
+    out vec2 uv0, out vec2 gx0, out vec2 gy0,
+    out vec2 uv1, out vec2 gx1, out vec2 gy1,
+    out vec2 uv2, out vec2 gx2, out vec2 gy2)
+{
+    const float HEX_SCALE = 1.25;
+    const float INV_HEX = 1.0 / HEX_SCALE;
+    vec2 skew = vec2(uv.x - 0.57735027 * uv.y, 1.15470054 * uv.y) * HEX_SCALE;
+    vec2 fl = floor(skew);
+    ivec2 i0 = ivec2(fl);
+    vec2 f = skew - fl;
+    bool lower = (f.x + f.y) <= 1.0;
+    ivec2 iv0 = i0 + (lower ? ivec2(0, 0) : ivec2(1, 1));
+    ivec2 iv1 = i0 + ivec2(1, 0);
+    ivec2 iv2 = i0 + ivec2(0, 1);
+    vec2 v0 = vec2(iv0);
+    vec2 v1 = vec2(iv1);
+    vec2 v2 = vec2(iv2);
+    vec3 b = lower ? vec3(1.0 - f.x - f.y, f.x, f.y) : vec3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x);
+    w = b * b * b;
+    w /= max(w.x + w.y + w.z, 1e-6);
+
+    vec2 c0 = vec2(v0.x + 0.5 * v0.y, 0.86602540 * v0.y) * INV_HEX;
+    vec2 c1 = vec2(v1.x + 0.5 * v1.y, 0.86602540 * v1.y) * INV_HEX;
+    vec2 c2 = vec2(v2.x + 0.5 * v2.y, 0.86602540 * v2.y) * INV_HEX;
+
+    vec3 h0 = wsHexHash3(iv0);
+    vec3 h1 = wsHexHash3(iv1);
+    vec3 h2 = wsHexHash3(iv2);
+
+    float a0 = (h0.z - 0.5) * 6.2831853 * rotScale;
+    float a1 = (h1.z - 0.5) * 6.2831853 * rotScale;
+    float a2 = (h2.z - 0.5) * 6.2831853 * rotScale;
+
+    float ca0 = cos(a0), sa0 = sin(a0);
+    float ca1 = cos(a1), sa1 = sin(a1);
+    float ca2 = cos(a2), sa2 = sin(a2);
+
+    mat2 r0 = mat2(ca0, sa0, -sa0, ca0);
+    mat2 r1 = mat2(ca1, sa1, -sa1, ca1);
+    mat2 r2 = mat2(ca2, sa2, -sa2, ca2);
+
+    uv0 = r0 * (uv - c0) + h0.xy; gx0 = r0 * ddx; gy0 = r0 * ddy;
+    uv1 = r1 * (uv - c1) + h1.xy; gx1 = r1 * ddx; gy1 = r1 * ddy;
+    uv2 = r2 * (uv - c2) + h2.xy; gx2 = r2 * ddx; gy2 = r2 * ddy;
+}
+
+vec4 wsDetail(sampler2D d, vec2 uv, vec2 ddx, vec2 ddy, float rotScale)
+{
+    vec3 w;
+    vec2 uv0, gx0, gy0, uv1, gx1, gy1, uv2, gx2, gy2;
+    wsHexSetup(uv, ddx, ddy, rotScale, w, uv0, gx0, gy0, uv1, gx1, gy1, uv2, gx2, gy2);
+    vec4 blended = textureGrad(d, uv0, gx0, gy0) * w.x
+                 + textureGrad(d, uv1, gx1, gy1) * w.y
+                 + textureGrad(d, uv2, gx2, gy2) * w.z;
+    vec4 mu = textureLod(d, uv, 5.5);
+    float contrast = mix(1.0, inversesqrt(max(dot(w, w), 0.333333)), 0.55);
+    blended.rgb = clamp(mu.rgb + (blended.rgb - mu.rgb) * contrast, 0.0, 1.0);
+    return blended;
+}
+
+// One detail texture, triplanar with stochastic hex-tiling: top projection plus X and Y side projections.
+vec4 wsTriplanar(sampler2D d, vec2 uvTop, vec2 dTopX, vec2 dTopY, vec2 uvX, vec2 dXX, vec2 dXY, vec2 uvY, vec2 dYX, vec2 dYY, vec3 w)
+{
+    vec4 c = wsDetail(d, uvTop, dTopX, dTopY, 1.0) * w.z;
     if (w.x + w.y > 0.002)
     {
-        c += wsDetail(d, uvX, farB) * w.x + wsDetail(d, uvY, farB) * w.y;
+        c += wsDetail(d, uvX, dXX, dXY, 0.08) * w.x + wsDetail(d, uvY, dYX, dYY, 0.08) * w.y;
     }
     return c;
 }
@@ -202,8 +283,17 @@ uniform float wolf_paint_mode[6];  // per slot (WolfTerrainPaint::SLOTS): 0 foll
 uniform float wolf_paint_tile[6];  // per slot: metres per repeat (world grid)
 uniform float wolf_paint_offx[6];  // per slot: region origin mod tile (metres)
 uniform float wolf_paint_offy[6];
-vec4 wolfPaintSample(int slot, vec2 uv, vec2 ddx, vec2 ddy)
+vec4 wolfPaintSample(int slot, vec2 uv, vec2 ddx, vec2 ddy, bool hexLook)
 {
+    if (hexLook)
+    {
+        if (slot == 0) return wsDetail(wolfPaintTex0, uv, ddx, ddy, 1.0);
+        if (slot == 1) return wsDetail(wolfPaintTex1, uv, ddx, ddy, 1.0);
+        if (slot == 2) return wsDetail(wolfPaintTex2, uv, ddx, ddy, 1.0);
+        if (slot == 3) return wsDetail(wolfPaintTex3, uv, ddx, ddy, 1.0);
+        if (slot == 4) return wsDetail(wolfPaintTex4, uv, ddx, ddy, 1.0);
+        return wsDetail(wolfPaintTex5, uv, ddx, ddy, 1.0);
+    }
     if (slot == 0) return textureGrad(wolfPaintTex0, uv, ddx, ddy);
     if (slot == 1) return textureGrad(wolfPaintTex1, uv, ddx, ddy);
     if (slot == 2) return textureGrad(wolfPaintTex2, uv, ddx, ddy);
@@ -276,7 +366,7 @@ vec3 wolfTerrainPaint(vec3 ground, vec2 region_xy)
         bool world = wolf_paint_mode[k] > 0.5;
         float tile = max(wolf_paint_tile[k], 0.01);
         vec2 uvWorld = (region_xy + vec2(wolf_paint_offx[k], wolf_paint_offy[k])) / tile;
-        vec4 c = wolfPaintSample(k, world ? uvWorld : uvRoad, world ? dwx / tile : dRx, world ? dwy / tile : dRy);
+        vec4 c = wolfPaintSample(k, world ? uvWorld : uvRoad, world ? dwx / tile : dRx, world ? dwy / tile : dRy, world && (wolf_terrain_look > 0.5));
         // The texture's own alpha is respected on top of the stroke's opacity in the weight.
         float a = pw[k] * c.a;
         acc += a * c.rgb;
@@ -320,16 +410,24 @@ uniform float wolf_layer_noise;      // band-edge noise amplitude, metres
 uniform float wolf_layer_cliff;      // layer for steep faces, -1 = none
 uniform vec2  wolf_layer_size;       // region width, height (m)
 uniform vec2  wolf_layer_noise_off;  // region origin mod 1024 m
-vec4 wolfLayerTap(float layer, vec2 uv, vec2 gx, vec2 gy, float farB)
+vec4 wolfLayerTap(float layer, vec2 uv, vec2 gx, vec2 gy, bool look, float rotScale)
 {
-    vec4 c = textureGrad(wolfTerrainLayers, vec3(uv, layer), gx, gy);
-    if (farB > 0.0)
+    if (!look)
     {
-        c = mix(c, textureGrad(wolfTerrainLayers, vec3(uv * 0.23, layer), gx * 0.23, gy * 0.23), farB);
+        return textureGrad(wolfTerrainLayers, vec3(uv, layer), gx, gy);
     }
-    return c;
+    vec3 w;
+    vec2 uv0, gx0, gy0, uv1, gx1, gy1, uv2, gx2, gy2;
+    wsHexSetup(uv, gx, gy, rotScale, w, uv0, gx0, gy0, uv1, gx1, gy1, uv2, gx2, gy2);
+    vec4 blended = textureGrad(wolfTerrainLayers, vec3(uv0, layer), gx0, gy0) * w.x
+                 + textureGrad(wolfTerrainLayers, vec3(uv1, layer), gx1, gy1) * w.y
+                 + textureGrad(wolfTerrainLayers, vec3(uv2, layer), gx2, gy2) * w.z;
+    vec4 mu = textureLod(wolfTerrainLayers, vec3(uv, layer), 5.5);
+    float contrast = mix(1.0, inversesqrt(max(dot(w, w), 0.333333)), 0.55);
+    blended.rgb = clamp(mu.rgb + (blended.rgb - mu.rgb) * contrast, 0.0, 1.0);
+    return blended;
 }
-vec4 wolfLayerGround(vec3 region_pos, vec3 rn, float farB, bool look)
+vec4 wolfLayerGround(vec3 region_pos, vec3 dRegX, vec3 dRegY, vec3 rn, bool look)
 {
     vec2 rxy = region_pos.xy;
     float z = region_pos.z;
@@ -358,8 +456,8 @@ vec4 wolfLayerGround(vec3 region_pos, vec3 rn, float farB, bool look)
         for (int j = 0; j < 8; j++) w[j] *= 1.0 - cw;
         w[ci] += cw;
     }
-    vec2 dX = dFdx(rxy), dY = dFdy(rxy);
-    float dzX = dFdx(z), dzY = dFdy(z);
+    vec2 dX = dRegX.xy, dY = dRegY.xy;
+    float dzX = dRegX.z, dzY = dRegY.z;
     vec3 tw = vec3(0.0, 0.0, 1.0);
     if (look)
     {
@@ -374,11 +472,11 @@ vec4 wolfLayerGround(vec3 region_pos, vec3 rn, float farB, bool look)
         float s = max(wolf_layer[i].z, 0.01);
         vec2 off = wolf_layer_off[i];
         float layer = float(i);
-        vec4 col = wolfLayerTap(layer, (rxy + off) / s, dX / s, dY / s, farB) * tw.z;
+        vec4 col = wolfLayerTap(layer, (rxy + off) / s, dX / s, dY / s, look, 1.0) * tw.z;
         if (tw.x + tw.y > 0.002)
         {
-            col += wolfLayerTap(layer, vec2(rxy.y + off.y, z) / s, vec2(dX.y, dzX) / s, vec2(dY.y, dzY) / s, farB) * tw.x;
-            col += wolfLayerTap(layer, vec2(rxy.x + off.x, z) / s, vec2(dX.x, dzX) / s, vec2(dY.x, dzY) / s, farB) * tw.y;
+            col += wolfLayerTap(layer, vec2(rxy.y + off.y, z) / s, vec2(dX.y, dzX) / s, vec2(dY.y, dzY) / s, look, 0.08) * tw.x;
+            col += wolfLayerTap(layer, vec2(rxy.x + off.x, z) / s, vec2(dX.x, dzX) / s, vec2(dY.x, dzY) / s, look, 0.08) * tw.y;
         }
         c += col * w[i];
         ws += w[i];
@@ -387,7 +485,7 @@ vec4 wolfLayerGround(vec3 region_pos, vec3 rn, float farB, bool look)
 }
 #else // WOLF_TERRAIN_LAYERS
 const float wolf_layers_on = 0.0;
-vec4 wolfLayerGround(vec3 region_pos, vec3 rn, float farB, bool look) { return vec4(0.0); }   // never reached: wolf_layers_on is 0
+vec4 wolfLayerGround(vec3 region_pos, vec3 dRegX, vec3 dRegY, vec3 rn, bool look) { return vec4(0.0); }   // never reached: wolf_layers_on is 0
 #endif // WOLF_TERRAIN_LAYERS
 // </WolfViewer>
 
@@ -436,6 +534,11 @@ vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
 void main()
 {
+    vec2 dUvTopX = dFdx(vary_texcoord0.xy);
+    vec2 dUvTopY = dFdy(vary_texcoord0.xy);
+    vec3 dRegPosX = dFdx(vary_region_pos);
+    vec3 dRegPosY = dFdy(vary_region_pos);
+
     mirrorClip(pos);
     wolfTunnelClip(vary_region_pos);   // <WolfViewer 2026-10-21/>
     /// Note: This should duplicate the blending functionality currently used for the terrain rendering.
@@ -444,8 +547,7 @@ void main()
     if (wolf_layers_on > 0.5)
     {
         // <WolfViewer 2026-10-16> the eight Wolf layers (wolfLayerGround above)
-        float farB = wolf_terrain_look > 0.5 ? smoothstep(30.0, 140.0, length(pos)) * 0.65 : 0.0;
-        outColor = wolfLayerGround(vary_region_pos, normalize(vary_region_normal), farB, wolf_terrain_look > 0.5);
+        outColor = wolfLayerGround(vary_region_pos, dRegPosX, dRegPosY, wsSafeNormalize(vary_region_normal), wolf_terrain_look > 0.5);
     }
     else
     {
@@ -453,25 +555,26 @@ void main()
     if (wolf_terrain_look > 0.5)
     {
         // <WolfViewer> terrain look, steps 1 and 1b (see the header comment)
-        float farB = smoothstep(30.0, 140.0, length(pos)) * 0.65;
-        vec3 rn = normalize(vary_region_normal);
+        vec3 rn = wsSafeNormalize(vary_region_normal);
         vec3 w = pow(abs(rn), vec3(6.0));   // 6: level ground is all top, 45 degrees is half
         w /= (w.x + w.y + w.z);
         float scale = object_plane_s.x;
         vec2 uvTop = vary_texcoord0.xy;
         vec2 uvX = vary_region_pos.yz * scale;   // faces looking along X: the YZ plane
         vec2 uvY = vary_region_pos.xz * scale;   // faces looking along Y: the XZ plane
-        color0 = wsTriplanar(detail_0, uvTop, uvX, uvY, w, farB);
-        color1 = wsTriplanar(detail_1, uvTop, uvX, uvY, w, farB);
-        color2 = wsTriplanar(detail_2, uvTop, uvX, uvY, w, farB);
-        color3 = wsTriplanar(detail_3, uvTop, uvX, uvY, w, farB);
+        vec2 dXX = dRegPosX.yz * scale; vec2 dXY = dRegPosY.yz * scale;
+        vec2 dYX = dRegPosX.xz * scale; vec2 dYY = dRegPosY.xz * scale;
+        color0 = wsTriplanar(detail_0, uvTop, dUvTopX, dUvTopY, uvX, dXX, dXY, uvY, dYX, dYY, w);
+        color1 = wsTriplanar(detail_1, uvTop, dUvTopX, dUvTopY, uvX, dXX, dXY, uvY, dYX, dYY, w);
+        color2 = wsTriplanar(detail_2, uvTop, dUvTopX, dUvTopY, uvX, dXX, dXY, uvY, dYX, dYY, w);
+        color3 = wsTriplanar(detail_3, uvTop, dUvTopX, dUvTopY, uvX, dXX, dXY, uvY, dYX, dYY, w);
     }
     else
     {
-        color0 = texture(detail_0, vary_texcoord0.xy);
-        color1 = texture(detail_1, vary_texcoord0.xy);
-        color2 = texture(detail_2, vary_texcoord0.xy);
-        color3 = texture(detail_3, vary_texcoord0.xy);
+        color0 = textureGrad(detail_0, vary_texcoord0.xy, dUvTopX, dUvTopY);
+        color1 = textureGrad(detail_1, vary_texcoord0.xy, dUvTopX, dUvTopY);
+        color2 = textureGrad(detail_2, vary_texcoord0.xy, dUvTopX, dUvTopY);
+        color3 = textureGrad(detail_3, vary_texcoord0.xy, dUvTopX, dUvTopY);
     }
 
     if (wolf_terrain_look > 0.5)
@@ -502,7 +605,7 @@ void main()
         // Steep faces are rock: from 25 degrees the mountain slot takes over, full by 45 —
         // except in the solid cap, where snow holds to 50 degrees and only a 60-degree
         // cliff is bare (the crater walls in the reference photo).
-        vec3 rn2 = normalize(vary_region_normal);
+        vec3 rn2 = wsSafeNormalize(vary_region_normal);
         float steep = 1.0 - clamp(rn2.z, 0.0, 1.0);
         float rockW = mix(smoothstep(0.10, 0.30, steep), smoothstep(0.35, 0.55, steep), solid);
         // Hollows (the heightmap AO) hold what accumulates: in the snow zone that is snow —
@@ -570,7 +673,7 @@ void main()
     // <WolfViewer 2026-09-18> snow that has settled from the weather
     float cover = wolfSnowCoverWeight(vary_region_pos, vary_up, wolf_noise_offset);
     float snowGuard = max(snowLineW, wolfBakedSnowGuard(outColor.rgb) * (1.0 - cover));
-    vec3 nvn = normalize(vary_normal);
+    vec3 nvn = wsSafeNormalize(vary_normal);
     vec4 wolf_spec = vec4(0.0, 0.0, 0.0, -1.0);
     float wolf_env = 0.0;
     if (cover > 0.0)

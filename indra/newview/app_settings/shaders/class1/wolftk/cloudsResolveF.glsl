@@ -81,7 +81,7 @@ uniform float cameraFar;
 float wolfSceneDepth(const ivec2 coord) {
   ivec2 size = textureSize(depthBuffer, 0);
   float depth = texelFetch(depthBuffer, clamp(coord, ivec2(0), size - ivec2(1)), 0).r;
-  if (depth >= 1.0 - 1e-7) return 0.0;   // cloudsF.glsl getRayDistanceToScene: depth < 1 - 1e-7 is a surface
+  if (depth >= 1.0) return 0.0;   // unwritten sky is exact 1.0 (consistent with compositeF / hazeF)
   return linearizeDepth(reverseLogDepth(depth, cameraNear, cameraFar), cameraNear, cameraFar);
 }
 // the view depth of the surface a low-res texel's ray stopped at this frame, 0 = the sky (cloudsF.glsl outputDepthVelocity.a)
@@ -226,6 +226,32 @@ vec4 getClosestFragment(const ivec2 coord) {
   return result;
 }
 
+vec4 wolfHdrToPerceptual(const vec4 c) {
+  vec3 rgb = max(c.rgb, vec3(0.0));
+  float w = 1.0 / (1.0 + max(rgb.r, max(rgb.g, rgb.b)));
+  return vec4(rgb * w, clamp(c.a, 0.0, 1.0));
+}
+
+vec4 wolfPerceptualToHdr(const vec4 p) {
+  vec3 rgb = max(p.rgb, vec3(0.0));
+  float m = min(max(rgb.r, max(rgb.g, rgb.b)), 0.9999);
+  return vec4(rgb / (1.0 - m), clamp(p.a, 0.0, 1.0));
+}
+
+vec4 wolfPerceptualClip3x3(const ivec2 lowResCoord, const ivec2 lowResMax, const vec4 historyP, const float gamma) {
+  vec4 m1 = vec4(0.0);
+  vec4 m2 = vec4(0.0);
+  for (int i = 0; i < 9; ++i) {
+    ivec2 c = clamp(lowResCoord + neighborOffsets[i], ivec2(0), lowResMax);
+    vec4 p = wolfHdrToPerceptual(texelFetch(colorBuffer, c, 0));
+    m1 += p;
+    m2 += p * p;
+  }
+  vec4 meanP = m1 * (1.0 / 9.0);
+  vec4 dev = sqrt(max(m2 * (1.0 / 9.0) - meanP * meanP, vec4(0.0))) * gamma;
+  return clipAABB(meanP, historyP, meanP - dev, meanP + dev);
+}
+
 // Source: three-geospatial packages/clouds/src/shaders/cloudsResolve.frag:63-118 temporalUpscale
 // [WolfViewer 2026-10-16] with the depth-aware neighbourhood at edges (the note above wolfSceneDepth)
 void temporalUpscale(
@@ -287,15 +313,19 @@ void temporalUpscale(
   // deviation to 0.38), and a change reaches 1 - 1/e in 1 / alpha = 4 samples, 64 frames - the clip box (this frame's
   // neighbourhood, gamma 2) still bounds any lag. At an edge, on a thin near feature and off-screen history the sample is taken
   // whole, as before (the edge and mast rules below). A design value, not a measurement.
-  const float WOLF_SLOT_ALPHA = 0.25;
-  if (currentFrame) {
-    vec2 slotPrevUv = vUv - texelFetch(depthVelocityBuffer, lowResCoord, 0).gb;
+  const float WOLF_SLOT_ALPHA = 0.16;
+  vec4 centerDV = texelFetch(depthVelocityBuffer, lowResCoord, 0);
+  bool centerSame = wolfSameSurface(wolfTexelDepth(centerDV), sceneDepth);
+  if (currentFrame && centerSame) {
+    vec2 slotPrevUv = vUv - centerDV.gb;
     bool slotHistory = sameCount == 9 && slotPrevUv.x >= 0.0 && slotPrevUv.x <= 1.0 && slotPrevUv.y >= 0.0 && slotPrevUv.y <= 1.0;
     // [WolfViewer 2026-11-11] nor is history of another surface blended in (the ghost, the note above wolfHistoryOtherSurface)
     slotHistory = slotHistory && !wolfHistoryOtherSurface(slotPrevUv, sceneDepth);
     if (slotHistory) {
-      vec4 slotHistoryColor = varianceClipping(colorBuffer, vUv, currentColor, texture(colorHistoryBuffer, slotPrevUv), varianceGamma);
-      outputColor = mix(slotHistoryColor, currentColor, WOLF_SLOT_ALPHA);
+      vec4 curP = wolfHdrToPerceptual(currentColor);
+      vec4 histP = wolfHdrToPerceptual(texture(colorHistoryBuffer, slotPrevUv));
+      vec4 clippedP = wolfPerceptualClip3x3(lowResCoord, lowResMax, histP, varianceGamma);
+      outputColor = wolfPerceptualToHdr(mix(clippedP, curP, WOLF_SLOT_ALPHA));
     } else {
       outputColor = currentColor;
     }
@@ -311,6 +341,17 @@ void temporalUpscale(
     #endif // SHADOW_LENGTH
     return;
   }
+  if (sameCount == 0 && sceneDepth <= 0.0) {
+    // Full-res sky pixel peeking through fine foliage / stippled alpha-mask prims where all 9 low-res rays hit the foreground surface:
+    // preserve valid sky history rather than clipping to the foreground surface's zero cloud overlay.
+    if (!wolfHistoryOtherSurface(vUv, 0.0)) {
+      outputColor = texture(colorHistoryBuffer, vUv);
+      #ifdef SHADOW_LENGTH
+      outputShadowLength = texture(shadowLengthHistoryBuffer, vUv).r;
+      #endif // SHADOW_LENGTH
+      return;
+    }
+  }
 
   // an edge: some texels saw this pixel's surface and some another. With none (a far feature thinner than the 4-pixel
   // texels that no texel landed on this frame) there is nothing of this surface to clip to, and takram's resolve runs as it is.
@@ -319,9 +360,9 @@ void temporalUpscale(
   // the clip box of this pixel's surface at an edge: the mean and deviation of its own texels (varianceClipping's moments,
   // texelFetch'd as cloudsResolve.frag's getClosestFragment fetches); its mean is also this surface's current value, the
   // nearest-surface upsample used where takram uses the pixel's own texel
-  vec4 sameMean = currentColor;
-  vec4 sameMin = currentColor;
-  vec4 sameMax = currentColor;
+  vec4 sameMean = wolfHdrToPerceptual(currentColor);
+  vec4 sameMin = sameMean;
+  vec4 sameMax = sameMean;
   #ifdef SHADOW_LENGTH
   vec4 sameShadowMean = currentShadowLength;
   vec4 sameShadowMin = currentShadowLength;
@@ -337,7 +378,7 @@ void temporalUpscale(
     for (int i = 0; i < 9; ++i) {
       if ((sameMask & (1 << i)) != 0) {
         ivec2 c = clamp(lowResCoord + neighborOffsets[i], ivec2(0), lowResMax);
-        vec4 neighbor = texelFetch(colorBuffer, c, 0);
+        vec4 neighbor = wolfHdrToPerceptual(texelFetch(colorBuffer, c, 0));
         moment1 += neighbor;
         moment2 += neighbor * neighbor;
         #ifdef SHADOW_LENGTH
@@ -367,7 +408,7 @@ void temporalUpscale(
   // [WolfViewer 2026-11-11] history that belonged to another surface is rejected as history from off the screen is (the
   // ghost, the note above wolfHistoryOtherSurface)
   if (prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0 || wolfHistoryOtherSurface(prevUv, sceneDepth)) {
-    outputColor = edge ? sameMean : currentColor;
+    outputColor = edge ? wolfPerceptualToHdr(sameMean) : currentColor;
     #ifdef SHADOW_LENGTH
     outputShadowLength = edge ? sameShadowMean.r : currentShadowLength.r;
     #endif // SHADOW_LENGTH
@@ -381,9 +422,14 @@ void temporalUpscale(
   vec4 historyColor = texture(colorHistoryBuffer, prevUv);
   if (edge) {
     // Source: varianceClipping.glsl:42-68 (its last line, with this surface's box)
-    outputColor = clipAABB(clamp(sameMean, sameMin, sameMax), historyColor, sameMin, sameMax);
+    vec4 historyP = wolfHdrToPerceptual(historyColor);
+    outputColor = wolfPerceptualToHdr(clipAABB(clamp(sameMean, sameMin, sameMax), historyP, sameMin, sameMax));
+  } else if (sameCount == 9) {
+    vec4 historyP = wolfHdrToPerceptual(historyColor);
+    outputColor = wolfPerceptualToHdr(wolfPerceptualClip3x3(lowResCoord, lowResMax, historyP, varianceGamma * 1.35));
   } else {
-    outputColor = varianceClipping(colorBuffer, vUv, currentColor, historyColor, varianceGamma);
+    vec4 histP = wolfHdrToPerceptual(historyColor);
+    outputColor = wolfPerceptualToHdr(wolfPerceptualClip3x3(lowResCoord, lowResMax, histP, varianceGamma));
   }
 
   #ifdef SHADOW_LENGTH
@@ -428,8 +474,20 @@ void temporalAntialiasing(const ivec2 coord, out vec4 outputColor, out float out
   }
 
   vec4 historyColor = texture(colorHistoryBuffer, prevUv);
-  vec4 clippedColor = varianceClipping(colorBuffer, coord, currentColor, historyColor);
-  outputColor = mix(clippedColor, currentColor, temporalAlpha);
+  vec4 curP = wolfHdrToPerceptual(currentColor);
+  vec4 histP = wolfHdrToPerceptual(historyColor);
+  ivec2 maxCoord = textureSize(colorBuffer, 0) - ivec2(1);
+  vec4 m1 = curP;
+  vec4 m2 = curP * curP;
+  for (int i = 0; i < VARIANCE_OFFSET_COUNT; ++i) {
+    vec4 nb = wolfHdrToPerceptual(texelFetch(colorBuffer, clamp(coord + varianceOffsets[i], ivec2(0), maxCoord), 0));
+    m1 += nb;
+    m2 += nb * nb;
+  }
+  vec4 meanP = m1 / float(VARIANCE_OFFSET_COUNT + 1);
+  vec4 devP = sqrt(max(m2 / float(VARIANCE_OFFSET_COUNT + 1) - meanP * meanP, vec4(0.0)));
+  vec4 clippedP = clipAABB(meanP, histP, meanP - devP, meanP + devP);
+  outputColor = wolfPerceptualToHdr(mix(clippedP, curP, temporalAlpha));
 
   #ifdef SHADOW_LENGTH
   vec4 historyShadowLength = vec4(texture(shadowLengthHistoryBuffer, prevUv).rgb, 1.0);

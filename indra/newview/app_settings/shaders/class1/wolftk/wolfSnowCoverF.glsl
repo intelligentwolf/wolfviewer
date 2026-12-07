@@ -16,31 +16,39 @@ uniform float     wolf_water_level;
 uniform vec3      wolf_region_origin;
 uniform mat4      wolf_inv_view;
 
-float wolfRainHash12(vec2 p)
+float wolfHash12I(ivec2 p)
 {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+    uvec2 q = uvec2(p) * uvec2(1597334673u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334673u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return float(n) * (1.0 / 4294967296.0);
 }
 
-float wolfSnowHash(vec2 p)
+float wolfHash13I(ivec3 p)
 {
-    return wolfRainHash12(p);
+    uvec3 q = uvec3(p) * uvec3(1597334673u, 3812015801u, 2798796415u);
+    uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return float(n) * (1.0 / 4294967296.0);
 }
 
 float wolfSnowNoise(vec2 p)
 {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
+    vec2 fl = floor(p);
+    ivec2 i = ivec2(fl);
+    vec2 f = p - fl;
     f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(wolfSnowHash(i), wolfSnowHash(i + vec2(1.0, 0.0)), f.x),
-               mix(wolfSnowHash(i + vec2(0.0, 1.0)), wolfSnowHash(i + vec2(1.0, 1.0)), f.x), f.y);
+    return mix(mix(wolfHash12I(i), wolfHash12I(i + ivec2(1, 0)), f.x),
+               mix(wolfHash12I(i + ivec2(0, 1)), wolfHash12I(i + ivec2(1, 1)), f.x), f.y);
 }
 
 vec2 wolfRainDropLayer(vec2 xy, float t, float active_prob, out float out_h, out float out_crown)
 {
-    vec2 i = floor(xy);
-    vec2 f = fract(xy);
+    vec2 fl = floor(xy);
+    ivec2 i = ivec2(fl);
+    vec2 f = xy - fl;
     vec2 slope = vec2(0.0);
     out_h = 0.0;
     out_crown = 0.0;
@@ -48,20 +56,21 @@ vec2 wolfRainDropLayer(vec2 xy, float t, float active_prob, out float out_h, out
     {
         for (int dx = -1; dx <= 1; ++dx)
         {
-            vec2 cell = i + vec2(float(dx), float(dy));
-            float r1 = wolfRainHash12(cell);
-            float r2 = wolfRainHash12(cell + vec2(17.3, 41.9));
+            ivec2 cell = i + ivec2(dx, dy);
+            float r1 = wolfHash12I(cell);
+            float r2 = wolfHash13I(ivec3(cell, 17));
             float rate = 0.82 + 0.36 * r1;
             float uTime = t * rate + r2;
             float cycle = floor(uTime);
+            int ic = int(cycle);
             float phase = uTime - cycle;
 
-            float rAct = wolfRainHash12(cell + cycle * vec2(13.71, 29.37));
+            float rAct = wolfHash13I(ivec3(cell, ic * 3 + 1));
             if (rAct > active_prob) continue;
 
             vec2 rPos = vec2(
-                wolfRainHash12(cell + cycle * vec2(19.17, 47.63)),
-                wolfRainHash12(cell + cycle * vec2(53.29, 11.83))
+                wolfHash13I(ivec3(cell, ic * 3 + 2)),
+                wolfHash13I(ivec3(cell, ic * 3 + 3))
             );
             vec2 dropPos = vec2(float(dx), float(dy)) + 0.16 + 0.68 * rPos;
             vec2 d = f - dropPos;
@@ -99,10 +108,10 @@ float wolfSnowSparkle(vec3 region_pos, vec3 view_pos)
 {
     float dist = length(view_pos);
     if (dist > 22.0) return 0.0;
-    vec2 cid = floor(region_pos.xy * 22.0 + floor(region_pos.z * 8.0) * vec2(7.3, 11.1));
-    float a = wolfRainHash12(cid);
+    ivec2 cid = ivec2(floor(region_pos.xy * 22.0)) + ivec2(int(floor(region_pos.z * 8.0))) * ivec2(7, 11);
+    float a = wolfHash12I(cid);
     if (a < 0.72) return 0.0;
-    float b = wolfRainHash12(cid + vec2(19.7, 5.3));
+    float b = wolfHash13I(ivec3(cid, 19));
     vec3 flakeN = normalize(vec3(a * 2.0 - 1.0, b * 2.0 - 1.0, 1.8));
     vec3 V = -normalize(view_pos);
     vec3 key = normalize(vec3(0.32, 0.41, 0.85));

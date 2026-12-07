@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <!--
   WolfViewer: Build Roads, Bridges & Tunnels (wolffloaterroads.cpp)
-  Persona: A landowner or builder on Wolf Territories who wants to connect hills, rivers, and valleys with smooth roads.
-  Story: "I click out a road route across hills, rivers, or ravines — seeing bridges and tunnels previewed automatically — and click Build Road to lay it in under a minute."
+  Persona: A landowner or rural/town builder on Wolf Territories who wants to connect hills, rivers, and valleys with smooth roads and country farm tracks.
+  Story: "I click out a road or farm track across hills, rivers, or ravines — seeing bridges, tunnels, and flat crossroads previewed automatically — and click Build Road to lay it in under a minute."
   Flow: 1. Click waypoints on the land (Look down toggles overhead view, Backspace/Undo removes last point).
-        2. Pick Mode (Auto Bridges & Tunnels / Ground / Bridge / Tunnel), Surface Style, Width, and Max Grade.
+        2. Pick Mode (Auto Bridges & Tunnels / Ground / Bridge / Tunnel), Surface Style (including Farm Track), Width, and Max Grade.
         3. Click Build Road (bottom right). Click Undo Last Road (bottom left, separated) to cleanly remove it if needed.
 -->
 <floater
@@ -194,6 +194,7 @@
                 <combo_box.item label="Cobblestone Street" name="cobble" value="1" />
                 <combo_box.item label="Timber Deck" name="timber" value="2" />
                 <combo_box.item label="Country Gravel" name="gravel" value="3" />
+                <combo_box.item label="Farm Track" name="farm_track" value="4" />
             </combo_box>
 
             <text

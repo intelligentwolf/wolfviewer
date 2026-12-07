@@ -642,7 +642,7 @@ F32 WolfAurora::gate()
 LLColor3 WolfAurora::ambientIrradiance()
 {
     if (sState.gate <= 0.f || sState.ambientStrength <= 0.f) return LLColor3::black;
-    return sState.ambientTint * (0.045f * sState.gate * sState.ambientStrength);
+    return sState.ambientTint * (0.004f * sState.gate * sState.ambientStrength);
 }
 
 // static

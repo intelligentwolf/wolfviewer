@@ -221,8 +221,12 @@ void LLDrawPoolTerrain::renderDeferred(S32 pass)
         // (slope-scaled) it always loses a tie, and nothing else changes. The parcel-owner
         // overlay below already uses the opposite offset to sit ON the terrain. WolfStorm
         // terrain_manager.js polygonOffset same.
+        // Terrain is the background behind coplanar prim roads/slabs: a tiny constant + minimal
+        // slope bias (~5mm + 2 ULP) resolves coplanar z-fighting while staying well inside the
+        // shadow receiver normal offset (50mm). Using factor 1.0 pushed grazing terrain depth
+        // 0.3–1.5m behind the unbiased terrain shadow map, causing whole 4m/8m quads to self-shadow.
         LLGLEnable polyOffset(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(1.0f, 1.0f);
+        glPolygonOffset(0.02f, 2.0f);
         renderFullShader();
     }
 
@@ -465,7 +469,7 @@ void LLDrawPoolTerrain::renderFullShaderTextures()
     // (region metres, 0 = off) and the region origin mod 1024 m so the boundary/tint noise runs
     // continuously across region borders without feeding a huge global coordinate to the hash.
     {
-        static LLCachedControl<bool> wolf_terrain_look(gSavedSettings, "WolfTerrainLook", false);
+        static LLCachedControl<bool> wolf_terrain_look(gSavedSettings, "WolfTerrainLook", true);
         static LLCachedControl<F32> wolf_terrain_snow_line(gSavedSettings, "WolfTerrainSnowLine", 0.f);
         static LLStaticHashedString s_wolf_look("wolf_terrain_look");
         static LLStaticHashedString s_wolf_snow("wolf_terrain_snow_line");
@@ -761,6 +765,11 @@ void LLDrawPoolTerrain::renderFullShaderPBR(bool use_local_materials)
     // this region has nothing, so a value left by the previous region cannot leak.
     WolfTunnels::bindTerrain(shader, regionp);   // <WolfViewer 2026-10-21/> no ground drawn inside tunnel boxes
     WolfTerrainPaint::instance().bind(shader, regionp);
+    {
+        static LLCachedControl<bool> wolf_terrain_look(gSavedSettings, "WolfTerrainLook", true);
+        static LLStaticHashedString s_wolf_look("wolf_terrain_look");
+        shader->uniform1f(s_wolf_look, wolf_terrain_look ? 1.f : 0.f);
+    }
     WolfWeather::instance().bindSnowCover(shader, regionp);   // <WolfViewer 2026-09-18/> snow on the ground
     WolfSnowTracks::instance().bind(shader, regionp);
 

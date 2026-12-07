@@ -77,13 +77,14 @@ void main()
     gl_Position = t_pos;
     pos = (modelview_matrix*pre_pos).xyz;
 
-    vary_normal = normalize(normal_matrix * normal);
+    vec3 safeNorm = dot(normal, normal) > 1e-6 ? normal * inversesqrt(dot(normal, normal)) : vec3(0.0, 0.0, 1.0);
+    vary_normal = normalize(normal_matrix * safeNorm);
     // <WolfViewer> position and normal are region-relative here (LLSurfacePatch::eval), so
     // normal.z is the world-up component and position.z the terrain height in metres.
     vary_ao = diffuse_color.r;
-    vary_up = normal.z;
+    vary_up = safeNorm.z;
     vary_region_pos = region_pos;
-    vary_region_normal = normal;
+    vary_region_normal = safeNorm;
 
     // Transform and pass tex coords
     vary_texcoord0.xy = texgen_object(vec4(region_pos, 1.0), texture_matrix0, object_plane_s, object_plane_t);

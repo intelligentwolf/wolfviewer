@@ -77,6 +77,7 @@ public:
     // LLEditMenuHandler (Ctrl+Z removes last waypoint while editing)
     void undo() override;
     bool canUndo() const override;
+    void replaceHistoryRoot(const LLUUID& oldRoot, const std::vector<LLUUID>& newRoots);
 
     struct BuiltRoadRecord
     {
@@ -119,6 +120,9 @@ private:
     WolfRoadsMath::Plan mPlan;
     bool mPlanDirty = true;
     F64 mPlanAt = 0.0;
+    F64 mNextPropsPollAt = 0.0;
+    size_t mLastKnownRoadProps = 0;
+    S32 mLastStyle = 0;
 
     LLUUID mRegionId;
     bool mPenWanted = false;

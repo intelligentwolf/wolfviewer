@@ -327,7 +327,7 @@ namespace WolfEepReference
      *    a1 = (N1 - 0.5) + (N2 - 0.5) cpd2.z + dens; a1 = min(max(a1, 0) x 10 cpd1.z, 1); a1 = 1 - (1 - a1^2)^2.
      *  N1, N2 drawn from the measured noise histogram (taken independent: the second tap is the texture at 16 x the
      *  frequency). */
-    void cloudStats(const LLSettingsSky::ptr_t& sky, F32& mean, F32& covered)
+    void cloudStats(const LLSettingsSky::ptr_t& sky, F32& mean, F32& covered, F32& veilShare, F32& veilMean)
     {
         const F32 density0 = 2.f * (sky->getCloudShadow() - 0.25f);
         const F32 k = sky->getCloudVariance() * (1.f - sky->getCloudScale() * 0.25f);
@@ -336,11 +336,11 @@ namespace WolfEepReference
         const F32 z1 = sky->getCloudPosDensity1().mV[2], z2 = sky->getCloudPosDensity2().mV[2];
         // [WolfViewer 2026-10-14] 6400 samples, called up to twice a frame: the last answer is kept for the same five inputs
         // (cloud_shadow, cloud_variance, cloud_scale and the two densities - everything below reads)
-        static F32 s_key[5] = { -1e9f, 0.f, 0.f, 0.f, 0.f }, s_mean = 0.f, s_covered = 0.f;
+        static F32 s_key[5] = { -1e9f, 0.f, 0.f, 0.f, 0.f }, s_mean = 0.f, s_covered = 0.f, s_veilShare = 0.f, s_veilMean = 0.f;
         const F32 key[5] = { sky->getCloudShadow(), sky->getCloudVariance(), sky->getCloudScale(), z1, z2 };
-        if (std::equal(key, key + 5, s_key)) { mean = s_mean; covered = s_covered; return; }
+        if (std::equal(key, key + 5, s_key)) { mean = s_mean; covered = s_covered; veilShare = s_veilShare; veilMean = s_veilMean; return; }
         const S32 SUB = 8;   // sample points inside each tenth
-        F32 sum = 0.f, cov = 0.f, wsum = 0.f;
+        F32 sum = 0.f, cov = 0.f, wsum = 0.f, vsum = 0.f, vcov = 0.f;
         for (S32 i = 0; i < 10 * SUB; ++i)
         {
             const F32 n1 = (i + 0.5f) / (10.f * SUB), w1 = NOISE_HIST[i / SUB] / SUB;
@@ -352,12 +352,15 @@ namespace WolfEepReference
                 a1 = 1.f - (1.f - a1 * a1) * (1.f - a1 * a1);
                 sum += a1 * w1 * w2;
                 if (a1 >= 0.5f) cov += w1 * w2;
+                if (a1 >= 0.2f) { vsum += a1 * w1 * w2; vcov += w1 * w2; }
                 wsum += w1 * w2;
             }
         }
         mean = wsum > 0.f ? llclamp(sum / wsum, 0.f, 1.f) : 0.f;
         covered = wsum > 0.f ? llclamp(cov / wsum, 0.f, 1.f) : 0.f;
-        std::copy(key, key + 5, s_key); s_mean = mean; s_covered = covered;
+        veilShare = wsum > 0.f ? llclamp(vcov / wsum, 0.f, 1.f) : 0.f;
+        veilMean = vcov > 0.f ? llclamp(vsum / vcov, 0.f, 1.f) : 0.f;
+        std::copy(key, key + 5, s_key); s_mean = mean; s_covered = covered; s_veilShare = veilShare; s_veilMean = veilMean;
     }
 }
 
@@ -365,16 +368,22 @@ namespace WolfEepReference
 {
     F32 cloudCoverage(const LLSettingsSky::ptr_t& sky)
     {
-        F32 mean, covered;
-        cloudStats(sky, mean, covered);
+        F32 mean, covered, veilShare, veilMean;
+        cloudStats(sky, mean, covered, veilShare, veilMean);
         return mean;
     }
 
     F32 cloudCoveredFraction(const LLSettingsSky::ptr_t& sky)
     {
-        F32 mean, covered;
-        cloudStats(sky, mean, covered);
+        F32 mean, covered, veilShare, veilMean;
+        cloudStats(sky, mean, covered, veilShare, veilMean);
         return covered;
+    }
+
+    void cloudVeilStats(const LLSettingsSky::ptr_t& sky, F32& veilShare, F32& veilMeanOpacity)
+    {
+        F32 mean, covered;
+        cloudStats(sky, mean, covered, veilShare, veilMeanOpacity);
     }
 
     bool cloudColourLinear(const LLSettingsSky::ptr_t& sky, const LLVector3& dirWorld, LLColor3& colour)

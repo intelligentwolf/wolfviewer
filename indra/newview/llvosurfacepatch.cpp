@@ -160,7 +160,7 @@ void LLVOSurfacePatch::updateGL()
     LL_PROFILE_ZONE_SCOPED;
     for (LLSurfacePatch* patchp : mPatches)
     {
-        if (patchp->mSTexUpdate)
+        if (patchp->mSTexUpdate && patchp->isHeightsGenerated())
         {
             patchp->updateGL();
         }

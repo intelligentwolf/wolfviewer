@@ -104,7 +104,7 @@ void mainImage(const vec4 inputColor, const vec2 uv, out vec4 outputColor) {
   float fragmentAngle = length(dRDdx + dRDdy) / length(rayDirection);
 
   float depth = readDepthValue(depthBuffer, uv);
-  if (depth >= 1.0 - 1e-8) {
+  if (depth >= 1.0) {
     #ifdef SKY
     outputColor.rgb = getSkyRadiance(
       vCameraPosition,

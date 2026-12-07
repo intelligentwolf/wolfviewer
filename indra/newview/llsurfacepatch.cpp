@@ -135,7 +135,7 @@ void LLSurfacePatch::setSurface(LLSurface *surfacep)
 }
 
 // <WolfViewer 2026-09-23> See the note in llsurfacepatch.h. Heights start at 0 and normals at
-// (0,0,0), what the zero-filled region arrays these replace held (llsurface.cpp create()).
+// (0,0,1) so newly allocated patches never expose zero normals to terrain shaders before updateNormals().
 void LLSurfacePatch::initData(const S32 patch_x, const S32 patch_y)
 {
     mPatchX = patch_x;
@@ -144,6 +144,7 @@ void LLSurfacePatch::initData(const S32 patch_x, const S32 patch_y)
     const size_t points = (size_t)mDataStride * mDataStride;
     mZStore.reset(new F32[points]());
     mNormStore.reset(new LLVector3[points]);
+    std::fill_n(mNormStore.get(), points, LLVector3::z_axis);
     mDataZ = mZStore.get();
     mDataNorm = mNormStore.get();
 }
@@ -1064,6 +1065,10 @@ void LLSurfacePatch::updateNormals()
     if (dirty_patch)
     {
         mSurfacep->dirtySurfacePatch(this);
+        if (mVObjp.notNull())
+        {
+            mVObjp->dirtyGeom();
+        }
     }
 
     for (i = 0; i < 9; i++)

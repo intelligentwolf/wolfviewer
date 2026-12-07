@@ -59,6 +59,10 @@ if ! mv -- "$NEW" "$INSTALL"; then
     die "could not put the new install in place; the old one is back"
 fi
 
+if [ -x "$INSTALL/etc/refresh_desktop_app_entry.sh" ]; then
+    "$INSTALL/etc/refresh_desktop_app_entry.sh" >/dev/null 2>&1 || true
+fi
+
 # Keep the newest RETAIN_BACKUPS backups (install.sh prune_old_backups, same name pattern).
 shopt -s nullglob
 backups=("$INSTALL"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9])

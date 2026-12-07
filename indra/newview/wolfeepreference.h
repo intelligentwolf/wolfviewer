@@ -56,6 +56,10 @@ namespace WolfEepReference
      *  visibly cover, over the same noise distribution (cloudCoverage). */
     F32 cloudCoveredFraction(const LLSettingsSky::ptr_t& sky);
 
+    /** Share of the sky with stock cloud opacity alpha1 >= 0.2 and the mean alpha1 over those veiled samples
+     *  (matching WolfEnvironmentRender::measureCloudCover's VEIL = 0.2f when sStockRT is not drawn, e.g. Native Vulkan). */
+    void cloudVeilStats(const LLSettingsSky::ptr_t& sky, F32& veilShare, F32& veilMeanOpacity);
+
     /** The stock clouds' own colour toward `dirWorld`, in the frame's linear units, where they cover the sky: the mean over the
      *  noise samples with alpha1 >= 0.5 of the cloud fragment's colour ([S] cloudsV.glsl:76-190, cloudsF.glsl:59-127),
      *  linearised as the sky is (x 1.1 in classic). false where the stock renderer draws no cloud there. */

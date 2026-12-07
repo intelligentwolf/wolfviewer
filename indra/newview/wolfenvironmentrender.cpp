@@ -287,6 +287,7 @@ namespace
         F64  lastTime = 0.0;
         LLRenderTarget layer;         // the composite, full resolution (the frame is its input)
         LLRenderTarget probeLayer;    // the same for reflection-probe faces (their own size: no reallocation per face)
+        LLRenderTarget heroProbeLayer;// dedicated size for hero/mirror probes so probeLayer is not reallocated between 512 and 2048
         LLRenderTarget camShadow;     // 1 x 1: the clouds' transmittance at the camera (the light meter)
         ReadbackRing camRing{ 0 };    // camShadow read back through fenced pixel-pack buffers (no stall) [W114 2026-11-26]
         LLRenderTarget logLum;        // 64 x 64, mipmapped: the frame's log luminance (wolftk/logLumF.glsl), its 1 x 1 mip the mean
@@ -397,6 +398,11 @@ namespace
     Frame sNext;
     Frame sFrame;
 
+    // Purkinje rod desaturation (nightLight.glsl, ticket #226) is for physical moonlight / real-weather skies;
+    // hand-authored non-weather EEP skies (llLights && !wolfWeather, e.g. Tropical Illusions warm dusk/night)
+    // already carry the creator's intended display palette and must not be shifted to (0.29, 0.28) lavender-grey.
+    F32 effectiveNightLight(const Frame& fr) { return (fr.llLights && !fr.wolfWeather) ? 0.f : fr.night; }
+
     // [WolfViewer 2026-10-27] ticket #247 (Jimmy Olsen, TROMSO by night: "a bright coming from moon center and not behind it ..
     // sometimes it goes away"). The moon disc exactly as renderSkyDome drew it (world: east, north, up), for the clouds' corona
     // (cloudsF.glsl wolfCoronaOffDisc): the EEP moon (skyF.glsl wolfEepMoon) is LL's quad, half-size moon_scale x 0.045 tangent,
@@ -429,6 +435,7 @@ namespace
     // .. and the clouds' colour, closed-loop the same way (measureCloudCover): the gain on the clouds' light (wolfEepCloudTint)
     // that brings their measured colour to the stock clouds'; the last means for the log
     bool sCloudGainValid = false;   // the per-direction cloud gains (measureCloudCover) carry the clouds' colour
+    bool sCloudGainMeasured = false;   // true once measureCloudCover has completed at least one real cloud reading
     // [WolfViewer 2026-10-13, round 16] the stock EEP cloud layer, drawn unseen into a small target from the same camera
     // (renderStockCloudProbe) and read back with measureCloudCover's own reading; what it shows drives the native clouds
     bool sStockDue = false;            // measureCloudCover started a reading: draw the stock layer for it this frame
@@ -1205,6 +1212,11 @@ namespace
         {
             s_next = t + 0.5;
             const F32 night = llclamp(sNext.night, 0.f, 1.f);
+            // Weight stock EEP cloud colour by the stock layer's mean cloud opacity (cloudCoverage) so sparse clear
+            // night skies (e.g. 0.122 opacity on Welcome/Sandbox) do not paint solid alpha-1 cloud brightness across
+            // the whole night sky; only weather-driven skies use the Purkinje rod floor shift.
+            const F32 stockMeanAlpha = psky ? llclamp(WolfEepReference::cloudCoverage(psky), 0.f, 1.f) : 0.f;
+            const bool usePurkinje = !psky || sNext.wolfWeather;
             for (S32 i = 0; i < 4; ++i)
             {
                 // [WolfViewer 2026-11-03 W93] the Midnight floor faded in by the night factor too, as nightFloor.glsl's header gives the
@@ -1213,15 +1225,16 @@ namespace
                 // the dim deck under it lost its own shading to the floor (nightFloor.glsl wolfNightFloorLiftPremultiplied); seen on WT
                 // Arctic 130 at sun -12 deg as a flat grey deck where W91 at -11 deg drew the clouds. Through nautical twilight the deck is
                 // W91's again; the floor fades in from -12 to -18 deg with the stock clouds' term.
-                LLColor3 f = MIDNIGHT[i] * night;
+                LLColor3 f = (usePurkinje ? MIDNIGHT[i] : LLColor3(0.0020f, 0.0020f, 0.0020f)) * night;
                 LLColor3 stock;
                 const F32 e = ELEV_DEG[i] * DEG_TO_RAD;
                 // a hair above the horizon: the dome vertex at 0 deg is the cap's rim (wolfeepreference.cpp domeVertex)
                 if (night > 0.f && psky && WolfEepReference::cloudColourLinear(psky, LLVector3(0.f, cosf(llmax(e, 0.01f)), sinf(llmax(e, 0.01f))), stock))
                 {
+                    const LLColor3 stockWeighted = stock * stockMeanAlpha;
                     // as the night light shows it at full night, faded in by the night factor (the night light's own mix is not
                     // applied as well: that would weight by the night twice)
-                    const LLColor3 seen = nightLightColour(stock, 1.f, sNext.nightS) * night;
+                    const LLColor3 seen = (usePurkinje ? nightLightColour(stockWeighted, 1.f, sNext.nightS) : stockWeighted) * night;
                     for (S32 c = 0; c < 3; ++c) f.mV[c] = llmax(f.mV[c], llfinite(seen.mV[c]) ? seen.mV[c] : 0.f);
                 }
                 s_floor[i] = f;
@@ -1482,21 +1495,21 @@ namespace
             // a zone's own cloud setting or no weather keeps the old limit 0.8 (measureCloudCover). Eased as the cover is.
             {
                 F32 thinMax = 0.8f;
+                F32 nightSolidShare = eepShareNow;
                 if (d.mHaveWeather && !z.hasClouds)
                 {
+                    const bool realSky = WolfRegionWeather::instance().autoEnvRealSky();
                     const F32 share = (psky && WolfEnvironmentRender::eepDriven()) ? eepShareNow : 0.f;   // as the genus block's w.total
-                    const F32 total = llclamp(llmax(d.mWeatherCloud, share), 0.f, 1.f);
+                    const bool eepCapsWeather = psky && WolfEnvironmentRender::eepDriven() && (!realSky || d.mWeatherLow > share + 0.15f);
+                    const F32 total = llclamp(eepCapsWeather ? share : llmax(d.mWeatherCloud, share), 0.f, 1.f);
                     thinMax = llmin(0.8f, 1.f - total);
+                    nightSolidShare = total;
                 }
-                // [WolfViewer 2026-11-02 W92, ticket 460] NO THINNING BY NIGHT. Jimmy Olsen, TROMSO 19:31Z, rain under cloud cover
-                // 0.5 - 0.6: bright stars over the whole sky. The thinning drew every cloud at (1 - thin) of its opacity, so up to
-                // 1 - total = 0.4 - 0.5 of the starlight came through the thickest of the deck (compositeF.glsl lays the clouds over
-                // the dome and LL's stars by 1 - alpha), and the night deck itself was black (its colour gains are learned by day
-                // only: measureCloudCover gainsByDay) - the sky read as a clear starry night. The thinning matches the stock
-                // layer's translucent veil by day; by night the deck has its own visible colour (the night floor, nightFloor.glsl),
-                // so the clouds keep the opacity the march gives them and hide the stars where the cover is. The limit falls to 0
-                // with nightFactor (0 by day and through nautical twilight, a smoothstep to 1 at the sun 18 deg down), eased below.
-                thinMax *= 1.f - llclamp(sNext.night, 0.f, 1.f);
+                // Ticket 460: thick night cloud decks (total >= 0.45, e.g. Tromso rain 0.5-1.0) keep thinMax -> 0 so stars do not shine
+                // through overcast; sparse/clear night EEPs (total <= 0.20, e.g. Midnight 0.108 on Welcome/Sandbox) keep stock veil thinning.
+                const F32 tSolid = llclamp((nightSolidShare - 0.20f) / 0.25f, 0.f, 1.f);
+                const F32 solidNight = tSolid * tSolid * (3.f - 2.f * tSolid);
+                thinMax *= 1.f - llclamp(sNext.night, 0.f, 1.f) * solidNight;
                 static F32 s_thinMax = -1.f;
                 if (s_thinMax < 0.f || dt <= 0.f || settleSnap) s_thinMax = thinMax;
                 else if (!holding) s_thinMax += (thinMax - s_thinMax) * (1.f - expf(-dt / tau));
@@ -1530,6 +1543,19 @@ namespace
             if (psky && WolfEnvironmentRender::eepDriven())
             {
                 const F32 eepShare = llclamp(WolfEepReference::cloudCoveredFraction(psky), 0.f, 1.f);
+                const bool realSky = WolfRegionWeather::instance().autoEnvRealSky();
+                if (!realSky || w.low > eepShare + 0.15f)
+                {
+                    const F32 rawMax = llmax(llmax(w.total, w.low), llmax(w.medium, w.high));
+                    if (rawMax > eepShare && rawMax > 1e-4f)
+                    {
+                        const F32 scaleDown = eepShare / rawMax;
+                        w.total *= scaleDown;
+                        w.low *= scaleDown;
+                        w.medium *= scaleDown;
+                        w.high *= scaleDown;
+                    }
+                }
                 if (eepShare > w.total) w.total = eepShare;
                 // [WolfViewer 2026-10-14] the EEP's clouds are one layer of low cloud (LL draws them as a single cloud dome), so
                 // their share is a floor on the LOW band, whatever the other bands hold. Before, only the part missing from the
@@ -1604,10 +1630,12 @@ namespace
                 // old scaling to the largest layer.
                 const bool perLayer = WolfCloudGenus::table().coveragePerLayer;
                 const F32 k = sNext.cover / metMax;
+                const bool capToEep = psky && WolfEnvironmentRender::eepDriven() && !WolfRegionWeather::instance().autoEnvRealSky();
+                const F32 perLayerScale = capToEep ? llmin(1.f, sNext.cover / llmax(coverFromShare(metMax), 1e-4f)) : 1.f;
                 for (S32 i = 0; i < 3; ++i)
                 {
                     const F32 c = shown.layer[i].coverage;
-                    shown.layer[i].coverage = c > 1e-3f ? llclamp(perLayer ? coverFromShare(c) : c * k, 0.f, 1.f) : 0.f;
+                    shown.layer[i].coverage = c > 1e-3f ? llclamp(perLayer ? coverFromShare(c) * perLayerScale : c * k, 0.f, 1.f) : 0.f;
                 }
                 WolfCloudGenus::toCloudLayers(shown, sClouds->layers());
             }
@@ -2569,7 +2597,7 @@ S32 WolfEnvironmentRender::tier()
     sFrame = sNext;
     // [WolfViewer 2026-10-25] the gain grids' light, in this frame's ECEF (the frame is rebuilt every frame: placeOnPlanet)
     if (sAtmos) sAtmos->setEepGainRefs(toECEF(sFrame, sEepSkyRefWorld), toECEF(sFrame, sEepCloudRefWorld));
-    if (sAtmos) sAtmos->setNightLight(sFrame.night, sFrame.nightS);   // [2026-10-25] wolftk/nightLight.glsl
+    if (sAtmos) sAtmos->setNightLight(effectiveNightLight(sFrame), sFrame.nightS);   // [2026-10-25] wolftk/nightLight.glsl
     const WolfEnvDoc& d = WolfEnvironmentState::instance().active();
     sGpu.active = sGpu.tierValue >= 1 && d.mValid && d.mMode == WolfEnvDoc::WOLF && sharedSky() && sAtmos && sAtmos->ready() && sFrame.valid;
     return sGpu.tierValue;
@@ -2730,10 +2758,11 @@ LLColor3 WolfEnvironmentRender::sceneSunlit()
     {
         // [WolfViewer 2026-10-13] the stock EEP's sun, per unit N.L (updateLight); [2026-10-25] by night the physical moonlight
         // (updateLight's sunTint note: an EEP's moon has the EEP's sunlight_color, 0 on Jimmy's night skies)
-        if (sFrame.sunUp || sFrame.night <= 0.f) return sFrame.llSunlit;
+        const F32 nightEff = effectiveNightLight(sFrame);
+        if (sFrame.sunUp || nightEff <= 0.f) return sFrame.llSunlit;
         const LLColor3 moonLit = componentMult(sFrame.moonNormal, sFrame.sunTint) * (sFrame.exposure / F_PI);
         // [2026-10-25] the moonlight as the eye sees it (nightLightColour: Jensen et al. 2000 / nightLight.glsl)
-        return sFrame.llSunlit * (1.f - sFrame.night) + nightLightColour(moonLit, 1.f, sFrame.nightS) * sFrame.night;
+        return sFrame.llSunlit * (1.f - nightEff) + nightLightColour(moonLit, 1.f, sFrame.nightS) * nightEff;
     }
     const LLColor3 E = sFrame.sunUp ? sFrame.sunNormal : sFrame.moonNormal;
     // the EEP's sunlight_color hue (updateLight); [2026-10-25] by night as the eye sees it (nightLightColour)
@@ -2748,7 +2777,7 @@ LLColor3 WolfEnvironmentRender::sceneAmblit()
     // [WolfViewer 2026-10-13] the stock EEP's ambient (updateLight); [2026-10-25] the sky's light by night as the eye sees it
     // (nightLightColour), as the sky itself is drawn (nightLight.glsl)
     const LLColor3 aur = WolfAurora::ambientIrradiance() * llclamp(1.f - sFrame.cover * 0.7f, 0.2f, 1.f);
-    if (sFrame.llLights) return nightLightColour(sFrame.llAmblit, sFrame.night, sFrame.nightS) + aur;
+    if (sFrame.llLights) return nightLightColour(sFrame.llAmblit, effectiveNightLight(sFrame), sFrame.nightS) + aur;
     return nightLightColour(componentMult(sFrame.skyHorizontal, sFrame.ambTint) * (sFrame.exposure / F_PI), sFrame.night, sFrame.nightS) + aur;
 }
 
@@ -3464,7 +3493,7 @@ namespace
         if (s_havePlace && (place - s_lastPlace).magVec() > 300.0)
         {
             // a teleport: start again, the clouds' gains off until the new place is measured
-            if (sCloudGainValid) { sCloudGainValid = false; LLColor3 white[NPROBE]; for (S32 i = 0; i < NPROBE; ++i) white[i] = LLColor3::white; sAtmos->setEepCloudGains(white, false); }
+            if (sCloudGainValid || sCloudGainMeasured) { sCloudGainValid = false; sCloudGainMeasured = false; LLColor3 white[NPROBE]; for (S32 i = 0; i < NPROBE; ++i) white[i] = LLColor3::white; sAtmos->setEepCloudGains(white, false); }
             if (sStockValid || sThin != 0.f) { sStockValid = false; sThin = sThinTarget = 0.f; sAtmos->setEepCloudThin(0.f); }
             sCoverLocked = false; sCoverSettled = 0; sCoverLockTarget = -1.f;
         }
@@ -3472,29 +3501,12 @@ namespace
         if (sArrivalHold) return;   // [2026-10-26] the previous sky is held until the arrival's one switch: nothing to measure yet
         const F32 target = WolfEepReference::cloudCoveredFraction(psky);
         const F64 t = LLFrameTimer::getElapsedSeconds();
-        // [WolfViewer 2026-10-26] THE COLOUR GAINS BY DAY ONLY. Paul's acceptance target for the night: the UiT Tromso webcam
-        // (2026-10-26 02:27 local, and 16:49 local against our snapshot at the same minute). The real sky: at civil twilight (sun
-        // -8.5 deg) separate stratocumulus fragments DARKER than the twilight sky; by moonlight a bright region a few degrees round
-        // the moon, the cloud's brightness falling off with the distance from it, cloud far from the moon dark grey, barely brighter
-        // than the sky. Ours at 15:35Z: cloud colour 71,76,89 against a sky of 16-36 in every direction (the log's "cloud colour"
-        // and "EEP verify" lines) - 3-4 x the sky, flat: the per-direction gains pull every node to the stock EEP layer's night
-        // cloud colour (66,70,79 against its 16,20,26 sky), a flat-lit 2D texture, so the physical falloff round the moon and
-        // the dark skylit fragments cannot survive them. With the sun down the clouds now keep the physical light the march
-        // gives them (the moon as the light, the twilight sky's irradiance: cloudsLight.glsl); the gains learn again at sunrise.
-        // Daytime is unchanged (Paul 10-14: the EEP is the basis for the look by day).
-        // [WolfViewer 2026-10-27] WITH WOLF WEATHER, BY DAY, THE CLOUDS TAKE THE SKY'S GAIN (Paul's choice "A", TROMSO 09:30Z: MET
-        // low 81 %, the march's clouds over 84 % of the sky above 20 deg, about a quarter of them visible). The gains above pull each
-        // direction's clouds to the stock EEP layer's colour, and the server's EEP for that weather has a stock layer the sky's own
-        // colour (EEP verify, 7.8 deg up 166 deg from the sun: sky 162,147,153, cloud 160,147,153): the clouds were painted the
-        // sky. With Wolf weather the clouds now take the sky's per-direction gain instead (cloudsF.glsl wolfEepCloudSkyGain ->
-        // wolfEepGainDir, the gain the haze already takes): the EEP's palette, the physical contrast between cloud and sky.
-        // Without Wolf weather (an EEP alone), by day the stock-cloud gains stay as they were; by night neither (as since 10-26).
-        // [2026-11-01 ticket 436] neither when the EEP match is off for this session (sGainBroken, probeSky's sky check)
-        const bool gainsByDay = sFrame.sunUp && !sFrame.wolfWeather && !sGainBroken;
+        const bool gainsByDay = !sFrame.wolfWeather && !sGainBroken && (sFrame.sunUp || sFrame.night < 1.f);
         sAtmos->setEepCloudSkyGain(sFrame.sunUp && sFrame.wolfWeather && !sGainBroken);
-        if (!gainsByDay && sCloudGainValid)
+        if (!gainsByDay && (sCloudGainValid || sCloudGainMeasured))
         {
             sCloudGainValid = false;
+            sCloudGainMeasured = false;
             LLColor3 white[NPROBE]; for (S32 i = 0; i < NPROBE; ++i) white[i] = LLColor3::white;
             sAtmos->setEepCloudGains(white, false);
         }
@@ -3572,7 +3584,6 @@ namespace
             WolfVkNative::queueAsyncTextureRead(4, tex, 0);
             WolfVkNative::queueAsyncTextureRead(5, sClouds->marchColorTex(), 0);
             s_pending = true; s_pw = w; s_ph = h;
-            ++s_seq; sStockSeqWanted = s_seq; sStockDue = false; sStockW = w; sStockH = h;
         }
         else
         {
@@ -3645,9 +3656,10 @@ namespace
         if (rw <= 0) return;
         // [WolfViewer 2026-10-25] the stock light passing from the sun to the moon (or back, 5 deg or more at once) turns the whole
         // grid: start again, as after a teleport (the first reading below sets every node). Slow motion is followed reading by reading.
-        if (sCloudGainValid && readRef * sEepCloudRefWorld < cosf(5.f * DEG_TO_RAD))
+        if ((sCloudGainValid || sCloudGainMeasured) && readRef * sEepCloudRefWorld < cosf(5.f * DEG_TO_RAD))
         {
             sCloudGainValid = false;
+            sCloudGainMeasured = false;
             LLColor3 white[NPROBE]; for (S32 i = 0; i < NPROBE; ++i) white[i] = LLColor3::white;
             sAtmos->setEepCloudGains(white, false);
         }
@@ -3684,7 +3696,7 @@ namespace
         // so premultiplied colour and the per-texel divide by alpha are unaffected), which the march meets when its own colour
         // before the night light equals the stock one - as the sky's probe, which draws without the night light (skyF.glsl
         // uProbe), already compares. By day and in civil / nautical twilight (sFrame.night 0) it is the stock colour unchanged.
-        const F32 nightNow = sFrame.night, nightSNow = sFrame.nightS;
+        const F32 nightNow = effectiveNightLight(sFrame), nightSNow = sFrame.nightS;
         auto nightTarget = [nightNow, nightSNow](const LLColor3& c) { return nightLightColour(c, nightNow, nightSNow); };
         for (S32 y = 0; y < rh; y += 2)
         {
@@ -3701,12 +3713,9 @@ namespace
                 if (dir.z >= sin20)
                 {
                     ++n; if (a >= 0.5f) ++covered;
-                    if (haveStock)
-                    {
-                        if (sa >= VEIL) { ++sVeil; sOpSum += sa; }
-                        if (a * keep >= VEIL) ++nVeil;
-                        if (a >= VEIL) { nOpSum += a; ++nOpN; }
-                    }
+                    if (haveStock && sa >= VEIL) { ++sVeil; sOpSum += sa; }
+                    if (a * keep >= VEIL) ++nVeil;
+                    if (a >= VEIL) { nOpSum += a; ++nOpN; }
                 }
                 const bool nativeCloud = a >= 0.5f && col[q + 3] > 0.05f && llfinite(col[q]);
                 const bool stockCloud = haveStock && sa >= VEIL && llfinite(stock[q]);
@@ -3735,9 +3744,22 @@ namespace
                 }
                 if (nodeState[node] == 0)
                 {
-                    nodeState[node] = WolfEepReference::cloudColourLinear(psky, eepGainNodeDir(readRef, bi, bj, readHorizon, 1.f), nodeTarget[node]) ? 1 : -1;
+                    LLColor3 sampleCol;
+                    bool got = WolfEepReference::cloudColourLinear(psky, eepGainNodeDir(readRef, bi, bj, readHorizon, 1.f), sampleCol);
+                    if (!got)
+                    {
+                        static const S32 dRow[4] = { -1, 1, 0, 0 };
+                        static const S32 dCol[4] = { 0, 0, -1, 1 };
+                        for (S32 k = 0; k < 4 && !got; ++k)
+                        {
+                            const S32 ri = llclamp(bi + dRow[k], 0, EEP_GAIN_ROWS - 1);
+                            const S32 ci = llclamp(bj + dCol[k], 0, EEP_GAIN_COLS - 1);
+                            got = WolfEepReference::cloudColourLinear(psky, eepGainNodeDir(readRef, ri, ci, readHorizon, 1.f), sampleCol);
+                        }
+                    }
+                    nodeState[node] = got ? 1 : -1;
                     // [2026-10-26] as the march shows it by night (nightTarget, above)
-                    if (nodeState[node] > 0) nodeTarget[node] = nightTarget(nodeTarget[node]);
+                    if (nodeState[node] > 0) nodeTarget[node] = nightTarget(sampleCol);
                 }
                 if (nodeState[node] < 0) continue;
                 const LLColor3 own = LLColor3(col[q], col[q + 1], col[q + 2]) * (1.f / col[q + 3]);
@@ -3747,26 +3769,57 @@ namespace
         }
         if (haveStock)
         {
-            // each node's target is the stock layer's own colour there (8 texels or more); a node with native clouds but too few
-            // stock texels is not corrected this reading
+            // each node's target is the stock layer's own colour there (8 texels or more), falling back to the CPU EEP
+            // cloud model when stock texels are absent so a sparse or un-drawn probe never starves cloud colour calibration
             for (S32 i = 0; i < NPROBE; ++i)
             {
                 if (nodeCount[i] <= 0) continue;
-                if (stockNodeN[i] < 8) { nodeState[i] = -1; continue; }
-                nodeTarget[i] = nightTarget(stockNode[i] * (1.f / stockNodeN[i]));   // [2026-10-26] nightTarget, above
+                if (stockNodeN[i] < 8)
+                {
+                    const S32 bi = i / EEP_GAIN_COLS, bj = i % EEP_GAIN_COLS;
+                    LLColor3 sampleCol;
+                    bool got = WolfEepReference::cloudColourLinear(psky, eepGainNodeDir(readRef, bi, bj, readHorizon, 1.f), sampleCol);
+                    if (!got)
+                    {
+                        static const S32 dRow[4] = { -1, 1, 0, 0 };
+                        static const S32 dCol[4] = { 0, 0, -1, 1 };
+                        for (S32 k = 0; k < 4 && !got; ++k)
+                        {
+                            const S32 ri = llclamp(bi + dRow[k], 0, EEP_GAIN_ROWS - 1);
+                            const S32 ci = llclamp(bj + dCol[k], 0, EEP_GAIN_COLS - 1);
+                            got = WolfEepReference::cloudColourLinear(psky, eepGainNodeDir(readRef, ri, ci, readHorizon, 1.f), sampleCol);
+                        }
+                    }
+                    if (!got) { nodeState[i] = -1; continue; }
+                    nodeTarget[i] = nightTarget(sampleCol);
+                }
+                else
+                {
+                    nodeTarget[i] = nightTarget(stockNode[i] * (1.f / stockNodeN[i]));   // [2026-10-26] nightTarget, above
+                }
                 nSum += nodeNative[i]; tSum += nodeTarget[i] * (F32)nodeCount[i]; nCol += nodeCount[i];
             }
         }
         sCoverSamples = n;
-        if (n < 200) return;   // too little sky above 20 deg in view: hold
-        sCoverMeasured = (F32)covered / (F32)n;
-        if (haveStock)
+        if (n >= 200)
         {
+            sCoverMeasured = (F32)covered / (F32)n;
+            F32 veilShare = 0.f, veilMean = 0.f;
+            if (haveStock)
+            {
+                veilShare = (F32)sVeil / (F32)n;
+                veilMean = sVeil > 0 ? (F32)(sOpSum / sVeil) : 0.f;
+            }
+            else
+            {
+                WolfEepReference::cloudVeilStats(psky, veilShare, veilMean);
+            }
             // [round 16] the coverage: the native veiled share moved toward the stock's, at most 5 % a reading (the target is the
             // same texels' stock layer, so it does not swing with the view as the reference share did); the thinning: the stock
             // mean opacity over its veil against the native one, before the thinning
-            sStockShare = (F32)sVeil / (F32)n; sNativeShare = (F32)nVeil / (F32)n;
-            sStockOpacity = sVeil > 0 ? (F32)(sOpSum / sVeil) : 0.f;
+            sStockShare = veilShare;
+            sNativeShare = (F32)nVeil / (F32)n;
+            sStockOpacity = veilMean;
             sNativeOpacity = nOpN > 0 ? (F32)(nOpSum / nOpN) : -1.f;
             // the EEP's own cloud share moved (a sky transition, a day-cycle keyframe, a crossing): settle again
             // [WolfViewer 2026-10-19] any lock (>= 0; -1 = none) releases - a lock taken on a clear EEP (share 0) never did
@@ -3780,18 +3833,15 @@ namespace
             if (!sCoverLocked)
             {
                 const F32 before = sThinTarget;
-                // [WolfViewer 2026-10-26] only a reading that measured something counts towards the lock. Paul's TROMSO (10-26 14:33:56Z)
-                // locked at 0 five seconds after arriving: the first readings had too few veiled texels for either rule (nOpN or
-                // sVeil under 50, sVeil not 0), so the target stayed where it was, each such reading counted as "within 0.05" and
-                // three of them locked it - before a real one (the verify line at 14:34:09Z: stock opacity 0.29 against native 0.635, a target
-                // of 0.54) could arrive. The clouds then kept their full, opaque density for the whole visit.
-                // [2026-10-26, second fix] ... and a reading in which the stock layer shows NO veil at all carries no opacity
-                // information either (ICELAND 15:55:26Z: three such readings in the first 6 s locked the thinning at 0 before any
-                // reading had both veils - the stock texture is sparse and drifts, so a view can be stock-clear for seconds while
-                // the native clouds are there). The target then stays where it was; only readings with both veils settle and lock.
-                if (nOpN >= 50 && sVeil >= 50)
+                const bool stockHasVeil = haveStock ? (sVeil >= 50) : (veilShare >= 0.02f && veilMean > 0.f);
+                if (nOpN >= 50 && stockHasVeil && sNativeOpacity > 1e-4f)
                 {
                     sThinTarget = llclamp(1.f - sStockOpacity / sNativeOpacity, 0.f, 0.8f);
+                    sCoverSettled = fabsf(sThinTarget - before) < 0.05f ? sCoverSettled + 1 : 0;
+                }
+                else if (!stockHasVeil)
+                {
+                    sThinTarget = 0.f;
                     sCoverSettled = fabsf(sThinTarget - before) < 0.05f ? sCoverSettled + 1 : 0;
                 }
                 if (sCoverSettled >= 3)
@@ -3806,7 +3856,7 @@ namespace
         // colour to the measured one, per channel, held to 0.25 .. 4 x; nodes not in view take the mean of those that were
         if (gainsByDay)   // [2026-10-26] the colour gains are learned by day only (above)
         {
-        if (!sCloudGainValid) { for (S32 i = 0; i < NPROBE; ++i) s_grid[i] = s_gridTarget[i] = LLColor3::white; }
+        if (!sCloudGainMeasured && !sCloudGainValid) { for (S32 i = 0; i < NPROBE; ++i) s_grid[i] = s_gridTarget[i] = LLColor3::white; }
         LLColor3 seenSum; S32 seen = 0;
         for (S32 i = 0; i < NPROBE; ++i)
         {
@@ -3814,9 +3864,9 @@ namespace
             const LLColor3 meas = nodeNative[i] * (1.f / nodeCount[i]);
             for (S32 c = 0; c < 3; ++c)
             {
-                if (!(meas.mV[c] > 1e-6f) || !(nodeTarget[i].mV[c] > 0.f)) continue;
+                if (!(meas.mV[c] > 1e-4f) || !(nodeTarget[i].mV[c] > 0.f)) continue;
                 // the first reading is taken whole; after it, at most 4 x either way a reading
-                const F32 r = llclamp(nodeTarget[i].mV[c] / meas.mV[c], sCloudGainValid ? 1.f / 4.f : 1.f / 8.f, 4.f);
+                const F32 r = llclamp(nodeTarget[i].mV[c] / meas.mV[c], sCloudGainMeasured ? 1.f / 4.f : 1.f / 8.f, 4.f);
                 // held to 1/8 .. 4 x: physical clouds toward a low sun are 4 - 5 x brighter than the stock flat clouds (Iceland
                 // 10-13: measured 242,199,166 against 171,152,146) and a 1/4 floor left them there; 1/32 blacked them out at
                 // night (round 16). The ratio is against the
@@ -3852,13 +3902,14 @@ namespace
                 for (S32 c = 0; c < 3; ++c)
                     s_gridTarget[i].mV[c] = llclamp(llclamp(smoothed[i].mV[c], mean.mV[c] * 0.25f, mean.mV[c] * 4.f), 1.f / 8.f, 4.f);
         }
-        if (seen > 0 && !sCloudGainValid)
+        if (seen > 0 && !sCloudGainMeasured)
         {
             // the first reading: the nodes not in view start from the mean of those that were, and the gains take it at once
             // (no glide from the physical colour)
             const LLColor3 mean = seenSum * (1.f / seen);
             for (S32 i = 0; i < NPROBE; ++i) if (nodeCount[i] < 8) s_gridTarget[i] = mean;
             for (S32 i = 0; i < NPROBE; ++i) s_grid[i] = s_gridTarget[i];
+            sCloudGainMeasured = true;
             sCloudGainValid = true;
             sAtmos->setEepCloudGains(s_grid, true);
         }
@@ -4153,7 +4204,7 @@ namespace
                     const S32 py = (S32)std::floor(v * (F32)s.H);
                     if (py < 0 || py >= llmin(s.H, s.dh)) { ++sOw.offFrame; continue; }   // the target's last row runs past the frame (4 lh > H)
                     const F32 d = depth[py];
-                    const bool dSky = !(d < 1.0f - 1e-7f);
+                    const bool dSky = !(d < 1.0f);
                     if (mSky && !dSky) ++falseSky;   // THE FLASH'S SIGNATURE: the march calls sky what the depth it read calls a surface
                     if (dSky != mSky) { ++nMis[c]; ++misTot;
                         if (nMis[c] <= 3) detail << " c" << c << "j" << j << ":m" << (mSky ? "sky" : "srf") << "/d=" << std::setprecision(9) << d << "(py " << py << ")"; }
@@ -4406,7 +4457,7 @@ static void APIENTRY wolfSkyGLDebug(GLenum source, GLenum type, GLuint id, GLenu
 static void setNightFloorUniforms(LLGLSLShader& sh)
 {
     static LLStaticHashedString s_on("wolfNightFloorOn"), s_nodes("wolfNightFloorCloudNodes");
-    sh.uniform1f(s_on, ((!gCubeSnapshot || gPipeline.mReflectionMapManager.isRadiancePass()) && WolfEnvironmentRender::eepDriven()) ? 1.f : 0.f);
+    sh.uniform1f(s_on, (!gCubeSnapshot && WolfEnvironmentRender::eepDriven()) ? 1.f : 0.f);
     F32 v[12];
     for (S32 i = 0; i < 4; ++i) for (S32 c = 0; c < 3; ++c) v[i * 3 + c] = sFrame.nightCloudFloor[i].mV[c];
     sh.uniform3fv(s_nodes, 4, v);
@@ -4595,6 +4646,18 @@ bool WolfEnvironmentRender::renderSkyDome()
             s_eup("uEepMoonUp"), s_ehalf("uEepMoonHalf"), s_ephase("uEepMoonPhase"), s_enorth("uEepMoonNorth"), s_efade("uEepMoonFade"),
             s_ebright("uEepMoonBright"), s_escale("uEepSkyScale"), s_eclamp("uEepGbufClamp");
         LLSettingsSky::ptr_t eep = eepDriven() ? LLEnvironment::instance().getCurrentSky() : LLSettingsSky::ptr_t();
+        static LLCachedControl<bool> has_emissive(gSavedSettings, "RenderEnableEmissiveBuffer", false);
+        if (eep)
+        {
+            const WolfEepReference::Path path = WolfEepReference::path(eep);
+            sh.uniform1f(s_escale, path.skyHdrScale * (path.classic ? 1.1f : 1.f));
+            sh.uniform1f(s_eclamp, has_emissive() ? 0.f : 1.f);
+        }
+        else
+        {
+            sh.uniform1f(s_escale, 0.f);
+            sh.uniform1f(s_eclamp, 0.f);
+        }
         // drawn when the moon is up (llvosky.cpp:1077 getIsMoonUp: llsettingssky.cpp getIsMoonUp, z >= 0)
         // ... and the moon face has its texture (lldrawpoolwlsky.cpp renderHeavenlyBodies: face->getTexture(DIFFUSE_MAP))
         if (eep && gSky.mVOSkyp.notNull() && eep->getIsMoonUp() && gSky.mVOSkyp->getMoonTex())
@@ -4637,8 +4700,6 @@ bool WolfEnvironmentRender::renderSkyDome()
                 // moonF.glsl: the pre-EEP fade near the horizon, from moon_dir (the sky's moon direction)
                 const LLVector3 md = eep->getMoonDirection();
                 const F32 fade = md.mV[VZ] > 0.f ? llclamp(md.mV[VZ] * md.mV[VZ] * 4.f, 0.f, 1.f) : 1.f;
-                const WolfEepReference::Path path = WolfEepReference::path(eep);
-                static LLCachedControl<bool> has_emissive(gSavedSettings, "RenderEnableEmissiveBuffer", false);
                 const S32 loc = sh.getUniformLocation(LLStaticHashedString("wolfMoonMap"));
                 if (loc >= 0)
                 {
@@ -4656,8 +4717,6 @@ bool WolfEnvironmentRender::renderSkyDome()
                     sh.uniform3f(s_enorth, nd.mV[0], nd.mV[1], real ? night : 0.f);
                     sh.uniform1f(s_efade, fade);
                     sh.uniform1f(s_ebright, eep->getMoonBrightness());
-                    sh.uniform1f(s_escale, path.skyHdrScale * (path.classic ? 1.1f : 1.f));
-                    sh.uniform1f(s_eclamp, has_emissive() ? 0.f : 1.f);
                     // [2026-10-27] the disc as wolfEepMoon tests it: p = (d.right, d.up) / (d.to x half), inside length(p) <= 1
                     if (!gCubeSnapshot)
                     {
@@ -5216,7 +5275,7 @@ void WolfEnvironmentRender::postPassInner()
     // AerialPerspectiveEffect, light-source lighting: TRANSMITTANCE + INSCATTER, overlay, shadowLength) ──
     // The frame is the effect's input and its output, so the result goes to its own target and is copied back
     // (colour only: the frame's ALPHA is the glow mask, glowExtractF.glsl).
-    LLRenderTarget& layer = gCubeSnapshot ? sGpu.probeLayer : sGpu.layer;
+    LLRenderTarget& layer = !gCubeSnapshot ? sGpu.layer : (gPipeline.mHeroProbeManager.isMirrorPass() ? sGpu.heroProbeLayer : sGpu.probeLayer);
     if (!allocate(layer, W, H))
     {
         fail("the composite target could not be allocated");
@@ -5649,6 +5708,7 @@ void WolfEnvironmentRender::releaseGL()
     sGpu.warned = false;
     sGpu.layer.release();
     sGpu.probeLayer.release();
+    sGpu.heroProbeLayer.release();
     sGpu.camShadow.release();
     sStockRT.release();   // [round 16] the stock cloud probe
     sProbeRT.release();   // [2026-10-31] the EEP probe's target (probeSkyTarget allocates it again at the next sky pass)

@@ -592,7 +592,7 @@ LLWindowSDL::LLWindowSDL(LLWindowCallbacks* callbacks,
     mOriginalAspectRatio = 1024.0 / 768.0;
 
     if (title.empty())
-        mWindowTitle = "SDL Window";  // *FIX: (?)
+        mWindowTitle = "WolfViewer";
     else
         mWindowTitle = title;
 
@@ -785,6 +785,7 @@ static int x11_detect_VRAM_kb()
 
 void LLWindowSDL::setTitle(const std::string &title)
 {
+    mWindowTitle = title;
     SDL_SetWindowTitle( mWindow, title.c_str() );
 #if LL_X11
     setX11TitleUTF8(title);   // <WolfViewer 2026-11-11/> after SDL's own, which it replaces
@@ -888,6 +889,9 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     mGrabbyKeyFlags = 0;
     mReallyCapturedCount = 0;
 
+#ifdef SDL_HINT_APP_NAME
+    SDL_SetHint(SDL_HINT_APP_NAME, "WolfViewer");
+#endif
     SDL_SetHint( SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0" );
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 

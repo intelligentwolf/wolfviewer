@@ -21,8 +21,9 @@
 extern "C" {
 #endif
 
-#define WOLFCORE_ABI_VERSION    1u
-#define WOLFCORE_VK_ABI_VERSION 1u
+#define WOLFCORE_ABI_VERSION       1u
+#define WOLFCORE_VK_ABI_VERSION    1u
+#define WOLFCORE_WATER_ABI_VERSION 1u
 
 #if defined(_WIN32)
 #  if defined(WOLFCORE_BUILDING_DLL)
@@ -385,6 +386,11 @@ struct WolfCoreApi
      * Return the WolfCore Vulkan RHI C ABI table (v1.3.0+), or NULL if unavailable.
      */
     const struct WolfCoreVkApi* (WOLFCORE_CALL *vk_api)(void);
+
+    /**
+     * Return the WolfCore ocean/surf/clearance physics C ABI table (v1.4.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreWaterApi* (WOLFCORE_CALL *water_api)(void);
 };
 
 /* ============================================================================
@@ -407,6 +413,7 @@ typedef struct WolfCoreVkSpirvModule   WolfCoreVkSpirvModule;
 typedef struct WolfCoreVkProgram       WolfCoreVkProgram;
 typedef struct WolfCoreVkPipelineCache WolfCoreVkPipelineCache;
 typedef struct WolfCoreVkFrameUniforms WolfCoreVkFrameUniforms;
+typedef struct WolfCoreVkShaderMirror  WolfCoreVkShaderMirror;
 
 typedef void (WOLFCORE_CALL *PFN_wolfcore_vk_log_cb)(
     int32_t     level,
@@ -650,6 +657,25 @@ typedef struct WolfCoreVkBlockBinding
     uint32_t size;
     uint8_t  used;
 } WolfCoreVkBlockBinding;
+
+typedef struct WolfCoreVkResolvedSampler
+{
+    uint32_t binding;
+    uint32_t array_size;
+    uint32_t dim;
+    uint8_t  arrayed;
+    uint8_t  shadow;
+    uint8_t  reserved[2];
+    int32_t  channel;
+} WolfCoreVkResolvedSampler;
+
+typedef struct WolfCoreVkDescriptorImageInfo
+{
+    uint64_t sampler;
+    uint64_t image_view;
+    uint32_t image_layout;
+    uint32_t reserved;
+} WolfCoreVkDescriptorImageInfo;
 
 typedef struct WolfCoreVkApi
 {
@@ -904,7 +930,115 @@ typedef struct WolfCoreVkApi
     uint8_t  (WOLFCORE_CALL *frame_uniforms_need_bind)(WolfCoreVkFrameUniforms* fu, void* cmd, uint32_t set_index, uint64_t layout, uint64_t set, const uint32_t* offsets, uint32_t offset_count);
     uint8_t  (WOLFCORE_CALL *frame_uniforms_need_push_constants)(WolfCoreVkFrameUniforms* fu, void* cmd, uint64_t layout);
     void     (WOLFCORE_CALL *frame_uniforms_forget_bound)(WolfCoreVkFrameUniforms* fu);
+
+    /* Shader recipe keys, store stamp, and uniform/descriptor mirror (v1.4.0+) */
+    int32_t  (WOLFCORE_CALL *shader_version_line)(int32_t glsl_major, int32_t glsl_minor, uint8_t geometry_shader, char* out_buf, size_t out_cap);
+    uint8_t  (WOLFCORE_CALL *shader_spec_constant)(const char* define_name, uint32_t* out_id);
+    size_t   (WOLFCORE_CALL *shader_used_defines)(const char* const* words, size_t word_count, const char* const* def_keys, const char* const* def_vals, size_t def_count, uint32_t* out_indices, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *shader_unit_recipe)(const char* stage, const char* filename, int32_t found_level, const char* version_line, const char* const* def_keys, const char* const* def_vals, size_t def_count, int32_t channels, uint8_t amd, uint8_t old_select, char* out_buf, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *shader_program_key)(const char* const* unit_recipes, size_t recipe_count, char* out_hex, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *shader_tree_md5)(const char* shaders_dir, char* out_hex, size_t out_cap);
+    uint8_t  (WOLFCORE_CALL *shader_check_store)(const char* spv_dir, const char* transform_md5, char* out_line, size_t line_cap);
+
+    WolfCoreVkShaderMirror* (WOLFCORE_CALL *shader_mirror_create)(WolfCoreVkDevice* dev, WolfCoreVkProgram* prog, const char* key, const char* name);
+    void     (WOLFCORE_CALL *shader_mirror_destroy)(WolfCoreVkShaderMirror* m);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_set)(WolfCoreVkShaderMirror* m, const char* name, uint32_t kind, uint32_t count, const void* data, uint8_t transpose);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_set_reserved)(WolfCoreVkShaderMirror* m, uint32_t index, const char* name, uint32_t kind, uint32_t count, const void* data, uint8_t transpose);
+    int32_t  (WOLFCORE_CALL *shader_mirror_sampler_channel)(WolfCoreVkShaderMirror* m, const char* sampler_name);
+    uint32_t (WOLFCORE_CALL *shader_mirror_resolved_sampler_count)(WolfCoreVkShaderMirror* m, uint32_t* out_max_binding);
+    void     (WOLFCORE_CALL *shader_mirror_get_resolved_sampler)(WolfCoreVkShaderMirror* m, uint32_t idx, WolfCoreVkResolvedSampler* out);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_debug_member)(WolfCoreVkShaderMirror* m, const char* name, float* out_floats, uint32_t float_cap, uint32_t* out_float_count, char* out_where, size_t where_cap);
+    int32_t  (WOLFCORE_CALL *shader_mirror_describe_uniforms)(WolfCoreVkShaderMirror* m, char* out_buf, size_t out_cap);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_prepare_uniforms)(WolfCoreVkShaderMirror* m, WolfCoreVkFrameUniforms* ring, const uint8_t** out_push_data, uint32_t* out_push_size, uint64_t* out_set0, uint32_t out_offsets[2], uint32_t* out_offset_count);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_bind_uniforms)(WolfCoreVkShaderMirror* m, void* cmd, WolfCoreVkFrameUniforms* ring);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_prepare_samplers)(WolfCoreVkShaderMirror* m, WolfCoreVkFrameUniforms* ring, const WolfCoreVkDescriptorImageInfo* by_binding, uint32_t binding_count, const WolfCoreVkDescriptorImageInfo* fallback, uint64_t* out_set1);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_bind_samplers)(WolfCoreVkShaderMirror* m, void* cmd, WolfCoreVkFrameUniforms* ring, const WolfCoreVkDescriptorImageInfo* by_binding, uint32_t binding_count, const WolfCoreVkDescriptorImageInfo* fallback);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_prepare_blocks)(WolfCoreVkShaderMirror* m, WolfCoreVkFrameUniforms* ring, const uint32_t* offsets, uint32_t count, uint64_t* out_set2, uint32_t out_sorted[8], uint32_t* out_sorted_count);
+    uint8_t  (WOLFCORE_CALL *shader_mirror_bind_blocks)(WolfCoreVkShaderMirror* m, void* cmd, WolfCoreVkFrameUniforms* ring, const uint32_t* offsets, uint32_t count);
 } WolfCoreVkApi;
+
+/* ============================================================================
+ * Ocean / Surf / Eikonal / Waterline Clearance Solver C ABI (v1.4.0+)
+ * ========================================================================== */
+
+typedef struct WolfCoreWaterApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    float   (WOLFCORE_CALL *surf_zone_of)(float w);
+    float   (WOLFCORE_CALL *surf_weight_for)(float z);
+    int32_t (WOLFCORE_CALL *surf_blur_radius)(float k0, float texel_m, int32_t max_texels);
+    float   (WOLFCORE_CALL *surf_wavenumber)(float k0, float h);
+    float   (WOLFCORE_CALL *surf_shoal_gain)(float k0, float k, float h);
+
+    void (WOLFCORE_CALL *bake_depth_field)(
+        int32_t res,
+        float   ox,
+        float   oy,
+        float   sx,
+        float   sy,
+        float   water_level,
+        const float* raw_h,
+        uint8_t (WOLFCORE_CALL *sample_outside)(float px, float py, float* out_h, void* user),
+        void*   user,
+        float*  out_depth_rgba);
+
+    void (WOLFCORE_CALL *bake_exposure_eikonal)(
+        int32_t eres,
+        float   esx,
+        float   esy,
+        float   k0,
+        float   open_sea_m,
+        float   surf_path_land_reach_m,
+        float   reef_slope,
+        const uint8_t* is_land,
+        const float*   edepth,
+        float*         out_expo_rgba);
+
+    void (WOLFCORE_CALL *bake_surf_zones)(
+        int32_t zw,
+        int32_t zh,
+        float   k0,
+        float   texel_m,
+        int32_t max_blur_texels,
+        const float* zone_data,
+        const float* surf_mask,
+        const float* surf_scale,
+        float*       out_surf_w,
+        float*       out_zone_rg);
+
+    void (WOLFCORE_CALL *clearance_classify_open)(
+        int32_t n,
+        float   t,
+        float   big,
+        float   open_fetch_m,
+        float   open_near_m,
+        float   open_far_m,
+        float   open_onto_land_m,
+        uint8_t is_coarsest,
+        double  ox,
+        double  oy,
+        const float*   land,
+        const uint8_t* void_mask,
+        float          tc,
+        double         cox,
+        double         coy,
+        const float*   coarse_land,
+        const float*   coarse_open_dist,
+        float*         out_open_dist,
+        float*         out_open_w);
+
+    void (WOLFCORE_CALL *clearance_solve)(
+        int32_t      n,
+        float        t,
+        float        alpha,
+        float        chamfer,
+        float        big,
+        const float* src,
+        float*       out_s,
+        float*       out_d);
+} WolfCoreWaterApi;
 
 typedef const WolfCoreApi* (WOLFCORE_CALL *PFN_wolfcore_get_api)(uint32_t requested_abi_version);
 

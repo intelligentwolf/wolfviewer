@@ -44,6 +44,9 @@ namespace WolfCoreLoader
 
     /** Vulkan RHI C ABI table (WolfCore v1.3.0+); returns nullptr when unavailable. */
     const WolfCoreVkApi* vkApi();
+
+    /** Ocean/surf/clearance solver C ABI table (WolfCore v1.4.0+); returns nullptr when unavailable. */
+    const WolfCoreWaterApi* waterApi();
 }
 
 #endif // WOLF_CORELOADER_H

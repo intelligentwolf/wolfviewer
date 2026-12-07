@@ -17,6 +17,7 @@
 
 #include "wolfwaterfield.h"
 #include "wolfgrid.h"   // <WolfViewer 2026-09-22/> Wolf Territories only
+#include "vk/wolfcoreloader.h"
 
 #include "llagent.h"
 #include "llframetimer.h"
@@ -129,19 +130,21 @@ F32 WolfWaterField::zoneAt(const Field& f, F32 rx, F32 ry)
 // t * t * (3 - 2t)). wave_zones.js surfZoneOf() same.
 F32 WolfWaterField::surfZoneOf(F32 w)
 {
-    const F32 t = llclamp((0.55f + 0.45f * w - 0.62f) / (0.95f - 0.62f), 0.f, 1.f);
-    return t * t * (3.f - 2.f * t);
+    if (const WolfCoreWaterApi* api = WolfCoreLoader::waterApi())
+    {
+        return api->surf_zone_of(w);
+    }
+    return 0.f;
 }
 
-// [SURF HEIGHT 2026-10-02] The weight G whose surfZoneOf is z (0..1): the inverse of
-// t * t * (3 - 2t) on [0, 1] is t = 0.5 - sin(asin(1 - 2z) / 3); then undo the 0.62..0.95 window
-// and the 0.55 + 0.45 G. 0 stays 0 (no surf). wave_zones.js surfWeightFor() same.
+// [SURF HEIGHT 2026-10-02] The weight G whose surfZoneOf is z (0..1).
 F32 WolfWaterField::surfWeightFor(F32 z)
 {
-    if (z <= 0.f) return 0.f;
-    z = llmin(z, 1.f);
-    const F32 t = 0.5f - sinf(asinf(1.f - 2.f * z) / 3.f);
-    return llclamp((0.62f + (0.95f - 0.62f) * t - 0.55f) / 0.45f, 0.f, 1.f);
+    if (const WolfCoreWaterApi* api = WolfCoreLoader::waterApi())
+    {
+        return api->surf_weight_for(z);
+    }
+    return 0.f;
 }
 
 // <WolfViewer 2026-10-01> Source: wave_zones.js surfWeightAt() — zoneAt()'s texel rule on G.
@@ -165,12 +168,11 @@ F32 WolfWaterField::surfWeightAt(const Field& f, F32 rx, F32 ry)
 // <WolfViewer 2026-10-01> Source: wave_zones.js surfBlurRadius() — see wolfwaterfield.h.
 S32 WolfWaterField::surfBlurRadius(F32 k0, F32 texel_m)
 {
-    if (k0 <= 0.f || texel_m <= 0.f)
+    if (const WolfCoreWaterApi* api = WolfCoreLoader::waterApi())
     {
-        return 1;
+        return api->surf_blur_radius(k0, texel_m, SURF_BLUR_MAX_TEXELS);
     }
-    const F32 quarter = 0.25f * F_TWO_PI / k0;
-    return llclamp((S32)ll_round(quarter / texel_m), 1, SURF_BLUR_MAX_TEXELS);
+    return 1;
 }
 
 F32 WolfWaterField::distanceAt(const Field& f, F32 rx, F32 ry)
@@ -230,18 +232,21 @@ F32 WolfWaterField::surfK0()
 // <WolfViewer 2026-09-21/> see wolfwaterfield.h — Guo (2002) / Fenton (2006) eq. (3).
 F32 WolfWaterField::surfWavenumber(F32 k0, F32 h)
 {
-    const F32 u = powf(llmax(k0 * llmax(h, 0.02f), 1e-4f), 1.25f);
-    return k0 * powf(llmax(1.f - expf(-u), 1e-6f), -0.4f);
+    if (const WolfCoreWaterApi* api = WolfCoreLoader::waterApi())
+    {
+        return api->surf_wavenumber(k0, h);
+    }
+    return k0;
 }
 
 // <WolfViewer 2026-09-21/> see wolfwaterfield.h.
-// cg = n * omega / k with n = 0.5 * (1 + 2kh / sinh 2kh); cg0 = 0.5 * omega / k0 (deep water).
-// Ks = sqrt(cg0 / cg) = sqrt(0.5 * (k / k0) / n).
 F32 WolfWaterField::surfShoalGain(F32 k0, F32 k, F32 h)
 {
-    const F32 kh2 = llmin(2.f * k * llmax(h, 0.02f), 20.f);   // sinh overflows past ~20; n is 0.5 long before
-    const F32 n = 0.5f * (1.f + kh2 / sinhf(llmax(kh2, 1e-4f)));
-    return sqrtf(0.5f * (k / llmax(k0, 1e-6f)) / llmax(n, 1e-4f));
+    if (const WolfCoreWaterApi* api = WolfCoreLoader::waterApi())
+    {
+        return api->surf_shoal_gain(k0, k, h);
+    }
+    return 1.f;
 }
 
 void WolfWaterField::invalidate()
@@ -658,104 +663,8 @@ void WolfWaterField::upload(U32& tex, S32 w, S32 h, U32 internal_format, U32 for
 // big where there is no seed at all. Felzenszwalb & Huttenlocher, "Distance Transforms of Sampled Functions", Theory of
 // Computing 8 (2012) 415-428: the 1-D lower envelope of parabolas (their algorithm DT(f)) down every column, then along
 // every row of the result. Linear in the texel count, as the chamfer sweeps it replaces.
-static void wolf_edt_1d(const F64* f, F64* out, S32 n, F64 h, std::vector<S32>& v, std::vector<F64>& z)
-{
-    const F64 INF = 1e300;
-    v.assign((size_t)n, 0);
-    z.assign((size_t)n + 1, 0.0);
-    S32 k = 0;
-    v[0] = 0;
-    z[0] = -INF;
-    z[1] = INF;
-    for (S32 q = 1; q < n; ++q)
-    {
-        const F64 xq = (F64)q * h;
-        F64 s = 0.0;
-        for (;;)
-        {
-            const F64 xv = (F64)v[k] * h;
-            s = ((f[q] + xq * xq) - (f[v[k]] + xv * xv)) / (2.0 * (xq - xv));
-            if (s <= z[k]) { --k; continue; }   // z[0] is -INF, so k never goes below 0
-            break;
-        }
-        ++k;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = INF;
-    }
-    k = 0;
-    for (S32 q = 0; q < n; ++q)
-    {
-        const F64 xq = (F64)q * h;
-        while (z[k + 1] < xq) ++k;
-        const F64 dx = xq - (F64)v[k] * h;
-        out[q] = dx * dx + f[v[k]];
-    }
-}
-
-// [T1042 SURF PHASE 2026-11-25] The 8-connected chamfer the distance-to-land bake used before wolf_edt (same two sweeps, same
-// step lengths), kept for ONE reader: the swell's exposure (R), so the swell everyone sees is not changed by the surf's
-// exact distances (Paul: keep rough seas - the exact distance is up to 8.2 % shorter, which would calm the swell near land).
-static void wolf_chamfer8(std::vector<F32>& d, S32 E, F32 etx, F32 ety)
-{
-    const F32 diag = sqrtf(etx * etx + ety * ety);
-    for (S32 j = 0; j < E; ++j)
-    {
-        const S32 row = j * E, up = row - E;
-        for (S32 i = 0; i < E; ++i)
-        {
-            F32 v = d[row + i];
-            if (i > 0 && d[row + i - 1] + etx < v) v = d[row + i - 1] + etx;
-            if (j > 0)
-            {
-                if (d[up + i] + ety < v) v = d[up + i] + ety;
-                if (i > 0 && d[up + i - 1] + diag < v) v = d[up + i - 1] + diag;
-                if (i < E - 1 && d[up + i + 1] + diag < v) v = d[up + i + 1] + diag;
-            }
-            d[row + i] = v;
-        }
-    }
-    for (S32 j = E - 1; j >= 0; --j)
-    {
-        const S32 row = j * E, dn = row + E;
-        for (S32 i = E - 1; i >= 0; --i)
-        {
-            F32 v = d[row + i];
-            if (i < E - 1 && d[row + i + 1] + etx < v) v = d[row + i + 1] + etx;
-            if (j < E - 1)
-            {
-                if (d[dn + i] + ety < v) v = d[dn + i] + ety;
-                if (i < E - 1 && d[dn + i + 1] + diag < v) v = d[dn + i + 1] + diag;
-                if (i > 0 && d[dn + i - 1] + diag < v) v = d[dn + i - 1] + diag;
-            }
-            d[row + i] = v;
-        }
-    }
-}
-
-static void wolf_edt(std::vector<F32>& d, S32 E, F32 sx, F32 sy, F32 big)
-{
-    // "no seed", in squared metres: far above any real one ((3 x 3072 m x sqrt 2)^2 ~ 2e8) yet small enough that a double
-    // still resolves the squared positions added to it; anything that large comes back as big
-    const F64 FAR_SQ = 1e20;
-    std::vector<F64> g((size_t)E * E), col((size_t)E), res((size_t)E), z;
-    std::vector<S32> v;
-    for (S32 i = 0; i < E; ++i)
-    {
-        for (S32 j = 0; j < E; ++j) col[(size_t)j] = d[(size_t)j * E + i] <= 0.f ? 0.0 : FAR_SQ;
-        wolf_edt_1d(col.data(), res.data(), E, (F64)sy, v, z);
-        for (S32 j = 0; j < E; ++j) g[(size_t)j * E + i] = res[(size_t)j];
-    }
-    for (S32 j = 0; j < E; ++j)
-    {
-        wolf_edt_1d(g.data() + (size_t)j * E, res.data(), E, (F64)sx, v, z);
-        for (S32 i = 0; i < E; ++i)
-        {
-            const F64 sq = res[(size_t)i];
-            d[(size_t)j * E + i] = sq >= 1e19 ? big : (F32)std::sqrt(sq);
-        }
-    }
-}
+// [WOLF CORE 2026-12-07] EDT, 8-connected chamfer, 16-connected Borgefors Eikonal,
+// depth-field blur/fetch, surf zone blur/height, and clearance solvers live in WolfCore.
 
 void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
 {
@@ -771,16 +680,10 @@ void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
     const F32 water_level = regionp->getWaterHeight();
     const LLSurface& land = regionp->getLand();
 
-    // Source: terrain_manager.js _bakeWaterDepthTexture() — pass 1: raw heights (bilinear
-    // region sample); pass 2: separable box blur (radius 6 texels) -> smoothed field, so
-    // the shader's wave phase does not jitter texel to texel on rough seabeds; pass 3:
-    // pack + central-difference gradient (+-3 texels) of the smoothed field, per-metre
-    // slope, confidence 0..1 over a 0..5% grade, FETCH suppression by marching seaward
-    // (4 m steps, 96 m for full strength) through the raw heights, neighbours included.
+    const WolfCoreWaterApi* w = WolfCoreLoader::waterApi();
+
     const S32 R = RES;
     mH.assign((size_t)R * R, 0.f);
-    mTmp.assign((size_t)R * R, 0.f);
-    mSm.assign((size_t)R * R, 0.f);
     mDepthData.assign((size_t)R * R * 4, 0.f);
     for (S32 j = 0; j < R; ++j)
     {
@@ -790,109 +693,36 @@ void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
             mH[j * R + i] = land.resolveHeightRegion(ox + i * sx / (R - 1), y);
         }
     }
-    const S32 RAD = 6;
-    for (S32 j = 0; j < R; ++j)
+    struct DepthOutside
     {
-        const S32 row = j * R;
-        for (S32 i = 0; i < R; ++i)
+        static uint8_t WOLFCORE_CALL sample(F32 px, F32 py, F32* out_h, void* user)
         {
-            const S32 lo = llmax(i - RAD, 0), hi = llmin(i + RAD, R - 1);
-            F32 acc = 0.f;
-            for (S32 k = lo; k <= hi; ++k) acc += mH[row + k];
-            mTmp[row + i] = acc / (hi - lo + 1);
+            return WolfWaterField::heightAt(static_cast<LLViewerRegion*>(user), px, py, *out_h) ? 1u : 0u;
         }
-    }
-    for (S32 i = 0; i < R; ++i)
+    };
+    if (w)
     {
-        for (S32 j = 0; j < R; ++j)
-        {
-            const S32 lo = llmax(j - RAD, 0), hi = llmin(j + RAD, R - 1);
-            F32 acc = 0.f;
-            for (S32 k = lo; k <= hi; ++k) acc += mTmp[k * R + i];
-            mSm[j * R + i] = acc / (hi - lo + 1);
-        }
+        w->bake_depth_field(R, ox, oy, sx, sy, water_level, mH.data(), &DepthOutside::sample, regionp, mDepthData.data());
     }
-    const F32 texel_x = sx / (R - 1), texel_y = sy / (R - 1);
-    const F32 FETCH_STEP = 4.f;
-    const F32 FETCH_FULL = 96.f;
-    for (S32 j = 0; j < R; ++j)
+    else
     {
-        for (S32 i = 0; i < R; ++i)
+        for (S32 idx = 0; idx < R * R; ++idx)
         {
-            const S32 idx = j * R + i;
-            const S32 ip = llmin(i + 3, R - 1), im = llmax(i - 3, 0);
-            const S32 jp = llmin(j + 3, R - 1), jm = llmax(j - 3, 0);
-            const F32 gx = (mSm[j * R + ip] - mSm[j * R + im]) / ((ip - im) * texel_x);
-            const F32 gy = (mSm[jp * R + i] - mSm[jm * R + i]) / ((jp - jm) * texel_y);
-            const F32 mag = sqrtf(gx * gx + gy * gy);
             F32* o = &mDepthData[(size_t)idx * 4];
             o[0] = mH[idx];
-            F32 conf = 0.f;
-            if (mag > 1e-6f)
-            {
-                conf = llmin(mag / 0.05f, 1.f);
-                if (conf > 0.02f)
-                {
-                    const F32 ux = -(gx / mag), uy = -(gy / mag);   // seaward unit
-                    const F32 px0 = ox + i * texel_x, py0 = oy + j * texel_y;   // region space
-                    F32 open = FETCH_FULL;
-                    for (F32 s = FETCH_STEP; s <= FETCH_FULL; s += FETCH_STEP)
-                    {
-                        const F32 px = px0 + ux * s, py = py0 + uy * s;
-                        // <WolfViewer 2026-09-20> past the FIELD: heightAt reads this region's
-                        // own grid or a neighbour's for points outside the window too.
-                        if (px < ox || py < oy || px > ox + sx || py > oy + sy)
-                        {
-                            F32 hn;
-                            if (!heightAt(regionp, px, py, hn))
-                            {
-                                break;   // no region: open water, the march ends full
-                            }
-                            if (hn >= water_level)
-                            {
-                                open = s - FETCH_STEP;
-                                break;
-                            }
-                            continue;
-                        }
-                        const S32 ti = llclamp((S32)ll_round((px - ox) / texel_x), 0, R - 1);
-                        const S32 tj = llclamp((S32)ll_round((py - oy) / texel_y), 0, R - 1);
-                        if (mH[tj * R + ti] >= water_level)
-                        {
-                            open = s - FETCH_STEP;
-                            break;
-                        }
-                    }
-                    conf *= llmin(open / FETCH_FULL, 1.f);
-                }
-            }
-            if (conf > 0.f)
-            {
-                o[1] = (gx / mag) * conf;
-                o[2] = (gy / mag) * conf;
-            }
-            else
-            {
-                o[1] = 0.f;
-                o[2] = 0.f;
-            }
-            o[3] = mSm[idx];
+            o[1] = 0.f;
+            o[2] = 0.f;
+            o[3] = mH[idx];
         }
     }
     upload(f.mDepthTex, R, R, GL_RGBA32F, GL_RGBA, mDepthData.data());
 
-    // Source: terrain_manager.js _bakeSwellExposure() — exposure = smoothstep(6 m, 150 m,
-    // distance to nearest land) over a 3x-region span centred on the region, land being
-    // terrain at or above the water level in this region or any neighbour; space no
-    // region covers counts as open water. Two-pass chamfer distance transform in metres.
     const S32 E = ERES;
     // <WolfViewer 2026-09-20> 3x the FIELD (window) — 3x the region below WINDOW_M as before.
     const F32 ex0 = ox - sx, ey0 = oy - sy;
     const F32 esx = 3.f * sx, esy = 3.f * sy;
     const F32 etx = esx / (E - 1), ety = esy / (E - 1);
-    const F32 diag = sqrtf(etx * etx + ety * ety);
-    const F32 BIG = 1e9f;
-    mDist.assign((size_t)E * E, BIG);
+    std::vector<U8> is_land((size_t)E * E, 0);
     // <WolfViewer 2026-09-21> The water DEPTH at every exposure texel, kept for the eikonal
     // pass below. Space no region covers is open ocean: 30 m, the same deep reference
     // waterV.glsl uses beyond the depth field. Anything past ~20 m is deep water to a 36 m
@@ -905,241 +735,25 @@ void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
         {
             F32 hh;
             const bool has = heightAt(regionp, ex0 + i * etx, py, hh);
-            mDist[j * E + i] = (has && hh >= water_level) ? 0.f : BIG;
-            mEDepth[j * E + i] = has ? llclamp(water_level - hh, 0.f, DEEP_REF_M) : DEEP_REF_M;
+            is_land[(size_t)j * E + i] = (has && hh >= water_level) ? 1u : 0u;
+            mEDepth[(size_t)j * E + i] = has ? llclamp(water_level - hh, 0.f, DEEP_REF_M) : DEEP_REF_M;
         }
     }
-    // [T1042 SURF PHASE 2026-11-25] EXACT Euclidean distance for the surf (G, and the open sea and the optical path below):
-    // the 8-connected chamfer it was is up to 8.2 % long along 22.5 degrees, so its level lines - the surf's crests - were
-    // octagons round every island and headland (Indi's "blocky", ticket 1042). The chamfer is kept for the swell's exposure
-    // (R) only, mDistC: wolf_chamfer8 above.
-    mDistC = mDist;
-    wolf_chamfer8(mDistC, E, etx, ety);
-    wolf_edt(mDist, E, etx, ety, BIG);
-    // <WolfViewer 2026-09-20> B = the chamfer DISTANCE FROM THE OPEN SEA (every texel 150 m or
-    // more from land is sea; 0 there, growing toward the shore). The surf reads THIS for its
-    // coordinate and direction: iso-lines of distance-to-land run parallel to the NEAREST
-    // bank, so in a bay, beside a pier or a rock the surf turned sideways and rings formed
-    // round every islet (Paul: "still not going towards the land", "the scale of the
-    // circles"). Iso-lines of distance-from-the-sea are parallel to the sea front and every
-    // wave travels landward. Source: terrain_manager.js _bakeSwellExposure (same passes).
-    mOpen.assign((size_t)E * E, BIG);
-    for (S32 k = 0; k < E * E; ++k) if (mDist[k] >= OPEN_SEA_M) mOpen[k] = 0.f;
-    wolf_edt(mOpen, E, etx, ety, BIG);   // [T1042 SURF PHASE 2026-11-25/] exact, as mDist above
-    // <WolfViewer 2026-09-21> ------------------------------------------------------------
-    // THE EIKONAL (OPTICAL) PATH from the open sea — what the surf train's phase is made of.
-    //
-    // THE BUG THIS REPLACES (Paul 09-21: "doesn't really look like surfing waves just a
-    // mess"): the shader built its phase as `kl * coord`, the LOCAL shallow-water wavenumber
-    // times the absolute distance from the sea. That is not a wave. A wave train in water of
-    // varying depth has phase  phi = INTEGRAL of k along the ray, minus omega t with omega
-    // CONSTANT — frequency is the conserved quantity as a wave shoals, not wavelength
-    // (Wikipedia, Wave shoaling: "wave crests are conserved and the frequency must remain
-    // constant along a wave ray"). Writing k(x)*s instead gives
-    //   d(phase)/dx = k + s * dk/dx,
-    // and with s in the hundreds of metres the second term swamps the first: crests piled
-    // into ribbons wherever the seabed sloped and cancelled to a stationary plateau where it
-    // did not — the giant smooth white dome in Paul's screenshot was one such plateau. The
-    // old code also used a LOCAL omega, so deep and shallow water drifted apart by ~0.55
-    // rad/s: after an hour of uptime the two were 300 crests out of step.
-    //
-    // Fix: bake the true eikonal solution. The chamfer sweeps above already relax a shortest
-    // path; relaxing the same neighbourhood with the step WEIGHTED by k/k0 gives Fermat's
-    // shortest OPTICAL path T = integral of (k/k0) ds, and phi = k0 * T is then exactly the
-    // WKB/ray-theory phase, with |grad phi| = k and grad phi along the ray — so crest
-    // spacing, crest bending (refraction) and direction all come out of one field.
-    // T is stored rather than phi so the texture holds a SMOOTH metre-scale quantity that
-    // bilinear filtering can carry; the shader multiplies by k0 and gets the oscillation.
-    //
-    // The local wavenumber is Guo (2002), "Simple and explicit solution of wave dispersion
-    // equation", Coastal Engineering 45, 71-74, as restated by Fenton (2006) eq. (3):
-    //     k d = (sigma^2 d / g) * (1 - exp(-(sigma sqrt(d/g))^(5/2)))^(-2/5)
-    // Here sigma^2 = g k0 by definition of surfLength (the DEEP-water wavelength), so
-    // sigma sqrt(d/g) = sqrt(k0 d) and the whole thing collapses to
-    //     k = k0 * (1 - exp(-(k0 h)^(5/4)))^(-2/5),
-    // exact in both the deep and the shallow limit and within 0.7 % between them.
-    // KEEP BYTE-IDENTICAL with waterV.glsl wolfSurfK(), wolfsurfcurlV.glsl, wolfboatrock.cpp
-    // and WolfStorm Water.js / surf_curl.js / terrain_manager.js.
-    // -------------------------------------------------------------------------------------
     const F32 k0 = surfK0();
-    mPath.assign((size_t)E * E, BIG);
-    std::vector<F32> kr((size_t)E * E, 1.f);   // k / k0 at each texel, >= 1 everywhere
-    // No region record, or surf switched off: no wavelength to integrate against, so the
-    // path stays 0 and the shader keeps its geometric fallback (mSurfK0 0 says so).
-    if (k0 > 0.f)
+    mExpoData.assign((size_t)E * E * 4, 1.f);
+    if (w)
     {
-        for (S32 k = 0; k < E * E; ++k)
-        {
-            kr[k] = surfWavenumber(k0, surfDepth(mEDepth[k], mDist[k])) / k0;   // <WolfViewer 2026-10-01/> real or reef depth
-            // seeded on the same open-sea texels as mOpen. [T1042 SURF PHASE 2026-11-25] ...with OPEN_SEA_M minus the distance
-            // to land, not 0: the path then runs on CONTINUOUSLY over the open sea (its level lines parallel to the coast there,
-            // as the old open-sea fallback's -distance-to-land, waterV.glsl coord), so the surf's phase is ONE field from the
-            // open sea to the beach. It was 0 over all the open sea, the shader switched to the fallback where the path went
-            // flat, and the two phases disagreed by k0 x 150 m + up to 80 m on that line: crests cut off on a line (ticket
-            // 1042). Capped where land is out of reach (SURF_PATH_LAND_REACH_M), where the shader keeps its fallback as before.
-            // A seed is never lowered by the relax below: the distance is 1-Lipschitz and every step costs k/k0 >= 1 x its
-            // length.
-            if (mOpen[k] <= 0.f) mPath[k] = OPEN_SEA_M - llmin(mDist[k], SURF_PATH_LAND_REACH_M);
-        }
-        // Weight for a step INTO texel c from texel n: the mean of the two texels' k/k0 times the
-        // step length — the trapezoid rule for the integral along that step.
-        auto relax = [&](S32 c, S32 n, F32 len)
-        {
-            const F32 w = mPath[n] + 0.5f * (kr[c] + kr[n]) * len;
-            if (w < mPath[c]) mPath[c] = w;
-        };
-        // [T1042 SURF PHASE 2026-11-25] Indi's "blocky" (ticket 1042): an 8-connected step set can only follow 0, 45 and 90
-        // degrees, so the path's level lines - the surf's crests - came out as OCTAGONS round every headland and island, flat
-        // facets joined by 45-degree corners (the path up to 8.2 % too long along 22.5 degrees), and one forward + one
-        // backward sweep did not settle where k/k0 changes (the shoals). Now 16-connected (the 8 plus the eight knight moves
-        // (2, 1) / (1, 2) - the 5x5 chamfer of Borgefors 1986, "Distance transformations in digital images", CVGIP 34,
-        // 344-371, with exact Euclidean step lengths): the level lines follow 0 / 26.6 / 45 / 63.4 / 90 degrees, worst
-        // error 2.7 % at 13.3 degrees (both worst cases computed for this step set, not quoted); the knight step's k/k0 is the
-        // mean of its two ends and the two texels it passes between; and the two sweeps run twice.
-        const F32 knight_xy = sqrtf(4.f * etx * etx + ety * ety);   // (2, 1)
-        const F32 knight_yx = sqrtf(etx * etx + 4.f * ety * ety);   // (1, 2)
-        auto relax_knight = [&](S32 c, S32 n, S32 m1, S32 m2, F32 len)
-        {
-            const F32 w = mPath[n] + 0.25f * (kr[c] + kr[n] + kr[m1] + kr[m2]) * len;
-            if (w < mPath[c]) mPath[c] = w;
-        };
-        for (S32 pass = 0; pass < 2; ++pass)
-        {
-            for (S32 j = 0; j < E; ++j)
-            {
-                const S32 row = j * E, up = row - E, up2 = row - 2 * E;
-                for (S32 i = 0; i < E; ++i)
-                {
-                    const S32 c = row + i;
-                    if (i > 0) relax(c, row + i - 1, etx);
-                    if (j > 0)
-                    {
-                        relax(c, up + i, ety);
-                        if (i > 0) relax(c, up + i - 1, diag);
-                        if (i < E - 1) relax(c, up + i + 1, diag);
-                        if (i > 1) relax_knight(c, up + i - 2, up + i - 1, row + i - 1, knight_xy);
-                        if (i < E - 2) relax_knight(c, up + i + 2, up + i + 1, row + i + 1, knight_xy);
-                    }
-                    if (j > 1)
-                    {
-                        if (i > 0) relax_knight(c, up2 + i - 1, up + i - 1, up + i, knight_yx);
-                        if (i < E - 1) relax_knight(c, up2 + i + 1, up + i + 1, up + i, knight_yx);
-                    }
-                }
-            }
-            for (S32 j = E - 1; j >= 0; --j)
-            {
-                const S32 row = j * E, dn = row + E, dn2 = row + 2 * E;
-                for (S32 i = E - 1; i >= 0; --i)
-                {
-                    const S32 c = row + i;
-                    if (i < E - 1) relax(c, row + i + 1, etx);
-                    if (j < E - 1)
-                    {
-                        relax(c, dn + i, ety);
-                        if (i < E - 1) relax(c, dn + i + 1, diag);
-                        if (i > 0) relax(c, dn + i - 1, diag);
-                        if (i < E - 2) relax_knight(c, dn + i + 2, dn + i + 1, row + i + 1, knight_xy);
-                        if (i > 1) relax_knight(c, dn + i - 2, dn + i - 1, row + i - 1, knight_xy);
-                    }
-                    if (j < E - 2)
-                    {
-                        if (i < E - 1) relax_knight(c, dn2 + i + 1, dn + i + 1, dn + i, knight_yx);
-                        if (i > 0) relax_knight(c, dn2 + i - 1, dn + i - 1, dn + i, knight_yx);
-                    }
-                }
-            }
-        }
+        w->bake_exposure_eikonal(E, esx, esy, k0, OPEN_SEA_M, SURF_PATH_LAND_REACH_M, SURF_REEF_SLOPE, is_land.data(), mEDepth.data(), mExpoData.data());
     }
     else
     {
-        mPath.assign((size_t)E * E, 0.f);
-    }
-    // <WolfViewer 2026-10-01> SHORE EXTRAPOLATION. The relaxation runs through LAND texels too,
-    // where the surf depth is ~0 and k/k0 is ~50 (Guo at h = 0.02 m), so one 24 m land texel
-    // (a 2048 m window's exposure span is 6144 m over 255 texels) adds ~1,270 m of path. The
-    // shader reads the path BILINEARLY, so every water vertex within a texel of the shore
-    // blended toward that jump: the phase k0 * path climbed ~23 rad across one texel, 3-4 crests
-    // in 24 m, drawn as a row of spikes -- worst in a channel one or two texels wide, which is
-    // nearly all shore (Paul 10-01, Wolf Territories Home: "spikey waves near the shore").
-    // Land texels next to water (8-connected, two rings) take the LOWEST path of their water /
-    // already-filled neighbours, so a bilinear read across the waterline stays continuous.
-    // Water texels are untouched. Source: terrain_manager.js _bakeSwellExposure, same passes.
-    if (k0 > 0.f)
-    {
-        std::vector<F32> filled(mPath);
-        std::vector<U8> known((size_t)E * E, 0);
-        for (S32 k = 0; k < E * E; ++k) known[k] = mDist[k] > 0.f ? 1 : 0;
-        for (S32 ring = 0; ring < 2; ++ring)
+        for (S32 k = 0; k < E * E; ++k)
         {
-            std::vector<U8> next(known);
-            for (S32 j = 0; j < E; ++j)
-            {
-                for (S32 i = 0; i < E; ++i)
-                {
-                    const S32 c = j * E + i;
-                    if (known[c]) continue;
-                    F32 best = BIG;
-                    for (S32 dj = -1; dj <= 1; ++dj)
-                    {
-                        const S32 jj = j + dj; if (jj < 0 || jj >= E) continue;
-                        for (S32 di = -1; di <= 1; ++di)
-                        {
-                            const S32 ii = i + di; if (ii < 0 || ii >= E) continue;
-                            const S32 n = jj * E + ii;
-                            if (known[n] && filled[n] < best) best = filled[n];
-                        }
-                    }
-                    if (best < BIG)
-                    {
-                        filled[c] = best;
-                        next[c] = 1;
-                    }
-                }
-            }
-            known.swap(next);
+            mExpoData[(size_t)k * 4] = 1.f;
+            mExpoData[(size_t)k * 4 + 1] = 4000.f;
+            mExpoData[(size_t)k * 4 + 2] = 4000.f;
+            mExpoData[(size_t)k * 4 + 3] = 40000.f;
         }
-        mPath.swap(filled);
-        // [T1042 SURF PHASE 2026-11-25] One [1 2 1] x [1 2 1] pass over every texel the path reached (not those it never
-        // reached) takes out what is left of the texel grid in the level lines (where the relax meets the seeds): it leaves a
-        // linear field - a straight train of crests - exactly as it was, and only rounds what is sharper than a texel or two.
-        {
-            const F32 VALID = 39000.f;
-            std::vector<F32> tmp(mPath);
-            for (S32 pass = 0; pass < 2; ++pass)
-            {
-                const std::vector<F32>& src = pass == 0 ? mPath : tmp;
-                std::vector<F32>& dst = pass == 0 ? tmp : mPath;
-                const S32 step = pass == 0 ? 1 : E;   // horizontal, then vertical
-                for (S32 j = 0; j < E; ++j)
-                {
-                    for (S32 i = 0; i < E; ++i)
-                    {
-                        const S32 c = j * E + i;
-                        if (src[c] >= VALID) { dst[c] = src[c]; continue; }
-                        const bool lo_in = pass == 0 ? i > 0 : j > 0;
-                        const bool hi_in = pass == 0 ? i < E - 1 : j < E - 1;
-                        F32 acc = 2.f * src[c], wsum = 2.f;
-                        if (lo_in && src[c - step] < VALID) { acc += src[c - step]; wsum += 1.f; }
-                        if (hi_in && src[c + step] < VALID) { acc += src[c + step]; wsum += 1.f; }
-                        dst[c] = acc / wsum;
-                    }
-                }
-            }
-        }
-    }
-    // [SURF 2026-09-07] R = exposure (every existing reader unchanged), G = the chamfer
-    // DISTANCE TO LAND in metres (capped at 4000), B = distance from the open sea.
-    // <WolfViewer 2026-09-21> A = the OPTICAL path from the open sea (was a constant 1).
-    // Capped at 40000: 10x the distance cap, and k/k0 never exceeds ~10 above 2 cm of water.
-    mExpoData.assign((size_t)E * E * 4, 1.f);
-    for (S32 k = 0; k < E * E; ++k)
-    {
-        const F32 t = llclamp((mDistC[k] - 6.f) / 144.f, 0.f, 1.f);   // 6 m .. 150 m ([T1042 SURF PHASE/] the chamfer, as before)
-        mExpoData[(size_t)k * 4] = t * t * (3.f - 2.f * t);
-        mExpoData[(size_t)k * 4 + 1] = llmin(mDist[k], 4000.f);
-        mExpoData[(size_t)k * 4 + 2] = llmin(mOpen[k], 4000.f);
-        mExpoData[(size_t)k * 4 + 3] = llmin(mPath[k], 40000.f);
     }
     upload(f.mExpoTex, E, E, GL_RGBA32F, GL_RGBA, mExpoData.data());
     f.mSurfK0 = k0;
@@ -1155,128 +769,26 @@ void WolfWaterField::bake(LLViewerRegion* regionp, Field& f)
     f.mExpoSerial = ++mExpoClock;   // [W107 PIPELINE 2026-11-14/] new exposure data (wolfwaterfield.h Field::mExpoSerial)
     f.mReady = true;                // [W129 WATER BABY 2026-12-05/] ready before WolfWaveZones::fill so defaultZones reads this bake's mExpo, not nullptr
 
-    // [WAVES 2026-09-07] The painted wave zones over the same span, one texel per cell.
-    // [2026-09-10] The cell is the region's own (16 m, bigger on huge regions — wolfwavezones
-    // texelM), so a 25,600 m region bakes 3 x 200 texels an edge, not 3 x 1600 (a 92 MB
-    // float texture). Source: wolfstorm wave_zones.js bake() / texelM().
-    // <WolfViewer 2026-09-26> Now the 16 m paint cell on every region: the span is at most
-    // 3 x WINDOW_M, 384 texels at 16 m (wolfwavezones.h texelM).
     {
         const F32 texel = (F32)WolfWaveZones::texelM(esx);
         const S32 zw = llmax(1, (S32)ll_round(esx / texel));
         const S32 zh = llmax(1, (S32)ll_round(esy / texel));
         WolfWaveZones::instance().fill(regionp, ex0, ey0, esx, esy, zw, zh, mZoneData, &mSurfMask, &mSurfScale);
-        // <WolfViewer 2026-10-01> THE SURF WEIGHT (G). Paul 10-01, Wolf Territories Home: a
-        // 20 m surf (wavelength 12 x 20 = 240 m) painted as a 2-3 cell strip stood up as jagged
-        // white walls. The surf height followed the painted cells through the energy's 3x3
-        // (48 m) blur, so at every painted edge a crest of 8-16 m appeared or vanished within
-        // ~10 m. A wave cannot change height along its crest faster than its own scale allows.
-        // Paul then: "if i specify 30m waves they should start at 30m" — so a PAINTED cell is
-        // always full height and the ramp lies OUTSIDE the paint: the surf cells are grown by a
-        // quarter wavelength (a max filter), then box-blurred by the same radius. Every painted
-        // texel's blur window lies inside the grown area, so it stays exactly 1; the weight
-        // falls to 0 over the next half wavelength (120 m for a 240 m wave, 32 m for the
-        // default 36 m). Both passes separable; the blur averages in-bounds taps only, the
-        // energy 3x3's edge rule (wolfwavezones.cpp fill).
-        // Source: wave_zones.js bake() surf weight, same passes.
         {
-            const S32 rad = surfBlurRadius(k0, texel);
             const size_t n = (size_t)zw * zh;
             mSurfW.assign(n, 0.f);
-            mSurfTmp.assign(n, 0.f);
-            mSurfGrown.assign(n, 0.f);
-            for (S32 j = 0; j < zh; ++j)
+            mZoneRG.resize(n * 2);
+            if (w)
             {
-                for (S32 i = 0; i < zw; ++i)
-                {
-                    F32 m = 0.f;
-                    for (S32 ii = llmax(0, i - rad); ii <= llmin(zw - 1, i + rad); ++ii) m = llmax(m, mSurfMask[(size_t)j * zw + ii]);
-                    mSurfTmp[(size_t)j * zw + i] = m;
-                }
+                w->bake_surf_zones(zw, zh, k0, texel, SURF_BLUR_MAX_TEXELS, mZoneData.data(), mSurfMask.data(), mSurfScale.data(), mSurfW.data(), mZoneRG.data());
             }
-            for (S32 j = 0; j < zh; ++j)
+            else
             {
-                for (S32 i = 0; i < zw; ++i)
-                {
-                    F32 m = 0.f;
-                    for (S32 jj = llmax(0, j - rad); jj <= llmin(zh - 1, j + rad); ++jj) m = llmax(m, mSurfTmp[(size_t)jj * zw + i]);
-                    mSurfGrown[(size_t)j * zw + i] = m;
-                }
-            }
-            for (S32 j = 0; j < zh; ++j)
-            {
-                for (S32 i = 0; i < zw; ++i)
-                {
-                    F32 acc = 0.f; S32 c = 0;
-                    for (S32 ii = llmax(0, i - rad); ii <= llmin(zw - 1, i + rad); ++ii) { acc += mSurfGrown[(size_t)j * zw + ii]; ++c; }
-                    mSurfTmp[(size_t)j * zw + i] = acc / (F32)c;
-                }
-            }
-            for (S32 j = 0; j < zh; ++j)
-            {
-                for (S32 i = 0; i < zw; ++i)
-                {
-                    F32 acc = 0.f; S32 c = 0;
-                    for (S32 jj = llmax(0, j - rad); jj <= llmin(zh - 1, j + rad); ++jj) { acc += mSurfTmp[(size_t)jj * zw + i]; ++c; }
-                    mSurfW[(size_t)j * zw + i] = acc / (F32)c;
-                }
-            }
-            // [SURF HEIGHT 2026-10-02] Paul: "per area surf lets build that now". Each surf cell
-            // may be painted at its own height (WolfWaveZones::surfScaleOf). The height is
-            // averaged over the surf texels within TWICE the radius — the weight's own ramp is the
-            // grow plus the blur — so between a 30% and a 100% area it changes over about a
-            // wavelength, as the weight does at a painted edge, and the ramp outside the paint
-            // takes the height of the surf it leads to. Then G is written so the shader's own rule,
-            // surfZone = smoothstep(0.62, 0.95, 0.55 + 0.45 G) (waterV.glsl; wolfboatrock.cpp and
-            // wave_zones.js the same), gives exactly (that rule on the coverage) x height: nothing
-            // that reads G changes. A layout painted only at 100% keeps G exactly as before.
-            // Source: wave_zones.js bake() surf height, same passes.
-            {
-                const S32 rad2 = 2 * rad;
-                mScaleNum.assign(n, 0.f); mScaleDen.assign(n, 0.f);
-                mScaleTmpN.assign(n, 0.f); mScaleTmpD.assign(n, 0.f);
                 for (size_t k = 0; k < n; ++k)
                 {
-                    mScaleTmpN[k] = mSurfMask[k] * mSurfScale[k];
-                    mScaleTmpD[k] = mSurfMask[k];
+                    mZoneRG[k * 2] = mZoneData[k];
+                    mZoneRG[k * 2 + 1] = 0.f;
                 }
-                for (S32 j = 0; j < zh; ++j)
-                {
-                    for (S32 i = 0; i < zw; ++i)
-                    {
-                        F32 a = 0.f, b = 0.f;
-                        for (S32 ii = llmax(0, i - rad2); ii <= llmin(zw - 1, i + rad2); ++ii)
-                        {
-                            a += mScaleTmpN[(size_t)j * zw + ii];
-                            b += mScaleTmpD[(size_t)j * zw + ii];
-                        }
-                        mScaleNum[(size_t)j * zw + i] = a;
-                        mScaleDen[(size_t)j * zw + i] = b;
-                    }
-                }
-                for (S32 j = 0; j < zh; ++j)
-                {
-                    for (S32 i = 0; i < zw; ++i)
-                    {
-                        F32 a = 0.f, b = 0.f;
-                        for (S32 jj = llmax(0, j - rad2); jj <= llmin(zh - 1, j + rad2); ++jj)
-                        {
-                            a += mScaleNum[(size_t)jj * zw + i];
-                            b += mScaleDen[(size_t)jj * zw + i];
-                        }
-                        const size_t k = (size_t)j * zw + i;
-                        const F32 height = b > 0.f ? llclamp(a / b, 0.f, 1.f) : 1.f;
-                        if (height >= 0.999f || mSurfW[k] <= 0.f) continue;   // full height: G as before
-                        const F32 want = surfZoneOf(mSurfW[k]) * height;
-                        mSurfW[k] = surfWeightFor(want);
-                    }
-                }
-            }
-            mZoneRG.resize(n * 2);
-            for (size_t k = 0; k < n; ++k)
-            {
-                mZoneRG[k * 2] = mZoneData[k];
-                mZoneRG[k * 2 + 1] = mSurfW[k];
             }
         }
         upload(f.mZoneTex, zw, zh, GL_RG32F, GL_RG, mZoneRG.data());
@@ -1633,148 +1145,23 @@ void WolfWaterClearance::rasterTerrainMax(S32 b)
 // (the beach the swash runs up), and a 3 x 3 blur so nothing switches at a texel edge.
 void WolfWaterClearance::classifyOpen(S32 k)
 {
-    const F32 t = TEXEL_M[k];
     const size_t NN = (size_t)N * N;
-    const std::vector<F32>& land = mLand[k];
-    const F32 a = t, b = t * F_SQRT2;
-    // Distance to land (for the fetch seeds), plain chamfer.
-    std::vector<F32>& dl = mTmp;
-    dl.assign(NN, BIG);
-    for (size_t i = 0; i < NN; ++i) if (land[i] < BIG) dl[i] = 0.f;
-    auto sweep = [&](std::vector<F32>& d, bool water_only)
+    mOpenDist[k].assign(NN, BIG);
+    mOpenW[k].assign(NN, 0.f);
+    if (const WolfCoreWaterApi* w = WolfCoreLoader::waterApi())
     {
-        auto relax = [&](size_t i, size_t j, F32 w)
-        {
-            if (water_only && (land[i] < BIG || land[j] < BIG)) return;
-            const F32 v = d[j] + w;
-            if (v < d[i]) d[i] = v;
-        };
-        for (S32 y = 0; y < N; ++y)
-        {
-            for (S32 x = 0; x < N; ++x)
-            {
-                const size_t i = (size_t)y * N + x;
-                if (x > 0) relax(i, i - 1, a);
-                if (y > 0)
-                {
-                    relax(i, i - N, a);
-                    if (x > 0) relax(i, i - N - 1, b);
-                    if (x < N - 1) relax(i, i - N + 1, b);
-                }
-            }
-        }
-        for (S32 y = N - 1; y >= 0; --y)
-        {
-            for (S32 x = N - 1; x >= 0; --x)
-            {
-                const size_t i = (size_t)y * N + x;
-                if (x < N - 1) relax(i, i + 1, a);
-                if (y < N - 1)
-                {
-                    relax(i, i + N, a);
-                    if (x < N - 1) relax(i, i + N + 1, b);
-                    if (x > 0) relax(i, i + N - 1, b);
-                }
-            }
-        }
-    };
-    sweep(dl, false);
-
-    std::vector<F32>& od = mOpenDist[k];
-    od.assign(NN, BIG);
-    const bool coarsest = (k == LEVELS - 1);
-    const F64 ox = mOrigin[k].mdV[VX], oy = mOrigin[k].mdV[VY];
-    for (S32 y = 0; y < N; ++y)
-    {
-        for (S32 x = 0; x < N; ++x)
-        {
-            const size_t i = (size_t)y * N + x;
-            if (land[i] < BIG)
-            {
-                continue;
-            }
-            if (mVoid[k][i] || dl[i] >= OPEN_FETCH_M
-                || (coarsest && (x == 0 || y == 0 || x == N - 1 || y == N - 1)))
-            {
-                od[i] = 0.f;
-                continue;
-            }
-            if (!coarsest && !mOpenDist[k + 1].empty())
-            {
-                // The coarser level's texel holding this texel's centre.
-                const F32 tc = TEXEL_M[k + 1];
-                const S32 cx = (S32)floor((ox + (x + 0.5) * t - mOrigin[k + 1].mdV[VX]) / tc);
-                const S32 cy = (S32)floor((oy + (y + 0.5) * t - mOrigin[k + 1].mdV[VY]) / tc);
-                if (cx >= 0 && cy >= 0 && cx < N && cy < N)
-                {
-                    const size_t c = (size_t)cy * N + cx;
-                    if (mLand[k + 1][c] >= BIG && mOpenDist[k + 1][c] < BIG)
-                    {
-                        od[i] = mOpenDist[k + 1][c];
-                    }
-                }
-            }
-        }
+        const bool has_coarse = (k < LEVELS - 1) && !mOpenDist[k + 1].empty();
+        w->clearance_classify_open(
+            N, TEXEL_M[k], BIG, OPEN_FETCH_M, OPEN_NEAR_M, OPEN_FAR_M, OPEN_ONTO_LAND_M,
+            (k == LEVELS - 1) ? 1u : 0u, mOrigin[k].mdV[VX], mOrigin[k].mdV[VY],
+            mLand[k].data(), mVoid[k].data(),
+            has_coarse ? TEXEL_M[k + 1] : 0.f,
+            has_coarse ? mOrigin[k + 1].mdV[VX] : 0.0,
+            has_coarse ? mOrigin[k + 1].mdV[VY] : 0.0,
+            has_coarse ? mLand[k + 1].data() : nullptr,
+            has_coarse ? mOpenDist[k + 1].data() : nullptr,
+            mOpenDist[k].data(), mOpenW[k].data());
     }
-    sweep(od, true);
-
-    std::vector<F32>& w = mOpenW[k];
-    w.assign(NN, 0.f);
-    for (size_t i = 0; i < NN; ++i)
-    {
-        if (land[i] >= BIG && od[i] < BIG)
-        {
-            const F32 u = llclamp((od[i] - OPEN_NEAR_M) / (OPEN_FAR_M - OPEN_NEAR_M), 0.f, 1.f);
-            w[i] = 1.f - u * u * (3.f - 2.f * u);
-        }
-    }
-    // Onto the land beside it: land texels take the largest weight within OPEN_ONTO_LAND_M (3 x 3 dilations).
-    const S32 rings = llmax(1, (S32)ceilf(OPEN_ONTO_LAND_M / t));
-    std::vector<F32> next;
-    for (S32 r = 0; r < rings; ++r)
-    {
-        next = w;
-        for (S32 y = 0; y < N; ++y)
-        {
-            for (S32 x = 0; x < N; ++x)
-            {
-                const size_t i = (size_t)y * N + x;
-                if (land[i] >= BIG) continue;
-                F32 m = next[i];
-                for (S32 dy = -1; dy <= 1; ++dy)
-                {
-                    const S32 yy = y + dy; if (yy < 0 || yy >= N) continue;
-                    for (S32 dx = -1; dx <= 1; ++dx)
-                    {
-                        const S32 xx = x + dx; if (xx < 0 || xx >= N) continue;
-                        m = llmax(m, w[(size_t)yy * N + xx]);
-                    }
-                }
-                next[i] = m;
-            }
-        }
-        w.swap(next);
-    }
-    // 3 x 3 box blur.
-    next = w;
-    for (S32 y = 0; y < N; ++y)
-    {
-        for (S32 x = 0; x < N; ++x)
-        {
-            F32 acc = 0.f; S32 n = 0;
-            for (S32 dy = -1; dy <= 1; ++dy)
-            {
-                const S32 yy = y + dy; if (yy < 0 || yy >= N) continue;
-                for (S32 dx = -1; dx <= 1; ++dx)
-                {
-                    const S32 xx = x + dx; if (xx < 0 || xx >= N) continue;
-                    acc += w[(size_t)yy * N + xx]; ++n;
-                }
-            }
-            next[(size_t)y * N + x] = acc / n;
-        }
-    }
-    w.swap(next);
 }
 
 // [FAR DRAW PERF 2026-11-14] The prims are read in the shared object pass (wolfobjectsweep.h): visit() is the old loop's
@@ -1976,59 +1363,12 @@ void WolfWaterClearance::advanceStage()
 // Two-pass weighted chamfer of S (and D when asked), then the margins folded in (wolfwaterfield.h).
 void WolfWaterClearance::solve(S32 k, const std::vector<F32>& src, std::vector<F32>& S, std::vector<F32>* D)
 {
-    const F32 t = TEXEL_M[k];
-    const F32 a = t / CHAMFER, b = t * F_SQRT2 / CHAMFER;
     const size_t NN = (size_t)N * N;
-    S.resize(NN);
-    if (D) D->resize(NN);
-    for (size_t i = 0; i < NN; ++i)
+    S.assign(NN, BIG);
+    if (D) D->assign(NN, BIG);
+    if (const WolfCoreWaterApi* w = WolfCoreLoader::waterApi())
     {
-        S[i] = src[i];
-        if (D) (*D)[i] = src[i] < BIG ? 0.f : BIG;
-    }
-    auto relax = [&](size_t i, size_t j, F32 w)
-    {
-        const F32 s = S[j] + ALPHA * w;
-        if (s < S[i]) S[i] = s;
-        if (D)
-        {
-            const F32 d = (*D)[j] + w;
-            if (d < (*D)[i]) (*D)[i] = d;
-        }
-    };
-    for (S32 y = 0; y < N; ++y)
-    {
-        for (S32 x = 0; x < N; ++x)
-        {
-            const size_t i = (size_t)y * N + x;
-            if (x > 0) relax(i, i - 1, a);
-            if (y > 0)
-            {
-                relax(i, i - N, a);
-                if (x > 0) relax(i, i - N - 1, b);
-                if (x < N - 1) relax(i, i - N + 1, b);
-            }
-        }
-    }
-    for (S32 y = N - 1; y >= 0; --y)
-    {
-        for (S32 x = N - 1; x >= 0; --x)
-        {
-            const size_t i = (size_t)y * N + x;
-            if (x < N - 1) relax(i, i + 1, a);
-            if (y < N - 1)
-            {
-                relax(i, i + N, a);
-                if (x < N - 1) relax(i, i + N + 1, b);
-                if (x > 0) relax(i, i + N - 1, b);
-            }
-        }
-    }
-    const F32 e = 1.5f * F_SQRT2 * t;
-    for (size_t i = 0; i < NN; ++i)
-    {
-        S[i] = S[i] < BIG * 0.5f ? S[i] - ALPHA * e : BIG;
-        if (D) (*D)[i] = (*D)[i] < BIG * 0.5f ? llmax((*D)[i] - e, 0.f) : BIG;
+        w->clearance_solve(N, TEXEL_M[k], ALPHA, CHAMFER, BIG, src.data(), S.data(), D ? D->data() : nullptr);
     }
 }
 

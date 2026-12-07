@@ -62,6 +62,8 @@
 class LLGLSLShader;
 class WolfVkDevice;
 struct WolfCoreVkFrameUniforms;
+struct WolfCoreVkShaderMirror;
+struct WolfCoreVkApi;
 
 // Per-frame uniform ring buffer and descriptor pool: beginFrame() resets them; push() copies a block image in and
 // returns its offset; allocate() gives a descriptor set from this frame's pool.
@@ -72,6 +74,8 @@ public:
     ~WolfVkFrameUniforms();
     WolfVkFrameUniforms(const WolfVkFrameUniforms&) = delete;
     WolfVkFrameUniforms& operator=(const WolfVkFrameUniforms&) = delete;
+
+    WolfCoreVkFrameUniforms* nativeHandle() const { return mImpl; }
 
     bool init(WolfVkDevice& device, VkDeviceSize bytes_per_frame, std::string& error);
     void destroy();
@@ -221,48 +225,16 @@ public:
 
 private:
     WolfVkShaderMirror() = default;
-    struct Member
-    {
-        const WolfVkSpirv::BlockMember* mMember;
-        std::vector<uint8_t>* mImage;
-    };
-    void writeMember(const Member& m, Kind kind, uint32_t count, const void* data, bool transpose);
-    void applyProjectionFix(const std::string& name, float* columns) const;   // columns: 16 floats, column-major
+    void syncResolvedSamplers(const WolfCoreVkApi* vk);
 
-    WolfVkDevice* mDevice = nullptr;
-    std::string mKey;
-    std::string mName;
-    WolfVkProgram mProgram;
-    std::vector<uint8_t> mVertImage;
-    std::vector<uint8_t> mFragImage;
-    std::unordered_map<std::string, std::vector<Member>> mMembers;   // a name may be in both stages
-    std::unordered_map<std::string, int32_t> mSamplerChannels;
-    std::unordered_map<std::string, bool> mUnknownWarned;
-    // [S2 2026-11-26] the lean path's state (wolfvkshader.h bindUniforms / setReserved)
-    struct Reserved { bool mResolved = false; const std::vector<Member>* mMembers = nullptr; bool mSampler = false; bool mProjection = false; };
-    std::vector<Reserved> mReserved;
-    void setMembers(const std::string& name, const std::vector<Member>& members, Kind kind, uint32_t count, const void* data, bool transpose, bool projection);
-    bool mDirty[2] = { true, true };            // vertex, fragment image changed since its last push
-    VkDeviceSize mPushedOffset[2] = { 0, 0 };   // its place in the ring (valid while mPushedEpoch is the ring's epoch)
-    uint64_t mPushedEpoch = UINT64_MAX;
-    VkDescriptorSet mUniformSet = VK_NULL_HANDLE;
-    uint64_t mUniformSetEpoch = UINT64_MAX;
-    VkDescriptorSet mBlockSet = VK_NULL_HANDLE;
-    uint64_t mBlockSetEpoch = UINT64_MAX;
-    std::unordered_map<std::string, VkDescriptorSet> mSamplerSets;   // key: the image/sampler handles in binding order
-    uint64_t mSamplerSetsEpoch = UINT64_MAX;
-    std::string mSamplerKey;                                          // scratch, kept to avoid an allocation per draw
-    std::vector<VkDescriptorImageInfo> mSamplerInfos;                 // scratch
-    std::vector<ResolvedSampler> mResolvedSamplers;
-    uint32_t mMaxSamplerBinding = 0;
-    void rebuildResolvedSamplers();
-    VkDescriptorImageInfo mLastSamplerInfos[64] = {};
-    uint32_t mLastSamplerCount = 0;
-    uint64_t mLastSamplerEpoch = UINT64_MAX;
-    VkDescriptorSet mLastSamplerSet = VK_NULL_HANDLE;
-    WolfVkPipelineState mLastState{};
-    VkRenderPass mLastRenderPass = VK_NULL_HANDLE;
-    VkPipeline mLastPipeline = VK_NULL_HANDLE;
+    WolfCoreVkShaderMirror*          mImpl = nullptr;
+    std::string                      mKey;
+    WolfVkProgram                    mProgram;
+    std::vector<ResolvedSampler>     mResolvedSamplers;
+    uint32_t                         mMaxSamplerBinding = 0;
+    WolfVkPipelineState              mLastState{};
+    VkRenderPass                     mLastRenderPass = VK_NULL_HANDLE;
+    VkPipeline                       mLastPipeline = VK_NULL_HANDLE;
 };
 
 #endif // WOLF_VK_SHADER_H

@@ -298,4 +298,23 @@ namespace WolfCoreLoader
         }();
         return sVkApi;
     }
+
+    const WolfCoreWaterApi* waterApi()
+    {
+        static const WolfCoreWaterApi* sWaterApi = []() -> const WolfCoreWaterApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, water_api) + sizeof(wc->water_api) || !wc->water_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreWaterApi* w = wc->water_api();
+            if (!w || w->abi_version != WOLFCORE_WATER_ABI_VERSION || w->struct_size < sizeof(WolfCoreWaterApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore water solver ABI mismatch; water fields inactive" << LL_ENDL;
+                return nullptr;
+            }
+            return w;
+        }();
+        return sWaterApi;
+    }
 } // namespace WolfCoreLoader

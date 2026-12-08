@@ -49,6 +49,8 @@ namespace WolfUpdateChannel
 
     /// Every download must live here: the website serves the installers from /downloads/wolfviewer/.
     constexpr const char* DOWNLOAD_PREFIX = "https://wolf-grid.com/downloads/wolfviewer/";
+    /// Fast CDN mirror for installers: always uses a versioned w<digits>/ (or beta/w<digits>/) folder.
+    constexpr const char* CDN_DOWNLOAD_PREFIX = "https://downloads.wolf-grid.com/";
 
     /// One feed's manifest entry for this platform, after its signature verified and it parsed.
     struct Entry
@@ -58,6 +60,7 @@ namespace WolfUpdateChannel
         std::string mChannel;       // the manifest's "channel", "" when it has none
         std::string mName;          // the release name, "Bouncing Panda"
         std::string mUrl;
+        std::string mCdnUrl;        // optional CDN mirror from the signed manifest
         std::string mSha256;        // lower-case hex
         uint64_t mSize = 0;
         long long mSequence = 0;    // the manifest's "sequence" (UTC seconds it was signed; beta feed), 0 when it has none
@@ -117,6 +120,35 @@ namespace WolfUpdateChannel
             }
         }
         return safeFileName(rest) ? rest : std::string();
+    }
+
+    /// The file name of a CDN download URL for `feed` (always requires a versioned w<digits>/ folder,
+    /// matching `revision` when > 0), or "" when invalid.
+    inline std::string cdnDownloadFileName(const std::string& url, Feed feed, int revision = 0)
+    {
+        if (url.rfind(CDN_DOWNLOAD_PREFIX, 0) != 0) return std::string();
+        std::string rest = url.substr(std::strlen(CDN_DOWNLOAD_PREFIX));
+        if (feed == Feed::BETA)
+        {
+            if (rest.rfind("beta/", 0) != 0) return std::string();
+            rest = rest.substr(5);
+        }
+        const size_t slash = rest.find('/');
+        if (slash == std::string::npos) return std::string();
+        const std::string folder = rest.substr(0, slash);
+        if (!releaseFolder(folder)) return std::string();
+        if (revision > 0 && folder != "w" + std::to_string(revision)) return std::string();
+        rest = rest.substr(slash + 1);
+        return safeFileName(rest) ? rest : std::string();
+    }
+
+    /// Validated CDN URL if it matches `feed`, `mRevision`, and `mUrl`'s file name; "" otherwise.
+    inline std::string effectiveCdnUrl(const Entry& e, Feed feed)
+    {
+        if (e.mRevision <= 0 || e.mCdnUrl.empty()) return std::string();
+        const std::string orig = downloadFileName(e.mUrl, feed);
+        if (orig.empty()) return std::string();
+        return cdnDownloadFileName(e.mCdnUrl, feed, e.mRevision) == orig ? e.mCdnUrl : std::string();
     }
 
     /// Is this manifest the one this feed publishes? (The signature says it is ours; this says which.)

@@ -51,7 +51,7 @@ namespace
     const char* const SHA = "bf152acdd44cbdf4254a272d51ad8e619f4a2bd14f8fa7a3ac65b394b43dd9b3";
 
     /// A manifest as the release tools write it (sorted keys do not matter to the viewer).
-    std::string manifest(int rev, bool beta, long long sequence, bool with_files = true)
+    std::string manifest(int rev, bool beta, long long sequence, bool with_files = true, bool with_cdn = false)
     {
         std::ostringstream s;
         const std::string folder = std::string(beta ? "beta/" : "") + "w" + std::to_string(rev);
@@ -62,7 +62,13 @@ namespace
         if (with_files)
         {
             s << "\n    \"linux64\": {\"url\": \"https://wolf-grid.com/downloads/wolfviewer/" << folder
-              << "/WolfViewer-7.2.4-linux64-OpenSim.tar.xz\", \"size\": 274339244, \"sha256\": \"" << SHA << "\"}\n  ";
+              << "/WolfViewer-7.2.4-linux64-OpenSim.tar.xz\"";
+            if (with_cdn)
+            {
+                s << ", \"cdn_url\": \"https://downloads.wolf-grid.com/" << folder
+                  << "/WolfViewer-7.2.4-linux64-OpenSim.tar.xz\"";
+            }
+            s << ", \"size\": 274339244, \"sha256\": \"" << SHA << "\"}\n  ";
         }
         s << "}\n}\n";
         return s.str();
@@ -112,7 +118,12 @@ int main(int argc, char** argv)
         check("accept: signed JSON that is not an object is refused", !accept(arr, sign(arr), sPub, "linux64").mVerified);
         const Entry e = accept(m, sign(m), sPub, "linux64");
         check("parse: revision, name, url, sha, size", e.mRevision == 105 && e.mName == "Name 105" && e.mSha256 == SHA && e.mSize == 274339244
-              && e.mUrl == "https://wolf-grid.com/downloads/wolfviewer/w105/WolfViewer-7.2.4-linux64-OpenSim.tar.xz" && e.mChannel.empty() && e.mSequence == 0);
+              && e.mUrl == "https://wolf-grid.com/downloads/wolfviewer/w105/WolfViewer-7.2.4-linux64-OpenSim.tar.xz" && e.mCdnUrl.empty()
+              && e.mChannel.empty() && e.mSequence == 0);
+        const std::string mc = manifest(105, false, 0, true, true);
+        const Entry ec = accept(mc, sign(mc), sPub, "linux64");
+        check("parse: cdn_url preserved and validated", ec.mCdnUrl == "https://downloads.wolf-grid.com/w105/WolfViewer-7.2.4-linux64-OpenSim.tar.xz"
+              && WolfUpdateChannel::effectiveCdnUrl(ec, Feed::STABLE) == ec.mCdnUrl);
         const Entry w = accept(m, sign(m), sPub, "windows64");
         check("parse: a platform the manifest does not have gives an unusable entry", w.mVerified && w.mUrl.empty() && w.mSize == 0);
         const std::string r = manifest(106, false, T);

@@ -122,6 +122,7 @@ namespace
         S32 mRevision = 0;
         std::string mName;      // the release name, "Bouncing Panda"
         std::string mUrl;
+        std::string mCdnUrl;    // validated CDN URL when present; "" falls back to origin
         std::string mSha256;    // lower-case hex
         U64 mSize = 0;
         bool mBeta = false;     // [BETA CHANNEL 2026-11-12] from the beta feed (its URL shape, its own skip/told)
@@ -130,7 +131,7 @@ namespace
     /// The download's shared state: written by the worker thread, read by the coroutine.
     struct Job
     {
-        std::string mUrl, mPath, mPartPath, mSha256, mCaFile, mUserAgent;
+        std::string mUrl, mCdnUrl, mPath, mPartPath, mSha256, mCaFile, mUserAgent;
         U64 mSize = 0;
         std::atomic<U64> mReceived{ 0 };
         std::atomic<bool> mAbort{ false };
@@ -346,48 +347,40 @@ namespace
         return (job->mAbort.load() || LLApp::isExiting()) ? 1 : 0;
     }
 
-    void run_job(std::shared_ptr<Job> job)
+    bool download_attempt(Job& job, const std::string& url, std::string& error_out)
     {
-        // A copy from an earlier run that already matches needs no download at all.
-        U64 have = 0;
-        if (LLFile::isfile(job->mPath) && file_sha256(job->mPath, have) == job->mSha256 && have == job->mSize)
-        {
-            job->mReceived = have;
-            job->mOk = true;
-            job->mDone = true;
-            return;
-        }
-        LLFile::remove(job->mPath, ENOENT);
-        LLFILE* f = LLFile::fopen(job->mPartPath, "wb");
+        error_out.clear();
+        job.mReceived.store(0);
+        LLFile::remove(job.mPartPath, ENOENT);
+        LLFILE* f = LLFile::fopen(job.mPartPath, "wb");
         if (!f)
         {
-            job->mError = "could not write to " + job->mPartPath;
-            job->mDone = true;
-            return;
+            error_out = "could not write to " + job.mPartPath;
+            return false;
         }
         EVP_MD_CTX* hash = EVP_MD_CTX_new();
         EVP_DigestInit_ex(hash, EVP_sha256(), nullptr);
-        WriteCtx w{ f, hash, job.get() };
+        WriteCtx w{ f, hash, &job };
         CURL* h = curl_easy_init();
         CURLcode rc = CURLE_FAILED_INIT;
         if (h)
         {
-            curl_easy_setopt(h, CURLOPT_URL, job->mUrl.c_str());
+            curl_easy_setopt(h, CURLOPT_URL, url.c_str());
             curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, on_write);
             curl_easy_setopt(h, CURLOPT_WRITEDATA, &w);
             curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
             curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, on_progress);
-            curl_easy_setopt(h, CURLOPT_XFERINFODATA, job.get());
+            curl_easy_setopt(h, CURLOPT_XFERINFODATA, &job);
             curl_easy_setopt(h, CURLOPT_FAILONERROR, 1L);
             curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 0L);
             curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
             curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 30L);
             curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1024L);   // under 1 KB/s for a minute: give up
             curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 60L);
-            curl_easy_setopt(h, CURLOPT_USERAGENT, job->mUserAgent.c_str());
+            curl_easy_setopt(h, CURLOPT_USERAGENT, job.mUserAgent.c_str());
             // The viewer's own trust store and proxy, as LLCore uses them
             // (_httpoprequest.cpp:614-637: applyProxySettings, CURLOPT_CAINFO).
-            if (!job->mCaFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, job->mCaFile.c_str());
+            if (!job.mCaFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, job.mCaFile.c_str());
             LLProxy::applyProxySettings(h);
             rc = curl_easy_perform(h);
             curl_easy_cleanup(h);
@@ -400,24 +393,57 @@ namespace
         const std::string got = hex(md, len);
         if (rc != CURLE_OK)
         {
-            job->mError = job->mAbort.load() ? std::string("cancelled") : std::string(curl_easy_strerror(rc));
+            error_out = job.mAbort.load() ? std::string("cancelled") : std::string(curl_easy_strerror(rc));
+            return false;
         }
-        else if (!closed)
+        if (!closed)
         {
-            job->mError = "could not finish writing the download";
+            error_out = "could not finish writing the download";
+            return false;
         }
-        else if (job->mReceived.load() != job->mSize || got != job->mSha256)
+        if (job.mReceived.load() != job.mSize || got != job.mSha256)
         {
-            job->mError = "the download did not match the published release (size or SHA-256)";
+            error_out = "the download did not match the published release (size or SHA-256)";
+            return false;
         }
-        else if (LLFile::rename(job->mPartPath, job->mPath) != 0)
+        return true;
+    }
+
+    void run_job(std::shared_ptr<Job> job)
+    {
+        // A copy from an earlier run that already matches needs no download at all.
+        U64 have = 0;
+        if (LLFile::isfile(job->mPath) && file_sha256(job->mPath, have) == job->mSha256 && have == job->mSize)
         {
-            job->mError = "could not move the download into place";
+            job->mReceived = have;
+            job->mOk = true;
+            job->mDone = true;
+            return;
+        }
+        LLFile::remove(job->mPath, ENOENT);
+        bool ok = false;
+        std::string err;
+        if (!job->mCdnUrl.empty())
+        {
+            ok = download_attempt(*job, job->mCdnUrl, err);
+            if (!ok && !job->mAbort.load() && !LLApp::isExiting())
+            {
+                LL_WARNS("WolfUpdate") << "CDN download failed (" << err << "); retrying from origin" << LL_ENDL;
+                job->mReceived.store(0);
+                ok = download_attempt(*job, job->mUrl, err);
+            }
         }
         else
         {
-            job->mOk = true;
+            ok = download_attempt(*job, job->mUrl, err);
         }
+        if (ok && LLFile::rename(job->mPartPath, job->mPath) != 0)
+        {
+            ok = false;
+            err = "could not move the download into place";
+        }
+        job->mOk = ok;
+        job->mError = ok ? std::string() : err;
         if (!job->mOk) LLFile::remove(job->mPartPath, ENOENT);
         job->mDone = true;
     }
@@ -1180,6 +1206,7 @@ void WolfUpdate::checkCoro()
     o.mRevision = out.mOffer.mRevision;
     o.mName = out.mOffer.mName;
     o.mUrl = out.mOffer.mUrl;
+    o.mCdnUrl = WolfUpdateChannel::effectiveCdnUrl(out.mOffer, out.mFeed);
     o.mSha256 = out.mOffer.mSha256;
     o.mSize = out.mOffer.mSize;
     o.mBeta = from_beta;
@@ -1227,6 +1254,7 @@ void WolfUpdate::downloadCoro()
     if (!LLFile::isdir(dir)) LLFile::mkdir(dir);
     auto job = std::make_shared<Job>();
     job->mUrl = sOffer.mUrl;
+    job->mCdnUrl = sOffer.mCdnUrl;
     job->mSha256 = sOffer.mSha256;
     job->mSize = sOffer.mSize;
     job->mPath = dir + gDirUtilp->getDirDelimiter() + llformat("w%d-", sOffer.mRevision) + offer_file_name(sOffer);

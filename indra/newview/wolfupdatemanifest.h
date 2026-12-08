@@ -112,6 +112,7 @@ namespace WolfUpdateManifest
                     {
                         const boost::json::object& f = file->as_object();
                         e.mUrl = jsonString(f.if_contains("url"));
+                        e.mCdnUrl = jsonString(f.if_contains("cdn_url"));
                         e.mSha256 = jsonString(f.if_contains("sha256"));
                         const long long size = jsonNumber(f.if_contains("size"));
                         e.mSize = size > 0 ? (uint64_t)size : 0;

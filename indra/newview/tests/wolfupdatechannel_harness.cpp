@@ -154,6 +154,26 @@ int main()
     expect_true("url: other host refused", downloadFileName(std::string("https://wolf-grid.com.evil.example/downloads/wolfviewer/w104/") + FILE_NAME, Feed::STABLE).empty());
     expect_true("url: empty refused", downloadFileName("", Feed::BETA).empty());
 
+    // ── CDN mirror URLs ──────────────────────────────────────────────────────────────────────
+    const std::string c = CDN_DOWNLOAD_PREFIX;
+    expect_true("cdn: release, versioned folder", cdnDownloadFileName(c + "w104/" + FILE_NAME, Feed::STABLE, 104) == FILE_NAME);
+    expect_true("cdn: release, unversioned refused", cdnDownloadFileName(c + FILE_NAME, Feed::STABLE, 104).empty());
+    expect_true("cdn: release, wrong revision folder refused", cdnDownloadFileName(c + "w105/" + FILE_NAME, Feed::STABLE, 104).empty());
+    expect_true("cdn: release feed refuses beta/", cdnDownloadFileName(c + "beta/w104/" + FILE_NAME, Feed::STABLE, 104).empty());
+    expect_true("cdn: beta, folder matches revision", cdnDownloadFileName(c + "beta/w105/" + FILE_NAME, Feed::BETA, 105) == FILE_NAME);
+    expect_true("cdn: beta refuses un-prefixed", cdnDownloadFileName(c + "w105/" + FILE_NAME, Feed::BETA, 105).empty());
+    expect_true("cdn: other host refused", cdnDownloadFileName(std::string("https://downloads.wolf-grid.com.evil.example/w104/") + FILE_NAME, Feed::STABLE, 104).empty());
+    {
+        Entry s = stable(104); s.mCdnUrl = c + "w104/" + FILE_NAME;
+        expect_true("effectiveCdnUrl: valid release", effectiveCdnUrl(s, Feed::STABLE) == s.mCdnUrl);
+        s.mCdnUrl = c + "w104/other.exe";
+        expect_true("effectiveCdnUrl: filename mismatch falls back", effectiveCdnUrl(s, Feed::STABLE).empty());
+        s.mCdnUrl = c + "w105/" + FILE_NAME;
+        expect_true("effectiveCdnUrl: revision mismatch falls back", effectiveCdnUrl(s, Feed::STABLE).empty());
+        s.mCdnUrl.clear();
+        expect_true("effectiveCdnUrl: absent cdn_url falls back cleanly", effectiveCdnUrl(s, Feed::STABLE).empty() && usable(s, Feed::STABLE));
+    }
+
     // ── the Beta label ───────────────────────────────────────────────────────────────────────
     expect_true("label: 105 with release 104 seen is a beta", isBetaBuild(105, 104));
     expect_true("label: 104 with release 104 seen is not", !isBetaBuild(104, 104));

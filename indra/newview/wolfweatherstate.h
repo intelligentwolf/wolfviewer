@@ -154,4 +154,27 @@ private:
     std::string mError;
 };
 
+/**
+ * Effective mountain elevation snow-line in region metres (0 = disabled).
+ * Uses explicit user slider when > 0, or derives freezing altitude (+0.5 C)
+ * from sea/ground-level temperature via the ISA 6.5 C/km lapse rate.
+ */
+inline float wolfEffectiveSnowLineRegionM(float user_snow_line_m,
+                                          bool has_ground_temp,
+                                          float ground_temp_c,
+                                          float water_height_m)
+{
+    if (user_snow_line_m > 0.f)
+    {
+        return user_snow_line_m;
+    }
+    if (!has_ground_temp || ground_temp_c <= 0.5f)
+    {
+        return 0.f;
+    }
+    const float base_z = (water_height_m > 0.f) ? water_height_m : 0.f;
+    const float freeze_z = base_z + (ground_temp_c - 0.5f) / 0.0065f;
+    return (freeze_z <= 4096.f) ? freeze_z : 0.f;
+}
+
 #endif // WOLF_WEATHER_STATE_H

@@ -96,4 +96,13 @@ int main()
     const auto second_load = asset_loads.current();
     assert(!asset_loads.accepts(first_load));
     assert(asset_loads.accepts(second_load));
+
+    // Ticket #1231: mountain elevation snow-line from explicit slider or sea-level temperature.
+    assert(wolfEffectiveSnowLineRegionM(200.f, false, 15.f, 20.f) == 200.f);
+    assert(wolfEffectiveSnowLineRegionM(200.f, true, 1.8f, 20.f) == 200.f);
+    const float auto_line = wolfEffectiveSnowLineRegionM(0.f, true, 1.8f, 20.f);
+    assert(auto_line > 219.9f && auto_line < 220.1f);
+    assert(wolfEffectiveSnowLineRegionM(0.f, true, 0.5f, 20.f) == 0.f);
+    assert(wolfEffectiveSnowLineRegionM(0.f, true, 28.0f, 20.f) == 0.f);
+    assert(wolfEffectiveSnowLineRegionM(0.f, false, 5.0f, 20.f) == 0.f);
 }

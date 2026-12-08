@@ -85,6 +85,7 @@ public:
     F32  landingAt(F32 x_agent, F32 y_agent) const;
     F32  landing(S32 k) const { return mLand[k]; }
     F32  ground(S32 k) const { return mGround[k]; }
+    F32  subRoof(S32 k) const { return mSubRoof[k]; }
     /** The grid's south-west corner in agent space. */
     LLVector3 originAgent() const;
     /** The cell the camera stands in, or -1. */
@@ -112,6 +113,7 @@ private:
     F64  mLastUpdate = 0.0;   // when update() last ran (LLFrameTimer::getElapsedSeconds)
     std::vector<F32> mLand;
     std::vector<F32> mGround;
+    std::vector<F32> mSubRoof;
 };
 
 class WolfWeatherPartSource : public LLViewerPartSource
@@ -169,6 +171,8 @@ private:
     // [t613 2026-11-07] Jimmy: rain and snow fell under the sea. The water surface this frame (LLViewerCamera::underwaterLevel,
     // the same level cameraUnderWater uses): pathLife ends every drop there, as at a roof or the ground. -1e9 = no region.
     F32  mWaterFloor = -1.e9f;
+    // [t1231 2026-12-08] Elevation snow-line (agent Z, 0 = off): rain above this height falls as snow.
+    F32  mSnowLineAgentZ = 0.f;
 };
 
 class WolfWeather : public LLSingleton<WolfWeather>, public WolfObjectSweep::Client

@@ -2312,7 +2312,7 @@ namespace WolfRoadsMath
             // Estimate prim budget per segment
             int prims = 1; // deck slab
             if (p.sidewalks && s.kind != SPAN_TUNNEL) prims += 2;
-            if (p.style == STYLE_FARM_TRACK && s.kind == SPAN_GROUND) prims += 2;
+            if (p.style == STYLE_FARM_TRACK && s.kind == SPAN_GROUND) prims += 3; // central grass crown + twin verges over stony rut bed
             if (s.kind == SPAN_BRIDGE) prims += 2 + (s.needsPierEnd ? 1 : 0);
             if (s.kind == SPAN_TUNNEL) prims += 3 + (s.tunnelStartPortal ? 3 : 0) + (s.tunnelEndPortal ? 3 : 0);
             if (s.needsLight) prims += (s.kind == SPAN_TUNNEL ? 1 : 2);

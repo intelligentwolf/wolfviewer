@@ -166,12 +166,12 @@
              layout="topleft"
              left="406"
              max_val="16.0"
-             min_val="4.0"
+             min_val="3.0"
              name="roads_width"
              top="166"
              value="6.5"
              width="78"
-             tool_tip="Carriageway width in metres (4.0 to 16.0 m)" />
+             tool_tip="Track or carriageway width in metres (3.0 to 16.0 m)" />
 
             <text
              follows="left|top"

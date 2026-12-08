@@ -51,6 +51,7 @@
 #include "llimage.h"
 #include "llvoavatar.h"        // LLViewerPartSource holds an LLPointer<LLVOAvatar>: the destructor needs the complete type
 #include "wolfgrid.h"            // <WolfViewer 2026-09-26/> snow cover region settle
+#include "wolffloatertunnels.h"
 #include "wolfobjectprops.h"
 #include "wolfregionweather.h"
 #include "wolfweathersound.h"
@@ -95,6 +96,27 @@ namespace
         if (description_lower.empty()) return false;
         return description_lower.find(keyword) != std::string::npos;
     }
+
+    // [t1231 2026-12-08] Effective mountain snow-line in agent Z (0 = disabled).
+    F32 effectiveSnowLineAgentZ()
+    {
+        static LLCachedControl<F32> user_line(gSavedSettings, "WolfTerrainSnowLine", 0.f);
+        F32 temp_c = 0.f;
+        bool has_temp = false;
+        F32 water_h = 20.f;
+        F32 origin_z = 0.f;
+        if (WolfRegionWeather::instanceExists())
+        {
+            has_temp = WolfRegionWeather::instance().effectiveTempC(temp_c);
+        }
+        if (LLViewerRegion* rgn = gAgent.getRegion())
+        {
+            water_h = rgn->getWaterHeight();
+            origin_z = rgn->getOriginAgent().mV[VZ];
+        }
+        const F32 line_reg = wolfEffectiveSnowLineRegionM(llmax(0.f, (F32)user_line), has_temp, temp_c, water_h);
+        return line_reg > 0.f ? (origin_z + line_reg) : 0.f;
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -131,6 +153,7 @@ void WolfRoofGrid::clear()
 {
     mLand.assign((size_t)mN * mN, UNKNOWN);
     mGround.assign((size_t)mN * mN, NOTHING);
+    mSubRoof.assign((size_t)mN * mN, NOTHING);
     mAnchored = false;
     mNext = 0;
     mCameraCell = -1;
@@ -179,7 +202,7 @@ void WolfRoofGrid::update(const LLVector3& cam, S32 rays)
     {
         const S32 dx = (S32)floor((ox - mOriginX) / cell + 0.5);
         const S32 dy = (S32)floor((oy - mOriginY) / cell + 0.5);
-        std::vector<F32> land((size_t)mN * mN, UNKNOWN), ground((size_t)mN * mN, NOTHING);
+        std::vector<F32> land((size_t)mN * mN, UNKNOWN), ground((size_t)mN * mN, NOTHING), sub_roof((size_t)mN * mN, NOTHING);
         for (S32 y = 0; y < mN; ++y)
         {
             const S32 sy = y + dy;
@@ -190,10 +213,12 @@ void WolfRoofGrid::update(const LLVector3& cam, S32 rays)
                 if (sx < 0 || sx >= mN) continue;
                 land[y * mN + x] = mLand[sy * mN + sx];
                 ground[y * mN + x] = mGround[sy * mN + sx];
+                sub_roof[y * mN + x] = mSubRoof[sy * mN + sx];
             }
         }
         mLand.swap(land);
         mGround.swap(ground);
+        mSubRoof.swap(sub_roof);
         mOriginX = ox; mOriginY = oy;
     }
     // The camera's own cell every frame, before the round-robin and in addition to it, so what is
@@ -270,8 +295,7 @@ void WolfRoofGrid::rayCell(S32 k, F32 camera_z)
     const F32 wx = o.mV[VX] + ((F32)cx + 0.5f) * mCell;
     const F32 wy = o.mV[VY] + ((F32)cy + 0.5f) * mCell;
     const LLVector3 probe(wx, wy, camera_z);
-    const F32 ground = LLWorld::getInstance()->resolveLandHeightAgent(probe);
-    F32 land = ground;
+    const F32 raw_ground = LLWorld::getInstance()->resolveLandHeightAgent(probe);
     LLVector4a start, end, hit;
     // <WolfViewer 2026-09-20> The ray starts ROOF_PROBE_ABOVE_M above the camera: a mesh hall or
     // a sculpted tower roof higher than the weather box was never on a shorter ray (Paul: "snow is
@@ -286,13 +310,46 @@ void WolfRoofGrid::rayCell(S32 k, F32 camera_z)
     LLVOVolume::sWolfRoofProbe = true;
     const bool roof_hit = gPipeline.lineSegmentIntersectInWorld(start, end, true, false, true, false, NULL, NULL, NULL, &hit, NULL, NULL, NULL);
     LLVOVolume::sWolfRoofProbe = false;
-    if (roof_hit)
+    const F32 hz = roof_hit ? hit.getF32ptr()[2] : NOTHING;
+
+    F32 tun_bot = 0.f, tun_top = 0.f;
+    bool has_tunnel = false;
+    if (LLViewerRegion* rgn = gAgent.getRegion())
     {
-        const F32 hz = hit.getF32ptr()[2];
-        if (hz > land) land = hz;
+        const LLVector3 reg = rgn->getPosRegionFromAgent(probe);
+        if (WolfTunnels::boundsAt(reg.mV[VX], reg.mV[VY], tun_bot, tun_top, 0.5f * mCell))
+        {
+            const F32 oz = rgn->getOriginAgent().mV[VZ];
+            tun_bot += oz;
+            tun_top += oz;
+            has_tunnel = true;
+        }
     }
+
+    F32 ground = raw_ground;
+    F32 land = (roof_hit && hz > raw_ground) ? hz : raw_ground;
+    F32 sub_roof = NOTHING;
+    if (has_tunnel)
+    {
+        if (tun_top >= raw_ground - 0.35f && tun_bot < raw_ground)
+        {
+            ground = tun_bot;
+            land = (roof_hit && hz > tun_bot + WolfWeather::SHELTER_HEADROOM_M) ? hz : tun_bot;
+        }
+        else if (tun_top < raw_ground - 0.35f)
+        {
+            // Keep intact hillside terrain open to weather while sheltering underground tunnel/cavern interiors
+            sub_roof = llmin(raw_ground, tun_top + 1.4f);
+        }
+    }
+    else if (roof_hit && hz < raw_ground - WolfWeather::SHELTER_HEADROOM_M)
+    {
+        sub_roof = llmin(raw_ground, hz + 1.4f);
+    }
+
     mLand[k] = land;
     mGround[k] = ground;
+    mSubRoof[k] = sub_roof;
 }
 
 // ── the falling weather ──────────────────────────────────────────────────────────────────
@@ -375,6 +432,7 @@ void WolfWeatherPartSource::update(const F32 dt)
     // (LLViewerCamera::cameraUnderWater). Drops already falling above the surface keep falling to it.
     F32 water = -1.e9f;
     mWaterFloor = LLViewerCamera::getInstance()->underwaterLevel(water) ? water : -1.e9f;
+    mSnowLineAgentZ = (mMode == RAIN) ? effectiveSnowLineAgentZ() : 0.f;
     if (LLViewerCamera::getInstance()->cameraUnderWater())
     {
         mCarry = 0.f;
@@ -429,11 +487,22 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
     // tab's swatch and the falling rain cannot drift apart.
     const LLColor4 draw = mProfile.drawColor();
     const LLVector3 w = wind();
-    if (mMode == RAIN)
+    bool emit_rain = (mMode == RAIN);
+    F32 dx = ll_frand(2.f * (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M)) - (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
+    F32 dy = ll_frand(2.f * (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M)) - (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
+    if (emit_rain && mSnowLineAgentZ > 0.f)
     {
-        part->mPosAgent = cam + LLVector3(ll_frand(2.f * RAIN_BOX_XY_M) - RAIN_BOX_XY_M,
-                                          ll_frand(2.f * RAIN_BOX_XY_M) - RAIN_BOX_XY_M,
-                                          RAIN_BOTTOM_M + ll_frand(RAIN_TOP_M - RAIN_BOTTOM_M));
+        const F32 col_land = mRoofs.landingAt(cam.mV[VX] + dx, cam.mV[VY] + dy);
+        const F32 sample_z = (col_land < WolfRoofGrid::UNKNOWN) ? llmax(cam.mV[VZ], col_land) : cam.mV[VZ];
+        const F32 thresh = mSnowLineAgentZ - 5.f + ll_frand(10.f);
+        if (sample_z >= thresh)
+        {
+            emit_rain = false;
+        }
+    }
+    if (emit_rain)
+    {
+        part->mPosAgent = cam + LLVector3(dx, dy, RAIN_BOTTOM_M + ll_frand(RAIN_TOP_M - RAIN_BOTTOM_M));
         // A near-vertical fall leaning on the wind, every drop at its own speed.
         const F32 speed = RAIN_SPEED_BY_LEVEL[mLevel] * vel_k * (0.85f + ll_frand(0.3f));
         part->mVelocity = LLVector3(w.mV[VX] + ll_frand(1.6f) - 0.8f,
@@ -471,9 +540,10 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
     }
     else
     {
-        part->mPosAgent = cam + LLVector3(ll_frand(2.f * SNOW_BOX_XY_M) - SNOW_BOX_XY_M,
-                                          ll_frand(2.f * SNOW_BOX_XY_M) - SNOW_BOX_XY_M,
-                                          SNOW_BOTTOM_M + ll_frand(SNOW_TOP_M - SNOW_BOTTOM_M));
+        const LLColor4 flake_draw = (mMode == RAIN)
+            ? (WolfWeatherProfile::neutralColor(WolfWeatherProfile::SNOW) * ((F32)mProfile.mBrightness / 100.f))
+            : draw;
+        part->mPosAgent = cam + LLVector3(dx, dy, SNOW_BOTTOM_M + ll_frand(SNOW_TOP_M - SNOW_BOTTOM_M));
         // Slow, each flake its own speed and a sideways drift on the profile's wind.
         const F32 speed = SNOW_SPEED_BY_LEVEL[mLevel] * vel_k * (0.6f + ll_frand(0.8f));
         part->mVelocity = LLVector3(w.mV[VX] + ll_frand(1.0f) - 0.5f,
@@ -488,8 +558,8 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         part->mScale.set(0.09f * size_k, 0.09f * size_k);
         part->mStartScale = part->mScale;
         part->mEndScale = part->mScale;
-        part->mStartColor = LLColor4(draw.mV[VRED], draw.mV[VGREEN], draw.mV[VBLUE], 0.95f);
-        part->mEndColor = LLColor4(draw.mV[VRED], draw.mV[VGREEN], draw.mV[VBLUE], 0.85f);
+        part->mStartColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.95f);
+        part->mEndColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.85f);
         part->mColor = part->mStartColor;
         // [2026-09-12] NOT emissive, for the same reason as the rain above: snow that lights
         // itself is glowing white confetti at night instead of snow.
@@ -936,10 +1006,12 @@ void WolfWeather::updateSnowCover(F64 now)
     mCoverLast = now;
     const bool snowing = mActive.mKind == WolfWeatherProfile::SNOW && mSource.notNull() && !mSource->isDead();
     const bool raining = mActive.mKind == WolfWeatherProfile::RAIN && mSource.notNull() && !mSource->isDead();
+    const F32 snow_line_z = raining ? effectiveSnowLineAgentZ() : 0.f;
+    const bool above_snow_line = raining && snow_line_z > 0.f && LLViewerCamera::getInstance()->getOrigin().mV[VZ] >= snow_line_z;
     const S32 rain_lvl = llclamp(mActive.mLevel, 1, 4);
     static constexpr F32 RAIN_INT_BY_LEVEL[5] = { 0.f, 0.30f, 0.56f, 0.80f, 1.00f };
     static constexpr F32 MAX_WET_BY_LEVEL[5]  = { 0.f, 0.42f, 0.68f, 0.86f, 1.00f };
-    if (snowing)
+    if (snowing || above_snow_line)
     {
         mRainIntensity = 0.f;
     }
@@ -954,10 +1026,10 @@ void WolfWeather::updateSnowCover(F64 now)
     const WolfRegionWeather& rw = WolfRegionWeather::instance();
     F32 eff_temp_c = 0.f;
     const bool has_temp = rw.effectiveTempC(eff_temp_c);
-    const bool allow_cold_hold = !raining;
+    const bool allow_cold_hold = !raining || above_snow_line;
     uint8_t hold_cold_u8 = (allow_cold_hold && rw.snowPersist()) ? 1u : 0u;
     const bool hold_cold = allow_cold_hold && (rw.snowPersist() || (has_temp && eff_temp_c <= 0.5f));
-    const F32 step_temp_c = raining ? llmax(eff_temp_c, 6.0f) : eff_temp_c;
+    const F32 step_temp_c = (raining && !above_snow_line) ? llmax(eff_temp_c, 6.0f) : eff_temp_c;
     F32 next_cover = 0.f;
     if (const WolfCoreApi* wc = WolfCoreLoader::api())
     {
@@ -977,13 +1049,13 @@ void WolfWeather::updateSnowCover(F64 now)
     {
         next_cover = snowCoverStep(mSnowCover, snowing, mActive.mLevel, dt, hold_cold, 1.f);
     }
-    if (raining && next_cover > 0.f)
+    if (raining && !above_snow_line && next_cover > 0.f)
     {
         next_cover = llmin(next_cover, llmax(0.f, mSnowCover - dt / 20.f));
     }
 
     F32 next_wetness = mRainWetness;
-    if (raining)
+    if (raining && !above_snow_line)
     {
         const F32 max_wet = MAX_WET_BY_LEVEL[rain_lvl];
         if (mRainWetness < max_wet)
@@ -998,11 +1070,11 @@ void WolfWeather::updateSnowCover(F64 now)
     }
     else
     {
-        const F32 dry_secs = snowing ? 2.5f : ((has_temp && eff_temp_c > 20.f) ? 120.f : 200.f);
+        const F32 dry_secs = (snowing || above_snow_line) ? 2.5f : ((has_temp && eff_temp_c > 20.f) ? 120.f : 200.f);
         next_wetness = llmax(0.f, mRainWetness - dt / dry_secs);
     }
 
-    const bool outdoor_snow = snowing && (mIndoors < 0.5f);
+    const bool outdoor_snow = (snowing || above_snow_line) && (mIndoors < 0.5f);
     F32 next_avatar_snow = mAvatarSnow;
     if (outdoor_snow)
     {
@@ -1102,14 +1174,15 @@ void WolfWeather::updateShelter()
         U16 enc = 0;
         if (landing < WolfRoofGrid::UNKNOWN)
         {
-            if (!sheltered(landing, mShelter.ground(k)))
+            const F32 roof_z = sheltered(landing, mShelter.ground(k)) ? landing : mShelter.subRoof(k);
+            if (roof_z > -1.e8f)
             {
-                enc = 65535;
+                const S32 scaled = ll_round((roof_z - origin_z + 256.f) * 8.f);
+                enc = (U16)llclamp(scaled, 1, 65534);
             }
             else
             {
-                const S32 scaled = ll_round((landing - origin_z + 256.f) * 8.f);
-                enc = (U16)llclamp(scaled, 1, 65534);
+                enc = 65535;
             }
         }
         const U8 lo = (U8)(enc & 0xFF);

@@ -144,6 +144,11 @@ namespace WolfTunnels
     /** Is this region position (agent's region) inside one of the boxes? */
     bool contains(const LLVector3& region_pos);
     /**
+     * Vertical bounds (region metres) of the tunnel/cavern cutout boxes whose horizontal footprint
+     * covers `(region_x, region_y)` expanded by `xy_margin`. Returns false when none match.
+     */
+    bool boundsAt(F32 region_x, F32 region_y, F32& min_bottom_z, F32& max_top_z, F32 xy_margin = 0.75f);
+    /**
      * [WOLF TUNNELS 2026-10-23] Paul: "when they rez in a cave because it's under the ground they can only move left and right and
      * not up and down". The lowest floor (box bottom, region metres) of the boxes this region position (agent's region) is in;
      * false when it is in none. LLWorld::getMinAllowedZ lets an object down to it instead of the land surface above the tunnel.

@@ -314,6 +314,29 @@ bool WolfTunnels::contains(const LLVector3& region_pos)
     return false;
 }
 
+bool WolfTunnels::boundsAt(F32 region_x, F32 region_y, F32& min_bottom_z, F32& max_top_z, F32 xy_margin)
+{
+    LLViewerRegion* rgn = gAgent.getRegion();
+    if (s_boxes.empty() || !rgn || rgn->getRegionID() != s_boxesRegion) return false;
+    bool found = false;
+    for (const Box& b : s_boxes)
+    {
+        const F32 a = b.mYawDeg * DEG_TO_RAD, c = cosf(a), s = sinf(a);
+        const F32 dx = region_x - b.mCentre.mV[VX], dy = region_y - b.mCentre.mV[VY];
+        const F32 lx = c * dx + s * dy, ly = -s * dx + c * dy;
+        if (fabsf(lx) > b.mSize.mV[VX] * 0.5f + xy_margin || fabsf(ly) > b.mSize.mV[VY] * 0.5f + xy_margin)
+        {
+            continue;
+        }
+        const F32 bot = b.mCentre.mV[VZ] - b.mSize.mV[VZ] * 0.5f;
+        const F32 top = b.mCentre.mV[VZ] + b.mSize.mV[VZ] * 0.5f;
+        min_bottom_z = found ? llmin(min_bottom_z, bot) : bot;
+        max_top_z    = found ? llmax(max_top_z, top) : top;
+        found = true;
+    }
+    return found;
+}
+
 bool WolfTunnels::lowestBottom(const LLVector3& region_pos, F32& bottom_z)
 {
     LLViewerRegion* rgn = gAgent.getRegion();

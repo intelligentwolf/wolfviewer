@@ -73,6 +73,12 @@ namespace
     constexpr F32 TOP_VIEW_TILT = 0.02f;
     constexpr size_t MAX_LINK_BATCH = 32;
 
+    // Verified OpenSim / Wolf Territories library textures in robust.fsassets
+    const LLUUID TEX_FARM_GRASS ("abb783e6-3e93-26c0-248a-247666855da3"); // Terrain Grass
+    const LLUUID TEX_FARM_GRAVEL("00000000-0000-2222-3333-100000001014"); // gravel
+    const LLUUID TEX_FARM_WOOD  ("00000000-0000-2222-3333-100000001043"); // wood1
+    const LLUUID TEX_FARM_STONE ("00000000-0000-2222-3333-100000001028"); // rockwallbig
+
     struct PrimSpec
     {
         enum EShape { SHAPE_BOX = 0, SHAPE_ARCH = 1, SHAPE_CYLINDER = 2, SHAPE_DISC_SECTOR = 3 };
@@ -84,7 +90,10 @@ namespace
         F32 mHollow = 0.f;
         F32 mBeginS = 0.f;
         F32 mEndS = 1.f;
+        F32 mRatioX = 1.f;
+        F32 mRatioY = 1.f;
         LLColor4 mColor = LLColor4::white;
+        LLUUID mTexture = IMG_WHITE;
         U8 mShiny = 0;
         F32 mGlow = 0.f;
         LLVector2 mRepeat = LLVector2(1.f, 1.f);
@@ -162,7 +171,7 @@ namespace
             vp.setType(LL_PCODE_PROFILE_SQUARE, LL_PCODE_PATH_LINE);
             vp.setBeginAndEndS(0.f, 1.f);
             vp.setBeginAndEndT(0.f, 1.f);
-            vp.setRatio(1.f, 1.f);
+            vp.setRatio(llclamp(spec.mRatioX, 0.05f, 2.f), llclamp(spec.mRatioY, 0.05f, 2.f));
         }
         vp.setShear(0.f, 0.f);
 
@@ -213,9 +222,10 @@ namespace
         msg->addStringFast(_PREHASH_Description, desc);
         msg->sendReliable(rgn->getHost());
 
+        const LLUUID& texId = spec.mTexture.notNull() ? spec.mTexture : IMG_WHITE;
         for (S32 te = 0, faces = o->getNumTEs(); te < faces; ++te)
         {
-            o->setTETexture((U8)te, IMG_WHITE);
+            o->setTETexture((U8)te, texId);
             o->setTEColor((U8)te, spec.mColor);
             o->setTEShiny((U8)te, spec.mShiny);
             o->setTEScale((U8)te, spec.mRepeat.mV[VX], spec.mRepeat.mV[VY]);
@@ -542,14 +552,14 @@ namespace
             p.mDeckShiny    = 0;
             break;
         case WolfRoadsMath::STYLE_FARM_TRACK:
-            p.mDeck         = LLColor4(0.28f, 0.35f, 0.20f, 1.f);
-            p.mKerb         = LLColor4(0.44f, 0.41f, 0.34f, 1.f);
-            p.mBridgeWall   = LLColor4(0.36f, 0.25f, 0.16f, 1.f);
-            p.mPier         = LLColor4(0.42f, 0.39f, 0.34f, 1.f);
-            p.mTunnelArch   = LLColor4(0.37f, 0.35f, 0.31f, 1.f);
-            p.mTunnelPortal = LLColor4(0.46f, 0.43f, 0.38f, 1.f);
+            p.mDeck         = LLColor4(0.54f, 0.48f, 0.40f, 1.f);
+            p.mKerb         = LLColor4(0.58f, 0.63f, 0.43f, 1.f);
+            p.mBridgeWall   = LLColor4(0.46f, 0.36f, 0.25f, 1.f);
+            p.mPier         = LLColor4(0.48f, 0.45f, 0.40f, 1.f);
+            p.mTunnelArch   = LLColor4(0.46f, 0.43f, 0.39f, 1.f);
+            p.mTunnelPortal = LLColor4(0.54f, 0.50f, 0.45f, 1.f);
             p.mDeckMaterial = LL_MCODE_STONE;
-            p.mWallMaterial = LL_MCODE_STONE;
+            p.mWallMaterial = LL_MCODE_WOOD;
             p.mDeckShiny    = 0;
             break;
         case WolfRoadsMath::STYLE_ASPHALT:
@@ -576,7 +586,8 @@ namespace
     bool isTrimmableRoadDetailName(const std::string& name)
     {
         return name == "Wolf Sidewalk Kerb" || name == "Wolf Bridge Parapet"
-            || name == "Wolf Road Marking" || name == "Wolf Track Rut";
+            || name == "Wolf Road Marking" || name == "Wolf Track Rut"
+            || name == "Wolf Track Crown" || name == "Wolf Track Verge";
     }
 
     bool isCandidateRoadObject(LLViewerObject* o)
@@ -687,7 +698,7 @@ namespace
             WolfRoadsMath::ExistingRoadSeg seg;
             seg.a = { a.mV[VX], a.mV[VY], a.mV[VZ] };
             seg.b = { b.mV[VX], b.mV[VY], b.mV[VZ] };
-            seg.widthM = llclamp(scale.mV[VY], 2.5f, 24.f);
+            seg.widthM = llclamp(scale.mV[VY], 2.0f, 24.f);
             seg.kind = (props->mName == "Wolf Bridge Deck")   ? WolfRoadsMath::SPAN_BRIDGE
                      : (props->mName == "Wolf Tunnel Roadbed") ? WolfRoadsMath::SPAN_TUNNEL
                                                                : WolfRoadsMath::SPAN_GROUND;
@@ -868,6 +879,10 @@ namespace
             const U8 mat = o->getMaterial();
             const LLTextureEntry* te0 = o->getTE(0);
             const LLColor4 col = te0 ? te0->getColor() : LLColor4(0.66f, 0.67f, 0.69f, 1.f);
+            const LLUUID tex = (te0 && te0->getID().notNull()) ? te0->getID() : IMG_WHITE;
+            const LLVector2 repUv = te0 ? LLVector2(te0->getScaleS(), te0->getScaleT()) : LLVector2(1.f, 1.f);
+            const F32 ratioX = o->getVolume() ? o->getVolume()->getParams().getRatioX() : 1.f;
+            const F32 ratioY = o->getVolume() ? o->getVolume()->getParams().getRatioY() : 1.f;
             const U8 shiny = te0 ? te0->getShiny() : 0;
 
             auto findSectorLevelZone = [&](F32 origTopZ) -> const CrossLevelZone*
@@ -907,6 +922,10 @@ namespace
                 }
                 rep.mMaterial = mat;
                 rep.mColor = col;
+                rep.mTexture = tex;
+                rep.mRepeat = repUv;
+                rep.mRatioX = ratioX;
+                rep.mRatioY = ratioY;
                 rep.mShiny = shiny;
                 rep.mName = props->mName;
                 ct.mReplacements.push_back(rep);
@@ -970,6 +989,8 @@ namespace
                     rep.mHollow = hol;
                     rep.mMaterial = mat;
                     rep.mColor = col;
+                    rep.mTexture = tex;
+                    rep.mRepeat = repUv;
                     rep.mShiny = shiny;
                     rep.mName = props->mName;
                     ct.mReplacements.push_back(rep);
@@ -1019,6 +1040,10 @@ namespace
                     rep.mRot = newRot;
                     rep.mMaterial = mat;
                     rep.mColor = col;
+                    rep.mTexture = tex;
+                    rep.mRepeat = repUv;
+                    rep.mRatioX = ratioX;
+                    rep.mRatioY = ratioY;
                     rep.mShiny = shiny;
                     rep.mName = props->mName;
                     ct.mReplacements.push_back(rep);
@@ -1037,7 +1062,8 @@ namespace
             }
             if (nearJunctions.empty() && !levelCz) continue;
 
-            const F32 clearanceM = (props->mName == "Wolf Road Marking" || props->mName == "Wolf Track Rut") ? 0.05f : 0.14f;
+            const F32 clearanceM = (props->mName == "Wolf Road Marking" || props->mName == "Wolf Track Rut"
+                                    || props->mName == "Wolf Track Crown" || props->mName == "Wolf Track Verge") ? 0.08f : 0.14f;
             std::vector<WolfRoadsMath::SubSpan> spans;
             if (props->mName == "Wolf Sidewalk Kerb")
             {
@@ -1100,6 +1126,8 @@ namespace
             if (levelCz)
             {
                 if (props->mName == "Wolf Sidewalk Kerb") topRelDeck = 0.18f;
+                else if (props->mName == "Wolf Track Crown") topRelDeck = 0.036f;
+                else if (props->mName == "Wolf Track Verge") topRelDeck = 0.028f;
                 else if (props->mName == "Wolf Track Rut") topRelDeck = 0.006f;
                 else if (props->mName == "Wolf Road Marking") topRelDeck = 0.024f;
                 else topRelDeck = 0.f;
@@ -1120,6 +1148,10 @@ namespace
                     rep.mShape = PrimSpec::SHAPE_BOX;
                     rep.mMaterial = mat;
                     rep.mColor = col;
+                    rep.mTexture = tex;
+                    rep.mRepeat = repUv;
+                    rep.mRatioX = ratioX;
+                    rep.mRatioY = ratioY;
                     rep.mShiny = shiny;
                     rep.mName = props->mName;
 
@@ -1357,12 +1389,37 @@ namespace
     {
         std::vector<PrimSpec> specs;
         const StylePalette pal = paletteFor(params.style);
-        const F32 deckThick = 0.36f;
+        const bool isFarm = (params.style == WolfRoadsMath::STYLE_FARM_TRACK);
+        const F32 deckThick = isFarm ? 0.22f : 0.36f;
+        const F32 farmRutDrop = isFarm ? 0.036f : 0.f;
         const F32 halfW = params.widthM * 0.5f;
         const F32 swWidth = 1.15f;
         const F32 swThick = 0.54f;
         const F32 swOffset = halfW + swWidth * 0.5f - 0.05f;
         const F32 swOuterOffset = halfW + swWidth - 0.05f;
+
+        struct FarmTrackDims
+        {
+            F32 rutOff = 0.80f;
+            F32 rutW = 0.66f;
+            F32 crownW = 1.04f;
+            F32 vergeInner = 1.08f;
+            F32 vergeOuter = 1.89f;
+            F32 vergeW = 0.81f;
+            F32 vergeOff = 1.485f;
+        };
+        const FarmTrackDims farmDims = [&]()
+        {
+            FarmTrackDims d;
+            d.rutOff = llclamp(params.widthM * 0.23f, 0.68f, 1.10f);
+            d.rutW   = llclamp(params.widthM * 0.19f, 0.56f, 0.88f);
+            d.crownW = llmax(0.44f, 2.f * d.rutOff - d.rutW + 0.10f);
+            d.vergeInner = d.rutOff + d.rutW * 0.5f - 0.05f;
+            d.vergeOuter = halfW + 0.14f;
+            d.vergeW = llmax(0.32f, d.vergeOuter - d.vergeInner);
+            d.vergeOff = 0.5f * (d.vergeInner + d.vergeOuter);
+            return d;
+        }();
 
         auto wrapAng = [](F32 a) -> F32
         {
@@ -1417,41 +1474,72 @@ namespace
             const F32 csPad = cosf(DECK_PAD_ANG), snPad = sinf(DECK_PAD_ANG);
             const WolfRoadsMath::Vec2 deckStartDir(outStartDir.x * csPad + outStartDir.y * snPad,
                                                    -outStartDir.x * snPad + outStartDir.y * csPad);
+            const bool farmBridge = (isFarm && s0.kind == WolfRoadsMath::SPAN_BRIDGE);
+            const bool farmGround = (isFarm && s0.kind == WolfRoadsMath::SPAN_GROUND);
             PrimSpec deckPie;
             deckPie.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-            deckPie.mCentre = vPt - upAvg * (deckThick * 0.5f + 0.001f);
+            deckPie.mCentre = vPt - upAvg * ((farmGround ? farmRutDrop : 0.f) + deckThick * 0.5f + 0.001f);
             deckPie.mScale = LLVector3(halfW * 2.f, halfW * 2.f, deckThick);
             deckPie.mRot = makeTiltedDiscRot(deckStartDir, upAvg);
             deckPie.mBeginS = 0.f;
             deckPie.mEndS = llclamp((theta + 2.f * DECK_PAD_ANG) / F_TWO_PI, 0.02f, 0.98f);
-            deckPie.mMaterial = (params.style == WolfRoadsMath::STYLE_FARM_TRACK && s0.kind == WolfRoadsMath::SPAN_BRIDGE)
-                                    ? LL_MCODE_WOOD
-                                    : pal.mDeckMaterial;
-            deckPie.mColor = (params.style == WolfRoadsMath::STYLE_FARM_TRACK && s0.kind == WolfRoadsMath::SPAN_BRIDGE)
-                                 ? LLColor4(0.39f, 0.28f, 0.18f, 1.f)
-                                 : pal.mDeck;
+            deckPie.mMaterial = farmBridge ? LL_MCODE_WOOD : pal.mDeckMaterial;
+            deckPie.mColor = farmBridge ? LLColor4(0.50f, 0.39f, 0.27f, 1.f) : pal.mDeck;
+            deckPie.mTexture = farmBridge ? TEX_FARM_WOOD : (isFarm ? TEX_FARM_GRAVEL : IMG_WHITE);
+            if (isFarm) deckPie.mRepeat = LLVector2(llmax(1.f, halfW * 0.9f), llmax(1.f, halfW * 0.9f));
             deckPie.mShiny = pal.mDeckShiny;
             deckPie.mName = "Wolf Road Junction";
             specs.push_back(deckPie);
 
-            if (params.style == WolfRoadsMath::STYLE_FARM_TRACK && s0.kind == WolfRoadsMath::SPAN_GROUND)
+            if (farmGround)
             {
-                const F32 rutW = llclamp(params.widthM * 0.24f, 0.75f, 1.45f);
-                const F32 rutOff = params.widthM * 0.24f;
-                const F32 rIn = llmax(0.05f, rutOff - rutW * 0.5f);
-                const F32 rOut = rutOff + rutW * 0.5f;
-                PrimSpec rutArc;
-                rutArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                rutArc.mCentre = vPt + upAvg * (0.006f - 0.010f);
-                rutArc.mScale = LLVector3(rOut * 2.f, rOut * 2.f, 0.020f);
-                rutArc.mRot = bendRot;
-                rutArc.mBeginS = 0.f;
-                rutArc.mEndS = endS;
-                rutArc.mHollow = llclamp(rIn / rOut, 0.05f, 0.95f);
-                rutArc.mMaterial = LL_MCODE_STONE;
-                rutArc.mColor = LLColor4(0.40f, 0.31f, 0.21f, 1.f);
-                rutArc.mName = "Wolf Track Rut";
-                specs.push_back(rutArc);
+                // Outer curved grassy verge along the bend perimeter (trimmed against junctions)
+                const F32 rIn = llmax(0.15f, farmDims.vergeInner);
+                const F32 rOut = farmDims.vergeOuter;
+                const auto vArcSpans = WolfRoadsMath::trimCurvedKerbSectorAgainstJunctions(
+                    0.f, endS, rIn, rOut,
+                    { vPt.mV[VX], vPt.mV[VY] },
+                    outStartDir,
+                    { -outStartDir.y, outStartDir.x },
+                    plan.junctions,
+                    false);
+                const F32 vergeThick = 0.072f;
+                for (const WolfRoadsMath::SubSpan& sp : vArcSpans)
+                {
+                    PrimSpec vArc;
+                    vArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
+                    vArc.mCentre = vPt + upAvg * (-0.008f - vergeThick * 0.5f);
+                    vArc.mScale = LLVector3(rOut * 2.f, rOut * 2.f, vergeThick);
+                    vArc.mRot = bendRot;
+                    vArc.mBeginS = sp.startM;
+                    vArc.mEndS = sp.endM;
+                    vArc.mHollow = llclamp(rIn / rOut, 0.05f, 0.95f);
+                    vArc.mMaterial = LL_MCODE_STONE;
+                    vArc.mTexture = TEX_FARM_GRASS;
+                    vArc.mColor = LLColor4(0.58f, 0.63f, 0.43f, 1.f);
+                    vArc.mRepeat = LLVector2(llmax(1.f, rOut), llmax(0.5f, farmDims.vergeW));
+                    vArc.mName = "Wolf Track Verge";
+                    specs.push_back(vArc);
+                }
+                // Gentle bends preserve the central grass crown; sharp corners naturally scrub it to gravel
+                if (theta < 0.75f && !WolfRoadsMath::isPointInJunctionCorridor({ vPt.mV[VX], vPt.mV[VY] }, plan.junctions, 0.5f))
+                {
+                    const F32 crownR = llmax(0.24f, farmDims.crownW * 0.44f);
+                    const F32 crownThick = 0.068f;
+                    PrimSpec cArc;
+                    cArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
+                    cArc.mCentre = vPt - upAvg * (0.002f + crownThick * 0.5f);
+                    cArc.mScale = LLVector3(crownR * 2.f, crownR * 2.f, crownThick);
+                    cArc.mRot = bendRot;
+                    cArc.mBeginS = 0.f;
+                    cArc.mEndS = endS;
+                    cArc.mMaterial = LL_MCODE_STONE;
+                    cArc.mTexture = TEX_FARM_GRASS;
+                    cArc.mColor = LLColor4(0.64f, 0.70f, 0.48f, 1.f);
+                    cArc.mRepeat = LLVector2(1.f, 1.f);
+                    cArc.mName = "Wolf Track Crown";
+                    specs.push_back(cArc);
+                }
             }
 
             if (params.sidewalks)
@@ -1542,26 +1630,34 @@ namespace
             const LLQuaternion yawRot(s.yawRad, LLVector3::z_axis);
             const LLVector3 upSlope = right % u; // unit normal tilted with road pitch
 
-            // 1. Carriageway slab (top face sits cleanly at midPt.z)
+            // 1. Carriageway slab (for Farm Track ground spans, top sits 3.6 cm below crown so twin wheel ruts are physically depressed)
             {
+                const bool farmGround = (isFarm && s.kind == WolfRoadsMath::SPAN_GROUND);
+                const bool farmBridge = (isFarm && s.kind == WolfRoadsMath::SPAN_BRIDGE);
                 PrimSpec deck;
                 deck.mShape = PrimSpec::SHAPE_BOX;
-                deck.mCentre = midPt - upSlope * (deckThick * 0.5f);
+                deck.mCentre = midPt - upSlope * ((farmGround ? farmRutDrop : 0.f) + deckThick * 0.5f);
                 deck.mScale = LLVector3(segLen, params.widthM, deckThick);
                 deck.mRot = boxRot;
                 deck.mMaterial = pal.mDeckMaterial;
                 deck.mColor = pal.mDeck;
                 deck.mShiny = pal.mDeckShiny;
-                if (params.style == WolfRoadsMath::STYLE_FARM_TRACK)
+                if (isFarm)
                 {
-                    if (s.kind == WolfRoadsMath::SPAN_BRIDGE)
+                    if (farmBridge)
                     {
                         deck.mMaterial = LL_MCODE_WOOD;
-                        deck.mColor = LLColor4(0.39f, 0.28f, 0.18f, 1.f);
+                        deck.mTexture = TEX_FARM_WOOD;
+                        deck.mColor = LLColor4(0.50f, 0.39f, 0.27f, 1.f);
+                        deck.mRepeat = LLVector2(llmax(0.5f, segLen / 2.0f), llmax(0.5f, params.widthM / 1.5f));
                     }
-                    else if (s.kind == WolfRoadsMath::SPAN_TUNNEL)
+                    else
                     {
-                        deck.mColor = LLColor4(0.38f, 0.30f, 0.21f, 1.f);
+                        deck.mTexture = TEX_FARM_GRAVEL;
+                        deck.mColor = (s.kind == WolfRoadsMath::SPAN_TUNNEL)
+                                          ? LLColor4(0.45f, 0.40f, 0.33f, 1.f)
+                                          : pal.mDeck;
+                        deck.mRepeat = LLVector2(llmax(0.5f, segLen / 2.2f), llmax(0.5f, params.widthM / 2.2f));
                     }
                 }
                 deck.mName = (s.kind == WolfRoadsMath::SPAN_BRIDGE) ? "Wolf Bridge Deck"
@@ -1616,38 +1712,78 @@ namespace
             }
             dashArcCursor += s.lengthM;
 
-            // 2b. Compacted-earth twin wheel ruts on Farm Track ground segments (flush +6 mm)
-            if (params.style == WolfRoadsMath::STYLE_FARM_TRACK && s.kind == WolfRoadsMath::SPAN_GROUND)
+            // 2b. Authentic Farm Track cross-section: raised cambered central grass crown + outer grassy verges flanking depressed gravel wheel ruts
+            if (isFarm && s.kind == WolfRoadsMath::SPAN_GROUND)
             {
-                const F32 rutWidth = llclamp(params.widthM * 0.24f, 0.75f, 1.45f);
-                const F32 rutThick = 0.020f;
-                const F32 rutOff = params.widthM * 0.24f;
                 const LLVector3 rStart = segStart - u * 0.02f;
                 const LLVector3 rEnd   = segEnd   + u * 0.02f;
                 const F32 rLen = segLen + 0.04f;
-                for (F32 side : { -1.f, 1.f })
+
+                // Central grass/weed ridge down the middle between tyre tracks (trimmed at junction turning throats)
                 {
-                    const LLVector3 sideOff = right * (side * rutOff);
-                    auto spans = WolfRoadsMath::trimIntervalAgainstJunctions(
+                    const F32 crownThick = 0.068f;
+                    const auto crownSpans = WolfRoadsMath::trimIntervalAgainstJunctions(
                         rLen,
-                        { rStart.mV[VX] + sideOff.mV[VX], rStart.mV[VY] + sideOff.mV[VY] },
-                        { rEnd.mV[VX]   + sideOff.mV[VX], rEnd.mV[VY]   + sideOff.mV[VY] },
+                        { rStart.mV[VX], rStart.mV[VY] },
+                        { rEnd.mV[VX],   rEnd.mV[VY] },
                         plan.junctions,
-                        0.05f,
-                        0.25f,
-                        rutWidth * 0.5f);
-                    for (const WolfRoadsMath::SubSpan& sp : spans)
+                        0.20f,
+                        0.45f,
+                        farmDims.crownW * 0.5f);
+                    for (const WolfRoadsMath::SubSpan& sp : crownSpans)
                     {
+                        const F32 spanLen = sp.endM - sp.startM;
+                        if (spanLen < 0.25f) continue;
                         const F32 tMid = (0.5f * (sp.startM + sp.endM)) / rLen;
-                        PrimSpec rut;
-                        rut.mShape = PrimSpec::SHAPE_BOX;
-                        rut.mCentre = rStart * (1.f - tMid) + rEnd * tMid + sideOff + upSlope * (0.006f - rutThick * 0.5f);
-                        rut.mScale = LLVector3(sp.endM - sp.startM, rutWidth, rutThick);
-                        rut.mRot = boxRot;
-                        rut.mMaterial = LL_MCODE_STONE;
-                        rut.mColor = LLColor4(0.40f, 0.31f, 0.21f, 1.f);
-                        rut.mName = "Wolf Track Rut";
-                        specs.push_back(rut);
+                        PrimSpec crown;
+                        crown.mShape = PrimSpec::SHAPE_BOX;
+                        crown.mCentre = rStart * (1.f - tMid) + rEnd * tMid - upSlope * (crownThick * 0.5f);
+                        crown.mScale = LLVector3(spanLen, farmDims.crownW, crownThick);
+                        crown.mRatioX = 1.f;
+                        crown.mRatioY = 0.52f;
+                        crown.mRot = boxRot;
+                        crown.mMaterial = LL_MCODE_STONE;
+                        crown.mTexture = TEX_FARM_GRASS;
+                        crown.mColor = LLColor4(0.64f, 0.70f, 0.48f, 1.f);
+                        crown.mRepeat = LLVector2(llmax(0.5f, spanLen / 2.4f), 0.6f);
+                        crown.mName = "Wolf Track Crown";
+                        specs.push_back(crown);
+                    }
+                }
+
+                // Twin cambered grassy outer verges framing the depressed wheel ruts
+                {
+                    const F32 vergeThick = 0.072f;
+                    for (F32 side : { -1.f, 1.f })
+                    {
+                        const LLVector3 sideOff = right * (side * farmDims.vergeOff);
+                        auto spans = WolfRoadsMath::trimIntervalAgainstJunctions(
+                            rLen,
+                            { rStart.mV[VX] + sideOff.mV[VX], rStart.mV[VY] + sideOff.mV[VY] },
+                            { rEnd.mV[VX]   + sideOff.mV[VX], rEnd.mV[VY]   + sideOff.mV[VY] },
+                            plan.junctions,
+                            0.12f,
+                            0.35f,
+                            farmDims.vergeW * 0.5f);
+                        for (const WolfRoadsMath::SubSpan& sp : spans)
+                        {
+                            const F32 spanLen = sp.endM - sp.startM;
+                            if (spanLen < 0.25f) continue;
+                            const F32 tMid = (0.5f * (sp.startM + sp.endM)) / rLen;
+                            PrimSpec verge;
+                            verge.mShape = PrimSpec::SHAPE_BOX;
+                            verge.mCentre = rStart * (1.f - tMid) + rEnd * tMid + sideOff + upSlope * (-0.008f - vergeThick * 0.5f);
+                            verge.mScale = LLVector3(spanLen, farmDims.vergeW, vergeThick);
+                            verge.mRatioX = 1.f;
+                            verge.mRatioY = 0.46f;
+                            verge.mRot = boxRot;
+                            verge.mMaterial = LL_MCODE_STONE;
+                            verge.mTexture = TEX_FARM_GRASS;
+                            verge.mColor = LLColor4(0.58f, 0.63f, 0.43f, 1.f);
+                            verge.mRepeat = LLVector2(llmax(0.5f, spanLen / 2.4f), 0.5f);
+                            verge.mName = "Wolf Track Verge";
+                            specs.push_back(verge);
+                        }
                     }
                 }
             }
@@ -1710,8 +1846,9 @@ namespace
             // 4. Bridge parapets & supporting piers (trimmed cleanly around bridge junctions & carriageways)
             if (s.kind == WolfRoadsMath::SPAN_BRIDGE)
             {
-                const F32 paraOffset = halfW + (params.sidewalks ? swWidth : 0.20f);
-                const F32 paraH = 1.12f;
+                const F32 paraOffset = halfW + (params.sidewalks ? swWidth : (isFarm ? 0.14f : 0.20f));
+                const F32 paraH = isFarm ? 0.34f : 1.12f;
+                const F32 paraThick = isFarm ? 0.24f : 0.34f;
                 const LLVector3 pStart = segStart - u * 0.04f;
                 const LLVector3 pEnd   = segEnd   + u * 0.04f;
                 const F32 pLen = segLen + 0.08f;
@@ -1725,14 +1862,14 @@ namespace
                         plan.junctions,
                         0.14f,
                         0.25f,
-                        0.17f);
+                        paraThick * 0.5f);
                     WolfRoadsMath::trimLineAgainstSegmentsCarriageway(
                         spans,
                         pLen,
                         { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
                         { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
                         midPt.mV[VZ],
-                        0.17f,
+                        paraThick * 0.5f,
                         plan.segments,
                         i,
                         params.widthM,
@@ -1740,14 +1877,20 @@ namespace
                         existingRoads);
                     for (const WolfRoadsMath::SubSpan& sp : spans)
                     {
+                        const F32 spLen = sp.endM - sp.startM;
                         const F32 tMid = (0.5f * (sp.startM + sp.endM)) / pLen;
                         PrimSpec wall;
                         wall.mShape = PrimSpec::SHAPE_BOX;
-                        wall.mCentre = pStart * (1.f - tMid) + pEnd * tMid + sideOff + upSlope * (paraH * 0.5f - 0.12f);
-                        wall.mScale = LLVector3(sp.endM - sp.startM, 0.34f, paraH);
+                        wall.mCentre = pStart * (1.f - tMid) + pEnd * tMid + sideOff + upSlope * (paraH * 0.5f - (isFarm ? 0.08f : 0.12f));
+                        wall.mScale = LLVector3(spLen, paraThick, paraH);
                         wall.mRot = boxRot;
-                        wall.mMaterial = pal.mWallMaterial;
+                        wall.mMaterial = isFarm ? LL_MCODE_WOOD : pal.mWallMaterial;
                         wall.mColor = pal.mBridgeWall;
+                        if (isFarm)
+                        {
+                            wall.mTexture = TEX_FARM_WOOD;
+                            wall.mRepeat = LLVector2(llmax(0.5f, spLen / 2.f), 1.f);
+                        }
                         wall.mName = "Wolf Bridge Parapet";
                         specs.push_back(wall);
                     }
@@ -1764,6 +1907,11 @@ namespace
                     pier.mRot = yawRot;
                     pier.mMaterial = pal.mWallMaterial;
                     pier.mColor = pal.mPier;
+                    if (isFarm)
+                    {
+                        pier.mTexture = TEX_FARM_STONE;
+                        pier.mRepeat = LLVector2(1.f, llmax(1.f, pierH * 0.35f));
+                    }
                     pier.mName = "Wolf Bridge Pier";
                     specs.push_back(pier);
                 }
@@ -1788,6 +1936,7 @@ namespace
                     lining.mRot = boxRot;
                     lining.mMaterial = LL_MCODE_STONE;
                     lining.mColor = pal.mTunnelArch;
+                    if (isFarm) lining.mTexture = TEX_FARM_STONE;
                     lining.mName = "Wolf Tunnel Wall";
                     specs.push_back(lining);
                 }
@@ -1800,6 +1949,7 @@ namespace
                 vault.mHollow = llclamp(1.f - wallThick / archR, 0.72f, 0.90f);
                 vault.mMaterial = LL_MCODE_STONE;
                 vault.mColor = pal.mTunnelArch;
+                if (isFarm) vault.mTexture = TEX_FARM_STONE;
                 vault.mName = "Wolf Tunnel Arch";
                 specs.push_back(vault);
 
@@ -1815,6 +1965,7 @@ namespace
                         col.mRot = yawRot;
                         col.mMaterial = LL_MCODE_STONE;
                         col.mColor = pal.mTunnelPortal;
+                        if (isFarm) col.mTexture = TEX_FARM_STONE;
                         col.mName = "Wolf Tunnel Portal";
                         specs.push_back(col);
                     }
@@ -1825,6 +1976,7 @@ namespace
                     lintel.mRot = yawRot;
                     lintel.mMaterial = LL_MCODE_STONE;
                     lintel.mColor = pal.mTunnelPortal;
+                    if (isFarm) lintel.mTexture = TEX_FARM_STONE;
                     lintel.mName = "Wolf Tunnel Portal";
                     specs.push_back(lintel);
                 };
@@ -1912,9 +2064,11 @@ namespace
             const F32 cosAng = sqrtf(llmax(0.f, 1.f - sinAng * sinAng));
             const LLVector3 newU(jNewD.mV[VX], jNewD.mV[VY], 0.f);
 
-            const bool timberBridge = (j.hasBridge && params.style == WolfRoadsMath::STYLE_FARM_TRACK);
+            const bool timberBridge = (j.hasBridge && isFarm);
             const U8 jDeckMat = timberBridge ? LL_MCODE_WOOD : pal.mDeckMaterial;
-            const LLColor4 jDeckCol = timberBridge ? LLColor4(0.39f, 0.28f, 0.18f, 1.f) : pal.mDeck;
+            const LLColor4 jDeckCol = timberBridge ? LLColor4(0.50f, 0.39f, 0.27f, 1.f) : pal.mDeck;
+            const LLUUID jDeckTex = timberBridge ? TEX_FARM_WOOD : (isFarm ? TEX_FARM_GRAVEL : IMG_WHITE);
+            const F32 jDeckDrop = (!timberBridge && isFarm) ? farmRutDrop : 0.f;
 
             // Emit rounded corner kerbs & coplanar deck flares for every adjacent arm pair
             auto arms = WolfRoadsMath::collectJunctionArms(j);
@@ -1953,13 +2107,15 @@ namespace
                             const F32 rFill = llmin(swWidth / llmax(0.20f, sinf(phi * 0.5f)) + 0.12f, llmax(swWidth + 0.15f, maxRFill));
                             PrimSpec flare;
                             flare.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                            flare.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z - 0.002f - deckThick * 0.5f);
+                            flare.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z - 0.002f - jDeckDrop - deckThick * 0.5f);
                             flare.mScale = LLVector3(rFill * 2.f, rFill * 2.f, deckThick);
                             flare.mRot = arcRot;
                             flare.mBeginS = 0.f;
                             flare.mEndS = llclamp(sweep / F_TWO_PI, 0.02f, 0.98f);
                             flare.mMaterial = jDeckMat;
                             flare.mColor = jDeckCol;
+                            flare.mTexture = jDeckTex;
+                            if (isFarm) flare.mRepeat = LLVector2(llmax(1.f, rFill * 0.9f), llmax(1.f, rFill * 0.9f));
                             flare.mShiny = pal.mDeckShiny;
                             flare.mName = "Wolf Road Junction";
                             specs.push_back(flare);
@@ -1978,7 +2134,7 @@ namespace
                         }
                         else
                         {
-                            const F32 rSmall = 0.75f;
+                            const F32 rSmall = isFarm ? 0.95f : 0.75f;
                             const F32 o1 = a1.halfW + rSmall;
                             const F32 o2 = a2.halfW + rSmall;
                             const WolfRoadsMath::Vec2 cPt = cOrig + (a2.dir * o1 + a1.dir * o2) * (1.f / sinPhi);
@@ -1986,13 +2142,15 @@ namespace
                             const F32 rFill = llmin(rSmall / llmax(0.20f, sinf(phi * 0.5f)) + 0.10f, llmax(rSmall + 0.10f, maxRFill));
                             PrimSpec flare;
                             flare.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                            flare.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z - 0.002f - deckThick * 0.5f);
+                            flare.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z - 0.002f - jDeckDrop - deckThick * 0.5f);
                             flare.mScale = LLVector3(rFill * 2.f, rFill * 2.f, deckThick);
                             flare.mRot = arcRot;
                             flare.mBeginS = 0.f;
                             flare.mEndS = llclamp(sweep / F_TWO_PI, 0.02f, 0.98f);
                             flare.mMaterial = jDeckMat;
                             flare.mColor = jDeckCol;
+                            flare.mTexture = jDeckTex;
+                            if (isFarm) flare.mRepeat = LLVector2(llmax(1.f, rFill * 0.9f), llmax(1.f, rFill * 0.9f));
                             flare.mShiny = pal.mDeckShiny;
                             flare.mName = "Wolf Road Junction";
                             specs.push_back(flare);
@@ -2009,13 +2167,15 @@ namespace
 
                         PrimSpec deckPie;
                         deckPie.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                        deckPie.mCentre = LLVector3(cOrig.x, cOrig.y, j.pos.z - 0.002f - deckThick * 0.5f);
+                        deckPie.mCentre = LLVector3(cOrig.x, cOrig.y, j.pos.z - 0.002f - jDeckDrop - deckThick * 0.5f);
                         deckPie.mScale = LLVector3(maxH * 2.f, maxH * 2.f, deckThick);
                         deckPie.mRot = elbowDeckRot;
                         deckPie.mBeginS = 0.f;
                         deckPie.mEndS = llclamp((sweep + 0.16f) / F_TWO_PI, 0.02f, 0.98f);
                         deckPie.mMaterial = jDeckMat;
                         deckPie.mColor = jDeckCol;
+                        deckPie.mTexture = jDeckTex;
+                        if (isFarm) deckPie.mRepeat = LLVector2(llmax(1.f, maxH * 0.9f), llmax(1.f, maxH * 0.9f));
                         deckPie.mShiny = pal.mDeckShiny;
                         deckPie.mName = "Wolf Road Junction";
                         specs.push_back(deckPie);
@@ -2059,18 +2219,6 @@ namespace
                         specs.push_back(stopBar);
                     }
                 }
-                else if (params.style == WolfRoadsMath::STYLE_FARM_TRACK)
-                {
-                    PrimSpec patch;
-                    patch.mShape = PrimSpec::SHAPE_BOX;
-                    patch.mCentre = jPos + LLVector3(0.f, 0.f, 0.006f - 0.008f);
-                    patch.mScale = LLVector3((j.crossWidthM + 0.4f) / sinAng * 0.9f, j.newWidthM * 0.72f, 0.016f);
-                    patch.mRot = rotNew;
-                    patch.mMaterial = LL_MCODE_STONE;
-                    patch.mColor = LLColor4(0.40f, 0.31f, 0.21f, 1.f);
-                    patch.mName = "Wolf Track Junction";
-                    specs.push_back(patch);
-                }
             }
             else if (j.kind == WolfRoadsMath::JUNCTION_TEE)
             {
@@ -2092,19 +2240,6 @@ namespace
                     stopBar.mColor = LLColor4(0.95f, 0.95f, 0.95f, 1.f);
                     stopBar.mName = "Wolf Road Marking";
                     specs.push_back(stopBar);
-                }
-                else if (params.style == WolfRoadsMath::STYLE_FARM_TRACK && intoLen > 0.15f)
-                {
-                    const F32 patchLen = (j.crossWidthM * 0.5f) / sinAng + 0.35f;
-                    PrimSpec patch;
-                    patch.mShape = PrimSpec::SHAPE_BOX;
-                    patch.mCentre = edgePt + intoDir * (patchLen * 0.42f - 0.15f) + LLVector3(0.f, 0.f, 0.006f - 0.008f);
-                    patch.mScale = LLVector3(patchLen, j.newWidthM * 0.72f, 0.016f);
-                    patch.mRot = rotNew;
-                    patch.mMaterial = LL_MCODE_STONE;
-                    patch.mColor = LLColor4(0.40f, 0.31f, 0.21f, 1.f);
-                    patch.mName = "Wolf Track Junction";
-                    specs.push_back(patch);
                 }
             }
         }
@@ -2373,7 +2508,7 @@ WolfRoadsMath::Params WolfFloaterRoads::readParams() const
     WolfRoadsMath::Params p;
     p.mode            = static_cast<WolfRoadsMath::EMode>(llclamp(mModeCombo->getValue().asInteger(), 0, 3));
     p.style           = static_cast<WolfRoadsMath::EStyle>(llclamp(mStyleCombo->getValue().asInteger(), 0, 4));
-    p.widthM          = llclamp(mWidthSpin->getValueF32(), 4.f, 16.f);
+    p.widthM          = llclamp(mWidthSpin->getValueF32(), 3.f, 16.f);
     p.maxGrade        = llclamp(mMaxGradeSpin->getValueF32() * 0.01f, 0.06f, 0.30f);
     p.sidewalks       = mSidewalksCheck->get();
     p.streetLights    = mLightsCheck->get();
@@ -2921,13 +3056,23 @@ void WolfFloaterRoads::onSettingChanged()
     {
         mSidewalksCheck->set(false);
         mLightsCheck->set(false);
+        if (fabsf(mWidthSpin->getValueF32() - 6.5f) < 0.15f)
+        {
+            mWidthSpin->set(3.5f);
+        }
     }
-    else if (mLastStyle == (S32)WolfRoadsMath::STYLE_FARM_TRACK
-             && (newStyle == (S32)WolfRoadsMath::STYLE_ASPHALT || newStyle == (S32)WolfRoadsMath::STYLE_COBBLE)
-             && !mSidewalksCheck->get() && !mLightsCheck->get())
+    else if (mLastStyle == (S32)WolfRoadsMath::STYLE_FARM_TRACK && newStyle != mLastStyle)
     {
-        mSidewalksCheck->set(true);
-        mLightsCheck->set(true);
+        if (mWidthSpin->getValueF32() <= 3.8f)
+        {
+            mWidthSpin->set(6.5f);
+        }
+        if ((newStyle == (S32)WolfRoadsMath::STYLE_ASPHALT || newStyle == (S32)WolfRoadsMath::STYLE_COBBLE)
+            && !mSidewalksCheck->get() && !mLightsCheck->get())
+        {
+            mSidewalksCheck->set(true);
+            mLightsCheck->set(true);
+        }
     }
     mLastStyle = newStyle;
     mPlanDirty = true;
@@ -3094,9 +3239,10 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
                     llcoro::suspendUntilTimeout(0.12f);
                 }
 
+                const bool isFarm = (params.style == WolfRoadsMath::STYLE_FARM_TRACK);
                 WolfTerraform::Params tp;
-                tp.roadWidth    = params.widthM + (params.sidewalks ? 2.6f : 0.6f);
-                tp.roadShoulder = 3.2f;
+                tp.roadWidth    = params.widthM + (params.sidewalks ? 2.6f : (isFarm ? 0.3f : 0.6f));
+                tp.roadShoulder = isFarm ? 2.2f : 3.2f;
                 tp.roadMaxGrade = params.maxGrade;
                 tp.roadFollow   = !needOpenGorgeCut;
                 tp.roadSmooth   = true;
@@ -3210,7 +3356,7 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
 
             F32 gz = pt.z - 0.08f, wz = 20.f;
             if (!landAtRegion(rgnNow, pt.x, pt.y, gz, wz)) continue;
-            const F32 clampedZ = llmax(pt.z, gz + 0.05f);
+            const F32 clampedZ = llmax(pt.z, gz + (params.style == WolfRoadsMath::STYLE_FARM_TRACK ? 0.036f : 0.05f));
             if (hasPrev) plan.segments[v - 1].b.z = clampedZ;
             if (hasNext) plan.segments[v].a.z = clampedZ;
         }

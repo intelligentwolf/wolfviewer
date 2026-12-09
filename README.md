@@ -1,29 +1,60 @@
-<picture>
-  <img alt="Firestorm Viewer Logo" src="doc/firestorm_256.png">
-</picture>
+<p align="center">
+  <img alt="WolfViewer Logo" src="doc/wolfviewer_icon.png" width="144">
+</p>
 
-**[Firestorm](https://www.firestormviewer.org/) is a free client for 3D virtual worlds such as Second Life and various OpenSim worlds where users can create, connect and chat with others from around the world.** This repository contains the official source code for the Firestorm viewer.
+<h1 align="center">WolfViewer</h1>
 
-## Open Source
+<p align="center">
+  <strong>The official 3D &amp; VR desktop engine for <a href="https://wolf-grid.com">Wolf Territories Grid</a> — a living, free 3D &amp; VR online virtual world.</strong><br>
+  Built by <a href="https://wolf.uk.com">IntelligentWolf Ltd</a> for Windows, macOS, and Linux.
+</p>
 
-Firestorm is a third party viewer derived from the official [Second Life](https://github.com/secondlife/viewer) client. The client codebase has been open source since 2007 and is available under the LGPL license.
+<p align="center">
+  <a href="https://wolf-grid.com/viewers.php"><strong>Download WolfViewer</strong></a> ·
+  <a href="https://wolf-grid.com/index.php?f=newuser"><strong>Join Wolf Territories Free</strong></a> ·
+  <a href="https://wolf-grid.com/linux.php"><strong>Linux Repositories</strong></a> ·
+  <a href="https://wolf-grid.com/blog/"><strong>Release Blog</strong></a> ·
+  <a href="https://discord.gg/S3wj882aQH"><strong>Discord</strong></a>
+</p>
+
+---
+
+## About WolfViewer
+
+**WolfViewer** is a fast, modern 3D & VR desktop client engineered specifically to bring **[Wolf Territories Grid](https://wolf-grid.com)** to life — from real-world Earth weather, dynamic oceans, and giant `12 × 12` (`3,072 m`) regions to playable 3D multiplayer games, transport networks, and live in-world streaming.
+
+While flagship world systems are exclusive to **Wolf Territories Grid**, WolfViewer also connects seamlessly to other compatible 3D virtual worlds and Second Life.
 
 ## Download
 
-Pre-built versions of the viewer releases for Windows, Mac and Linux can be downloaded from the [official website](https://www.firestormviewer.org/choose-your-platform/).
+Ready-to-run installers for all desktop platforms are available on the official **[Download WolfViewer](https://wolf-grid.com/viewers.php)** page:
 
-## Build Instructions
+- **Windows (64-bit & AVX2)** — Authenticode-signed installers with automatic signed updates
+- **macOS (64-bit)** — Ready-to-run `.dmg` bundle
+- **Linux (`x86_64` & `AVX2`)** — Portable `.tar.xz` bundle plus signed native **`apt`**, **`dnf` / `zypper` (`rpm`)**, and **`pacman`** package repositories at **[wolf-grid.com/linux.php](https://wolf-grid.com/linux.php)**
 
-Build instructions for each operating system can be found in the official [wiki](https://wiki.firestormviewer.org/).
+WolfViewer includes a built-in cryptographically signed updater so new releases arrive automatically.
 
-- [Windows](https://wiki.firestormviewer.org/fs_compiling_firestorm_windows)
+## Flagship Features on Wolf Territories Grid
 
-- [Mac](https://wiki.firestormviewer.org/fs_compiling_firestorm_macos)
+- **Live Earth Weather & Settling Snow** — Real-time regional weather, rain puddles, aurora skies, mountain snow-lines, and roof-sheltered settling snow that persists across teleports and relogs.
+- **Dynamic Oceans, Ships & Kraken Encounters** — Physically driven ocean waves, breaking shoreline surf, undersea marine life, sailing & naval vessels, and open-water Kraken encounters.
+- **Railways, Aviation, Space & Route Builders** — Drivable trains, aircraft, orbital spaceflight, and interactive in-world route tools for **Roads, Bridges, Mountain Tunnels, and luminous elevated Space Roads** across full `12 × 12` regions.
+- **12 Playable 3D Arcade & Parlour Games** — Jump straight into 12 playable 3D multiplayer games in-world, alongside the **Wolf Coins** virtual economy and resident services.
+- **Modern PBR Graphics, VR & WolfDJ Audio** — Physically Based Rendering (PBR) materials and terrain, smooth long-range rendering across large regions, VR headset support, spatial voice chat, and **WolfDJ** live music & voice streaming.
 
-- [Linux](https://wiki.firestormviewer.org/fs_compiling_firestorm_linux)
+## Get Started & Support
 
-Please note that we do not provide support for compiling the viewer or issues resulting from using a self-compiled viewer. However, there is a self-compilers group within Second Life that can be joined to ask questions related to compiling the viewer: [Firestorm Self Compilers](secondlife:///app/group/2014ce4c-5393-fb67-83ac-910db84c273c/about)
+- **[Create a Free Wolf Territories Account](https://wolf-grid.com/index.php?f=newuser)** — Pick your avatar and step straight in-world
+- **[Resident Testimonials](https://wolf-grid.com/testimonials)** — See what residents are building and experiencing
+- **[Help & FAQ](https://wolf-grid.com/blog/faq.php)** — Press `F1` inside WolfViewer at any time
+- **[Voice Setup & FAQ](https://wolf-grid.com/index.php?f=voicefaq)** — Spatial voice and streaming help
+- **[Scripting Reference](https://wolf-grid.com/index.php?f=lsl)** — In-world scripting functions and Wolf extensions
+- **[Wolf Territories Discord](https://discord.gg/S3wj882aQH)** — Live help and community chat
+- **[Release Notes](https://github.com/intelligentwolf/wolfviewer/releases)** & **[Issue Tracker](https://github.com/intelligentwolf/wolfviewer/issues)** — Version history, bug reports, and feature requests
 
-## Contribute
+## Licence
 
-Help make Firestorm better! You can get involved with improvements by filing bugs and suggesting enhancements via [JIRA](https://jira.firestormviewer.org) or creating pull requests.
+WolfViewer is free and open-source software released under the **[GNU Lesser General Public License, version 2.1](LICENSE)**.
+
+Copyright © [IntelligentWolf Ltd](https://wolf.uk.com) and contributors. Individual source files retain their respective copyright notices under the terms of the LGPL 2.1.

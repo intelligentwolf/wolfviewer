@@ -1,31 +1,60 @@
-# WolfViewer
+<p align="center">
+  <img alt="WolfViewer Logo" src="doc/wolfviewer_icon.png" width="144">
+</p>
 
-**WolfViewer** is the desktop viewer for the [Wolf Territories Grid](https://www.wolf-grid.com), an OpenSimulator world. It is free and open source, built by [IntelligentWolf Ltd](https://wolf.uk.com) for Windows, macOS and Linux.
+<h1 align="center">WolfViewer</h1>
+
+<p align="center">
+  <strong>The official 3D &amp; VR desktop engine for <a href="https://wolf-grid.com">Wolf Territories Grid</a> — a living, free 3D &amp; VR online virtual world.</strong><br>
+  Built by <a href="https://wolf.uk.com">IntelligentWolf Ltd</a> for Windows, macOS, and Linux.
+</p>
+
+<p align="center">
+  <a href="https://wolf-grid.com/viewers.php"><strong>Download WolfViewer</strong></a> ·
+  <a href="https://wolf-grid.com/index.php?f=newuser"><strong>Join Wolf Territories Free</strong></a> ·
+  <a href="https://wolf-grid.com/linux.php"><strong>Linux Repositories</strong></a> ·
+  <a href="https://wolf-grid.com/blog/"><strong>Release Blog</strong></a> ·
+  <a href="https://discord.gg/S3wj882aQH"><strong>Discord</strong></a>
+</p>
+
+---
+
+## About WolfViewer
+
+**WolfViewer** is a fast, modern 3D & VR desktop client engineered specifically to bring **[Wolf Territories Grid](https://wolf-grid.com)** to life — from real-world Earth weather, dynamic oceans, and giant `12 × 12` (`3,072 m`) regions to playable 3D multiplayer games, transport networks, and live in-world streaming.
+
+While flagship world systems are exclusive to **Wolf Territories Grid**, WolfViewer also connects seamlessly to other compatible 3D virtual worlds and Second Life.
 
 ## Download
 
-Ready-made builds for all three platforms are on the grid's [Get a Viewer](https://www.wolf-grid.com/index.php?f=osv) page. Release notes are on the [GitHub releases](https://github.com/intelligentwolf/wolfviewer/releases) page.
+Ready-to-run installers for all desktop platforms are available on the official **[Download WolfViewer](https://wolf-grid.com/viewers.php)** page:
 
-New to the grid? [Join here](https://www.wolf-grid.com/index.php?f=newuser).
+- **Windows (64-bit & AVX2)** — Authenticode-signed installers with automatic signed updates
+- **macOS (64-bit)** — Ready-to-run `.dmg` bundle
+- **Linux (`x86_64` & `AVX2`)** — Portable `.tar.xz` bundle plus signed native **`apt`**, **`dnf` / `zypper` (`rpm`)**, and **`pacman`** package repositories at **[wolf-grid.com/linux.php](https://wolf-grid.com/linux.php)**
 
-## Help and support
+WolfViewer includes a built-in cryptographically signed updater so new releases arrive automatically.
 
-- [FAQ](https://www.wolf-grid.com/blog/faq.php) — the viewer's F1 key opens this page
-- [Voice FAQ](https://www.wolf-grid.com/index.php?f=voicefaq)
-- [LSL, OSSL and Wolf scripting reference](https://www.wolf-grid.com/index.php?f=lsl)
-- [Discord](https://discord.gg/S3wj882aQH) for a problem that needs a person
-- [Issues](https://github.com/intelligentwolf/wolfviewer/issues) for bugs and requests
+## Flagship Features on Wolf Territories Grid
 
-## Building
+- **Live Earth Weather & Settling Snow** — Real-time regional weather, rain puddles, aurora skies, mountain snow-lines, and roof-sheltered settling snow that persists across teleports and relogs.
+- **Dynamic Oceans, Ships & Kraken Encounters** — Physically driven ocean waves, breaking shoreline surf, undersea marine life, sailing & naval vessels, and open-water Kraken encounters.
+- **Railways, Aviation, Space & Route Builders** — Drivable trains, aircraft, orbital spaceflight, and interactive in-world route tools for **Roads, Bridges, Mountain Tunnels, and luminous elevated Space Roads** across full `12 × 12` regions.
+- **12 Playable 3D Arcade & Parlour Games** — Jump straight into 12 playable 3D multiplayer games in-world, alongside the **Wolf Coins** virtual economy and resident services.
+- **Modern PBR Graphics, VR & WolfDJ Audio** — Physically Based Rendering (PBR) materials and terrain, smooth long-range rendering across large regions, VR headset support, spatial voice chat, and **WolfDJ** live music & voice streaming.
 
-- [Windows](doc/building_windows.md)
-- [macOS](doc/building_macos.md)
-- [Linux](doc/building_linux.md)
+## Get Started & Support
 
-Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **[Create a Free Wolf Territories Account](https://wolf-grid.com/index.php?f=newuser)** — Pick your avatar and step straight in-world
+- **[Resident Testimonials](https://wolf-grid.com/testimonials)** — See what residents are building and experiencing
+- **[Help & FAQ](https://wolf-grid.com/blog/faq.php)** — Press `F1` inside WolfViewer at any time
+- **[Voice Setup & FAQ](https://wolf-grid.com/index.php?f=voicefaq)** — Spatial voice and streaming help
+- **[Scripting Reference](https://wolf-grid.com/index.php?f=lsl)** — In-world scripting functions and Wolf extensions
+- **[Wolf Territories Discord](https://discord.gg/S3wj882aQH)** — Live help and community chat
+- **[Release Notes](https://github.com/intelligentwolf/wolfviewer/releases)** & **[Issue Tracker](https://github.com/intelligentwolf/wolfviewer/issues)** — Version history, bug reports, and feature requests
 
-## Licence and attribution
+## Licence
 
-WolfViewer is released under the [GNU Lesser General Public License, version 2.1](LICENSE).
+WolfViewer is free and open-source software released under the **[GNU Lesser General Public License, version 2.1](LICENSE)**.
 
-It is based on the Firestorm viewer, Copyright (C) 2010-2026 The Phoenix Firestorm Project, Inc., which is itself derived from the open-source [Second Life viewer](https://github.com/secondlife/viewer), Copyright (C) Linden Research, Inc. Both are used under the LGPL 2.1; their copyright notices remain in the source files.
+Copyright © [IntelligentWolf Ltd](https://wolf.uk.com) and contributors. Individual source files retain their respective copyright notices under the terms of the LGPL 2.1.

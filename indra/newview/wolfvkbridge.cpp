@@ -26,6 +26,8 @@
 #include "wolfvkresources.h"   // [VK S6a 2026-11-26]
 #include "wolfvktextures.h"    // [VK S6 2026-11-26]
 #include "lldir.h"
+#include "lldiriterator.h"
+#include "llfile.h"
 #include "llviewerdisplay.h"  // gResizeScreenTexture
 #include "pipeline.h"
 
@@ -1386,6 +1388,16 @@ void decideBackend()
         {
             LL_WARNS("Vulkan") << "The last Vulkan session (" << last_run << ") crashed (" << (stack ? "its crash stack is in its dump folder" : "exec marker")
                                << ")" << LL_ENDL;
+            {
+                const std::string cache_dir = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "");
+                LLDirIterator it(cache_dir, "wolfvk_pipelines*.bin");
+                std::string name;
+                while (it.next(name))
+                {
+                    LLFile::remove(gDirUtilp->getExpandedFilename(LL_PATH_CACHE, name));
+                }
+                LL_WARNS("Vulkan") << "Cleared Vulkan pipeline cache after previous session crash (" << last_run << ")" << LL_ENDL;
+            }
             recordAutomaticFailure(WolfVkRetryRule::Failure::PER_VERSION);
             if (!nextStartRetries())
             {

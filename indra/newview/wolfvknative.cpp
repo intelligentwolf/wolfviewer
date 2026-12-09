@@ -22,6 +22,8 @@
 #include "llappviewer.h"
 #include "llcontrol.h"
 #include "lldir.h"
+#include "lldiriterator.h"
+#include "llfile.h"
 #include "llgl.h"
 #include "llglslshader.h"
 #include "llimagegl.h"
@@ -4713,7 +4715,38 @@ bool init(LLWindow* window, std::string& error)
     initTimestampPool();
     sParallelRecorder.init();
 
-    const std::string cache_path = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "wolfvk_pipelines.bin");
+    // Key the Vulkan pipeline cache by the viewer's SPIR-V shader tree hash so upgrades never
+    // reuse stale precompiled pipelines, and remove superseded cache files from disk.
+    std::string tree_tag = "default";
+    {
+        const std::string marker = "shader tree ";
+        const size_t pos = stamp_line.find(marker);
+        if (pos != std::string::npos)
+        {
+            std::string hex;
+            for (size_t i = pos + marker.size(); i < stamp_line.size() && hex.size() < 16; ++i)
+            {
+                const unsigned char ch = static_cast<unsigned char>(stamp_line[i]);
+                if (!std::isxdigit(ch)) break;
+                hex.push_back(static_cast<char>(std::tolower(ch)));
+            }
+            if (!hex.empty()) tree_tag = hex;
+        }
+    }
+    const std::string cache_name = "wolfvk_pipelines_" + tree_tag + ".bin";
+    {
+        const std::string cache_dir = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "");
+        LLDirIterator it(cache_dir, "wolfvk_pipelines*.bin");
+        std::string name;
+        while (it.next(name))
+        {
+            if (name == cache_name) continue;
+            const std::string stale = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, name);
+            LLFile::remove(stale);
+            LL_INFOS("Vulkan") << "Removed stale Vulkan pipeline cache: " << name << LL_ENDL;
+        }
+    }
+    const std::string cache_path = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, cache_name);
     sPipelines.init(sDevice, cache_path);
     sSamplers.init(sDevice, sDevice.chosen().mProperties.limits.maxSamplerAnisotropy);
 

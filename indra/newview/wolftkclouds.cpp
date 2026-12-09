@@ -46,10 +46,12 @@
 #include "wolfcloudgenus.h"   // ICE_G_SCALE (the shader's WOLF_ICE_G_SCALE)
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <memory>
+#include <thread>
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -103,6 +105,329 @@ namespace
             }
         }
         return glm::vec2(0.f);
+    }
+
+    // ── CPU 2D procedural noise for localWeather & turbulence ──────────────────────────────────
+    // Exact translation of wolftk/localWeatherF.glsl, wolftk/turbulenceF.glsl, wolftk/tileableNoise.glsl,
+    // and wolftk/perlin.glsl (three-geospatial MIT license above). Generating these two static lookup
+    // textures once on CPU avoids compiling massive inlined SPIR-V noise graphs on the GPU driver at
+    // world entry (crash guard for libnvidia-glvkspirv, Ticket #1267).
+    glm::vec3 glslMod(const glm::vec3& a, F32 b) { return a - b * glm::floor(a / b); }
+    glm::vec4 glslMod(const glm::vec4& a, const glm::vec4& b) { return a - b * glm::floor(a / b); }
+    F32 glslFract(F32 x) { return x - std::floor(x); }
+    glm::vec4 glslFract(const glm::vec4& x) { return x - glm::floor(x); }
+    glm::vec4 glslStep(const glm::vec4& edge, const glm::vec4& x)
+    {
+        return glm::vec4(x.x < edge.x ? 0.f : 1.f, x.y < edge.y ? 0.f : 1.f,
+                         x.z < edge.z ? 0.f : 1.f, x.w < edge.w ? 0.f : 1.f);
+    }
+    glm::vec4 glslStep(F32 edge, const glm::vec4& x) { return glslStep(glm::vec4(edge), x); }
+    glm::vec4 glslStep(const glm::vec4& edge, F32 x) { return glslStep(edge, glm::vec4(x)); }
+    F32 glslSmoothstep(F32 e0, F32 e1, F32 x)
+    {
+        const F32 t = llclamp((x - e0) / (e1 - e0), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    }
+
+    F32 noiseHash(F32 n) { return glslFract(std::sin(n + 1.951f) * 43758.5453f); }
+
+    F32 tileableNoise3(const glm::vec3& x)
+    {
+        const glm::vec3 p = glm::floor(x);
+        glm::vec3 f = x - p;
+        f = f * f * (3.f - 2.f * f);
+        const F32 n = p.x + p.y * 57.f + 113.f * p.z;
+        const F32 a = glm::mix(glm::mix(noiseHash(n + 0.f), noiseHash(n + 1.f), f.x),
+                               glm::mix(noiseHash(n + 57.f), noiseHash(n + 58.f), f.x), f.y);
+        const F32 b = glm::mix(glm::mix(noiseHash(n + 113.f), noiseHash(n + 114.f), f.x),
+                               glm::mix(noiseHash(n + 170.f), noiseHash(n + 171.f), f.x), f.y);
+        return glm::mix(a, b, f.z);
+    }
+
+    F32 getWorleyNoiseCpu(const glm::vec3& p, F32 cellCount)
+    {
+        const glm::vec3 cell = p * cellCount;
+        F32 d = 1.0e10f;
+        for (S32 x = -1; x <= 1; ++x)
+        {
+            for (S32 y = -1; y <= 1; ++y)
+            {
+                for (S32 z = -1; z <= 1; ++z)
+                {
+                    const glm::vec3 tp = glm::floor(cell) + glm::vec3((F32)x, (F32)y, (F32)z);
+                    const glm::vec3 rel = cell - tp - tileableNoise3(glslMod(tp, cellCount));
+                    d = std::min(d, glm::dot(rel, rel));
+                }
+            }
+        }
+        return llclamp(d, 0.f, 1.f);
+    }
+
+    glm::vec4 mod289Cpu(const glm::vec4& x) { return x - glm::floor(x * (1.f / 289.f)) * 289.f; }
+    glm::vec4 permuteCpu(const glm::vec4& v) { return mod289Cpu((v * 34.f + 1.f) * v); }
+    glm::vec4 taylorInvSqrtCpu(const glm::vec4& r) { return 1.79284291400159f - 0.85373472095314f * r; }
+    glm::vec4 fadeCpu(const glm::vec4& v) { return v * v * v * (v * (v * 6.f - 15.f) + 10.f); }
+
+    F32 perlin4Cpu(const glm::vec4& position, const glm::vec4& rep)
+    {
+        const glm::vec4 Pi0 = glslMod(glm::floor(position), rep);
+        const glm::vec4 Pi1 = glslMod(Pi0 + 1.f, rep);
+        const glm::vec4 Pf0 = glslFract(position);
+        const glm::vec4 Pf1 = Pf0 - 1.f;
+        const glm::vec4 ix(Pi0.x, Pi1.x, Pi0.x, Pi1.x);
+        const glm::vec4 iy(Pi0.y, Pi0.y, Pi1.y, Pi1.y);
+        const glm::vec4 iz0(Pi0.z);
+        const glm::vec4 iz1(Pi1.z);
+        const glm::vec4 iw0(Pi0.w);
+        const glm::vec4 iw1(Pi1.w);
+
+        const glm::vec4 ixy = permuteCpu(permuteCpu(ix) + iy);
+        const glm::vec4 ixy0 = permuteCpu(ixy + iz0);
+        const glm::vec4 ixy1 = permuteCpu(ixy + iz1);
+        const glm::vec4 ixy00 = permuteCpu(ixy0 + iw0);
+        const glm::vec4 ixy01 = permuteCpu(ixy0 + iw1);
+        const glm::vec4 ixy10 = permuteCpu(ixy1 + iw0);
+        const glm::vec4 ixy11 = permuteCpu(ixy1 + iw1);
+
+        auto cornerGrad = [](const glm::vec4& ixyzw, glm::vec4& gx, glm::vec4& gy, glm::vec4& gz, glm::vec4& gw)
+        {
+            gx = ixyzw / 7.f;
+            gy = glm::floor(gx) / 7.f;
+            gz = glm::floor(gy) / 6.f;
+            gx = glslFract(gx) - 0.5f;
+            gy = glslFract(gy) - 0.5f;
+            gz = glslFract(gz) - 0.5f;
+            gw = glm::vec4(0.75f) - glm::abs(gx) - glm::abs(gy) - glm::abs(gz);
+            const glm::vec4 sw = glslStep(gw, 0.f);
+            gx -= sw * (glslStep(0.f, gx) - 0.5f);
+            gy -= sw * (glslStep(0.f, gy) - 0.5f);
+        };
+
+        glm::vec4 gx00, gy00, gz00, gw00;
+        glm::vec4 gx01, gy01, gz01, gw01;
+        glm::vec4 gx10, gy10, gz10, gw10;
+        glm::vec4 gx11, gy11, gz11, gw11;
+        cornerGrad(ixy00, gx00, gy00, gz00, gw00);
+        cornerGrad(ixy01, gx01, gy01, gz01, gw01);
+        cornerGrad(ixy10, gx10, gy10, gz10, gw10);
+        cornerGrad(ixy11, gx11, gy11, gz11, gw11);
+
+        auto normSlice = [](glm::vec4& g000, glm::vec4& g100, glm::vec4& g010, glm::vec4& g110,
+                            const glm::vec4& gx, const glm::vec4& gy, const glm::vec4& gz, const glm::vec4& gw)
+        {
+            g000 = glm::vec4(gx.x, gy.x, gz.x, gw.x);
+            g100 = glm::vec4(gx.y, gy.y, gz.y, gw.y);
+            g010 = glm::vec4(gx.z, gy.z, gz.z, gw.z);
+            g110 = glm::vec4(gx.w, gy.w, gz.w, gw.w);
+            const glm::vec4 norm = taylorInvSqrtCpu(glm::vec4(
+                glm::dot(g000, g000), glm::dot(g010, g010), glm::dot(g100, g100), glm::dot(g110, g110)));
+            g000 *= norm.x;
+            g010 *= norm.y;
+            g100 *= norm.z;
+            g110 *= norm.w;
+        };
+
+        glm::vec4 g0000, g1000, g0100, g1100;
+        glm::vec4 g0010, g1010, g0110, g1110;
+        glm::vec4 g0001, g1001, g0101, g1101;
+        glm::vec4 g0011, g1011, g0111, g1111;
+        normSlice(g0000, g1000, g0100, g1100, gx00, gy00, gz00, gw00);
+        normSlice(g0001, g1001, g0101, g1101, gx01, gy01, gz01, gw01);
+        normSlice(g0010, g1010, g0110, g1110, gx10, gy10, gz10, gw10);
+        normSlice(g0011, g1011, g0111, g1111, gx11, gy11, gz11, gw11);
+
+        const F32 n0000 = glm::dot(g0000, Pf0);
+        const F32 n1000 = glm::dot(g1000, glm::vec4(Pf1.x, Pf0.y, Pf0.z, Pf0.w));
+        const F32 n0100 = glm::dot(g0100, glm::vec4(Pf0.x, Pf1.y, Pf0.z, Pf0.w));
+        const F32 n1100 = glm::dot(g1100, glm::vec4(Pf1.x, Pf1.y, Pf0.z, Pf0.w));
+        const F32 n0010 = glm::dot(g0010, glm::vec4(Pf0.x, Pf0.y, Pf1.z, Pf0.w));
+        const F32 n1010 = glm::dot(g1010, glm::vec4(Pf1.x, Pf0.y, Pf1.z, Pf0.w));
+        const F32 n0110 = glm::dot(g0110, glm::vec4(Pf0.x, Pf1.y, Pf1.z, Pf0.w));
+        const F32 n1110 = glm::dot(g1110, glm::vec4(Pf1.x, Pf1.y, Pf1.z, Pf0.w));
+        const F32 n0001 = glm::dot(g0001, glm::vec4(Pf0.x, Pf0.y, Pf0.z, Pf1.w));
+        const F32 n1001 = glm::dot(g1001, glm::vec4(Pf1.x, Pf0.y, Pf0.z, Pf1.w));
+        const F32 n0101 = glm::dot(g0101, glm::vec4(Pf0.x, Pf1.y, Pf0.z, Pf1.w));
+        const F32 n1101 = glm::dot(g1101, glm::vec4(Pf1.x, Pf1.y, Pf0.z, Pf1.w));
+        const F32 n0011 = glm::dot(g0011, glm::vec4(Pf0.x, Pf0.y, Pf1.z, Pf1.w));
+        const F32 n1011 = glm::dot(g1011, glm::vec4(Pf1.x, Pf0.y, Pf1.z, Pf1.w));
+        const F32 n0111 = glm::dot(g0111, glm::vec4(Pf0.x, Pf1.y, Pf1.z, Pf1.w));
+        const F32 n1111 = glm::dot(g1111, Pf1);
+
+        const glm::vec4 fade_xyzw = fadeCpu(Pf0);
+        const glm::vec4 n_0w = glm::mix(glm::vec4(n0000, n1000, n0100, n1100), glm::vec4(n0001, n1001, n0101, n1101), fade_xyzw.w);
+        const glm::vec4 n_1w = glm::mix(glm::vec4(n0010, n1010, n0110, n1110), glm::vec4(n0011, n1011, n0111, n1111), fade_xyzw.w);
+        const glm::vec4 n_zw = glm::mix(n_0w, n_1w, fade_xyzw.z);
+        const glm::vec2 n_yzw = glm::mix(glm::vec2(n_zw.x, n_zw.y), glm::vec2(n_zw.z, n_zw.w), fade_xyzw.y);
+        return 2.2f * glm::mix(n_yzw.x, n_yzw.y, fade_xyzw.x);
+    }
+
+    F32 getPerlinNoiseCpu(const glm::vec3& point, const glm::vec3& frequency, S32 octaveCount)
+    {
+        F32 sum = 0.f;
+        const F32 roughness = 0.5f;
+        F32 weightSum = 0.f;
+        F32 weight = 1.f;
+        glm::vec3 nextFrequency = frequency;
+        for (S32 i = 0; i < octaveCount; ++i)
+        {
+            const glm::vec4 p(point.x * nextFrequency.x, point.y * nextFrequency.y, point.z * nextFrequency.z, 0.f);
+            sum += perlin4Cpu(p, glm::vec4(nextFrequency, 1.f)) * weight;
+            weightSum += weight;
+            weight *= roughness;
+            nextFrequency *= 2.f;
+        }
+        return sum / weightSum;
+    }
+
+    F32 getWorleyFbmCpu(const glm::vec3& point, F32 frequency, F32 amplitude, F32 lacunarity, F32 gain, S32 octaveCount)
+    {
+        F32 noise = 0.f;
+        for (S32 i = 0; i < octaveCount; ++i)
+        {
+            noise += amplitude * (1.f - getWorleyNoiseCpu(point, frequency));
+            frequency *= lacunarity;
+            amplitude *= gain;
+        }
+        return noise;
+    }
+
+    U8 quantizeUnorm8(F32 v)
+    {
+        const F32 clamped = llclamp(v, 0.f, 1.f);
+        return static_cast<U8>(llclamp(std::lround(clamped * 255.f), 0l, 255l));
+    }
+
+    template <typename RowFn>
+    void parallelRows(S32 height, RowFn&& fn)
+    {
+        const U32 nthreads = std::min<U32>(8u, std::max<U32>(1u, std::thread::hardware_concurrency()));
+        if (nthreads <= 1u || height < 16)
+        {
+            fn(0, height);
+            return;
+        }
+        std::vector<std::thread> workers;
+        workers.reserve(nthreads);
+        for (U32 t = 0; t < nthreads; ++t)
+        {
+            const S32 y0 = static_cast<S32>((static_cast<U64>(t) * height) / nthreads);
+            const S32 y1 = static_cast<S32>((static_cast<U64>(t + 1) * height) / nthreads);
+            workers.emplace_back([&, y0, y1]() { fn(y0, y1); });
+        }
+        for (std::thread& w : workers) w.join();
+    }
+
+    std::vector<U8> generateLocalWeatherRGBA8(S32 size)
+    {
+        std::vector<U8> px((size_t)size * (size_t)size * 4u, 255);
+        parallelRows(size, [&](S32 y0, S32 y1)
+        {
+            for (S32 y = y0; y < y1; ++y)
+            {
+                const F32 v = ((F32)y + 0.5f) / (F32)size;
+                for (S32 x = 0; x < size; ++x)
+                {
+                    const F32 u = ((F32)x + 0.5f) / (F32)size;
+                    const glm::vec3 point(u, v, 0.f);
+                    const F32 g = glslSmoothstep(1.0f, 1.4f, getWorleyFbmCpu(point + glm::vec3(0.5f), 8.f, 0.4f, 2.f, 0.95f, 4));
+                    const F32 low_worley = glslSmoothstep(0.8f, 1.4f, getWorleyFbmCpu(point, 16.f, 0.4f, 2.f, 0.95f, 4));
+                    const F32 r = llclamp(low_worley - g, 0.f, 1.f);
+                    const F32 b = glslSmoothstep(-0.5f, 0.5f, getPerlinNoiseCpu(point, glm::vec3(6.f, 12.f, 1.f), 8));
+                    const size_t idx = ((size_t)y * (size_t)size + (size_t)x) * 4u;
+                    px[idx + 0] = quantizeUnorm8(r);
+                    px[idx + 1] = quantizeUnorm8(g);
+                    px[idx + 2] = quantizeUnorm8(b);
+                    px[idx + 3] = 255u;
+                }
+            }
+        });
+        return px;
+    }
+
+    std::vector<U8> generateTurbulenceRGBA8(S32 size)
+    {
+        std::vector<U8> px((size_t)size * (size_t)size * 4u, 255);
+        const glm::vec3 frequency(12.f);
+        constexpr S32 octaveCount = 3;
+        auto perlin = [&](const glm::vec3& p) { return getPerlinNoiseCpu(p, frequency, octaveCount); };
+        auto perlin3d = [&](const glm::vec3& p) -> glm::vec3
+        {
+            return glm::vec3(
+                perlin(p),
+                perlin(glm::vec3(p.y, p.z, p.x) + glm::vec3(-19.1f, 33.4f, 47.2f)),
+                perlin(glm::vec3(p.z, p.x, p.y) + glm::vec3(74.2f, -124.5f, 99.4f)));
+        };
+        parallelRows(size, [&](S32 y0, S32 y1)
+        {
+            constexpr F32 delta = 0.1f;
+            constexpr F32 divisor = 1.f / (2.f * delta);
+            const glm::vec3 dx(delta, 0.f, 0.f);
+            const glm::vec3 dy(0.f, delta, 0.f);
+            const glm::vec3 dz(0.f, 0.f, delta);
+            for (S32 y = y0; y < y1; ++y)
+            {
+                const F32 v = ((F32)y + 0.5f) / (F32)size;
+                for (S32 x = 0; x < size; ++x)
+                {
+                    const F32 u = ((F32)x + 0.5f) / (F32)size;
+                    const glm::vec3 point(u, v, 0.f);
+                    const glm::vec3 px0 = perlin3d(point - dx);
+                    const glm::vec3 px1 = perlin3d(point + dx);
+                    const glm::vec3 py0 = perlin3d(point - dy);
+                    const glm::vec3 py1 = perlin3d(point + dy);
+                    const glm::vec3 pz0 = perlin3d(point - dz);
+                    const glm::vec3 pz1 = perlin3d(point + dz);
+                    const F32 cx = py1.z - py0.z - pz1.y + pz0.y;
+                    const F32 cy = pz1.x - pz0.x - px1.z + px0.z;
+                    const F32 cz = px1.y - px0.y - py1.x + py0.x;
+                    const glm::vec3 vec = glm::vec3(cx, cy, cz) * divisor;
+                    const F32 len = glm::length(vec);
+                    const glm::vec3 n = (len > 1e-12f) ? (vec / len) : glm::vec3(0.f, 0.f, 1.f);
+                    const glm::vec3 rgb = 0.5f * n + 0.5f;
+                    const size_t idx = ((size_t)y * (size_t)size + (size_t)x) * 4u;
+                    px[idx + 0] = quantizeUnorm8(rgb.r);
+                    px[idx + 1] = quantizeUnorm8(rgb.g);
+                    px[idx + 2] = quantizeUnorm8(rgb.b);
+                    px[idx + 3] = 255u;
+                }
+            }
+        });
+        return px;
+    }
+
+    bool loadProceduralRGBAsRGBA8(const char* filename, S32 size, std::vector<U8>& out_rgba)
+    {
+        if (!gDirUtilp || size <= 0)
+        {
+            return false;
+        }
+        const std::string path = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "wolfnoise", filename);
+        if (path.empty())
+        {
+            return false;
+        }
+        llifstream in(path.c_str(), std::ios::binary);
+        if (!in.is_open())
+        {
+            return false;
+        }
+        const size_t rgb_bytes = static_cast<size_t>(size) * static_cast<size_t>(size) * 3u;
+        std::vector<U8> rgb(rgb_bytes);
+        in.read(reinterpret_cast<char*>(rgb.data()), static_cast<std::streamsize>(rgb_bytes));
+        if (!in || static_cast<size_t>(in.gcount()) != rgb_bytes || in.peek() != std::ifstream::traits_type::eof())
+        {
+            return false;
+        }
+        const size_t pixel_count = static_cast<size_t>(size) * static_cast<size_t>(size);
+        out_rgba.resize(pixel_count * 4u);
+        for (size_t i = 0; i < pixel_count; ++i)
+        {
+            out_rgba[i * 4u + 0] = rgb[i * 3u + 0];
+            out_rgba[i * 4u + 1] = rgb[i * 3u + 1];
+            out_rgba[i * 4u + 2] = rgb[i * 3u + 2];
+            out_rgba[i * 4u + 3] = 255u;
+        }
+        return true;
     }
 
     /** Source: three MathUtils.js:63-67 lerp */
@@ -583,7 +908,7 @@ struct Clouds::Impl
     // programs per quality (0..3): the clouds pass, its resolve (temporal upscale), the shadow pass, its resolve
     std::unique_ptr<LLGLSLShader> clouds[4], cloudsResolve[4], shadow[4], shadowResolve[4];
     bool tried[4] = { false, false, false, false };
-    std::unique_ptr<LLGLSLShader> procShape, procShapeDetail, procLocalWeather, procTurbulence;
+    std::unique_ptr<LLGLSLShader> procShape, procShapeDetail;
 
     // procedural textures (CloudShape, CloudShapeDetail, LocalWeather, Turbulence)
     Tex shapeTex, shapeDetailTex, localWeatherTex, turbulenceTex;
@@ -790,7 +1115,7 @@ struct Clouds::Impl
     {
         if (proceduralDone) return true;
         if (proceduralFailed) return false;   // tried once this GL session (release() clears it)
-        if (!procShape || !procShapeDetail || !procLocalWeather || !procTurbulence) return false;
+        if (!procShape || !procShapeDetail) return false;
         LLGLDepthTest depth(GL_FALSE, GL_FALSE);
         LLGLDisable blend(GL_BLEND);
         LLGLDisable cull(GL_CULL_FACE);
@@ -812,34 +1137,51 @@ struct Clouds::Impl
             return ok;
         };
         // 2D: RGBA (RGBA8), mipmapped LinearMipMapLinear / Linear, Repeat (ProceduralTexture.ts:59-70)
-        auto render2D = [&](LLGLSLShader& sh, Tex& t, S32 size)
+        // Baked on CPU and uploaded once so GPU drivers never have to SPIR-V JIT large inlined Perlin curl graphs.
+        auto uploadProcedural2D = [&](Tex& t, S32 size, const std::vector<U8>& pixels) -> bool
         {
             alloc(t, GL_TEXTURE_2D, GL_RGBA8, size, size, 1, GL_REPEAT, GL_LINEAR_MIPMAP_LINEAR);
-            sh.bind();
-            u1f(sh, "layer", 0.f);
-            const bool ok = fbo.bind({ { &t, 0 } });
-            if (ok) drawScreen(size, size);
-            sh.unbind();
             if (gGLManager.mIsNativeVulkan)
             {
-                WolfVkNative::unbindLayerTarget();
-                if (LLImageGL::sWolfVkNativeStore) LLImageGL::sWolfVkNativeStore->generateMipmaps(t.id);
+                if (!LLImageGL::sWolfVkNativeStore) return false;
+                if (!LLImageGL::sWolfVkNativeStore->uploadSubImage2D(t.id, 0, 0, 0, size, size, size, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data(), false))
+                {
+                    return false;
+                }
+                LLImageGL::sWolfVkNativeStore->generateMipmaps(t.id);
+                return true;
             }
-            else
-            {
-                LLTexUnit* unit = gGL.getTexUnit(0);
-                unit->unbind(LLTexUnit::TT_TEXTURE);
-                unit->activate();
-                glBindTexture(GL_TEXTURE_2D, t.id);
-                glGenerateMipmap(GL_TEXTURE_2D);   // texture.generateMipmaps = true (:64)
-                glBindTexture(GL_TEXTURE_2D, 0);
-            }
-            return ok;
+            LLTexUnit* unit = gGL.getTexUnit(0);
+            unit->unbind(LLTexUnit::TT_TEXTURE);
+            unit->activate();
+            glBindTexture(GL_TEXTURE_2D, t.id);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            glGenerateMipmap(GL_TEXTURE_2D);   // texture.generateMipmaps = true (:64)
+            glBindTexture(GL_TEXTURE_2D, 0);
+            return true;
         };
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<U8> local_weather_px;
+        const bool lw_from_disk = loadProceduralRGBAsRGBA8("wolf_localweather_512.rgb", LOCAL_WEATHER_SIZE, local_weather_px);
+        if (!lw_from_disk)
+        {
+            local_weather_px = generateLocalWeatherRGBA8(LOCAL_WEATHER_SIZE);
+        }
+        std::vector<U8> turbulence_px;
+        const bool tb_from_disk = loadProceduralRGBAsRGBA8("wolf_turbulence_128.rgb", TURBULENCE_SIZE, turbulence_px);
+        if (!tb_from_disk)
+        {
+            turbulence_px = generateTurbulenceRGBA8(TURBULENCE_SIZE);
+        }
+        const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        LL_INFOS("WolfEnv") << "cloud 2D noise ready (localWeather=" << (lw_from_disk ? "disk" : "cpu")
+                            << ", turbulence=" << (tb_from_disk ? "disk" : "cpu")
+                            << ") in " << load_ms << " ms" << LL_ENDL;
+
         const bool ok = render3D(*procShape, shapeTex, CLOUD_SHAPE_TEXTURE_SIZE)
                      && render3D(*procShapeDetail, shapeDetailTex, CLOUD_SHAPE_DETAIL_TEXTURE_SIZE)
-                     && render2D(*procLocalWeather, localWeatherTex, LOCAL_WEATHER_SIZE)
-                     && render2D(*procTurbulence, turbulenceTex, TURBULENCE_SIZE);
+                     && uploadProcedural2D(localWeatherTex, LOCAL_WEATHER_SIZE, local_weather_px)
+                     && uploadProcedural2D(turbulenceTex, TURBULENCE_SIZE, turbulence_px);
         if (gGLManager.mIsNativeVulkan) WolfVkNative::unbindLayerTarget();
         else glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (!ok)
@@ -1325,11 +1667,9 @@ bool Clouds::loadShaders(S32 shader_level)
     std::map<std::string, std::string> none;
     m.procShape.reset(m.make("WolfTk Cloud Shape", "wolftk/proceduralV.glsl", "wolftk/cloudShapeF.glsl", none));
     m.procShapeDetail.reset(m.make("WolfTk Cloud Shape Detail", "wolftk/proceduralV.glsl", "wolftk/cloudShapeDetailF.glsl", none));
-    m.procLocalWeather.reset(m.make("WolfTk Local Weather", "wolftk/proceduralV.glsl", "wolftk/localWeatherF.glsl", none));
-    m.procTurbulence.reset(m.make("WolfTk Turbulence", "wolftk/proceduralV.glsl", "wolftk/turbulenceF.glsl", none));
     // the presets the viewer's tiers use are built now (Wolf tier 2 = medium, tier 3 = high); low and ultra when asked
     const bool ok = m.ensureQuality(1) && m.ensureQuality(2);
-    m.loaded = ok && m.procShape && m.procShapeDetail && m.procLocalWeather && m.procTurbulence;
+    m.loaded = ok && m.procShape && m.procShapeDetail;
     return m.loaded;
 }
 
@@ -1344,7 +1684,7 @@ void Clouds::unloadShaders()
         }
         m.tried[q] = false;
     }
-    for (std::unique_ptr<LLGLSLShader>* p : { &m.procShape, &m.procShapeDetail, &m.procLocalWeather, &m.procTurbulence })
+    for (std::unique_ptr<LLGLSLShader>* p : { &m.procShape, &m.procShapeDetail })
     {
         if (*p) { (*p)->unload(); p->reset(); }
     }

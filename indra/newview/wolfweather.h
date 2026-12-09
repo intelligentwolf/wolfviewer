@@ -17,6 +17,7 @@
 #ifndef WOLF_WEATHER_H
 #define WOLF_WEATHER_H
 
+#include <map>
 #include <string>
 #include <vector>   // <WolfViewer 2026-09-18/> the roof grid
 
@@ -396,6 +397,24 @@ private:
     F64  mCoverPendingSince = 0.0;
     U32  mCoverPendingSweep = 0;
     U32  mSweepCount = 0;
+    // <WolfViewer 2026-12-08> #1258 Persist per-region ground snow/wetness across logoff/teleports.
+    struct SavedSurfaceState
+    {
+        F32 mSnowCover = 0.f;
+        F32 mRainWetness = 0.f;
+        F64 mSavedEpoch = 0.0;
+    };
+    void loadSurfaceCache();
+    void saveSurfaceCache(U64 handle, F32 snow_cover, F32 rain_wetness, bool flush_disk);
+    bool mSurfaceCacheLoaded = false;
+    std::map<U64, SavedSurfaceState> mSavedSurfaces;
+    F64  mNextSurfaceFlush = 0.0;
+    F32  mLastFlushedSnow = -1.f;
+    F32  mLastFlushedWet = -1.f;
+    U64  mSeededRegion = 0;
+    U64  mSeedWaitingRegion = 0;
+    F64  mSeedWaitSince = 0.0;
+    U32  mSeedWaitSweep = 0;
     WolfRoofGrid mIndoorRoof;              // <WolfViewer 2026-10-04/> the roof over the camera
     F32  mIndoors = 0.f;                   // 0 outdoors .. 1 under a roof, eased
     F64  mIndoorLast = 0.0;

@@ -283,17 +283,8 @@ uniform float wolf_paint_mode[6];  // per slot (WolfTerrainPaint::SLOTS): 0 foll
 uniform float wolf_paint_tile[6];  // per slot: metres per repeat (world grid)
 uniform float wolf_paint_offx[6];  // per slot: region origin mod tile (metres)
 uniform float wolf_paint_offy[6];
-vec4 wolfPaintSample(int slot, vec2 uv, vec2 ddx, vec2 ddy, bool hexLook)
+vec4 wolfPaintSample(int slot, vec2 uv, vec2 ddx, vec2 ddy)
 {
-    if (hexLook)
-    {
-        if (slot == 0) return wsDetail(wolfPaintTex0, uv, ddx, ddy, 1.0);
-        if (slot == 1) return wsDetail(wolfPaintTex1, uv, ddx, ddy, 1.0);
-        if (slot == 2) return wsDetail(wolfPaintTex2, uv, ddx, ddy, 1.0);
-        if (slot == 3) return wsDetail(wolfPaintTex3, uv, ddx, ddy, 1.0);
-        if (slot == 4) return wsDetail(wolfPaintTex4, uv, ddx, ddy, 1.0);
-        return wsDetail(wolfPaintTex5, uv, ddx, ddy, 1.0);
-    }
     if (slot == 0) return textureGrad(wolfPaintTex0, uv, ddx, ddy);
     if (slot == 1) return textureGrad(wolfPaintTex1, uv, ddx, ddy);
     if (slot == 2) return textureGrad(wolfPaintTex2, uv, ddx, ddy);
@@ -366,7 +357,7 @@ vec3 wolfTerrainPaint(vec3 ground, vec2 region_xy)
         bool world = wolf_paint_mode[k] > 0.5;
         float tile = max(wolf_paint_tile[k], 0.01);
         vec2 uvWorld = (region_xy + vec2(wolf_paint_offx[k], wolf_paint_offy[k])) / tile;
-        vec4 c = wolfPaintSample(k, world ? uvWorld : uvRoad, world ? dwx / tile : dRx, world ? dwy / tile : dRy, world && (wolf_terrain_look > 0.5));
+        vec4 c = wolfPaintSample(k, world ? uvWorld : uvRoad, world ? dwx / tile : dRx, world ? dwy / tile : dRy);
         // The texture's own alpha is respected on top of the stroke's opacity in the weight.
         float a = pw[k] * c.a;
         acc += a * c.rgb;

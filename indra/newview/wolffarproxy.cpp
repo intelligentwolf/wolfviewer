@@ -19,6 +19,7 @@
 #include "wolffarproxy.h"
 
 #include "llagent.h"
+#include "llagentcamera.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
 #include "lldrawable.h"
@@ -797,7 +798,9 @@ void WolfFarProxy::computeFades()
 {
     static LLCachedControl<F32> distance(gSavedSettings, "WolfFarProxyDistance", 512.f);
     const F32 near_m = llclamp((F32)distance, DISTANCE_MIN_M, DISTANCE_MAX_M);
+    const F32 stream_near_m = llclamp(llmin(gAgentCamera.mDrawDistance, 512.f) - HYSTERESIS_M, 64.f, near_m);
     const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
+    const LLVector3 avatar = gAgent.getPositionAgent();
     LLWorld* world = LLWorld::getInstance();
     const F64 now = LLFrameTimer::getElapsedSeconds();
     // the dissolve runs on the clock: a long frame (a hitch, a teleport) moves it one step at most
@@ -827,28 +830,34 @@ void WolfFarProxy::computeFades()
         r.mRegionp = regionp;
         r.mOriginAgent = regionp->getOriginAgent();
         const LLVector3 local = cam - r.mOriginAgent;
+        const LLVector3 av_local = avatar - r.mOriginAgent;
         const F32 cell = (F32)m.mCellM;
         bool region_hides = false;
         for (U32 cy = 0; cy < m.mSide; ++cy)
         {
             const F32 y0 = (F32)cy * cell;
             const F32 dy = llmax(y0 - local.mV[VY], 0.f, local.mV[VY] - (y0 + cell));
+            const F32 ady = llmax(y0 - av_local.mV[VY], 0.f, av_local.mV[VY] - (y0 + cell));
             for (U32 cx = 0; cx < m.mSide; ++cx)
             {
                 const U32 c = cy * m.mSide + cx;
                 const F32 x0 = (F32)cx * cell;
                 const F32 dx = llmax(x0 - local.mV[VX], 0.f, local.mV[VX] - (x0 + cell));
+                const F32 adx = llmax(x0 - av_local.mV[VX], 0.f, av_local.mV[VX] - (x0 + cell));
                 // a cell with no proxy triangles has no height of its own: the distance on the ground decides
                 const F32 dz = m.mCellZMin[c] > m.mCellZMax[c] ? 0.f
                     : llmax(m.mCellZMin[c] - local.mV[VZ], 0.f, local.mV[VZ] - m.mCellZMax[c]);
+                const F32 adz = m.mCellZMin[c] > m.mCellZMax[c] ? 0.f
+                    : llmax(m.mCellZMin[c] - av_local.mV[VZ], 0.f, av_local.mV[VZ] - m.mCellZMax[c]);
                 const F32 d = sqrtf(dx * dx + dy * dy + dz * dz);
-                // which side the cell is on changes only outside the HYSTERESIS_M ring, so a camera that stands
-                // still (or sways) leaves every cell where it is and nothing is mid-dissolve
-                if (d >= near_m + HYSTERESIS_M)
+                const F32 d_av = sqrtf(adx * adx + ady * ady + adz * adz);
+                // Keep the baked HLOD proxy active both far from the camera AND wherever the simulator
+                // has culled real objects away from the avatar (e.g. panning across a 12x12 varregion).
+                if (d >= near_m + HYSTERESIS_M || d_av >= stream_near_m + HYSTERESIS_M)
                 {
                     r.mFar[c] = 1;
                 }
-                else if (d <= near_m)
+                else if (d <= near_m && d_av <= stream_near_m)
                 {
                     r.mFar[c] = 0;
                 }

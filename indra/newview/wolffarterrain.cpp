@@ -27,6 +27,7 @@
 #include "llagentcamera.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
+#include "llfloaterreg.h"
 #include "llimage.h"
 #include "llrender.h"
 #include "llvertexbuffer.h"
@@ -86,6 +87,14 @@ namespace
     }
 
     F32 tileMetres(S32 z) { return (F32)(CELL_M << (z - 1)); }
+
+    bool landBuilderFloaterOpen()
+    {
+        return LLFloaterReg::instanceVisible("wolf_roads")
+            || LLFloaterReg::instanceVisible("wolf_tunnels")
+            || LLFloaterReg::instanceVisible("wolf_terraform")
+            || LLFloaterReg::instanceVisible("wolf_track");
+    }
 }
 
 bool WolfFarTerrain::enabled()
@@ -105,6 +114,78 @@ WolfFarTerrain::~WolfFarTerrain()
 bool WolfFarTerrain::coversCell(U32 x, U32 y) const
 {
     return mCovered.count(to_region_handle(x, y)) > 0;
+}
+
+bool WolfFarTerrain::sampleHeightGlobal(F64 gx, F64 gy, F32& out_z) const
+{
+    S32 best_z = Z_MAX + 1;
+    F32 best_height = 0.f;
+    for (const auto& kv : mPieces)
+    {
+        const Piece& p = kv.second;
+        if (p.mState != Piece::READY || p.mHeights.size() != (size_t)(N * N))
+        {
+            continue;
+        }
+        const F64 rx0 = (F64)p.mRegionX * CELL_M;
+        const F64 ry0 = (F64)p.mRegionY * CELL_M;
+        const F64 rx1 = (F64)(p.mRegionX + p.mRegionW) * CELL_M;
+        const F64 ry1 = (F64)(p.mRegionY + p.mRegionH) * CELL_M;
+        if (gx < rx0 || gx > rx1 || gy < ry0 || gy > ry1)
+        {
+            continue;
+        }
+        const S32 z = std::get<2>(kv.first);
+        if (z >= best_z)
+        {
+            continue;
+        }
+        const F64 size = tileMetres(z);
+        const F64 tx0 = (F64)std::get<3>(kv.first) * CELL_M;
+        const F64 ty0 = (F64)std::get<4>(kv.first) * CELL_M;
+        if (gx < tx0 || gx > tx0 + size || gy < ty0 || gy > ty0 + size)
+        {
+            continue;
+        }
+        const F32 fx = llclamp((F32)((gx - tx0) / size * (N - 1)), 0.f, (F32)(N - 1));
+        const F32 fy = llclamp((F32)((gy - ty0) / size * (N - 1)), 0.f, (F32)(N - 1));
+        const S32 i0 = llclamp((S32)floorf(fx), 0, N - 2);
+        const S32 j0 = llclamp((S32)floorf(fy), 0, N - 2);
+        const F32 u = llclamp(fx - (F32)i0, 0.f, 1.f);
+        const F32 w = llclamp(fy - (F32)j0, 0.f, 1.f);
+        const F32 wts[4] = { (1.f - u) * (1.f - w), u * (1.f - w), (1.f - u) * w, u * w };
+        const S16 hs[4] = {
+            p.mHeights[j0 * N + i0],
+            p.mHeights[j0 * N + i0 + 1],
+            p.mHeights[(j0 + 1) * N + i0],
+            p.mHeights[(j0 + 1) * N + i0 + 1]
+        };
+        F32 hsum = 0.f;
+        F32 wsum = 0.f;
+        for (S32 k = 0; k < 4; ++k)
+        {
+            if (hs[k] != ELEV_NO_DATA)
+            {
+                hsum += wts[k] * ((F32)hs[k] * 0.25f);
+                wsum += wts[k];
+            }
+        }
+        if (wsum > 0.f)
+        {
+            const F32 h = hsum / wsum;
+            if (std::isfinite(h))
+            {
+                best_z = z;
+                best_height = h;
+            }
+        }
+    }
+    if (best_z <= Z_MAX)
+    {
+        out_z = best_height;
+        return true;
+    }
+    return false;
 }
 
 void WolfFarTerrain::clearAll()
@@ -311,13 +392,16 @@ void WolfFarTerrain::refresh()
 {
     LLViewerRegion* agent_region = gAgent.getRegion();
     const F64 now = LLFrameTimer::getElapsedSeconds();
-    if (!enabled() || !agent_region || !WolfAltitudeSky::agentFlying() || WolfAltitudeSky::cameraAltitude() < MIN_HEIGHT_M)
+    const bool builder_open = landBuilderFloaterOpen();
+    const bool high_flight = WolfAltitudeSky::agentFlying() && WolfAltitudeSky::cameraAltitude() >= MIN_HEIGHT_M;
+    if (!enabled() || !agent_region || (!builder_open && !high_flight))
     {
         clearAll();
         return;
     }
     const LLVector3d cam = gAgentCamera.getCameraPositionGlobal();
-    const F32 far_clip = LLViewerCamera::getInstance()->getFar();
+    const F32 far_clip = builder_open ? llmax(LLViewerCamera::getInstance()->getFar(), agent_region->getWidth() * 1.5f)
+                                      : LLViewerCamera::getInstance()->getFar();
     const F32 height = llmax(0.f, (F32)cam.mdV[VZ] - agent_region->getWaterHeight());
     const F32 reach = sqrtf(llmax(0.f, far_clip * far_clip - height * height));   // as WolfFarGround
     if (reach < (F32)CELL_M)

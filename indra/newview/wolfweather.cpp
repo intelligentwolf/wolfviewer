@@ -30,6 +30,9 @@
 
 #include "llagent.h"
 #include "lldate.h"         // [HURRICANE 2026-10-29/] the storm's wall clock
+#include "lldir.h"          // <WolfViewer 2026-12-08/> #1258 user_settings surface cache
+#include "llfile.h"         // <WolfViewer 2026-12-08/> #1258 atomic file save
+#include "llsdserialize.h"  // <WolfViewer 2026-12-08/> #1258 XML surface cache
 #include "wolfframegovernor.h"   // [HURRICANE 2026-10-30/] the frame budget
 #include "llframetimer.h"
 #include "llimagegl.h"       // <WolfViewer 2026-09-18/> the roof grid texture
@@ -581,6 +584,10 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
 WolfWeather::WolfWeather() {}
 WolfWeather::~WolfWeather()
 {
+    if (mCoverRegion != 0 && mSeededRegion == mCoverRegion && gDirUtilp)
+    {
+        saveSurfaceCache(mCoverRegion, mSnowCover, mRainWetness, true);
+    }
     if (WolfObjectSweep::instanceExists())
     {
         WolfObjectSweep::instance().cancel(this);   // [FAR DRAW PERF 2026-11-14/]
@@ -1000,8 +1007,112 @@ bool WolfWeather::sheltered(F32 landing_z, F32 ground_z)
     return landing_z > -1e8f && landing_z > ground_z + SHELTER_HEADROOM_M;
 }
 
+void WolfWeather::loadSurfaceCache()
+{
+    if (mSurfaceCacheLoaded) return;
+    mSurfaceCacheLoaded = true;
+    if (!gDirUtilp) return;
+
+    const std::string path = gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS, "wolf_surface_weather.xml");
+    llifstream file(path.c_str(), std::ios::in | std::ios::binary);
+    if (!file.is_open()) return;
+
+    LLSD data;
+    if (LLSDParser::PARSE_FAILURE == LLSDSerialize::fromXML(data, file, false) || !data.isMap()) return;
+
+    for (LLSD::map_const_iterator it = data.beginMap(); it != data.endMap(); ++it)
+    {
+        const U64 handle = std::strtoull(it->first.c_str(), nullptr, 10);
+        if (handle == 0 || !it->second.isMap()) continue;
+        SavedSurfaceState st;
+        st.mSnowCover = llclamp((F32)it->second["snow_cover"].asReal(), 0.f, 1.f);
+        st.mRainWetness = llclamp((F32)it->second["rain_wetness"].asReal(), 0.f, 1.f);
+        st.mSavedEpoch = it->second["saved_at"].asReal();
+        if (std::isfinite(st.mSavedEpoch) && st.mSavedEpoch > 0.0)
+        {
+            mSavedSurfaces[handle] = st;
+        }
+    }
+}
+
+void WolfWeather::saveSurfaceCache(U64 handle, F32 snow_cover, F32 rain_wetness, bool flush_disk)
+{
+    loadSurfaceCache();
+    if (handle != 0)
+    {
+        SavedSurfaceState& st = mSavedSurfaces[handle];
+        st.mSnowCover = llclamp(snow_cover, 0.f, 1.f);
+        st.mRainWetness = llclamp(rain_wetness, 0.f, 1.f);
+        st.mSavedEpoch = LLDate::now().secondsSinceEpoch();
+
+        constexpr size_t MAX_SAVED_REGIONS = 32;
+        while (mSavedSurfaces.size() > MAX_SAVED_REGIONS)
+        {
+            auto oldest = mSavedSurfaces.begin();
+            for (auto it = mSavedSurfaces.begin(); it != mSavedSurfaces.end(); ++it)
+            {
+                if (it->second.mSavedEpoch < oldest->second.mSavedEpoch)
+                {
+                    oldest = it;
+                }
+            }
+            if (oldest->first == handle && mSavedSurfaces.size() > 1)
+            {
+                // Avoid evicting the handle just saved; pick next oldest if needed
+                auto alt = oldest;
+                for (auto it = mSavedSurfaces.begin(); it != mSavedSurfaces.end(); ++it)
+                {
+                    if (it->first != handle && (alt->first == handle || it->second.mSavedEpoch < alt->second.mSavedEpoch))
+                    {
+                        alt = it;
+                    }
+                }
+                oldest = alt;
+            }
+            mSavedSurfaces.erase(oldest);
+        }
+    }
+
+    if (!flush_disk || !gDirUtilp) return;
+
+    LLSD out = LLSD::emptyMap();
+    for (const auto& kv : mSavedSurfaces)
+    {
+        LLSD entry = LLSD::emptyMap();
+        entry["snow_cover"] = (F64)kv.second.mSnowCover;
+        entry["rain_wetness"] = (F64)kv.second.mRainWetness;
+        entry["saved_at"] = kv.second.mSavedEpoch;
+        out[llformat("%llu", (unsigned long long)kv.first)] = entry;
+    }
+
+    const std::string path = gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS, "wolf_surface_weather.xml");
+    const std::string tmp = path + ".tmp";
+    {
+        llofstream ofs(tmp.c_str(), std::ios::out | std::ios::binary);
+        if (!ofs.is_open()) return;
+        LLSDSerialize::toPrettyXML(out, ofs);
+        if (!ofs.good())
+        {
+            ofs.close();
+            LLFile::remove(tmp, ENOENT);
+            return;
+        }
+    }
+    LLFile::remove(path, ENOENT);
+    if (LLFile::rename(tmp, path) != 0)
+    {
+        LLFile::remove(tmp, ENOENT);
+        return;
+    }
+
+    mLastFlushedSnow = llclamp(snow_cover, 0.f, 1.f);
+    mLastFlushedWet = llclamp(rain_wetness, 0.f, 1.f);
+    mNextSurfaceFlush = LLFrameTimer::getElapsedSeconds() + 15.0;
+}
+
 void WolfWeather::updateSnowCover(F64 now)
 {
+    loadSurfaceCache();
     const F32 dt = mCoverLast > 0.0 ? (F32)llclamp(now - mCoverLast, 0.0, 0.5) : 0.f;
     mCoverLast = now;
     const bool snowing = mActive.mKind == WolfWeatherProfile::SNOW && mSource.notNull() && !mSource->isDead();
@@ -1093,6 +1204,10 @@ void WolfWeather::updateSnowCover(F64 now)
     const U64 handle = regionp ? regionp->getHandle() : 0;
     if (handle != mCoverRegion)
     {
+        if (mCoverRegion != 0 && mSeededRegion == mCoverRegion)
+        {
+            saveSurfaceCache(mCoverRegion, mSnowCover, mRainWetness, true);
+        }
         if (mSnowCover <= 0.f && mRainWetness <= 0.f && mAvatarSnow <= 0.f)
         {
             mCoverRegion = handle;   // nothing on the ground to carry or clear
@@ -1134,12 +1249,105 @@ void WolfWeather::updateSnowCover(F64 now)
         if (mSnowCover <= 0.f && mRainWetness <= 0.f) return;
         LL_INFOS("WolfWeather") << "surface weather kept after region change" << LL_ENDL;
     }
+
+    // <WolfViewer 2026-12-08> #1258 Restore or seed region snow/wetness after login/teleport once weather.php & sweep settle.
+    if (handle == 0)
+    {
+        mSeededRegion = 0;
+        mSeedWaitingRegion = 0;
+    }
+    else if (handle != mSeededRegion)
+    {
+        if (mSeedWaitingRegion != handle)
+        {
+            mSeedWaitingRegion = handle;
+            mSeedWaitSince = now;
+            mSeedWaitSweep = mSweepCount;
+        }
+        const bool answered = !WolfGrid::showsWolfRegionWeather() || rw.answeredThisVisit();
+        const bool swept = mSweepCount > mSeedWaitSweep;
+        if ((answered && swept) || (now - mSeedWaitSince >= COVER_SETTLE_MAX_SECS))
+        {
+            mSeededRegion = handle;
+            F32 seeded_snow = 0.f;
+            F32 seeded_wet = 0.f;
+            F32 srv_snow = 0.f;
+            const bool has_server_snow = usingSharedEnvironment() && rw.serverSnowCover(srv_snow);
+            if (has_server_snow)
+            {
+                seeded_snow = srv_snow;
+            }
+            if (auto it = mSavedSurfaces.find(handle); it != mSavedSurfaces.end())
+            {
+                const F64 elapsed = llmax(0.0, LLDate::now().secondsSinceEpoch() - it->second.mSavedEpoch);
+                if (!has_server_snow && elapsed <= 86400.0)
+                {
+                    const F32 sim_dt = (F32)llmin(elapsed, 7200.0);
+                    if (raining && !above_snow_line)
+                    {
+                        seeded_snow = llmax(0.f, it->second.mSnowCover - sim_dt / 20.f);
+                    }
+                    else if (snowing)
+                    {
+                        seeded_snow = snowCoverStep(it->second.mSnowCover, true, mActive.mLevel, sim_dt, hold_cold, 1.f);
+                    }
+                    else if (hold_cold)
+                    {
+                        seeded_snow = it->second.mSnowCover;
+                    }
+                    else
+                    {
+                        seeded_snow = snowCoverStep(it->second.mSnowCover, false, mActive.mLevel, sim_dt, false, 1.f);
+                    }
+                }
+                if (elapsed <= 3600.0)
+                {
+                    seeded_wet = (raining && !above_snow_line)
+                                 ? it->second.mRainWetness
+                                 : llmax(0.f, it->second.mRainWetness - (F32)elapsed / 200.f);
+                }
+            }
+            else if (!has_server_snow && snowing && rw.autoEnvWeather() && usingSharedEnvironment())
+            {
+                seeded_snow = 1.0f;
+            }
+
+            if (has_server_snow)
+            {
+                mSnowCover = seeded_snow;
+                next_cover = seeded_snow;
+            }
+            else if (seeded_snow > mSnowCover)
+            {
+                mSnowCover = seeded_snow;
+                next_cover = llmax(next_cover, seeded_snow);
+            }
+            if (seeded_wet > mRainWetness)
+            {
+                mRainWetness = seeded_wet;
+                next_wetness = llmax(next_wetness, seeded_wet);
+            }
+            LL_INFOS("WolfWeather") << "seeded region snow cover " << (S32)(mSnowCover * 100.f)
+                                    << "% for handle " << handle << LL_ENDL;
+        }
+    }
     // </WolfViewer>
 
     const F32 before = mSnowCover;
     mSnowCover = next_cover;
     mRainWetness = next_wetness;
     mAvatarSnow = next_avatar_snow;
+    if (mCoverRegion != 0 && mSeededRegion == mCoverRegion && now >= mNextSurfaceFlush)
+    {
+        const bool changed = fabsf(mSnowCover - mLastFlushedSnow) >= 0.02f
+                          || fabsf(mRainWetness - mLastFlushedWet) >= 0.02f
+                          || ((mSnowCover <= 0.001f || mSnowCover >= 0.999f)
+                              && fabsf(mSnowCover - mLastFlushedSnow) > 1e-4f);
+        if (changed)
+        {
+            saveSurfaceCache(mCoverRegion, mSnowCover, mRainWetness, true);
+        }
+    }
     if ((mSnowCover > 0.f || mRainWetness > 0.f) && gAgent.getRegion()) updateShelter();
     if ((S32)(mSnowCover * 10.f) != (S32)(before * 10.f))
     {

@@ -30,6 +30,8 @@
 #include "llcheckboxctrl.h"
 #include "llcombobox.h"
 #include "llcoros.h"
+#include "lldir.h"
+#include "llenvironment.h"
 #include "lleventcoro.h"
 #include "llfloaterreg.h"
 #include "llfloatertools.h"
@@ -40,6 +42,7 @@
 #include "llinventorymodel.h"
 #include "lllightconstants.h"
 #include "llpanel.h"
+#include "llparcel.h"
 #include "llrender.h"
 #include "llscrollcontainer.h"
 #include "llselectmgr.h"
@@ -52,17 +55,25 @@
 #include "lluictrlfactory.h"
 #include "llviewercamera.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
+#include "llviewerparcelmgr.h"
 #include "llviewerregion.h"
 #include "llviewerwindow.h"
+#include "llvoavatarself.h"
 #include "llvolume.h"
 #include "llvolumemessage.h"
 #include "llworld.h"
 #include "material_codes.h"
 #include "message.h"
+#include "pipeline.h"
+#include "rlvactions.h"
+#include "wolfadaptivedrawdistance.h"
 #include "wolfdigprogress.h"
+#include "wolffarterrain.h"
 #include "wolfgrid.h"
+#include "wolfmiddaysky.h"
 #include "wolfobjectprops.h"
 #include "wolfterraform.h"
 
@@ -95,9 +106,11 @@ namespace
         LLColor4 mColor = LLColor4::white;
         LLUUID mTexture = IMG_WHITE;
         U8 mShiny = 0;
+        bool mFullbright = false;
         F32 mGlow = 0.f;
         LLVector2 mRepeat = LLVector2(1.f, 1.f);
         bool mLight = false;
+        LLColor4 mLightColor = LLColor4(1.0f, 0.88f, 0.68f, 1.f);
         F32 mLightRadius = 12.f;
         F32 mLightIntensity = 1.f;
         std::string mName = "Wolf Road";
@@ -113,19 +126,110 @@ namespace
         const F32 mpg = land.getMetersPerGrid();
         const F32 patchM = mpg * (F32)land.getGridsPerPatchEdge();
         if (n <= 0 || patchM <= 0.f) return false;
-        for (S32 dj = 0; dj < 2; ++dj)
+        bool allPatchesReady = true;
+        for (S32 dj = 0; dj < 2 && allPatchesReady; ++dj)
         {
             for (S32 di = 0; di < 2; ++di)
             {
                 const S32 i = llclamp((S32)floorf((rx + (F32)di * mpg) / patchM), 0, n - 1);
                 const S32 j = llclamp((S32)floorf((ry + (F32)dj * mpg) / patchM), 0, n - 1);
                 const LLSurfacePatch* patch = land.findPatch(i, j);
-                if (!patch || !patch->getHasReceivedData()) return false;
+                if (!patch || !patch->getHasReceivedData())
+                {
+                    allPatchesReady = false;
+                    break;
+                }
             }
         }
-        groundZ = land.resolveHeightRegion(rx, ry);
         waterZ = rgn->getWaterHeight();
-        return std::isfinite(groundZ) && std::isfinite(waterZ);
+        if (allPatchesReady)
+        {
+            groundZ = land.resolveHeightRegion(rx, ry);
+            return std::isfinite(groundZ) && std::isfinite(waterZ);
+        }
+        const LLVector3d origin = rgn->getOriginGlobal();
+        F32 farZ = 0.f;
+        if (WolfFarTerrain::instanceExists()
+            && WolfFarTerrain::instance().sampleHeightGlobal(origin.mdV[VX] + (F64)rx, origin.mdV[VY] + (F64)ry, farZ))
+        {
+            groundZ = farZ;
+            return std::isfinite(groundZ) && std::isfinite(waterZ);
+        }
+        return false;
+    }
+
+    bool pickRoadGround(LLViewerRegion* rgn, S32 x, S32 y, LLVector3& out)
+    {
+        if (!rgn) return false;
+        const F32 w = rgn->getWidth();
+        LLVector3d g;
+        if (gViewerWindow->mousePointOnLandGlobal(x, y, &g, true))
+        {
+            const LLVector3 p = rgn->getPosRegionFromGlobal(g);
+            if (std::isfinite(p.mV[VX]) && std::isfinite(p.mV[VY]) && std::isfinite(p.mV[VZ])
+                && p.mV[VX] >= 0.f && p.mV[VY] >= 0.f && p.mV[VX] < w && p.mV[VY] < w)
+            {
+                const LLSurface& land = rgn->getLand();
+                const S32 n = land.getPatchesPerEdge();
+                const F32 mpg = land.getMetersPerGrid();
+                const F32 patchM = mpg * (F32)land.getGridsPerPatchEdge();
+                if (n > 0 && patchM > 0.f)
+                {
+                    const S32 pi = llclamp((S32)floorf(p.mV[VX] / patchM), 0, n - 1);
+                    const S32 pj = llclamp((S32)floorf(p.mV[VY] / patchM), 0, n - 1);
+                    const LLSurfacePatch* patch = land.findPatch(pi, pj);
+                    if (patch && patch->getHasReceivedData())
+                    {
+                        out = p;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        const LLVector3 dir = gViewerWindow->mouseDirectionGlobal(x, y);
+        const LLVector3d dirD(dir);
+        const LLVector3d camPos = gAgentCamera.getCameraPositionGlobal();
+        const F32 maxDist = llmax(WolfAdaptiveDrawDistance::userDrawDistance(), w * 1.6f);
+        constexpr F32 COARSE_STEP = 2.0f;
+        constexpr F32 FINE_STEP = 0.2f;
+
+        bool hit = false;
+        F32 hitDist = 0.f;
+        F32 hitGz = 0.f;
+        LLVector3 hitPos;
+        for (F32 d = 1.0f; d < maxDist; d += COARSE_STEP)
+        {
+            const LLVector3 p = rgn->getPosRegionFromGlobal(camPos + dirD * (F64)d);
+            if (p.mV[VX] < 0.f || p.mV[VY] < 0.f || p.mV[VX] >= w || p.mV[VY] >= w) continue;
+            F32 gz = 0.f, wz = 0.f;
+            if (landAtRegion(rgn, p.mV[VX], p.mV[VY], gz, wz) && p.mV[VZ] < gz)
+            {
+                hit = true;
+                hitDist = d;
+                hitGz = gz;
+                hitPos = p;
+                break;
+            }
+        }
+        if (!hit) return false;
+
+        const F32 refineStart = llmax(1.0f, hitDist - COARSE_STEP);
+        const F32 refineEnd = hitDist + COARSE_STEP;
+        for (F32 d = refineStart; d <= refineEnd; d += FINE_STEP)
+        {
+            const LLVector3 p = rgn->getPosRegionFromGlobal(camPos + dirD * (F64)d);
+            if (p.mV[VX] < 0.f || p.mV[VY] < 0.f || p.mV[VX] >= w || p.mV[VY] >= w) continue;
+            F32 gz = 0.f, wz = 0.f;
+            if (landAtRegion(rgn, p.mV[VX], p.mV[VY], gz, wz) && p.mV[VZ] < gz)
+            {
+                hitPos = p;
+                hitGz = gz;
+                break;
+            }
+        }
+        out.set(hitPos.mV[VX], hitPos.mV[VY], hitGz);
+        return true;
     }
 
     LLViewerObject* liveObj(const LLUUID& id)
@@ -164,7 +268,8 @@ namespace
             vp.setType(LL_PCODE_PROFILE_CIRCLE, LL_PCODE_PATH_LINE);
             vp.setBeginAndEndS(0.f, 1.f);
             vp.setBeginAndEndT(0.f, 1.f);
-            vp.setRatio(1.f, 1.f);
+            vp.setHollow(llclamp(spec.mHollow, 0.f, 0.95f));
+            vp.setRatio(llclamp(spec.mRatioX, 0.05f, 2.f), llclamp(spec.mRatioY, 0.05f, 2.f));
         }
         else
         {
@@ -228,6 +333,7 @@ namespace
             o->setTETexture((U8)te, texId);
             o->setTEColor((U8)te, spec.mColor);
             o->setTEShiny((U8)te, spec.mShiny);
+            o->setTEFullbright((U8)te, spec.mFullbright ? 1 : 0);
             o->setTEScale((U8)te, spec.mRepeat.mV[VX], spec.mRepeat.mV[VY]);
             if (spec.mGlow > 0.f) o->setTEGlow((U8)te, spec.mGlow);
         }
@@ -236,7 +342,10 @@ namespace
         if (spec.mLight)
         {
             LLLightParams lp;
-            lp.setSRGBColor(LLColor4(1.0f, 0.88f, 0.68f, spec.mLightIntensity));
+            lp.setSRGBColor(LLColor4(spec.mLightColor.mV[VRED],
+                                     spec.mLightColor.mV[VGREEN],
+                                     spec.mLightColor.mV[VBLUE],
+                                     spec.mLightIntensity));
             lp.setRadius(llclamp(spec.mLightRadius, 2.f, 20.f));
             lp.setFalloff(1.2f);
             lp.setCutoff(0.f);
@@ -246,9 +355,12 @@ namespace
     }
 
     bool spawnWaveBatch(const std::vector<PrimSpec>& wave,
+                        const std::vector<size_t>& waveOrigIndices,
                         const LLUUID& regionId,
                         const std::string& desc,
-                        std::vector<LLUUID>& outIds,
+                        std::vector<std::pair<LLUUID, U32>>& outSlots,
+                        std::vector<LLUUID>& outAllIds,
+                        std::vector<U32>& outAllLocalIds,
                         std::string& error)
     {
         LLViewerRegion* rgn = gAgent.getRegion();
@@ -280,11 +392,13 @@ namespace
         }
 
         std::vector<LLUUID> found(count);
+        std::vector<U32> foundLocal(count, 0);
         std::set<LLUUID> claimed;
         size_t resolved = 0;
 
-        for (S32 tick = 0; tick < 160 && resolved < count; ++tick)
+        for (S32 tick = 0; tick < 200 && resolved < count; ++tick)
         {
+            if (tick >= 160 && resolved == 0) break;
             llcoro::suspendUntilTimeout(0.08f);
             if (!sameRegion(regionId))
             {
@@ -305,6 +419,7 @@ namespace
                     if (dist_vec(o->getPositionRegion(), wave[k].mCentre) <= 0.35f)
                     {
                         found[k] = o->getID();
+                        foundLocal[k] = o->getLocalID();
                         claimed.insert(o->getID());
                         dressPrim(o, wave[k], desc);
                         ++resolved;
@@ -318,13 +433,32 @@ namespace
         {
             if (found[k].notNull())
             {
-                outIds.push_back(found[k]);
+                const size_t origIdx = waveOrigIndices[k];
+                if (origIdx < outSlots.size())
+                {
+                    outSlots[origIdx] = { found[k], foundLocal[k] };
+                }
+                outAllIds.push_back(found[k]);
+                outAllLocalIds.push_back(foundLocal[k]);
             }
         }
 
         if (resolved == 0)
         {
-            error = "The region did not create the road parts. Check build permissions or parcel prim capacity.";
+            LLViewerParcelMgr& pm = LLViewerParcelMgr::instance();
+            const LLParcel* parcel = pm.getAgentParcel();
+            LLViewerRegion* here = gAgent.getRegion();
+            if (parcel && here && pm.inAgentParcel(here->getPosGlobalFromRegion(wave[0].mCentre))
+                && parcel->getSimWideMaxPrimCapacity() > 0
+                && parcel->getSimWidePrimCount() + (S32)count > parcel->getSimWideMaxPrimCapacity())
+            {
+                error = llformat("The parcel is full (%d of %d prims used). Remove some objects and try again.",
+                                 parcel->getSimWidePrimCount(), parcel->getSimWideMaxPrimCapacity());
+            }
+            else
+            {
+                error = "The region did not create the road parts. Check build permissions or parcel prim capacity.";
+            }
             return false;
         }
         return true;
@@ -334,14 +468,19 @@ namespace
     bool spawnAllGreedy(const std::vector<PrimSpec>& specs,
                         const LLUUID& regionId,
                         const std::string& desc,
-                        std::vector<LLUUID>& outIds,
+                        std::vector<std::pair<LLUUID, U32>>& outSlots,
+                        std::vector<LLUUID>& outAllIds,
+                        std::vector<U32>& outAllLocalIds,
                         std::string& error,
                         ProgressFn&& onProgress)
     {
         constexpr size_t WAVE_MAX = 8;
+        outSlots.assign(specs.size(), { LLUUID::null, 0 });
         std::vector<bool> used(specs.size(), false);
         std::vector<PrimSpec> wave;
+        std::vector<size_t> waveIndices;
         wave.reserve(WAVE_MAX);
+        waveIndices.reserve(WAVE_MAX);
         size_t doneCount = 0;
 
         while (doneCount < specs.size())
@@ -352,6 +491,7 @@ namespace
                 return false;
             }
             wave.clear();
+            waveIndices.clear();
             for (size_t k = 0; k < specs.size() && wave.size() < WAVE_MAX; ++k)
             {
                 if (used[k]) continue;
@@ -367,6 +507,7 @@ namespace
                 if (tooClose) continue;
                 used[k] = true;
                 wave.push_back(specs[k]);
+                waveIndices.push_back(k);
                 ++doneCount;
             }
             if (wave.empty())
@@ -377,18 +518,84 @@ namespace
                     {
                         used[k] = true;
                         wave.push_back(specs[k]);
+                        waveIndices.push_back(k);
                         ++doneCount;
                         break;
                     }
                 }
             }
             onProgress(doneCount, specs.size());
-            if (!spawnWaveBatch(wave, regionId, desc, outIds, error))
+            if (!spawnWaveBatch(wave, waveIndices, regionId, desc, outSlots, outAllIds, outAllLocalIds, error))
             {
                 return false;
             }
         }
         return true;
+    }
+
+    bool isDeckName(const std::string& name);
+
+    std::vector<std::vector<PrimSpec>> partitionIntoLinkChunks(const std::vector<PrimSpec>& specs)
+    {
+        std::vector<std::vector<PrimSpec>> chunks;
+        std::vector<PrimSpec> chunk;
+        LLVector3 chunkMin, chunkMax;
+        auto flush = [&]()
+        {
+            if (chunk.empty()) return;
+            for (size_t i = 0; i < chunk.size(); ++i)
+            {
+                if (isDeckName(chunk[i].mName))
+                {
+                    if (i > 0) std::swap(chunk[0], chunk[i]);
+                    break;
+                }
+            }
+            chunks.push_back(std::move(chunk));
+            chunk.clear();
+        };
+        for (const PrimSpec& s : specs)
+        {
+            const LLVector3& p = s.mCentre;
+            if (chunk.empty())
+            {
+                chunkMin = chunkMax = p;
+                chunk.push_back(s);
+                continue;
+            }
+            LLVector3 nextMin(llmin(chunkMin.mV[VX], p.mV[VX]), llmin(chunkMin.mV[VY], p.mV[VY]), llmin(chunkMin.mV[VZ], p.mV[VZ]));
+            LLVector3 nextMax(llmax(chunkMax.mV[VX], p.mV[VX]), llmax(chunkMax.mV[VY], p.mV[VY]), llmax(chunkMax.mV[VZ], p.mV[VZ]));
+            if (chunk.size() >= 64 || (nextMax - nextMin).magVec() > 40.f)
+            {
+                flush();
+                chunkMin = chunkMax = p;
+            }
+            else
+            {
+                chunkMin = nextMin;
+                chunkMax = nextMax;
+            }
+            chunk.push_back(s);
+        }
+        flush();
+        return chunks;
+    }
+
+    void sendMoveGroupPosition(LLViewerRegion* rgn, U32 rootLocalId, const LLVector3& targetPos)
+    {
+        if (!rgn || rootLocalId == 0) return;
+        LLMessageSystem* msg = gMessageSystem;
+        msg->newMessageFast(_PREHASH_MultipleObjectUpdate);
+        msg->nextBlockFast(_PREHASH_AgentData);
+        msg->addUUIDFast(_PREHASH_AgentID, gAgent.getID());
+        msg->addUUIDFast(_PREHASH_SessionID, gAgent.getSessionID());
+        msg->nextBlockFast(_PREHASH_ObjectData);
+        msg->addU32Fast(_PREHASH_ObjectLocalID, rootLocalId);
+        msg->addU8Fast(_PREHASH_Type, UPD_POSITION | UPD_LINKED_SETS);
+        U8 data[12];
+        htolememcpy(data, targetPos.mV, MVT_LLVector3, 12);
+        msg->addBinaryDataFast(_PREHASH_Data, data, 12);
+        msg->sendReliable(rgn->getHost());
     }
 
     void linkChunk(const std::vector<LLUUID>& prims, const LLUUID& regionId, std::vector<LLUUID>& outRoots)
@@ -457,9 +664,227 @@ namespace
         }
     }
 
-    void deRezObjects(const std::vector<LLUUID>& ids)
+    template <typename ProgressFn>
+    bool spawnAndLinkChunks(const std::vector<PrimSpec>& specs,
+                            const LLUUID& regionId,
+                            const std::string& desc,
+                            std::vector<LLUUID>& outAllCreated,
+                            std::vector<U32>& outAllCreatedLocalIds,
+                            std::vector<LLUUID>& outRootIds,
+                            std::vector<U32>& outRootLocalIds,
+                            std::string& error,
+                            ProgressFn&& onProgress)
+    {
+        if (specs.empty()) return true;
+        LLViewerRegion* rgn = gAgent.getRegion();
+        if (!rgn || rgn->getRegionID() != regionId)
+        {
+            error = "You left the region while building the road.";
+            return false;
+        }
+
+        const F32 savedDrawDist = gAgentCamera.mDrawDistance;
+        const F32 safeDirectRadius = llclamp(savedDrawDist * 0.65f, 24.f, 320.f);
+        struct DrawDistGuard
+        {
+            F32 mOrig;
+            bool mChanged = false;
+            explicit DrawDistGuard(F32 orig) : mOrig(orig) {}
+            ~DrawDistGuard()
+            {
+                if (mChanged) gAgentCamera.mDrawDistance = mOrig;
+            }
+        } drawGuard(savedDrawDist);
+
+        const auto chunks = partitionIntoLinkChunks(specs);
+        const LLVector3 avatarPos = rgn->getPosRegionFromAgent(gAgent.getPositionAgent());
+        bool anyDistant = false;
+        for (const PrimSpec& s : specs)
+        {
+            if (dist_vec(s.mCentre, avatarPos) > safeDirectRadius)
+            {
+                anyDistant = true;
+                break;
+            }
+        }
+        if (anyDistant && gAgentCamera.mDrawDistance < 512.f)
+        {
+            gAgentCamera.mDrawDistance = 512.f;
+            drawGuard.mChanged = true;
+        }
+
+        const F32 regionW = rgn->getWidth();
+        size_t completedPrims = 0;
+
+        for (const std::vector<PrimSpec>& chunk : chunks)
+        {
+            if (!sameRegion(regionId))
+            {
+                error = "You left the region while placing road sections.";
+                return false;
+            }
+            rgn = gAgent.getRegion();
+            const LLVector3 nowAvatarPos = rgn->getPosRegionFromAgent(gAgent.getPositionAgent());
+            bool needStage = false;
+            for (const PrimSpec& s : chunk)
+            {
+                if (dist_vec(s.mCentre, nowAvatarPos) > safeDirectRadius)
+                {
+                    needStage = true;
+                    break;
+                }
+            }
+
+            std::vector<PrimSpec> stagedChunk;
+            const std::vector<PrimSpec>* spawnSpecs = &chunk;
+            if (needStage)
+            {
+                F32 gz = nowAvatarPos.mV[VZ], wz = 10.f;
+                landAtRegion(rgn, nowAvatarPos.mV[VX], nowAvatarPos.mV[VY], gz, wz);
+                F32 minOffZ = 0.f, maxOffZ = 0.f;
+                for (const PrimSpec& s : chunk)
+                {
+                    const F32 dz = s.mCentre.mV[VZ] - chunk[0].mCentre.mV[VZ];
+                    minOffZ = llmin(minOffZ, dz);
+                    maxOffZ = llmax(maxOffZ, dz);
+                }
+                const F32 wantStageZ = llmax(nowAvatarPos.mV[VZ] + 18.f, llmax(gz, wz) + 20.f) - minOffZ;
+                const F32 lowStageZ = llmax(22.f, llmax(gz, wz) + 4.f - minOffZ);
+                const F32 highStageZ = llmax(lowStageZ, 4040.f - maxOffZ);
+                const F32 stageZ = llclamp(wantStageZ, lowStageZ, highStageZ);
+                const LLVector3 stageOrigin(
+                    llclamp(nowAvatarPos.mV[VX], 42.f, llmax(42.f, regionW - 42.f)),
+                    llclamp(nowAvatarPos.mV[VY], 42.f, llmax(42.f, regionW - 42.f)),
+                    stageZ);
+                const LLVector3 delta = chunk[0].mCentre - stageOrigin;
+                stagedChunk = chunk;
+                for (PrimSpec& s : stagedChunk)
+                {
+                    s.mCentre -= delta;
+                    s.mCentre.mV[VX] = llclamp(s.mCentre.mV[VX], 0.5f, regionW - 0.5f);
+                    s.mCentre.mV[VY] = llclamp(s.mCentre.mV[VY], 0.5f, regionW - 0.5f);
+                    s.mCentre.mV[VZ] = llclamp(s.mCentre.mV[VZ], 1.f, 4050.f);
+                }
+                spawnSpecs = &stagedChunk;
+            }
+
+            std::vector<std::pair<LLUUID, U32>> slots;
+            if (!spawnAllGreedy(*spawnSpecs, regionId, desc, slots, outAllCreated, outAllCreatedLocalIds, error,
+                                [&](size_t chunkDone, size_t /*chunkTotal*/)
+                                {
+                                    onProgress(completedPrims + chunkDone, specs.size());
+                                }))
+            {
+                return false;
+            }
+            completedPrims += chunk.size();
+
+            if (!sameRegion(regionId))
+            {
+                error = "You left the region while linking road sections.";
+                return false;
+            }
+            rgn = gAgent.getRegion();
+
+            std::vector<LLUUID> liveIds;
+            std::vector<size_t> liveSrcIndices;
+            liveIds.reserve(slots.size());
+            liveSrcIndices.reserve(slots.size());
+            for (size_t i = 0; i < slots.size(); ++i)
+            {
+                if (slots[i].first.notNull() && liveObj(slots[i].first))
+                {
+                    liveIds.push_back(slots[i].first);
+                    liveSrcIndices.push_back(i);
+                }
+            }
+            if (liveIds.empty()) continue;
+
+            for (size_t i = 0; i < liveIds.size(); ++i)
+            {
+                if (isDeckName(chunk[liveSrcIndices[i]].mName))
+                {
+                    if (i > 0)
+                    {
+                        std::swap(liveIds[0], liveIds[i]);
+                        std::swap(liveSrcIndices[0], liveSrcIndices[i]);
+                    }
+                    break;
+                }
+            }
+
+            std::vector<LLUUID> chunkRoots;
+            if (liveIds.size() >= 2 && isDeckName(chunk[liveSrcIndices[0]].mName))
+            {
+                linkChunk(liveIds, regionId, chunkRoots);
+            }
+            else
+            {
+                chunkRoots = liveIds;
+            }
+
+            for (const LLUUID& rootId : chunkRoots)
+            {
+                U32 rootLocal = 0;
+                size_t srcIdx = 0;
+                for (size_t i = 0; i < slots.size(); ++i)
+                {
+                    if (slots[i].first == rootId)
+                    {
+                        rootLocal = slots[i].second;
+                        srcIdx = i;
+                        break;
+                    }
+                }
+                if (LLViewerObject* rootObj = liveObj(rootId))
+                {
+                    rootLocal = rootObj->getLocalID();
+                }
+                if (needStage && rootLocal != 0 && rgn)
+                {
+                    sendMoveGroupPosition(rgn, rootLocal, chunk[srcIdx].mCentre);
+                }
+                outRootIds.push_back(rootId);
+                if (rootLocal != 0)
+                {
+                    outRootLocalIds.push_back(rootLocal);
+                }
+            }
+            if (needStage)
+            {
+                llcoro::suspendUntilTimeout(0.05f);
+            }
+        }
+        return true;
+    }
+
+    void deRezObjects(const std::vector<LLUUID>& ids,
+                      const std::vector<U32>& fallbackLocalIds = {},
+                      LLViewerRegion* fallbackRgn = nullptr)
     {
         constexpr S32 MAX_OBJECTS_PER_PACKET = 254;
+        std::vector<std::pair<LLViewerRegion*, U32>> targets;
+        targets.reserve(ids.size() + fallbackLocalIds.size());
+        std::set<U32> seenLocalIds;
+
+        for (const LLUUID& id : ids)
+        {
+            LLViewerObject* o = liveObj(id);
+            if (!o || !o->getRegion()) continue;
+            const U32 lid = o->getLocalID();
+            if (lid == 0 || !seenLocalIds.insert(lid).second) continue;
+            targets.emplace_back(o->getRegion(), lid);
+        }
+        if (fallbackRgn)
+        {
+            for (U32 lid : fallbackLocalIds)
+            {
+                if (lid == 0 || !seenLocalIds.insert(lid).second) continue;
+                targets.emplace_back(fallbackRgn, lid);
+            }
+        }
+        if (targets.empty()) return;
+
         const LLUUID trash = gInventory.findCategoryUUIDForType(LLFolderType::FT_TRASH);
         LLMessageSystem* msg = gMessageSystem;
         LLViewerRegion* openRgn = nullptr;
@@ -483,18 +908,16 @@ namespace
             inPacket = 0;
         };
 
-        for (const LLUUID& id : ids)
+        for (const auto& [rgn, lid] : targets)
         {
-            LLViewerObject* o = liveObj(id);
-            if (!o || !o->getRegion()) continue;
-            if (openRgn && (o->getRegion() != openRgn || msg->isSendFull(nullptr) || inPacket >= MAX_OBJECTS_PER_PACKET))
+            if (openRgn && (rgn != openRgn || msg->isSendFull(nullptr) || inPacket >= MAX_OBJECTS_PER_PACKET))
             {
                 msg->sendReliable(openRgn->getHost());
                 openRgn = nullptr;
             }
-            if (!openRgn) start(o->getRegion());
+            if (!openRgn) start(rgn);
             msg->nextBlockFast(_PREHASH_ObjectData);
-            msg->addU32Fast(_PREHASH_ObjectLocalID, o->getLocalID());
+            msg->addU32Fast(_PREHASH_ObjectLocalID, lid);
             ++inPacket;
         }
         if (openRgn) msg->sendReliable(openRgn->getHost());
@@ -562,6 +985,17 @@ namespace
             p.mWallMaterial = LL_MCODE_WOOD;
             p.mDeckShiny    = 0;
             break;
+        case WolfRoadsMath::STYLE_SPACE_ROAD:
+            p.mDeck         = LLColor4(0.10f, 0.13f, 0.19f, 1.f);
+            p.mKerb         = LLColor4(0.18f, 0.92f, 1.00f, 1.f);
+            p.mBridgeWall   = LLColor4(0.18f, 0.92f, 1.00f, 1.f);
+            p.mPier         = LLColor4(0.15f, 0.18f, 0.25f, 1.f);
+            p.mTunnelArch   = LLColor4(0.12f, 0.15f, 0.22f, 1.f);
+            p.mTunnelPortal = LLColor4(0.18f, 0.22f, 0.31f, 1.f);
+            p.mDeckMaterial = LL_MCODE_METAL;
+            p.mWallMaterial = LL_MCODE_METAL;
+            p.mDeckShiny    = 2;
+            break;
         case WolfRoadsMath::STYLE_ASPHALT:
         default:
             p.mDeck         = LLColor4(0.20f, 0.21f, 0.24f, 1.f);
@@ -580,14 +1014,16 @@ namespace
 
     bool isDeckName(const std::string& name)
     {
-        return name == "Wolf Road Deck" || name == "Wolf Bridge Deck" || name == "Wolf Tunnel Roadbed";
+        return name == "Wolf Road Deck" || name == "Wolf Bridge Deck"
+            || name == "Wolf Tunnel Roadbed" || name == "Wolf Space Deck";
     }
 
     bool isTrimmableRoadDetailName(const std::string& name)
     {
         return name == "Wolf Sidewalk Kerb" || name == "Wolf Bridge Parapet"
             || name == "Wolf Road Marking" || name == "Wolf Track Rut"
-            || name == "Wolf Track Crown" || name == "Wolf Track Verge";
+            || name == "Wolf Track Crown" || name == "Wolf Track Verge"
+            || name == "Wolf Space Edge" || name == "Wolf Space Guide";
     }
 
     bool isCandidateRoadObject(LLViewerObject* o)
@@ -596,7 +1032,8 @@ namespace
         const LLVector3 scale = o->getScale();
         const bool deckSized = (scale.mV[VX] >= 0.65f && scale.mV[VY] >= 2.0f && scale.mV[VZ] <= 1.2f);
         const bool detailSized = (scale.mV[VX] >= 0.12f && scale.mV[VY] <= 1.8f && scale.mV[VZ] <= 1.8f);
-        return deckSized || detailSized;
+        const bool cylDetailSized = (scale.mV[VX] <= 1.8f && scale.mV[VY] <= 1.8f && scale.mV[VZ] >= 0.12f);
+        return deckSized || detailSized || cylDetailSized;
     }
 
     size_t requestCandidateRoadProps(LLViewerRegion* rgn, size_t* outPendingCount = nullptr)
@@ -699,9 +1136,18 @@ namespace
             seg.a = { a.mV[VX], a.mV[VY], a.mV[VZ] };
             seg.b = { b.mV[VX], b.mV[VY], b.mV[VZ] };
             seg.widthM = llclamp(scale.mV[VY], 2.0f, 24.f);
-            seg.kind = (props->mName == "Wolf Bridge Deck")   ? WolfRoadsMath::SPAN_BRIDGE
-                     : (props->mName == "Wolf Tunnel Roadbed") ? WolfRoadsMath::SPAN_TUNNEL
-                                                               : WolfRoadsMath::SPAN_GROUND;
+            if (props->mName == "Wolf Space Deck")
+            {
+                F32 gz = topMid.mV[VZ] - 1.f, wz = 20.f;
+                const bool haveLand = landAtRegion(rgn, topMid.mV[VX], topMid.mV[VY], gz, wz);
+                seg.kind = (haveLand && topMid.mV[VZ] < gz + 0.45f) ? WolfRoadsMath::SPAN_GROUND : WolfRoadsMath::SPAN_BRIDGE;
+            }
+            else
+            {
+                seg.kind = (props->mName == "Wolf Bridge Deck")   ? WolfRoadsMath::SPAN_BRIDGE
+                         : (props->mName == "Wolf Tunnel Roadbed") ? WolfRoadsMath::SPAN_TUNNEL
+                                                                   : WolfRoadsMath::SPAN_GROUND;
+            }
             out.push_back(seg);
         }
         return out;
@@ -850,12 +1296,17 @@ namespace
             const WolfObjectProps::Props* props = propsMgr.get(o->getID());
             if (!props) continue;
 
-            const bool isDeck = (props->mName == "Wolf Road Deck");
-            const bool isJunctionPiece = (props->mName == "Wolf Road Junction" || props->mName == "Wolf Track Junction");
-            const bool isStreetlamp = (props->mName == "Wolf Streetlamp Pole" || props->mName == "Wolf Streetlamp");
+            const bool isDeck = (props->mName == "Wolf Road Deck" || props->mName == "Wolf Space Deck");
+            const bool isJunctionPiece = (props->mName == "Wolf Road Junction"
+                                          || props->mName == "Wolf Track Junction"
+                                          || props->mName == "Wolf Space Junction");
+            const bool isStreetlamp = (props->mName == "Wolf Streetlamp Pole"
+                                       || props->mName == "Wolf Streetlamp"
+                                       || props->mName == "Wolf Space Beacon");
             const bool isCircleVol = (o->getVolume()
                                       && (o->getVolume()->getParams().getProfileParams().getCurveType() & LL_PCODE_PROFILE_MASK) == LL_PCODE_PROFILE_CIRCLE);
             const bool isDetail = isTrimmableRoadDetailName(props->mName);
+            const bool isHorizCylDetail = (props->mName == "Wolf Space Edge" && isCircleVol);
             if (!isDeck && !isDetail && !isJunctionPiece && !isStreetlamp) continue;
 
             const LLVector3 centre = o->getPositionRegion();
@@ -884,6 +1335,8 @@ namespace
             const F32 ratioX = o->getVolume() ? o->getVolume()->getParams().getRatioX() : 1.f;
             const F32 ratioY = o->getVolume() ? o->getVolume()->getParams().getRatioY() : 1.f;
             const U8 shiny = te0 ? te0->getShiny() : 0;
+            const bool fullbright = te0 && (te0->getFullbright() != 0);
+            const F32 glow = te0 ? te0->getGlow() : 0.f;
 
             auto findSectorLevelZone = [&](F32 origTopZ) -> const CrossLevelZone*
             {
@@ -927,6 +1380,8 @@ namespace
                 rep.mRatioX = ratioX;
                 rep.mRatioY = ratioY;
                 rep.mShiny = shiny;
+                rep.mFullbright = fullbright;
+                rep.mGlow = glow;
                 rep.mName = props->mName;
                 ct.mReplacements.push_back(rep);
                 toRemoveIds.insert(ct.mId);
@@ -999,13 +1454,15 @@ namespace
                 toRemove.push_back(std::move(ct));
                 continue;
             }
-            if (scale.mV[VX] < (isDeck ? 0.65f : 0.12f)) continue;
+            const F32 segSpanM = isHorizCylDetail ? scale.mV[VZ] : scale.mV[VX];
+            const F32 segWidthM = isHorizCylDetail ? scale.mV[VX] : scale.mV[VY];
+            if (segSpanM < (isDeck ? 0.65f : 0.12f)) continue;
 
-            const LLVector3 axisX = LLVector3::x_axis * rot;
-            const LLVector3 upSlope = LLVector3::z_axis * rot;
-            const LLVector3 kA = centre - axisX * (scale.mV[VX] * 0.5f);
-            const LLVector3 kB = centre + axisX * (scale.mV[VX] * 0.5f);
-            const CrossLevelZone* levelCz = matchingLevelZone(centre, axisX, scale.mV[VX], kA, kB);
+            const LLVector3 axisX = (isHorizCylDetail ? LLVector3::z_axis : LLVector3::x_axis) * rot;
+            const LLVector3 upSlope = (isHorizCylDetail ? LLVector3::x_axis : LLVector3::z_axis) * rot;
+            const LLVector3 kA = centre - axisX * (segSpanM * 0.5f);
+            const LLVector3 kB = centre + axisX * (segSpanM * 0.5f);
+            const CrossLevelZone* levelCz = matchingLevelZone(centre, axisX, segSpanM, kA, kB);
 
             if (isDeck)
             {
@@ -1103,16 +1560,16 @@ namespace
             else
             {
                 spans = WolfRoadsMath::trimIntervalAgainstJunctions(
-                    scale.mV[VX],
+                    segSpanM,
                     { kA.mV[VX], kA.mV[VY] },
                     { kB.mV[VX], kB.mV[VY] },
                     nearJunctions,
                     clearanceM,
-                    0.25f,
-                    scale.mV[VY] * 0.5f);
+                    isHorizCylDetail ? 0.22f : 0.25f,
+                    segWidthM * 0.5f);
             }
 
-            const bool trimmed = !(spans.size() == 1 && fabsf((spans[0].endM - spans[0].startM) - scale.mV[VX]) < 0.06f);
+            const bool trimmed = !(spans.size() == 1 && fabsf((spans[0].endM - spans[0].startM) - segSpanM) < 0.06f);
             if (!trimmed && !levelCz) continue;
 
             CutTarget ct;
@@ -1129,14 +1586,14 @@ namespace
                 else if (props->mName == "Wolf Track Crown") topRelDeck = 0.036f;
                 else if (props->mName == "Wolf Track Verge") topRelDeck = 0.028f;
                 else if (props->mName == "Wolf Track Rut") topRelDeck = 0.006f;
-                else if (props->mName == "Wolf Road Marking") topRelDeck = 0.024f;
+                else if (props->mName == "Wolf Road Marking" || props->mName == "Wolf Space Guide") topRelDeck = 0.024f;
                 else topRelDeck = 0.f;
             }
 
             for (const WolfRoadsMath::SubSpan& sp : spans)
             {
                 const F32 spLen = sp.endM - sp.startM;
-                const S32 divs = levelCz ? llmax(1, (S32)ceilf(spLen / 2.5f)) : 1;
+                const S32 divs = (levelCz && !isHorizCylDetail) ? llmax(1, (S32)ceilf(spLen / 2.5f)) : 1;
                 for (S32 d = 0; d < divs; ++d)
                 {
                     const F32 s0 = sp.startM + spLen * ((F32)d / (F32)divs);
@@ -1145,7 +1602,7 @@ namespace
                     const LLVector3 pB = kA + axisX * s1;
 
                     PrimSpec rep;
-                    rep.mShape = PrimSpec::SHAPE_BOX;
+                    rep.mShape = isHorizCylDetail ? PrimSpec::SHAPE_CYLINDER : PrimSpec::SHAPE_BOX;
                     rep.mMaterial = mat;
                     rep.mColor = col;
                     rep.mTexture = tex;
@@ -1153,9 +1610,11 @@ namespace
                     rep.mRatioX = ratioX;
                     rep.mRatioY = ratioY;
                     rep.mShiny = shiny;
+                    rep.mFullbright = fullbright;
+                    rep.mGlow = glow;
                     rep.mName = props->mName;
 
-                    if (levelCz)
+                    if (levelCz && !isHorizCylDetail)
                     {
                         const LLVector3 topA = pA + upSlope * halfZ;
                         const LLVector3 topB = pB + upSlope * halfZ;
@@ -1179,7 +1638,9 @@ namespace
                     {
                         const F32 midDist = 0.5f * (s0 + s1);
                         rep.mCentre = kA + axisX * midDist;
-                        rep.mScale = LLVector3(s1 - s0, scale.mV[VY], scale.mV[VZ]);
+                        rep.mScale = isHorizCylDetail
+                                         ? LLVector3(scale.mV[VX], scale.mV[VY], s1 - s0)
+                                         : LLVector3(s1 - s0, scale.mV[VY], scale.mV[VZ]);
                         rep.mRot = rot;
                     }
                     ct.mReplacements.push_back(std::move(rep));
@@ -1316,57 +1777,16 @@ namespace
         if (!existingReps.empty())
         {
             std::vector<LLUUID> created;
+            std::vector<U32> createdLids;
+            std::vector<LLUUID> dummyRoots;
+            std::vector<U32> dummyRootLids;
             created.reserve(existingReps.size());
+            createdLids.reserve(existingReps.size());
             std::string dummyErr;
-            spawnAllGreedy(existingReps, regionId, desc, created, dummyErr, [](size_t, size_t) {});
-
-            if (created.size() >= 2 && sameRegion(regionId))
+            if (!spawnAndLinkChunks(existingReps, regionId, desc, created, createdLids, dummyRoots, dummyRootLids, dummyErr, [](size_t, size_t) {})
+                && !created.empty())
             {
-                std::vector<LLUUID> chunk;
-                LLVector3 cMin, cMax;
-                auto flushExisting = [&]()
-                {
-                    if (chunk.size() < 2) { chunk.clear(); return; }
-                    size_t deckIdx = chunk.size();
-                    for (size_t i = 0; i < chunk.size(); ++i)
-                    {
-                        const WolfObjectProps::Props* p = propsMgr.get(chunk[i]);
-                        if (p && isDeckName(p->mName)) { deckIdx = i; break; }
-                    }
-                    if (deckIdx < chunk.size())
-                    {
-                        if (deckIdx > 0) std::swap(chunk[0], chunk[deckIdx]);
-                        std::vector<LLUUID> dummyRoots;
-                        linkChunk(chunk, regionId, dummyRoots);
-                    }
-                    chunk.clear();
-                };
-                for (const LLUUID& id : created)
-                {
-                    LLViewerObject* o = liveObj(id);
-                    if (!o) continue;
-                    const LLVector3 pt = o->getPositionRegion();
-                    if (chunk.empty())
-                    {
-                        cMin = cMax = pt;
-                        chunk.push_back(id);
-                        continue;
-                    }
-                    LLVector3 nMin(llmin(cMin.mV[VX], pt.mV[VX]), llmin(cMin.mV[VY], pt.mV[VY]), llmin(cMin.mV[VZ], pt.mV[VZ]));
-                    LLVector3 nMax(llmax(cMax.mV[VX], pt.mV[VX]), llmax(cMax.mV[VY], pt.mV[VY]), llmax(cMax.mV[VZ], pt.mV[VZ]));
-                    if (chunk.size() >= 64 || (nMax - nMin).magVec() > 40.f)
-                    {
-                        flushExisting();
-                        cMin = cMax = pt;
-                    }
-                    else
-                    {
-                        cMin = nMin;
-                        cMax = nMax;
-                    }
-                    chunk.push_back(id);
-                }
-                flushExisting();
+                deRezObjects(created, createdLids, gAgent.getRegion());
             }
         }
     }
@@ -1383,6 +1803,243 @@ namespace
         return LLQuaternion(xAxis, yAxis, zAxis);
     }
 
+    // Build right-handed rotation aligning local +Z along zDir and local +Y near rightHint.
+    LLQuaternion rotFromZAndRight(const LLVector3& zDir, const LLVector3& rightHint)
+    {
+        LLVector3 z = zDir;
+        if (z.normVec() < 1e-4f) z = LLVector3::z_axis;
+        LLVector3 y = rightHint - z * (rightHint * z);
+        if (y.normVec() < 1e-4f)
+        {
+            y = (fabsf(z * LLVector3::y_axis) < 0.9f) ? (z % LLVector3::y_axis) : (z % LLVector3::x_axis);
+            if (y.normVec() < 1e-4f) y = LLVector3::y_axis;
+        }
+        LLVector3 x = y % z;
+        x.normVec();
+        return LLQuaternion(x, y, z);
+    }
+
+    // Sweep mitred cylindrical luminous edge rail chords around a bend or junction corner arc.
+    void addSpaceEdgeArcChords(std::vector<PrimSpec>& specs,
+                               const LLVector3& arcCenterTop,
+                               const LLVector3& upUnit,
+                               const WolfRoadsMath::Vec2& startRadialXY,
+                               F32 sweepRad,
+                               F32 radiusM,
+                               F32 diamM,
+                               const LLColor4& glowCol)
+    {
+        if (sweepRad < 0.04f || radiusM < 0.15f) return;
+        LLVector3 zUp = upUnit;
+        if (zUp.normVec() < 1e-4f) zUp = LLVector3::z_axis;
+        LLVector3 xRad(startRadialXY.x, startRadialXY.y, 0.f);
+        xRad -= zUp * (xRad * zUp);
+        if (xRad.normVec() < 1e-4f) return;
+        LLVector3 yRad = zUp % xRad;
+        yRad.normVec();
+
+        const S32 steps = llclamp((S32)ceilf(sweepRad / 0.24f), 2, 10);
+        const F32 subAng = sweepRad / (F32)steps;
+        const F32 mitrePad = diamM * 0.5f * tanf(llmin(0.45f, subAng * 0.5f));
+        const LLVector3 railCenter = arcCenterTop - zUp * 0.06f;
+        for (S32 s = 0; s < steps; ++s)
+        {
+            const F32 a0 = (F32)s * subAng;
+            const F32 a1 = (F32)(s + 1) * subAng;
+            const LLVector3 p0 = railCenter + (xRad * cosf(a0) + yRad * sinf(a0)) * radiusM;
+            const LLVector3 p1 = railCenter + (xRad * cosf(a1) + yRad * sinf(a1)) * radiusM;
+            const LLVector3 chord = p1 - p0;
+            const F32 len = chord.magVec();
+            if (len < 0.04f) continue;
+            const LLVector3 rMid = (xRad * cosf(0.5f * (a0 + a1)) + yRad * sinf(0.5f * (a0 + a1)));
+            PrimSpec rail;
+            rail.mShape = PrimSpec::SHAPE_CYLINDER;
+            rail.mCentre = (p0 + p1) * 0.5f;
+            rail.mScale = LLVector3(diamM, diamM, len + mitrePad * 2.f + 0.02f);
+            rail.mRot = rotFromZAndRight(chord, rMid);
+            rail.mMaterial = LL_MCODE_LIGHT;
+            rail.mColor = glowCol;
+            rail.mShiny = 2;
+            rail.mFullbright = true;
+            rail.mGlow = 0.32f;
+            rail.mName = "Wolf Space Edge";
+            specs.push_back(rail);
+        }
+    }
+
+    // Sci-fi space support assembly under elevated Space Road spans:
+    // Ground-reachable altitude -> canted titanium V-struts + energy pad + collar;
+    // High/orbital altitude -> anti-gravity repulsor thruster nacelles + glowing containment rings.
+    void addSpaceSupport(std::vector<PrimSpec>& specs,
+                         const LLVector3& bPt,
+                         const LLQuaternion& yawRot,
+                         F32 roadWidthM,
+                         F32 pierBottomZ,
+                         bool floatingPod,
+                         const LLColor4& cyanCol,
+                         const LLColor4& hullCol)
+    {
+        const LLVector3 fwd = LLVector3::x_axis * yawRot;
+        const LLVector3 right(fwd.mV[VY], -fwd.mV[VX], 0.f);
+        const F32 deckUnderZ = bPt.mV[VZ] - 0.34f;
+        const F32 wingY = llmax(2.6f, roadWidthM + 0.52f);
+
+        // 1. Sleek tapered dark-titanium crosshead cradle + cyan energy core
+        PrimSpec cradle;
+        cradle.mShape = PrimSpec::SHAPE_BOX;
+        cradle.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], deckUnderZ - 0.20f);
+        cradle.mScale = LLVector3(1.18f, wingY, 0.42f);
+        cradle.mRatioX = 0.85f;
+        cradle.mRatioY = 0.62f;
+        cradle.mRot = yawRot;
+        cradle.mMaterial = LL_MCODE_METAL;
+        cradle.mColor = hullCol;
+        cradle.mShiny = 3;
+        cradle.mName = "Wolf Space Support";
+        specs.push_back(cradle);
+
+        PrimSpec coreRing;
+        coreRing.mShape = PrimSpec::SHAPE_CYLINDER;
+        coreRing.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], deckUnderZ - 0.42f);
+        coreRing.mScale = LLVector3(llclamp(roadWidthM * 0.24f, 1.15f, 1.80f),
+                                    llclamp(roadWidthM * 0.24f, 1.15f, 1.80f), 0.14f);
+        coreRing.mRot = yawRot;
+        coreRing.mMaterial = LL_MCODE_LIGHT;
+        coreRing.mColor = cyanCol;
+        coreRing.mFullbright = true;
+        coreRing.mGlow = 0.30f;
+        coreRing.mName = "Wolf Space Support";
+        specs.push_back(coreRing);
+
+        const F32 wingOff = llmax(1.1f, roadWidthM * 0.35f);
+        if (floatingPod)
+        {
+            // Hovering orbital anti-gravity repulsor pods on left & right wings
+            for (F32 side : { -1.f, 1.f })
+            {
+                const LLVector3 podBase(bPt.mV[VX] + right.mV[VX] * (side * wingOff),
+                                        bPt.mV[VY] + right.mV[VY] * (side * wingOff),
+                                        deckUnderZ - 0.40f);
+                PrimSpec bell;
+                bell.mShape = PrimSpec::SHAPE_CYLINDER;
+                bell.mCentre = podBase - LLVector3(0.f, 0.f, 0.56f);
+                bell.mScale = LLVector3(1.36f, 1.36f, 1.12f);
+                bell.mRatioX = 0.58f;
+                bell.mRatioY = 0.58f;
+                bell.mRot = yawRot;
+                bell.mMaterial = LL_MCODE_METAL;
+                bell.mColor = hullCol;
+                bell.mShiny = 3;
+                bell.mName = "Wolf Space Support";
+                specs.push_back(bell);
+
+                PrimSpec emitter;
+                emitter.mShape = PrimSpec::SHAPE_CYLINDER;
+                emitter.mCentre = podBase - LLVector3(0.f, 0.f, 1.14f);
+                emitter.mScale = LLVector3(0.92f, 0.92f, 0.16f);
+                emitter.mRot = yawRot;
+                emitter.mMaterial = LL_MCODE_LIGHT;
+                emitter.mColor = cyanCol;
+                emitter.mFullbright = true;
+                emitter.mGlow = 0.42f;
+                if (side > 0.f)
+                {
+                    emitter.mLight = true;
+                    emitter.mLightColor = cyanCol;
+                    emitter.mLightRadius = 11.f;
+                    emitter.mLightIntensity = 0.85f;
+                }
+                emitter.mName = "Wolf Space Support";
+                specs.push_back(emitter);
+
+                PrimSpec hoverRing;
+                hoverRing.mShape = PrimSpec::SHAPE_CYLINDER;
+                hoverRing.mCentre = podBase - LLVector3(0.f, 0.f, 1.56f);
+                hoverRing.mScale = LLVector3(1.44f, 1.44f, 0.10f);
+                hoverRing.mHollow = 0.74f;
+                hoverRing.mRot = yawRot;
+                hoverRing.mMaterial = LL_MCODE_LIGHT;
+                hoverRing.mColor = cyanCol;
+                hoverRing.mFullbright = true;
+                hoverRing.mGlow = 0.36f;
+                hoverRing.mName = "Wolf Space Support";
+                specs.push_back(hoverRing);
+            }
+            return;
+        }
+
+        // Ground-reaching sci-fi twin canted V-struts + bevelled landing pad + cyan energy collar
+        const F32 pierTopZ = deckUnderZ - 0.36f;
+        const F32 footZ = llmax(pierBottomZ, pierTopZ - 62.0f);
+        const F32 footDiam = llclamp(roadWidthM * 0.52f, 2.2f, 5.2f);
+        if (pierTopZ <= footZ + 0.6f) return;
+
+        PrimSpec pad;
+        pad.mShape = PrimSpec::SHAPE_CYLINDER;
+        pad.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], footZ + 0.28f);
+        pad.mScale = LLVector3(footDiam, footDiam, 0.56f);
+        pad.mRatioX = 0.72f;
+        pad.mRatioY = 0.72f;
+        pad.mRot = yawRot;
+        pad.mMaterial = LL_MCODE_METAL;
+        pad.mColor = hullCol;
+        pad.mShiny = 2;
+        pad.mName = "Wolf Space Support";
+        specs.push_back(pad);
+
+        PrimSpec collar;
+        collar.mShape = PrimSpec::SHAPE_CYLINDER;
+        collar.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], footZ + 0.62f);
+        collar.mScale = LLVector3(footDiam * 0.78f, footDiam * 0.78f, 0.14f);
+        collar.mRot = yawRot;
+        collar.mMaterial = LL_MCODE_LIGHT;
+        collar.mColor = cyanCol;
+        collar.mFullbright = true;
+        collar.mGlow = 0.28f;
+        collar.mName = "Wolf Space Support";
+        specs.push_back(collar);
+
+        const F32 botOff = llmax(0.35f, roadWidthM * 0.14f);
+        const F32 topOff = llmax(0.95f, roadWidthM * 0.36f);
+        for (F32 side : { -1.f, 1.f })
+        {
+            const LLVector3 botPt(bPt.mV[VX] + right.mV[VX] * (side * botOff),
+                                  bPt.mV[VY] + right.mV[VY] * (side * botOff),
+                                  footZ + 0.50f);
+            const LLVector3 topPt(bPt.mV[VX] + right.mV[VX] * (side * topOff),
+                                  bPt.mV[VY] + right.mV[VY] * (side * topOff),
+                                  pierTopZ);
+            const LLVector3 dv = topPt - botPt;
+            const F32 len = llclamp(dv.magVec(), 0.8f, 64.0f);
+            PrimSpec strut;
+            strut.mShape = PrimSpec::SHAPE_BOX;
+            strut.mCentre = (botPt + topPt) * 0.5f;
+            strut.mScale = LLVector3(0.76f, 0.54f, len + 0.22f);
+            strut.mRatioX = 0.74f;
+            strut.mRot = rotFromZAndRight(dv, right);
+            strut.mMaterial = LL_MCODE_METAL;
+            strut.mColor = hullCol;
+            strut.mShiny = 3;
+            strut.mName = "Wolf Space Support";
+            specs.push_back(strut);
+        }
+
+        if (pierTopZ - footZ >= 7.5f)
+        {
+            PrimSpec midTie;
+            midTie.mShape = PrimSpec::SHAPE_BOX;
+            midTie.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], 0.5f * (footZ + 0.50f + pierTopZ));
+            midTie.mScale = LLVector3(0.32f, (botOff + topOff) + 0.35f, 0.18f);
+            midTie.mRot = yawRot;
+            midTie.mMaterial = LL_MCODE_LIGHT;
+            midTie.mColor = cyanCol;
+            midTie.mFullbright = true;
+            midTie.mGlow = 0.26f;
+            midTie.mName = "Wolf Space Support";
+            specs.push_back(midTie);
+        }
+    }
+
     std::vector<PrimSpec> generatePrims(const WolfRoadsMath::Plan& plan,
                                         const WolfRoadsMath::Params& params,
                                         const std::vector<WolfRoadsMath::ExistingRoadSeg>& existingRoads = {})
@@ -1390,13 +2047,20 @@ namespace
         std::vector<PrimSpec> specs;
         const StylePalette pal = paletteFor(params.style);
         const bool isFarm = (params.style == WolfRoadsMath::STYLE_FARM_TRACK);
-        const F32 deckThick = isFarm ? 0.22f : 0.36f;
+        const bool isSpace = (params.style == WolfRoadsMath::STYLE_SPACE_ROAD);
+        const F32 deckThick = isFarm ? 0.22f : (isSpace ? 0.34f : 0.36f);
         const F32 farmRutDrop = isFarm ? 0.036f : 0.f;
         const F32 halfW = params.widthM * 0.5f;
         const F32 swWidth = 1.15f;
         const F32 swThick = 0.54f;
         const F32 swOffset = halfW + swWidth * 0.5f - 0.05f;
         const F32 swOuterOffset = halfW + swWidth - 0.05f;
+        constexpr F32 SPACE_EDGE_DIAM = 0.40f;
+        const LLColor4 SPACE_CYAN(0.18f, 0.92f, 1.00f, 1.f);
+        const LLColor4 SPACE_GUIDE_CYAN(0.12f, 0.80f, 1.00f, 1.f);
+        const LLColor4 SPACE_SIDEWALK(0.16f, 0.20f, 0.28f, 1.f);
+        const F32 spaceEdgeOffset = halfW + (params.sidewalks ? (swWidth - 0.02f) : 0.04f);
+        const F32 spaceEdgeTopZ = params.sidewalks ? 0.18f : 0.f;
 
         struct FarmTrackDims
         {
@@ -1488,7 +2152,7 @@ namespace
             deckPie.mTexture = farmBridge ? TEX_FARM_WOOD : (isFarm ? TEX_FARM_GRAVEL : IMG_WHITE);
             if (isFarm) deckPie.mRepeat = LLVector2(llmax(1.f, halfW * 0.9f), llmax(1.f, halfW * 0.9f));
             deckPie.mShiny = pal.mDeckShiny;
-            deckPie.mName = "Wolf Road Junction";
+            deckPie.mName = isSpace ? "Wolf Space Junction" : "Wolf Road Junction";
             specs.push_back(deckPie);
 
             if (farmGround)
@@ -1542,36 +2206,52 @@ namespace
                 }
             }
 
-            if (params.sidewalks)
+            if (params.sidewalks || isSpace)
             {
-                // Outer curved sidewalk arc (trimmed cleanly around any nearby junction openings, preserving far side)
-                const F32 rIn = llmax(0.1f, halfW - 0.05f);
-                const F32 rOut = rIn + swWidth;
-                const auto swArcSpans = WolfRoadsMath::trimCurvedKerbSectorAgainstJunctions(
-                    0.f, endS, rIn, rOut,
-                    { vPt.mV[VX], vPt.mV[VY] },
-                    outStartDir,
-                    { -outStartDir.y, outStartDir.x },
-                    plan.junctions,
-                    true);
-                for (const WolfRoadsMath::SubSpan& sp : swArcSpans)
+                if (params.sidewalks)
                 {
-                    PrimSpec swArc;
-                    swArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                    swArc.mCentre = vPt + upAvg * (0.18f - swThick * 0.5f);
-                    swArc.mScale = LLVector3(rOut * 2.f, rOut * 2.f, swThick);
-                    swArc.mRot = bendRot;
-                    swArc.mBeginS = sp.startM;
-                    swArc.mEndS = sp.endM;
-                    swArc.mHollow = llclamp(rIn / rOut, 0.05f, 0.95f);
-                    swArc.mMaterial = pal.mWallMaterial;
-                    swArc.mColor = pal.mKerb;
-                    swArc.mName = "Wolf Sidewalk Kerb";
-                    specs.push_back(swArc);
+                    // Outer curved sidewalk arc (trimmed cleanly around any nearby junction openings, preserving far side)
+                    const F32 rIn = llmax(0.1f, halfW - 0.05f);
+                    const F32 rOut = rIn + swWidth;
+                    const auto swArcSpans = WolfRoadsMath::trimCurvedKerbSectorAgainstJunctions(
+                        0.f, endS, rIn, rOut,
+                        { vPt.mV[VX], vPt.mV[VY] },
+                        outStartDir,
+                        { -outStartDir.y, outStartDir.x },
+                        plan.junctions,
+                        true);
+                    for (const WolfRoadsMath::SubSpan& sp : swArcSpans)
+                    {
+                        PrimSpec swArc;
+                        swArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
+                        swArc.mCentre = vPt + upAvg * (0.18f - swThick * 0.5f);
+                        swArc.mScale = LLVector3(rOut * 2.f, rOut * 2.f, swThick);
+                        swArc.mRot = bendRot;
+                        swArc.mBeginS = sp.startM;
+                        swArc.mEndS = sp.endM;
+                        swArc.mHollow = llclamp(rIn / rOut, 0.05f, 0.95f);
+                        swArc.mMaterial = pal.mWallMaterial;
+                        swArc.mColor = isSpace ? SPACE_SIDEWALK : pal.mKerb;
+                        swArc.mShiny = isSpace ? pal.mDeckShiny : 0;
+                        swArc.mName = "Wolf Sidewalk Kerb";
+                        specs.push_back(swArc);
+                    }
+                }
+                if (isSpace && !nearJunctionVertex(s1.a))
+                {
+                    addSpaceEdgeArcChords(specs,
+                                          vPt + upAvg * spaceEdgeTopZ,
+                                          upAvg,
+                                          outStartDir,
+                                          theta,
+                                          spaceEdgeOffset,
+                                          SPACE_EDGE_DIAM,
+                                          SPACE_CYAN);
                 }
 
-                // Inner bend trim distance along straight kerbs + inner corner sidewalk pie (outside junction corners)
-                const F32 dTrim = swOuterOffset * tanf(theta * 0.5f);
+                // Inner bend trim distance along straight kerbs / Space Edges + inner corner sidewalk pie (outside junction corners)
+                const F32 trimOuterOff = isSpace ? spaceEdgeOffset : swOuterOffset;
+                const F32 dTrim = trimOuterOff * tanf(theta * 0.5f);
                 if (!nearJunctionVertex(s1.a) && s0.lengthM + s0.padStartM > dTrim + 0.18f && s1.lengthM + s1.padEndM > dTrim + 0.18f)
                 {
                     if (dYaw > 0.f)
@@ -1585,29 +2265,33 @@ namespace
                         innerRightTrimStart[i]   = llmax(innerRightTrimStart[i],   dTrim);
                     }
 
-                    const WolfRoadsMath::Vec2 v2(vPt.mV[VX], vPt.mV[VY]);
-                    const WolfRoadsMath::Vec2 in0 = (dYaw > 0.f)
-                                                        ? WolfRoadsMath::Vec2(-r0.mV[VX], -r0.mV[VY])
-                                                        : WolfRoadsMath::Vec2( r0.mV[VX],  r0.mV[VY]);
-                    const WolfRoadsMath::Vec2 in1 = (dYaw > 0.f)
-                                                        ? WolfRoadsMath::Vec2(-r1.mV[VX], -r1.mV[VY])
-                                                        : WolfRoadsMath::Vec2( r1.mV[VX],  r1.mV[VY]);
-                    const WolfRoadsMath::Vec2 bIn = WolfRoadsMath::norm2D(in0 + in1);
-                    const WolfRoadsMath::Vec2 cIn = v2 + bIn * (swOuterOffset / llmax(0.20f, cosf(theta * 0.5f)));
-                    const WolfRoadsMath::Vec2 inStartDir = (dYaw > 0.f) ? (in0 * -1.f) : (in1 * -1.f);
-                    const LLQuaternion innerRot = makeTiltedDiscRot(inStartDir, upAvg);
+                    if (params.sidewalks)
+                    {
+                        const WolfRoadsMath::Vec2 v2(vPt.mV[VX], vPt.mV[VY]);
+                        const WolfRoadsMath::Vec2 in0 = (dYaw > 0.f)
+                                                            ? WolfRoadsMath::Vec2(-r0.mV[VX], -r0.mV[VY])
+                                                            : WolfRoadsMath::Vec2( r0.mV[VX],  r0.mV[VY]);
+                        const WolfRoadsMath::Vec2 in1 = (dYaw > 0.f)
+                                                            ? WolfRoadsMath::Vec2(-r1.mV[VX], -r1.mV[VY])
+                                                            : WolfRoadsMath::Vec2( r1.mV[VX],  r1.mV[VY]);
+                        const WolfRoadsMath::Vec2 bIn = WolfRoadsMath::norm2D(in0 + in1);
+                        const WolfRoadsMath::Vec2 cIn = v2 + bIn * (swOuterOffset / llmax(0.20f, cosf(theta * 0.5f)));
+                        const WolfRoadsMath::Vec2 inStartDir = (dYaw > 0.f) ? (in0 * -1.f) : (in1 * -1.f);
+                        const LLQuaternion innerRot = makeTiltedDiscRot(inStartDir, upAvg);
 
-                    PrimSpec innerPie;
-                    innerPie.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                    innerPie.mCentre = LLVector3(cIn.x, cIn.y, s1.a.z) + upAvg * (0.18f - swThick * 0.5f);
-                    innerPie.mScale = LLVector3(swWidth * 2.f, swWidth * 2.f, swThick);
-                    innerPie.mRot = innerRot;
-                    innerPie.mBeginS = 0.f;
-                    innerPie.mEndS = endS;
-                    innerPie.mMaterial = pal.mWallMaterial;
-                    innerPie.mColor = pal.mKerb;
-                    innerPie.mName = "Wolf Sidewalk Kerb";
-                    specs.push_back(innerPie);
+                        PrimSpec innerPie;
+                        innerPie.mShape = PrimSpec::SHAPE_DISC_SECTOR;
+                        innerPie.mCentre = LLVector3(cIn.x, cIn.y, s1.a.z) + upAvg * (0.18f - swThick * 0.5f);
+                        innerPie.mScale = LLVector3(swWidth * 2.f, swWidth * 2.f, swThick);
+                        innerPie.mRot = innerRot;
+                        innerPie.mBeginS = 0.f;
+                        innerPie.mEndS = endS;
+                        innerPie.mMaterial = pal.mWallMaterial;
+                        innerPie.mColor = isSpace ? SPACE_SIDEWALK : pal.mKerb;
+                        innerPie.mShiny = isSpace ? pal.mDeckShiny : 0;
+                        innerPie.mName = "Wolf Sidewalk Kerb";
+                        specs.push_back(innerPie);
+                    }
                 }
             }
         }
@@ -1660,10 +2344,101 @@ namespace
                         deck.mRepeat = LLVector2(llmax(0.5f, segLen / 2.2f), llmax(0.5f, params.widthM / 2.2f));
                     }
                 }
-                deck.mName = (s.kind == WolfRoadsMath::SPAN_BRIDGE) ? "Wolf Bridge Deck"
-                           : (s.kind == WolfRoadsMath::SPAN_TUNNEL) ? "Wolf Tunnel Roadbed"
-                                                                    : "Wolf Road Deck";
+                if (isSpace)
+                {
+                    deck.mName = "Wolf Space Deck";
+                }
+                else
+                {
+                    deck.mName = (s.kind == WolfRoadsMath::SPAN_BRIDGE) ? "Wolf Bridge Deck"
+                               : (s.kind == WolfRoadsMath::SPAN_TUNNEL) ? "Wolf Tunnel Roadbed"
+                                                                        : "Wolf Road Deck";
+                }
                 specs.push_back(deck);
+            }
+
+            // 2a. Continuous luminous cyan center guide line on Space Roads (trimmed across junctions)
+            if (isSpace)
+            {
+                const LLVector3 gStart = segStart - u * 0.01f;
+                const LLVector3 gEnd   = segEnd   + u * 0.01f;
+                const F32 gLen = segLen + 0.02f;
+                const auto guideSpans = WolfRoadsMath::trimIntervalAgainstJunctions(
+                    gLen,
+                    { gStart.mV[VX], gStart.mV[VY] },
+                    { gEnd.mV[VX],   gEnd.mV[VY] },
+                    plan.junctions,
+                    1.10f,
+                    0.35f,
+                    0.07f);
+                for (const WolfRoadsMath::SubSpan& sp : guideSpans)
+                {
+                    const F32 spLen = sp.endM - sp.startM;
+                    const F32 tMid = (0.5f * (sp.startM + sp.endM)) / gLen;
+                    PrimSpec guide;
+                    guide.mShape = PrimSpec::SHAPE_BOX;
+                    guide.mCentre = gStart * (1.f - tMid) + gEnd * tMid + upSlope * 0.012f;
+                    guide.mScale = LLVector3(spLen, 0.14f, 0.024f);
+                    guide.mRot = boxRot;
+                    guide.mMaterial = LL_MCODE_LIGHT;
+                    guide.mColor = SPACE_GUIDE_CYAN;
+                    guide.mFullbright = true;
+                    guide.mGlow = 0.22f;
+                    guide.mName = "Wolf Space Guide";
+                    specs.push_back(guide);
+                }
+
+                // 2c. Luminous round cylindrical edges hugging both sides of Space Roads (trimmed cleanly around junctions)
+                const LLQuaternion edgeRot = rotFromZAndRight(u, right);
+                const F32 trimSwM = params.sidewalks ? swWidth : (0.75f + 0.09f);
+                for (F32 side : { -1.f, 1.f })
+                {
+                    const F32 trimA = (side < 0.f) ? innerLeftTrimStart[i] : innerRightTrimStart[i];
+                    const F32 trimB = (side < 0.f) ? innerLeftTrimEnd[i]   : innerRightTrimEnd[i];
+                    if (trimA + trimB + 0.22f >= gLen) continue;
+                    const LLVector3 eS = gStart + u * trimA;
+                    const LLVector3 eE = gEnd   - u * trimB;
+                    const F32 eLen = gLen - trimA - trimB;
+                    const LLVector3 sideOff = right * (side * spaceEdgeOffset);
+                    auto edgeSpans = WolfRoadsMath::trimKerbOuterEdgeAgainstJunctions(
+                        eLen,
+                        { eS.mV[VX] + sideOff.mV[VX], eS.mV[VY] + sideOff.mV[VY] },
+                        { eE.mV[VX] + sideOff.mV[VX], eE.mV[VY] + sideOff.mV[VY] },
+                        { eS.mV[VX] + sideOff.mV[VX], eS.mV[VY] + sideOff.mV[VY] },
+                        { eE.mV[VX] + sideOff.mV[VX], eE.mV[VY] + sideOff.mV[VY] },
+                        trimSwM,
+                        plan.junctions,
+                        true,
+                        0.22f);
+                    WolfRoadsMath::trimLineAgainstSegmentsCarriageway(
+                        edgeSpans,
+                        eLen,
+                        { eS.mV[VX] + sideOff.mV[VX], eS.mV[VY] + sideOff.mV[VY] },
+                        { eE.mV[VX] + sideOff.mV[VX], eE.mV[VY] + sideOff.mV[VY] },
+                        midPt.mV[VZ] + spaceEdgeTopZ,
+                        SPACE_EDGE_DIAM * 0.5f,
+                        plan.segments,
+                        i,
+                        params.widthM,
+                        0.22f,
+                        existingRoads);
+                    for (const WolfRoadsMath::SubSpan& sp : edgeSpans)
+                    {
+                        const F32 tMid = (0.5f * (sp.startM + sp.endM)) / eLen;
+                        PrimSpec edge;
+                        edge.mShape = PrimSpec::SHAPE_CYLINDER;
+                        edge.mCentre = eS * (1.f - tMid) + eE * tMid + sideOff + upSlope * (spaceEdgeTopZ - 0.06f);
+                        edge.mScale = LLVector3(SPACE_EDGE_DIAM, SPACE_EDGE_DIAM, (sp.endM - sp.startM) + 0.03f);
+                        edge.mRot = edgeRot;
+                        edge.mMaterial = LL_MCODE_LIGHT;
+                        edge.mColor = SPACE_CYAN;
+                        edge.mShiny = 2;
+                        edge.mFullbright = true;
+                        edge.mGlow = 0.32f;
+                        edge.mName = "Wolf Space Edge";
+                        specs.push_back(edge);
+                    }
+                }
             }
 
             // 2. Uniform-pitch dashed center line on asphalt roads & bridges (skipped cleanly across junctions)
@@ -1836,84 +2611,95 @@ namespace
                         sw.mScale = LLVector3(sp.endM - sp.startM, swWidth, swThick);
                         sw.mRot = boxRot;
                         sw.mMaterial = pal.mWallMaterial;
-                        sw.mColor = pal.mKerb;
+                        sw.mColor = isSpace ? SPACE_SIDEWALK : pal.mKerb;
+                        sw.mShiny = isSpace ? pal.mDeckShiny : 0;
                         sw.mName = "Wolf Sidewalk Kerb";
                         specs.push_back(sw);
                     }
                 }
             }
 
-            // 4. Bridge parapets & supporting piers (trimmed cleanly around bridge junctions & carriageways)
+            // 4. Bridge parapets & supporting piers (Space Roads use luminous round edges + sci-fi space supports instead of concrete walls)
             if (s.kind == WolfRoadsMath::SPAN_BRIDGE)
             {
-                const F32 paraOffset = halfW + (params.sidewalks ? swWidth : (isFarm ? 0.14f : 0.20f));
-                const F32 paraH = isFarm ? 0.34f : 1.12f;
-                const F32 paraThick = isFarm ? 0.24f : 0.34f;
-                const LLVector3 pStart = segStart - u * 0.04f;
-                const LLVector3 pEnd   = segEnd   + u * 0.04f;
-                const F32 pLen = segLen + 0.08f;
-                for (F32 side : { -1.f, 1.f })
+                if (isSpace)
                 {
-                    const LLVector3 sideOff = right * (side * paraOffset);
-                    auto spans = WolfRoadsMath::trimIntervalAgainstJunctions(
-                        pLen,
-                        { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
-                        { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
-                        plan.junctions,
-                        0.14f,
-                        0.25f,
-                        paraThick * 0.5f);
-                    WolfRoadsMath::trimLineAgainstSegmentsCarriageway(
-                        spans,
-                        pLen,
-                        { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
-                        { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
-                        midPt.mV[VZ],
-                        paraThick * 0.5f,
-                        plan.segments,
-                        i,
-                        params.widthM,
-                        0.25f,
-                        existingRoads);
-                    for (const WolfRoadsMath::SubSpan& sp : spans)
+                    if (s.needsPierEnd)
                     {
-                        const F32 spLen = sp.endM - sp.startM;
-                        const F32 tMid = (0.5f * (sp.startM + sp.endM)) / pLen;
-                        PrimSpec wall;
-                        wall.mShape = PrimSpec::SHAPE_BOX;
-                        wall.mCentre = pStart * (1.f - tMid) + pEnd * tMid + sideOff + upSlope * (paraH * 0.5f - (isFarm ? 0.08f : 0.12f));
-                        wall.mScale = LLVector3(spLen, paraThick, paraH);
-                        wall.mRot = boxRot;
-                        wall.mMaterial = isFarm ? LL_MCODE_WOOD : pal.mWallMaterial;
-                        wall.mColor = pal.mBridgeWall;
-                        if (isFarm)
-                        {
-                            wall.mTexture = TEX_FARM_WOOD;
-                            wall.mRepeat = LLVector2(llmax(0.5f, spLen / 2.f), 1.f);
-                        }
-                        wall.mName = "Wolf Bridge Parapet";
-                        specs.push_back(wall);
+                        addSpaceSupport(specs, bPt, yawRot, params.widthM, s.pierBottomZ, s.floatingPod, SPACE_CYAN, pal.mPier);
                     }
                 }
-
-                if (s.needsPierEnd && bPt.mV[VZ] > s.pierBottomZ + 1.0f)
+                else
                 {
-                    const F32 pierTop = bPt.mV[VZ] - 0.22f;
-                    const F32 pierH = llclamp(pierTop - s.pierBottomZ, 1.0f, 64.0f);
-                    PrimSpec pier;
-                    pier.mShape = PrimSpec::SHAPE_BOX;
-                    pier.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], pierTop - pierH * 0.5f);
-                    pier.mScale = LLVector3(1.1f, llmax(1.8f, params.widthM * 0.65f), pierH);
-                    pier.mRot = yawRot;
-                    pier.mMaterial = pal.mWallMaterial;
-                    pier.mColor = pal.mPier;
-                    if (isFarm)
+                    const F32 paraOffset = halfW + (params.sidewalks ? swWidth : (isFarm ? 0.14f : 0.20f));
+                    const F32 paraH = isFarm ? 0.34f : 1.12f;
+                    const F32 paraThick = isFarm ? 0.24f : 0.34f;
+                    const LLVector3 pStart = segStart - u * 0.04f;
+                    const LLVector3 pEnd   = segEnd   + u * 0.04f;
+                    const F32 pLen = segLen + 0.08f;
+                    for (F32 side : { -1.f, 1.f })
                     {
-                        pier.mTexture = TEX_FARM_STONE;
-                        pier.mRepeat = LLVector2(1.f, llmax(1.f, pierH * 0.35f));
+                        const LLVector3 sideOff = right * (side * paraOffset);
+                        auto spans = WolfRoadsMath::trimIntervalAgainstJunctions(
+                            pLen,
+                            { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
+                            { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
+                            plan.junctions,
+                            0.14f,
+                            0.25f,
+                            paraThick * 0.5f);
+                        WolfRoadsMath::trimLineAgainstSegmentsCarriageway(
+                            spans,
+                            pLen,
+                            { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
+                            { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
+                            midPt.mV[VZ],
+                            paraThick * 0.5f,
+                            plan.segments,
+                            i,
+                            params.widthM,
+                            0.25f,
+                            existingRoads);
+                        for (const WolfRoadsMath::SubSpan& sp : spans)
+                        {
+                            const F32 spLen = sp.endM - sp.startM;
+                            const F32 tMid = (0.5f * (sp.startM + sp.endM)) / pLen;
+                            PrimSpec wall;
+                            wall.mShape = PrimSpec::SHAPE_BOX;
+                            wall.mCentre = pStart * (1.f - tMid) + pEnd * tMid + sideOff + upSlope * (paraH * 0.5f - (isFarm ? 0.08f : 0.12f));
+                            wall.mScale = LLVector3(spLen, paraThick, paraH);
+                            wall.mRot = boxRot;
+                            wall.mMaterial = isFarm ? LL_MCODE_WOOD : pal.mWallMaterial;
+                            wall.mColor = pal.mBridgeWall;
+                            if (isFarm)
+                            {
+                                wall.mTexture = TEX_FARM_WOOD;
+                                wall.mRepeat = LLVector2(llmax(0.5f, spLen / 2.f), 1.f);
+                            }
+                            wall.mName = "Wolf Bridge Parapet";
+                            specs.push_back(wall);
+                        }
                     }
-                    pier.mName = "Wolf Bridge Pier";
-                    specs.push_back(pier);
+
+                    if (s.needsPierEnd && bPt.mV[VZ] > s.pierBottomZ + 1.0f)
+                    {
+                        const F32 pierTop = bPt.mV[VZ] - 0.22f;
+                        const F32 pierH = llclamp(pierTop - s.pierBottomZ, 1.0f, 64.0f);
+                        PrimSpec pier;
+                        pier.mShape = PrimSpec::SHAPE_BOX;
+                        pier.mCentre = LLVector3(bPt.mV[VX], bPt.mV[VY], pierTop - pierH * 0.5f);
+                        pier.mScale = LLVector3(1.1f, llmax(1.8f, params.widthM * 0.65f), pierH);
+                        pier.mRot = yawRot;
+                        pier.mMaterial = pal.mWallMaterial;
+                        pier.mColor = pal.mPier;
+                        if (isFarm)
+                        {
+                            pier.mTexture = TEX_FARM_STONE;
+                            pier.mRepeat = LLVector2(1.f, llmax(1.f, pierH * 0.35f));
+                        }
+                        pier.mName = "Wolf Bridge Pier";
+                        specs.push_back(pier);
+                    }
                 }
             }
 
@@ -1991,9 +2777,11 @@ namespace
                     lamp.mScale = LLVector3(0.95f, 0.32f, 0.12f);
                     lamp.mRot = boxRot;
                     lamp.mMaterial = LL_MCODE_LIGHT;
-                    lamp.mColor = LLColor4(1.0f, 0.92f, 0.76f, 1.f);
+                    lamp.mColor = isSpace ? SPACE_CYAN : LLColor4(1.0f, 0.92f, 0.76f, 1.f);
+                    lamp.mFullbright = isSpace;
                     lamp.mGlow = 0.25f;
                     lamp.mLight = true;
+                    lamp.mLightColor = isSpace ? SPACE_CYAN : LLColor4(1.0f, 0.88f, 0.68f, 1.f);
                     lamp.mLightRadius = 14.f;
                     lamp.mLightIntensity = 1.f;
                     lamp.mName = "Wolf Tunnel Light";
@@ -2002,9 +2790,9 @@ namespace
             }
             else if (s.needsLight)
             {
-                // Roadside streetlight post + lantern bulb (pick a side clear of any junction)
+                // Roadside streetlight post + lantern bulb (Space Roads use glowing cyan edge energy beacons)
                 const F32 prefSide = (i % 2 == 0) ? 1.f : -1.f;
-                const F32 postXOffset = params.widthM * 0.5f + (params.sidewalks ? 0.9f : 0.45f);
+                const F32 postXOffset = isSpace ? spaceEdgeOffset : (params.widthM * 0.5f + (params.sidewalks ? 0.9f : 0.45f));
                 LLVector3 baseA = midPt + right * (prefSide * postXOffset);
                 LLVector3 baseB = midPt - right * (prefSide * postXOffset);
                 const F32 poleClearW = params.widthM * 0.5f + 0.35f;
@@ -2016,33 +2804,53 @@ namespace
                 {
                     const F32 sideSign = clearA ? prefSide : -prefSide;
                     const LLVector3 base = clearA ? baseA : baseB;
-                    const bool isFarm = (params.style == WolfRoadsMath::STYLE_FARM_TRACK);
-                    const F32 postH = isFarm ? 3.2f : 4.7f;
+                    if (isSpace)
+                    {
+                        PrimSpec beacon;
+                        beacon.mShape = PrimSpec::SHAPE_CYLINDER;
+                        beacon.mCentre = base + upSlope * (spaceEdgeTopZ - 0.06f);
+                        beacon.mScale = LLVector3(SPACE_EDGE_DIAM + 0.14f, SPACE_EDGE_DIAM + 0.14f, 0.52f);
+                        beacon.mRot = rotFromZAndRight(u, right);
+                        beacon.mMaterial = LL_MCODE_LIGHT;
+                        beacon.mColor = LLColor4(0.38f, 0.96f, 1.00f, 1.f);
+                        beacon.mFullbright = true;
+                        beacon.mGlow = 0.42f;
+                        beacon.mLight = true;
+                        beacon.mLightColor = LLColor4(0.28f, 0.90f, 1.00f, 1.f);
+                        beacon.mLightRadius = 16.f;
+                        beacon.mLightIntensity = 1.f;
+                        beacon.mName = "Wolf Space Beacon";
+                        specs.push_back(beacon);
+                    }
+                    else
+                    {
+                        const F32 postH = isFarm ? 3.2f : 4.7f;
 
-                    PrimSpec pole;
-                    pole.mShape = PrimSpec::SHAPE_CYLINDER;
-                    pole.mCentre = base + LLVector3(0.f, 0.f, postH * 0.5f);
-                    pole.mScale = LLVector3(isFarm ? 0.16f : 0.18f, isFarm ? 0.16f : 0.18f, postH);
-                    pole.mRot = yawRot;
-                    pole.mMaterial = isFarm ? LL_MCODE_WOOD : LL_MCODE_METAL;
-                    pole.mColor = isFarm ? LLColor4(0.34f, 0.24f, 0.15f, 1.f) : LLColor4(0.16f, 0.18f, 0.21f, 1.f);
-                    pole.mShiny = isFarm ? 0 : 2;
-                    pole.mName = "Wolf Streetlamp Pole";
-                    specs.push_back(pole);
+                        PrimSpec pole;
+                        pole.mShape = PrimSpec::SHAPE_CYLINDER;
+                        pole.mCentre = base + LLVector3(0.f, 0.f, postH * 0.5f);
+                        pole.mScale = LLVector3(isFarm ? 0.16f : 0.18f, isFarm ? 0.16f : 0.18f, postH);
+                        pole.mRot = yawRot;
+                        pole.mMaterial = isFarm ? LL_MCODE_WOOD : LL_MCODE_METAL;
+                        pole.mColor = isFarm ? LLColor4(0.34f, 0.24f, 0.15f, 1.f) : LLColor4(0.16f, 0.18f, 0.21f, 1.f);
+                        pole.mShiny = isFarm ? 0 : 2;
+                        pole.mName = "Wolf Streetlamp Pole";
+                        specs.push_back(pole);
 
-                    PrimSpec bulb;
-                    bulb.mShape = PrimSpec::SHAPE_BOX;
-                    bulb.mCentre = base - right * (sideSign * (isFarm ? 0.40f : 0.55f)) + LLVector3(0.f, 0.f, postH - 0.02f);
-                    bulb.mScale = LLVector3(isFarm ? 0.36f : 0.45f, isFarm ? 0.52f : 0.75f, 0.22f);
-                    bulb.mRot = yawRot;
-                    bulb.mMaterial = LL_MCODE_LIGHT;
-                    bulb.mColor = LLColor4(1.0f, 0.91f, 0.72f, 1.f);
-                    bulb.mGlow = 0.35f;
-                    bulb.mLight = true;
-                    bulb.mLightRadius = isFarm ? 12.f : 15.f;
-                    bulb.mLightIntensity = 1.f;
-                    bulb.mName = "Wolf Streetlamp";
-                    specs.push_back(bulb);
+                        PrimSpec bulb;
+                        bulb.mShape = PrimSpec::SHAPE_BOX;
+                        bulb.mCentre = base - right * (sideSign * (isFarm ? 0.40f : 0.55f)) + LLVector3(0.f, 0.f, postH - 0.02f);
+                        bulb.mScale = LLVector3(isFarm ? 0.36f : 0.45f, isFarm ? 0.52f : 0.75f, 0.22f);
+                        bulb.mRot = yawRot;
+                        bulb.mMaterial = LL_MCODE_LIGHT;
+                        bulb.mColor = LLColor4(1.0f, 0.91f, 0.72f, 1.f);
+                        bulb.mGlow = 0.35f;
+                        bulb.mLight = true;
+                        bulb.mLightRadius = isFarm ? 12.f : 15.f;
+                        bulb.mLightIntensity = 1.f;
+                        bulb.mName = "Wolf Streetlamp";
+                        specs.push_back(bulb);
+                    }
                 }
             }
         }
@@ -2117,7 +2925,7 @@ namespace
                             flare.mTexture = jDeckTex;
                             if (isFarm) flare.mRepeat = LLVector2(llmax(1.f, rFill * 0.9f), llmax(1.f, rFill * 0.9f));
                             flare.mShiny = pal.mDeckShiny;
-                            flare.mName = "Wolf Road Junction";
+                            flare.mName = isSpace ? "Wolf Space Junction" : "Wolf Road Junction";
                             specs.push_back(flare);
 
                             PrimSpec cKerb;
@@ -2128,15 +2936,28 @@ namespace
                             cKerb.mBeginS = 0.f;
                             cKerb.mEndS = llclamp(sweep / F_TWO_PI, 0.02f, 0.98f);
                             cKerb.mMaterial = pal.mWallMaterial;
-                            cKerb.mColor = pal.mKerb;
+                            cKerb.mColor = isSpace ? SPACE_SIDEWALK : pal.mKerb;
+                            cKerb.mShiny = isSpace ? pal.mDeckShiny : 0;
                             cKerb.mName = "Wolf Sidewalk Kerb";
                             specs.push_back(cKerb);
+
+                            if (isSpace)
+                            {
+                                addSpaceEdgeArcChords(specs,
+                                                      LLVector3(cPt.x, cPt.y, j.pos.z + 0.18f),
+                                                      LLVector3::z_axis,
+                                                      { -r2.x, -r2.y },
+                                                      sweep,
+                                                      swWidth - 0.02f,
+                                                      SPACE_EDGE_DIAM,
+                                                      SPACE_CYAN);
+                            }
                         }
                         else
                         {
                             const F32 rSmall = isFarm ? 0.95f : 0.75f;
-                            const F32 o1 = a1.halfW + rSmall;
-                            const F32 o2 = a2.halfW + rSmall;
+                            const F32 o1 = a1.halfW + rSmall + (isSpace ? 0.04f : 0.f);
+                            const F32 o2 = a2.halfW + rSmall + (isSpace ? 0.04f : 0.f);
                             const WolfRoadsMath::Vec2 cPt = cOrig + (a2.dir * o1 + a1.dir * o2) * (1.f / sinPhi);
                             const F32 maxRFill = 2.0f * llmin(a1.halfW, a2.halfW) - 0.20f;
                             const F32 rFill = llmin(rSmall / llmax(0.20f, sinf(phi * 0.5f)) + 0.10f, llmax(rSmall + 0.10f, maxRFill));
@@ -2152,8 +2973,20 @@ namespace
                             flare.mTexture = jDeckTex;
                             if (isFarm) flare.mRepeat = LLVector2(llmax(1.f, rFill * 0.9f), llmax(1.f, rFill * 0.9f));
                             flare.mShiny = pal.mDeckShiny;
-                            flare.mName = "Wolf Road Junction";
+                            flare.mName = isSpace ? "Wolf Space Junction" : "Wolf Road Junction";
                             specs.push_back(flare);
+
+                            if (isSpace)
+                            {
+                                addSpaceEdgeArcChords(specs,
+                                                      LLVector3(cPt.x, cPt.y, j.pos.z),
+                                                      LLVector3::z_axis,
+                                                      { -r2.x, -r2.y },
+                                                      sweep,
+                                                      rSmall,
+                                                      SPACE_EDGE_DIAM,
+                                                      SPACE_CYAN);
+                            }
                         }
                     }
                     else if (j.kind == WolfRoadsMath::JUNCTION_CORNER && phi >= F_PI + 0.13f && phi <= F_TWO_PI - 0.13f)
@@ -2177,7 +3010,7 @@ namespace
                         deckPie.mTexture = jDeckTex;
                         if (isFarm) deckPie.mRepeat = LLVector2(llmax(1.f, maxH * 0.9f), llmax(1.f, maxH * 0.9f));
                         deckPie.mShiny = pal.mDeckShiny;
-                        deckPie.mName = "Wolf Road Junction";
+                        deckPie.mName = isSpace ? "Wolf Space Junction" : "Wolf Road Junction";
                         specs.push_back(deckPie);
 
                         if (params.sidewalks)
@@ -2193,9 +3026,21 @@ namespace
                             swArc.mEndS = llclamp(sweep / F_TWO_PI, 0.02f, 0.98f);
                             swArc.mHollow = llclamp(rIn / rOut, 0.05f, 0.95f);
                             swArc.mMaterial = pal.mWallMaterial;
-                            swArc.mColor = pal.mKerb;
+                            swArc.mColor = isSpace ? SPACE_SIDEWALK : pal.mKerb;
+                            swArc.mShiny = isSpace ? pal.mDeckShiny : 0;
                             swArc.mName = "Wolf Sidewalk Kerb";
                             specs.push_back(swArc);
+                        }
+                        if (isSpace)
+                        {
+                            addSpaceEdgeArcChords(specs,
+                                                  LLVector3(cOrig.x, cOrig.y, j.pos.z + spaceEdgeTopZ),
+                                                  LLVector3::z_axis,
+                                                  l1,
+                                                  sweep,
+                                                  maxH + (params.sidewalks ? (swWidth - 0.02f) : 0.04f),
+                                                  SPACE_EDGE_DIAM,
+                                                  SPACE_CYAN);
                         }
                     }
                 }
@@ -2257,20 +3102,161 @@ namespace
     {
         std::vector<CutoutBoxSpec> boxes;
         const F32 boxW = widthM + 2.2f;
-        for (size_t i = 0; i < plan.segments.size(); ++i)
+        const size_t n = plan.segments.size();
+        auto angDiff = [](F32 a, F32 b) -> F32
         {
-            const WolfRoadsMath::Segment& s = plan.segments[i];
-            if (s.kind != WolfRoadsMath::SPAN_TUNNEL) continue;
-            const F32 dz = fabsf(s.b.z - s.a.z);
-            const LLVector3 a(s.a.x, s.a.y, s.a.z);
-            const LLVector3 b(s.b.x, s.b.y, s.b.z);
+            F32 d = a - b;
+            while (d > F_PI) d -= F_TWO_PI;
+            while (d < -F_PI) d += F_TWO_PI;
+            return fabsf(d);
+        };
+
+        size_t i = 0;
+        while (i < n)
+        {
+            if (plan.segments[i].kind != WolfRoadsMath::SPAN_TUNNEL) { ++i; continue; }
+            size_t j = i;
+            F32 minZ = llmin(plan.segments[i].a.z, plan.segments[i].b.z);
+            F32 maxZ = llmax(plan.segments[i].a.z, plan.segments[i].b.z);
+            const WolfRoadsMath::Vec3& startPt = plan.segments[i].a;
+
+            while (j + 1 < n && plan.segments[j + 1].kind == WolfRoadsMath::SPAN_TUNNEL)
+            {
+                const WolfRoadsMath::Segment& nextSeg = plan.segments[j + 1];
+                const F32 candMinZ = llmin(minZ, llmin(nextSeg.a.z, nextSeg.b.z));
+                const F32 candMaxZ = llmax(maxZ, llmax(nextSeg.a.z, nextSeg.b.z));
+                if ((candMaxZ + tunnelH + 0.45f) - (candMinZ - 0.4f) > 24.0f) break;
+
+                const F32 dx = nextSeg.b.x - startPt.x;
+                const F32 dy = nextSeg.b.y - startPt.y;
+                const F32 horizLen = hypotf(dx, dy);
+                if (horizLen > 460.0f) break;
+
+                const F32 chordYaw = atan2f(dy, dx);
+                bool straight = true;
+                for (size_t k = i; k <= j + 1; ++k)
+                {
+                    if (angDiff(plan.segments[k].yawRad, chordYaw) > 0.03f) { straight = false; break; }
+                    if (k > i && horizLen > 1e-3f)
+                    {
+                        const F32 vx = plan.segments[k].a.x - startPt.x;
+                        const F32 vy = plan.segments[k].a.y - startPt.y;
+                        const F32 lat = fabsf(vx * dy - vy * dx) / horizLen;
+                        if (lat > 0.35f) { straight = false; break; }
+                    }
+                }
+                if (!straight) break;
+
+                ++j;
+                minZ = candMinZ;
+                maxZ = candMaxZ;
+            }
+
+            const WolfRoadsMath::Segment& firstS = plan.segments[i];
+            const WolfRoadsMath::Segment& lastS = plan.segments[j];
+            const F32 dx = lastS.b.x - firstS.a.x;
+            const F32 dy = lastS.b.y - firstS.a.y;
+            const F32 horizLen = hypotf(dx, dy);
+            const F32 zBot = minZ - 0.4f;
+            const F32 zTop = maxZ + tunnelH + 0.45f;
+
             CutoutBoxSpec box;
-            box.mCentre = (a + b) * 0.5f + LLVector3(0.f, 0.f, tunnelH * 0.5f - 0.15f);
-            box.mSize = LLVector3(s.lengthM + s.padStartM + s.padEndM + 0.8f, boxW, tunnelH + dz + 0.8f);
-            box.mYawDeg = s.yawRad * RAD_TO_DEG;
+            box.mCentre.set(0.5f * (firstS.a.x + lastS.b.x), 0.5f * (firstS.a.y + lastS.b.y), 0.5f * (zBot + zTop));
+            box.mSize.set(llclamp(horizLen + firstS.padStartM + lastS.padEndM + 1.0f, 0.6f, 510.0f),
+                          llclamp(boxW, 0.6f, 510.0f),
+                          llclamp(zTop - zBot, tunnelH + 0.8f, 510.0f));
+            box.mYawDeg = atan2f(dy, dx) * RAD_TO_DEG;
             boxes.push_back(box);
+            i = j + 1;
         }
         return boxes;
+    }
+
+    bool tunnelCapChangeRetry(const LLSD& body, LLSD& answer, std::string& err)
+    {
+        for (S32 attempt = 0;; ++attempt)
+        {
+            if (WolfTunnels::capChange(body, answer, err)) return true;
+            if (attempt >= 3 || err.find("one change at a time") == std::string::npos) return false;
+            llcoro::suspendUntilTimeout(0.5f);
+        }
+    }
+
+    bool isWolfRoadPartName(const std::string& name)
+    {
+        return name.rfind("Wolf Road", 0) == 0 || name.rfind("Wolf Bridge", 0) == 0
+            || name.rfind("Wolf Space", 0) == 0 || name.rfind("Wolf Tunnel", 0) == 0
+            || name.rfind("Wolf Sidewalk", 0) == 0 || name.rfind("Wolf Track", 0) == 0
+            || name.rfind("Wolf Streetlamp", 0) == 0;
+    }
+
+    S32 countLoadedObstacles(LLViewerRegion* rgn, const WolfRoadsMath::Plan& plan, F32 widthM)
+    {
+        if (!rgn || !plan.valid || plan.segments.empty()) return 0;
+        const F32 halfRoadW = widthM * 0.5f;
+        const WolfObjectProps& propsMgr = WolfObjectProps::instance();
+        S32 hits = 0;
+
+        for (S32 i = 0, n = gObjectList.getNumObjects(); i < n; ++i)
+        {
+            LLViewerObject* o = gObjectList.getObject(i);
+            if (!o || o->isDead() || o->getRegion() != rgn || o->getPCode() != LL_PCODE_VOLUME) continue;
+            if (o->flagPhantom() || o->isAvatar() || o->isAttachment()) continue;
+
+            const LLVector3 sc = o->getScale();
+            if (sc.mV[VX] < 2.2f && sc.mV[VY] < 2.2f && sc.mV[VZ] < 2.2f) continue;
+
+            if (const WolfObjectProps::Props* props = propsMgr.get(o->getID()))
+            {
+                if (isWolfRoadPartName(props->mName)) continue;
+            }
+
+            const LLVector3 c = o->getPositionRegion();
+            const LLQuaternion rot = o->getRotationRegion();
+            const LLQuaternion invRot = ~rot;
+            const LLVector3 ax = LLVector3::x_axis * rot;
+            const LLVector3 ay = LLVector3::y_axis * rot;
+            const LLVector3 az = LLVector3::z_axis * rot;
+            const F32 halfExtZ = 0.5f * (fabsf(ax.mV[VZ]) * sc.mV[VX]
+                                         + fabsf(ay.mV[VZ]) * sc.mV[VY]
+                                         + fabsf(az.mV[VZ]) * sc.mV[VZ]);
+            const F32 objMinZ = c.mV[VZ] - halfExtZ;
+            const F32 objMaxZ = c.mV[VZ] + halfExtZ;
+            const F32 rObjXY = 0.5f * hypotf(sc.mV[VX], sc.mV[VY]);
+            const F32 broadR = rObjXY + halfRoadW;
+
+            bool blocked = false;
+            for (const WolfRoadsMath::Segment& s : plan.segments)
+            {
+                if (s.kind == WolfRoadsMath::SPAN_TUNNEL) continue;
+                const F32 segMinZ = llmin(s.a.z, s.b.z) - 0.3f;
+                const F32 segMaxZ = llmax(s.a.z, s.b.z) + 3.5f;
+                if (objMaxZ < segMinZ || objMinZ > segMaxZ) continue;
+
+                const WolfRoadsMath::Vec2 ab(s.b.x - s.a.x, s.b.y - s.a.y);
+                const F32 len2 = ab.lenSq();
+                const F32 t = len2 > 1e-4f
+                    ? WolfRoadsMath::clampf(((c.mV[VX] - s.a.x) * ab.x + (c.mV[VY] - s.a.y) * ab.y) / len2, 0.f, 1.f)
+                    : 0.f;
+                const F32 cx = s.a.x + t * ab.x;
+                const F32 cy = s.a.y + t * ab.y;
+                const F32 dx = c.mV[VX] - cx;
+                const F32 dy = c.mV[VY] - cy;
+                if (dx * dx + dy * dy > broadR * broadR) continue;
+
+                const F32 cz = s.a.z + t * (s.b.z - s.a.z) + 1.2f;
+                const LLVector3 loc = (LLVector3(cx, cy, cz) - c) * invRot;
+                if (fabsf(loc.mV[VX]) <= sc.mV[VX] * 0.5f + halfRoadW
+                    && fabsf(loc.mV[VY]) <= sc.mV[VY] * 0.5f + halfRoadW
+                    && fabsf(loc.mV[VZ]) <= sc.mV[VZ] * 0.5f + 2.0f)
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (blocked) ++hits;
+        }
+        return hits;
     }
 
     std::vector<std::vector<LLVector2>> collectGroundRuns(const WolfRoadsMath::Plan& plan, bool includeTunnelsForOpenCut)
@@ -2355,22 +3341,33 @@ bool WolfFloaterRoads::postBuild()
     mStyleCombo     = getChild<LLComboBox>("roads_style");
     mWidthSpin      = getChild<LLSpinCtrl>("roads_width");
     mMaxGradeSpin   = getChild<LLSpinCtrl>("roads_max_grade");
+    mAirZSpin       = getChild<LLSpinCtrl>("roads_air_z");
+    mUseMyHeightBtn = getChild<LLButton>("roads_use_my_height");
+    mUseGroundBtn   = getChild<LLButton>("roads_use_ground");
     mSidewalksCheck = getChild<LLCheckBoxCtrl>("roads_sidewalks");
     mLightsCheck    = getChild<LLCheckBoxCtrl>("roads_lights");
     mTerraformCheck = getChild<LLCheckBoxCtrl>("roads_terraform");
+    mMiddayCheck    = getChild<LLCheckBoxCtrl>("roads_midday");
 
     mUndoPtBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onUndoPoint(); });
     mClearBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onStartOver(); });
     mTopViewBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { lookDown(); });
+    mUseMyHeightBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onUseMyHeight(); });
+    mUseGroundBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onUseGround(); });
     mAskYesBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onConfirmYes(); });
     mAskNoBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onConfirmNo(); });
     mUndoBuildBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onUndoLastRoad(); });
     mBuildBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onBuild(); });
+    mMiddayCheck->setCommitCallback([this](LLUICtrl*, const LLSD&) { onToggleMidday(); });
 
     for (LLUICtrl* c : std::initializer_list<LLUICtrl*>{
-            mModeCombo, mStyleCombo, mWidthSpin, mMaxGradeSpin, mSidewalksCheck, mLightsCheck, mTerraformCheck })
+            mModeCombo, mStyleCombo, mWidthSpin, mMaxGradeSpin, mAirZSpin, mSidewalksCheck, mLightsCheck, mTerraformCheck })
     {
-        c->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSettingChanged(); });
+        c->setCommitCallback([this](LLUICtrl* ctrl, const LLSD&)
+        {
+            if (ctrl == mAirZSpin) mAirZAutoSet = false;
+            onSettingChanged();
+        });
     }
 
     LLRect area = mSummary->getRect();
@@ -2397,12 +3394,17 @@ void WolfFloaterRoads::onOpen(const LLSD& key)
     mPenWanted = true;
     mStartPending = true;
 
-    for (const char* other : { "wolf_tunnels", "wolf_terraform", "wolf_track" })
+    for (const char* other : { "build", "wolf_tunnels", "wolf_terraform", "wolf_track" })
     {
         if (LLFloaterReg::instanceVisible(other))
         {
             LLFloaterReg::hideInstance(other);
         }
+    }
+
+    if (!mMiddayCheck || mMiddayCheck->getValue().asBoolean())
+    {
+        applyMiddayMode();
     }
 
     LLViewerRegion* rgn = gAgent.getRegion();
@@ -2411,12 +3413,17 @@ void WolfFloaterRoads::onOpen(const LLSD& key)
     {
         mClicks.clear();
         mPlan = WolfRoadsMath::Plan();
+        mObstacleCount = 0;
         mRegionId = nowId;
     }
     scanExistingRoads(rgn);
     mPlanDirty = true;
     keepPen();
     updateControls();
+    if (WolfFarTerrain::instanceExists())
+    {
+        WolfFarTerrain::instance().idle();
+    }
 }
 
 void WolfFloaterRoads::onClose(bool app_quitting)
@@ -2426,6 +3433,7 @@ void WolfFloaterRoads::onClose(bool app_quitting)
     if (!app_quitting)
     {
         giveCameraBack();
+        restoreMiddayMode();
     }
     if (WolfToolTunnel::instanceExists() && WolfToolTunnel::getInstance()->hostIs(this))
     {
@@ -2469,12 +3477,22 @@ void WolfFloaterRoads::draw()
         }
     }
 
+    if (mMiddayApplied && (!mMiddayCheck || mMiddayCheck->getValue().asBoolean()) && WolfGrid::isOnWolfTerritories())
+    {
+        LLEnvironment& env = LLEnvironment::instance();
+        if (!env.getEnvironmentFixedSky(LLEnvironment::ENV_LOCAL) && !env.getEnvironmentDay(LLEnvironment::ENV_LOCAL))
+        {
+            applyMiddayMode();
+        }
+    }
+
     LLViewerRegion* rgn = gAgent.getRegion();
     const LLUUID nowId = rgn ? rgn->getRegionID() : LLUUID::null;
     if (nowId != mRegionId)
     {
         mClicks.clear();
         mPlan = WolfRoadsMath::Plan();
+        mObstacleCount = 0;
         mRegionId = nowId;
         mPlanDirty = true;
         updateSeeThrough();
@@ -2503,13 +3521,165 @@ void WolfFloaterRoads::draw()
     LLFloater::draw();
 }
 
+F32 WolfFloaterRoads::currentAirAltitudeM() const
+{
+    return mAirZSpin ? llclamp(mAirZSpin->getValueF32(), 0.f, 4000.f) : 0.f;
+}
+
+bool WolfFloaterRoads::airModeActive() const
+{
+    return currentAirAltitudeM() > 0.05f;
+}
+
+void WolfFloaterRoads::applyMiddayMode()
+{
+    if (!WolfGrid::isOnWolfTerritories() || !RlvActions::canChangeEnvironment())
+    {
+        return;
+    }
+
+    LLEnvironment& env = LLEnvironment::instance();
+    if (mMiddayApplied)
+    {
+        if (env.getEnvironmentFixedSky(LLEnvironment::ENV_LOCAL) || env.getEnvironmentDay(LLEnvironment::ENV_LOCAL))
+        {
+            return;
+        }
+    }
+    else
+    {
+        mHadLocalEnv = env.hasEnvironment(LLEnvironment::ENV_LOCAL);
+        mSavedSkyFixed = false;
+        mSavedDay.reset();
+        mSavedSky.reset();
+        mSavedWater.reset();
+        mAppliedMiddaySky.reset();
+        if (mHadLocalEnv)
+        {
+            mSavedDay = env.getEnvironmentDay(LLEnvironment::ENV_LOCAL);
+            mSavedDayLength = env.getEnvironmentDayLength(LLEnvironment::ENV_LOCAL);
+            mSavedDayOffset = env.getEnvironmentDayOffset(LLEnvironment::ENV_LOCAL);
+            mSavedSky = env.getEnvironmentFixedSky(LLEnvironment::ENV_LOCAL);
+            mSavedWater = env.getEnvironmentFixedWater(LLEnvironment::ENV_LOCAL);
+            mSavedSkyFixed = (env.getEnvironmentAnimateFlags(LLEnvironment::ENV_LOCAL) & LLEnvironment::DayInstance::NO_ANIMATE_SKY) != 0;
+            if (!mSavedDay && !mSavedSky && !mSavedWater)
+            {
+                mHadLocalEnv = false;
+            }
+        }
+    }
+
+    LLSettingsSky::ptr_t sky;
+#ifdef OPENSIM
+    if (LLGridManager::getInstance()->isInOpenSim() && !env.isExtendedEnvironmentEnabled())
+    {
+        LLSD messages;
+        sky = LLEnvironment::createSkyFromLegacyPreset(
+            gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "windlight", "skies", "Midday.xml"), messages);
+        if (!sky)
+        {
+            LL_WARNS("WolfRoads") << "Legacy windlight conversion failed for Midday, existing env unchanged." << LL_ENDL;
+            return;
+        }
+    }
+    else
+#endif
+    {
+        sky = WolfMiddaySky::apply();
+    }
+
+    if (sky)
+    {
+        constexpr F32 CLEAR_BUILDER_DISTANCE_MULT = 0.8f; // EEP clear-air ~52 km range (llsettingssky.cpp:1230)
+        if (sky->getDistanceMultiplier() > CLEAR_BUILDER_DISTANCE_MULT)
+        {
+            sky->setDistanceMultiplier(CLEAR_BUILDER_DISTANCE_MULT);
+            sky->update();
+        }
+        env.setEnvironment(LLEnvironment::ENV_LOCAL, sky);
+    }
+
+    env.setSelectedEnvironment(LLEnvironment::ENV_LOCAL, LLEnvironment::TRANSITION_FAST);
+    env.updateEnvironment(LLEnvironment::TRANSITION_FAST, true);
+    mAppliedMiddaySky = sky;
+    mMiddayApplied = true;
+}
+
+void WolfFloaterRoads::restoreMiddayMode()
+{
+    if (!mMiddayApplied)
+    {
+        return;
+    }
+    mMiddayApplied = false;
+
+    LLEnvironment& env = LLEnvironment::instance();
+    LLSettingsSky::ptr_t now = env.getEnvironmentFixedSky(LLEnvironment::ENV_LOCAL);
+    const bool still_ours = !now
+        || now == mAppliedMiddaySky
+        || now == mSavedSky
+        || WolfMiddaySky::isMidday(now);
+
+    if (still_ours && RlvActions::canChangeEnvironment())
+    {
+        if (!mHadLocalEnv)
+        {
+            gPipeline.mReflectionMapManager.reset();
+            env.clearEnvironment(LLEnvironment::ENV_LOCAL);
+            env.setSelectedEnvironment(LLEnvironment::ENV_LOCAL, LLEnvironment::TRANSITION_INSTANT);
+        }
+        else if (mSavedDay && !mSavedSkyFixed)
+        {
+            env.setEnvironment(LLEnvironment::ENV_LOCAL, mSavedDay, mSavedDayLength, mSavedDayOffset);
+            env.setSelectedEnvironment(LLEnvironment::ENV_LOCAL);
+            env.updateEnvironment(LLEnvironment::TRANSITION_FAST, true);
+        }
+        else
+        {
+            env.setEnvironment(LLEnvironment::ENV_LOCAL, mSavedSky, mSavedWater);
+            env.setSelectedEnvironment(LLEnvironment::ENV_LOCAL);
+            env.updateEnvironment(LLEnvironment::TRANSITION_FAST, true);
+        }
+    }
+
+    mHadLocalEnv = false;
+    mSavedSkyFixed = false;
+    mSavedDay.reset();
+    mSavedSky.reset();
+    mSavedWater.reset();
+    mAppliedMiddaySky.reset();
+}
+
+void WolfFloaterRoads::onToggleMidday()
+{
+    if (!mMiddayCheck || mMiddayCheck->getValue().asBoolean())
+    {
+        applyMiddayMode();
+    }
+    else
+    {
+        restoreMiddayMode();
+    }
+}
+
+F32 WolfFloaterRoads::avatarFootRegionZ() const
+{
+    LLViewerRegion* rgn = gAgent.getRegion();
+    if (!rgn) return 22.f;
+    const LLVector3 me = rgn->getPosRegionFromAgent(gAgent.getPositionAgent());
+    const F32 footOff = isAgentAvatarValid() ? gAgentAvatarp->getPelvisToFoot() : 0.85f;
+    const F32 rawZ = llclamp(me.mV[VZ] - footOff, 0.5f, 4000.f);
+    return roundf(rawZ * 2.f) * 0.5f;
+}
+
 WolfRoadsMath::Params WolfFloaterRoads::readParams() const
 {
     WolfRoadsMath::Params p;
     p.mode            = static_cast<WolfRoadsMath::EMode>(llclamp(mModeCombo->getValue().asInteger(), 0, 3));
-    p.style           = static_cast<WolfRoadsMath::EStyle>(llclamp(mStyleCombo->getValue().asInteger(), 0, 4));
+    p.style           = static_cast<WolfRoadsMath::EStyle>(llclamp(mStyleCombo->getValue().asInteger(), 0, 5));
     p.widthM          = llclamp(mWidthSpin->getValueF32(), 3.f, 16.f);
     p.maxGrade        = llclamp(mMaxGradeSpin->getValueF32() * 0.01f, 0.06f, 0.30f);
+    p.airAltitudeM    = currentAirAltitudeM();
     p.sidewalks       = mSidewalksCheck->get();
     p.streetLights    = mLightsCheck->get();
     p.terraformGround = mTerraformCheck->get();
@@ -2529,6 +3699,7 @@ void WolfFloaterRoads::replan()
     if (!rgn || mClicks.size() < 2)
     {
         mPlan = WolfRoadsMath::Plan();
+        mObstacleCount = 0;
         updateSeeThrough();
         updateControls();
         return;
@@ -2545,6 +3716,7 @@ void WolfFloaterRoads::replan()
     {
         return landAtRegion(rgn, x, y, gz, wz);
     }, existingRoads);
+    mObstacleCount = mPlan.valid ? countLoadedObstacles(rgn, mPlan, p.widthM) : 0;
     updateSeeThrough();
     updateControls();
 }
@@ -2601,16 +3773,24 @@ void WolfFloaterRoads::updateControls()
     mTopViewBtn->setEnabled(wolf && !busy);
     mBuildBtn->setEnabled(wolf && !busy && mPlan.valid);
     mUndoBuildBtn->setEnabled(wolf && !busy && !mHistory.empty());
+    mUseMyHeightBtn->setEnabled(wolf && !busy);
+    mUseGroundBtn->setEnabled(wolf && !busy && currentAirAltitudeM() > 0.05f);
 
     for (LLUICtrl* c : std::initializer_list<LLUICtrl*>{
-            mModeCombo, mStyleCombo, mWidthSpin, mMaxGradeSpin, mSidewalksCheck, mLightsCheck, mTerraformCheck })
+            mModeCombo, mStyleCombo, mWidthSpin, mMaxGradeSpin, mAirZSpin, mSidewalksCheck, mLightsCheck, mTerraformCheck })
     {
         c->setEnabled(wolf && !busy);
+    }
+    if (mMiddayCheck)
+    {
+        mMiddayCheck->setEnabled(wolf);
     }
 
     if (mClicks.empty())
     {
-        mHint->setText(std::string("1. Click points on the ground to lay out your road across hills, rivers, or valleys."));
+        mHint->setText(airModeActive()
+                           ? llformat("1. Click on the ground where the road starts — it will ramp smoothly up to %.1f m.", currentAirAltitudeM())
+                           : std::string("1. Click points on the ground to lay out your road across hills, rivers, or valleys."));
         mSummary->setColor(LLUIColorTable::instance().getColor("LabelTextColor"));
         mSummary->setText(std::string("No waypoints placed yet."));
         return;
@@ -2654,9 +3834,16 @@ void WolfFloaterRoads::updateControls()
         line += llformat(", %d Crossroad%s", mPlan.crossJunctionCount, mPlan.crossJunctionCount > 1 ? "s" : "");
     }
     line += llformat("\nSteepest grade %.0f%% • ~%d parts", mPlan.maxObservedGrade * 100.f, mPlan.estimatedPrims);
-    if (mPlan.steepCount > 0)
+    if (mPlan.steepCount > 0 || mObstacleCount > 0)
     {
-        line += llformat(" • Caution: %d steep stretch%s (shown in red)", mPlan.steepCount, mPlan.steepCount > 1 ? "es" : "");
+        if (mPlan.steepCount > 0)
+        {
+            line += llformat(" • Caution: %d steep stretch%s (shown in red)", mPlan.steepCount, mPlan.steepCount > 1 ? "es" : "");
+        }
+        if (mObstacleCount > 0)
+        {
+            line += llformat(" • Caution: crosses %d loaded object/building%s", mObstacleCount, mObstacleCount > 1 ? "s" : "");
+        }
         mSummary->setColor(LLUIColorTable::instance().getColor("AlertCautionTextColor"));
     }
     else
@@ -2710,9 +3897,14 @@ void WolfFloaterRoads::lookDown()
         const LLVector3 me = rgn->getPosRegionFromAgent(gAgent.getPositionAgent());
         c.set(me.mV[VX], me.mV[VY]);
     }
-    const F32 g = rgn->getLand().resolveHeightRegion(c.mV[0], c.mV[1]);
+    F32 g = 20.f, wz = 20.f;
+    if (!landAtRegion(rgn, c.mV[0], c.mV[1], g, wz))
+    {
+        g = rgn->getLand().resolveHeightRegion(c.mV[0], c.mV[1]);
+    }
+    const F32 focusZ = airModeActive() ? llmax(g, currentAirAltitudeM()) : g;
     const F32 h = TOP_VIEW_M;
-    const LLVector3d focus = rgn->getPosGlobalFromRegion(LLVector3(c.mV[0], c.mV[1], g));
+    const LLVector3d focus = rgn->getPosGlobalFromRegion(LLVector3(c.mV[0], c.mV[1], focusZ));
     const LLVector3d cam = focus + LLVector3d(0.0, -(F64)(h * TOP_VIEW_TILT), (F64)h);
     gAgentCamera.setFocusOnAvatar(false, false);
     gAgentCamera.setCameraPosAndFocusGlobal(cam, focus, LLUUID::null);
@@ -2808,12 +4000,101 @@ void WolfFloaterRoads::penStopped()
     updateControls();
 }
 
+bool WolfFloaterRoads::customSurface() const
+{
+    return true;
+}
+
+bool WolfFloaterRoads::pickSurface(S32 x, S32 y, LLVector3& out) const
+{
+    LLViewerRegion* rgn = gAgent.getRegion();
+    if (!rgn) return false;
+    const F32 w = rgn->getWidth();
+
+    // Ground roads and the starting point of elevated roads always pick terrain (with far-terrain fallback).
+    if (!airModeActive() || mClicks.empty())
+    {
+        return pickRoadGround(rgn, x, y, out);
+    }
+
+    const F32 zPlane = currentAirAltitudeM();
+    const LLVector3 camPos = rgn->getPosRegionFromAgent(LLViewerCamera::getInstance()->getOrigin());
+    if (std::isfinite(camPos.mV[VZ]) && camPos.mV[VZ] >= zPlane + 3.0f)
+    {
+        LLVector3d spot;
+        if (gViewerWindow->mousePointOnPlaneGlobal(spot, x, y, rgn->getPosGlobalFromRegion(LLVector3(0.f, 0.f, zPlane)), LLVector3::z_axis))
+        {
+            const LLVector3 p = rgn->getPosRegionFromGlobal(spot);
+            const F32 maxHorizDist = llmax(450.f, (camPos.mV[VZ] - zPlane) * 6.0f);
+            if (std::isfinite(p.mV[VX]) && std::isfinite(p.mV[VY]) && std::isfinite(p.mV[VZ])
+                && p.mV[VX] >= 0.f && p.mV[VY] >= 0.f && p.mV[VX] < w && p.mV[VY] < w
+                && hypotf(p.mV[VX] - camPos.mV[VX], p.mV[VY] - camPos.mV[VY]) <= maxHorizDist)
+            {
+                out.set(p.mV[VX], p.mV[VY], zPlane);
+                return true;
+            }
+        }
+    }
+    return pickRoadGround(rgn, x, y, out);
+}
+
+bool WolfFloaterRoads::surfaceZ(F32 x, F32 y, F32& z) const
+{
+    if (!mClicks.empty() && mPlan.valid && !mPlan.samples.empty())
+    {
+        F32 bestD2 = 24.f * 24.f;
+        F32 bestZ = 0.f;
+        bool matched = false;
+        for (const WolfRoadsMath::Sample& sp : mPlan.samples)
+        {
+            const F32 dx = sp.pos.x - x;
+            const F32 dy = sp.pos.y - y;
+            const F32 d2 = dx * dx + dy * dy;
+            if (d2 <= bestD2)
+            {
+                bestD2 = d2;
+                bestZ = sp.pos.z;
+                matched = true;
+            }
+        }
+        if (matched)
+        {
+            z = bestZ;
+            return true;
+        }
+    }
+    if (!airModeActive())
+    {
+        F32 gz = 0.f, wz = 0.f;
+        if (LLViewerRegion* rgn = gAgent.getRegion(); rgn && landAtRegion(rgn, x, y, gz, wz))
+        {
+            z = gz;
+            return true;
+        }
+        return false;
+    }
+    if (LLViewerRegion* rgn = gAgent.getRegion(); rgn && !mClicks.empty() && hypotf(x - mClicks[0].mV[0], y - mClicks[0].mV[1]) <= 1.5f)
+    {
+        F32 gz = 20.f, wz = 10.f;
+        if (landAtRegion(rgn, x, y, gz, wz))
+        {
+            z = (gz < wz + 0.25f) ? (wz + 3.5f) : (gz + 0.08f);
+            return true;
+        }
+    }
+    z = currentAirAltitudeM();
+    return true;
+}
+
 F32 WolfFloaterRoads::planeHeight() const
 {
+    if (airModeActive() && !mClicks.empty()) return currentAirAltitudeM();
     LLViewerRegion* rgn = gAgent.getRegion();
     if (!rgn) return 22.f;
     if (!mClicks.empty())
     {
+        F32 gz = 0.f, wz = 0.f;
+        if (landAtRegion(rgn, mClicks.back().mV[0], mClicks.back().mV[1], gz, wz)) return gz;
         return rgn->getLand().resolveHeightRegion(mClicks.back().mV[0], mClicks.back().mV[1]);
     }
     return rgn->getPosRegionFromAgent(gAgent.getPositionAgent()).mV[VZ];
@@ -2826,6 +4107,7 @@ bool WolfFloaterRoads::routeEditing() const
 
 std::string WolfFloaterRoads::noGroundText(bool underground) const
 {
+    if (customSurface() && !mClicks.empty()) return llformat("Click inside your region to extend the road (altitude %.1f m).", currentAirAltitudeM());
     return underground ? "Click the grid to place a road waypoint." : "Click on the terrain inside your region.";
 }
 
@@ -2848,7 +4130,12 @@ std::string WolfFloaterRoads::markerLabel(size_t k) const
 
 std::string WolfFloaterRoads::routeHint() const
 {
-    if (mClicks.empty()) return "Click anywhere on the land to start the road (Ctrl+click a segment to insert a bend).";
+    if (mClicks.empty())
+    {
+        return customSurface()
+                   ? llformat("Click on the ground to start your Space Road (ramps smoothly up to %.1f m).", currentAirAltitudeM())
+                   : std::string("Click anywhere on the land to start the road (Ctrl+click a segment to insert a bend).");
+    }
     if (mClicks.size() == 1) return "Click where the road goes next.";
     return "Click to extend road • Drag a marker to adjust • Ctrl+click to remove or insert.";
 }
@@ -2856,7 +4143,9 @@ std::string WolfFloaterRoads::routeHint() const
 void WolfFloaterRoads::renderRouteExtras(LLViewerRegion* rgn)
 {
     if (!rgn || !mPlan.valid || mPlan.segments.empty()) return;
-    const F32 halfW = readParams().widthM * 0.5f;
+    const WolfRoadsMath::Params params = readParams();
+    const bool isSpace = (params.style == WolfRoadsMath::STYLE_SPACE_ROAD);
+    const F32 halfW = params.widthM * 0.5f;
     auto A = [rgn](const LLVector3& p) { return rgn->getPosAgentFromRegion(p); };
 
     LLGLEnable blend(GL_BLEND);
@@ -2868,6 +4157,7 @@ void WolfFloaterRoads::renderRouteExtras(LLViewerRegion* rgn)
     for (const WolfRoadsMath::Segment& s : mPlan.segments)
     {
         if (s.steep)                   gGL.color4f(0.95f, 0.22f, 0.18f, 0.48f);
+        else if (isSpace)              gGL.color4f(0.14f, 0.22f, 0.36f, 0.50f);
         else if (s.kind == WolfRoadsMath::SPAN_BRIDGE) gGL.color4f(0.95f, 0.68f, 0.20f, 0.45f);
         else if (s.kind == WolfRoadsMath::SPAN_TUNNEL) gGL.color4f(0.32f, 0.80f, 0.96f, 0.45f);
         else                           gGL.color4f(0.38f, 0.90f, 0.50f, 0.36f);
@@ -2883,12 +4173,13 @@ void WolfFloaterRoads::renderRouteExtras(LLViewerRegion* rgn)
     }
     gGL.end();
 
-    // Crisp shoulder rails, bridge piers, and tunnel arch hoops
-    gGL.setLineWidth(2.5f);
+    // Crisp shoulder rails, bridge piers / space supports, and tunnel arch hoops
+    gGL.setLineWidth(isSpace ? 3.5f : 2.5f);
     gGL.begin(LLRender::LINES);
     for (const WolfRoadsMath::Segment& s : mPlan.segments)
     {
         if (s.steep)                   gGL.color4f(1.0f, 0.28f, 0.22f, 0.95f);
+        else if (isSpace)              gGL.color4f(0.20f, 0.94f, 1.00f, 0.98f);
         else if (s.kind == WolfRoadsMath::SPAN_BRIDGE) gGL.color4f(1.0f, 0.78f, 0.26f, 0.95f);
         else if (s.kind == WolfRoadsMath::SPAN_TUNNEL) gGL.color4f(0.45f, 0.90f, 1.0f, 0.95f);
         else                           gGL.color4f(0.65f, 1.0f, 0.72f, 0.88f);
@@ -2902,12 +4193,58 @@ void WolfFloaterRoads::renderRouteExtras(LLViewerRegion* rgn)
         gGL.vertex3fv(aL.mV); gGL.vertex3fv(bL.mV);
         gGL.vertex3fv(aR.mV); gGL.vertex3fv(bR.mV);
 
+        if (isSpace)
+        {
+            gGL.color4f(0.14f, 0.78f, 1.0f, 0.72f);
+            const LLVector3 aM = A(LLVector3(s.a.x, s.a.y, s.a.z) + lift);
+            const LLVector3 bM = A(LLVector3(s.b.x, s.b.y, s.b.z) + lift);
+            gGL.vertex3fv(aM.mV); gGL.vertex3fv(bM.mV);
+        }
+
         if (s.kind == WolfRoadsMath::SPAN_BRIDGE && s.needsPierEnd)
         {
-            gGL.color4f(0.95f, 0.72f, 0.24f, 0.9f);
-            const LLVector3 pTop = A(LLVector3(s.b.x, s.b.y, s.b.z));
-            const LLVector3 pBot = A(LLVector3(s.b.x, s.b.y, s.pierBottomZ));
-            gGL.vertex3fv(pTop.mV); gGL.vertex3fv(pBot.mV);
+            if (isSpace && s.floatingPod)
+            {
+                gGL.color4f(0.22f, 0.95f, 1.0f, 0.95f);
+                const F32 wingOff = llmax(1.1f, halfW * 0.70f);
+                for (F32 side : { -1.f, 1.f })
+                {
+                    const LLVector3 topP(s.b.x + right.mV[VX] * (side * wingOff),
+                                         s.b.y + right.mV[VY] * (side * wingOff),
+                                         s.b.z - 0.3f);
+                    const LLVector3 botP(topP.mV[VX], topP.mV[VY], s.b.z - 2.1f);
+                    gGL.vertex3fv(A(topP).mV);
+                    gGL.vertex3fv(A(botP).mV);
+                    for (S32 k = 0; k < 8; ++k)
+                    {
+                        const F32 ang0 = (F32)k * F_TWO_PI / 8.f;
+                        const F32 ang1 = (F32)(k + 1) * F_TWO_PI / 8.f;
+                        const LLVector3 r0(cosf(ang0) * 0.7f, sinf(ang0) * 0.7f, 0.f);
+                        const LLVector3 r1(cosf(ang1) * 0.7f, sinf(ang1) * 0.7f, 0.f);
+                        gGL.vertex3fv(A(botP + r0).mV);
+                        gGL.vertex3fv(A(botP + r1).mV);
+                    }
+                }
+            }
+            else if (isSpace)
+            {
+                gGL.color4f(0.22f, 0.95f, 1.0f, 0.92f);
+                const F32 topOff = llmax(0.95f, halfW * 0.72f);
+                const F32 botOff = llmax(0.35f, halfW * 0.28f);
+                for (F32 side : { -1.f, 1.f })
+                {
+                    const LLVector3 topP(s.b.x + right.mV[VX] * (side * topOff), s.b.y + right.mV[VY] * (side * topOff), s.b.z - 0.3f);
+                    const LLVector3 botP(s.b.x + right.mV[VX] * (side * botOff), s.b.y + right.mV[VY] * (side * botOff), s.pierBottomZ);
+                    gGL.vertex3fv(A(topP).mV); gGL.vertex3fv(A(botP).mV);
+                }
+            }
+            else
+            {
+                gGL.color4f(0.95f, 0.72f, 0.24f, 0.9f);
+                const LLVector3 pTop = A(LLVector3(s.b.x, s.b.y, s.b.z));
+                const LLVector3 pBot = A(LLVector3(s.b.x, s.b.y, s.pierBottomZ));
+                gGL.vertex3fv(pTop.mV); gGL.vertex3fv(pBot.mV);
+            }
         }
 
         if (s.kind == WolfRoadsMath::SPAN_TUNNEL)
@@ -2936,6 +4273,29 @@ void WolfFloaterRoads::renderRouteExtras(LLViewerRegion* rgn)
         gGL.vertex3fv(p2.mV); gGL.vertex3fv(p3.mV);
         gGL.vertex3fv(p3.mV); gGL.vertex3fv(p0.mV);
     }
+
+    // Subtle vertical drop guides from elevated waypoints to terrain so sky-to-ground alignment is clear
+    if (airModeActive() && mClicks.size() >= 2)
+    {
+        gGL.color4f(0.25f, 0.92f, 1.0f, 0.45f);
+        for (size_t k = 1; k < mClicks.size(); ++k)
+        {
+            F32 airZ = 0.f;
+            if (!surfaceZ(mClicks[k].mV[0], mClicks[k].mV[1], airZ)) continue;
+            F32 groundZ = 0.f, waterZ = 0.f;
+            if (!landAtRegion(rgn, mClicks[k].mV[0], mClicks[k].mV[1], groundZ, waterZ))
+            {
+                groundZ = rgn->getLand().resolveHeightRegion(mClicks[k].mV[0], mClicks[k].mV[1]);
+            }
+            const F32 clearM = airZ - groundZ;
+            if (clearM < 0.5f || clearM > 160.f) continue;
+            const LLVector3 topA = A(LLVector3(mClicks[k].mV[0], mClicks[k].mV[1], airZ));
+            const LLVector3 botA = A(LLVector3(mClicks[k].mV[0], mClicks[k].mV[1], groundZ + 0.08f));
+            gGL.vertex3fv(topA.mV); gGL.vertex3fv(botA.mV);
+            gGL.vertex3fv((botA + LLVector3(-0.8f, 0.f, 0.f)).mV); gGL.vertex3fv((botA + LLVector3(0.8f, 0.f, 0.f)).mV);
+            gGL.vertex3fv((botA + LLVector3(0.f, -0.8f, 0.f)).mV); gGL.vertex3fv((botA + LLVector3(0.f, 0.8f, 0.f)).mV);
+        }
+    }
     gGL.end();
     gGL.setLineWidth(1.f);
 }
@@ -2943,6 +4303,7 @@ void WolfFloaterRoads::renderRouteExtras(LLViewerRegion* rgn)
 void WolfFloaterRoads::drawRouteExtras(LLViewerRegion* rgn)
 {
     if (!rgn || !mPlan.valid || mPlan.segments.empty()) return;
+    const bool isSpace = (readParams().style == WolfRoadsMath::STYLE_SPACE_ROAD);
     LLViewerCamera* cam = LLViewerCamera::getInstance();
     const LLFontGL* font = LLFontGL::getFontSansSerifSmall();
     for (const WolfRoadsMath::Segment& s : mPlan.segments)
@@ -2962,6 +4323,11 @@ void WolfFloaterRoads::drawRouteExtras(LLViewerRegion* rgn)
         {
             tag = "Tunnel Portal";
             col = LLColor4(0.55f, 0.92f, 1.0f, 1.f);
+        }
+        else if (isSpace)
+        {
+            tag = s.floatingPod ? "Space Thruster" : "Space Pylon";
+            col = LLColor4(0.32f, 0.95f, 1.0f, 1.f);
         }
         else
         {
@@ -3051,7 +4417,7 @@ void WolfFloaterRoads::onConfirmNo()
 
 void WolfFloaterRoads::onSettingChanged()
 {
-    const S32 newStyle = llclamp(mStyleCombo->getValue().asInteger(), 0, 4);
+    const S32 newStyle = llclamp(mStyleCombo->getValue().asInteger(), 0, 5);
     if (newStyle == (S32)WolfRoadsMath::STYLE_FARM_TRACK && mLastStyle != newStyle)
     {
         mSidewalksCheck->set(false);
@@ -3060,6 +4426,46 @@ void WolfFloaterRoads::onSettingChanged()
         {
             mWidthSpin->set(3.5f);
         }
+    }
+    else if (newStyle == (S32)WolfRoadsMath::STYLE_SPACE_ROAD && mLastStyle != newStyle)
+    {
+        mTerraformCheck->set(false);
+        mLightsCheck->set(true);
+        if (mWidthSpin->getValueF32() <= 3.8f)
+        {
+            mWidthSpin->set(6.5f);
+        }
+        if (currentAirAltitudeM() <= 0.05f)
+        {
+            LLViewerRegion* rgn = gAgent.getRegion();
+            const F32 footZ = avatarFootRegionZ();
+            F32 surfZ = 20.f;
+            if (rgn)
+            {
+                const LLVector3 me = rgn->getPosRegionFromAgent(gAgent.getPositionAgent());
+                F32 gz = 20.f, wz = 20.f;
+                if (landAtRegion(rgn, me.mV[VX], me.mV[VY], gz, wz))
+                {
+                    surfZ = llmax(gz, wz);
+                }
+            }
+            const F32 defAirZ = (footZ > surfZ + 2.5f) ? footZ : roundf((surfZ + 12.0f) * 2.f) * 0.5f;
+            if (mAirZSpin)
+            {
+                mAirZSpin->setValue(llclamp(defAirZ, 0.5f, 4000.f));
+                mAirZAutoSet = true;
+            }
+        }
+        if (mCamSaved && !gAgentCamera.getFocusOnAvatar()
+            && (gAgentCamera.getFocusTargetGlobal() - mCamFocusSet).magVecSquared() < 0.01)
+        {
+            lookDown();
+        }
+    }
+    else if (mLastStyle == (S32)WolfRoadsMath::STYLE_SPACE_ROAD && newStyle != mLastStyle && mAirZAutoSet)
+    {
+        if (mAirZSpin) mAirZSpin->setValue(0.f);
+        mAirZAutoSet = false;
     }
     else if (mLastStyle == (S32)WolfRoadsMath::STYLE_FARM_TRACK && newStyle != mLastStyle)
     {
@@ -3079,6 +4485,38 @@ void WolfFloaterRoads::onSettingChanged()
     replan();
 }
 
+void WolfFloaterRoads::onUseMyHeight()
+{
+    if (mBuilding || mUndoing || !mAirZSpin) return;
+    const F32 footZ = avatarFootRegionZ();
+    mAirZSpin->setValue(footZ);
+    mAirZAutoSet = false;
+    if (footZ > 0.5f && mTerraformCheck) mTerraformCheck->set(false);
+    mPlanDirty = true;
+    replan();
+    if (mCamSaved && !gAgentCamera.getFocusOnAvatar()
+        && (gAgentCamera.getFocusTargetGlobal() - mCamFocusSet).magVecSquared() < 0.01)
+    {
+        lookDown();
+    }
+    setStatus(llformat("Deck altitude set to %.1f m (your height).", footZ), false);
+}
+
+void WolfFloaterRoads::onUseGround()
+{
+    if (mBuilding || mUndoing || !mAirZSpin) return;
+    mAirZSpin->setValue(0.f);
+    mAirZAutoSet = false;
+    mPlanDirty = true;
+    replan();
+    if (mCamSaved && !gAgentCamera.getFocusOnAvatar()
+        && (gAgentCamera.getFocusTargetGlobal() - mCamFocusSet).magVecSquared() < 0.01)
+    {
+        lookDown();
+    }
+    setStatus("Deck altitude reset to terrain height.", false);
+}
+
 void WolfFloaterRoads::replaceHistoryRoot(const LLUUID& oldRoot, const std::vector<LLUUID>& newRoots)
 {
     for (BuiltRoadRecord& rec : mHistory)
@@ -3089,6 +4527,13 @@ void WolfFloaterRoads::replaceHistoryRoot(const LLUUID& oldRoot, const std::vect
             {
                 rec.mRootIds.erase(rec.mRootIds.begin() + (ptrdiff_t)i);
                 rec.mRootIds.insert(rec.mRootIds.begin() + (ptrdiff_t)i, newRoots.begin(), newRoots.end());
+                for (const LLUUID& nid : newRoots)
+                {
+                    if (LLViewerObject* o = liveObj(nid))
+                    {
+                        if (o->getLocalID() != 0) rec.mRootLocalIds.push_back(o->getLocalID());
+                    }
+                }
                 return;
             }
         }
@@ -3270,7 +4715,9 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
         }
 
         // Level terrain slightly below flattened ground junctions so terrain humps never poke through crossroads
-        if (params.terraformGround && !plan.junctions.empty())
+        if (params.terraformGround
+            && !(params.style == WolfRoadsMath::STYLE_SPACE_ROAD && params.airAltitudeM > 0.05f)
+            && !plan.junctions.empty())
         {
             for (const WolfRoadsMath::Junction& j : plan.junctions)
             {
@@ -3401,13 +4848,14 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
 
             LLSD answer;
             std::string err;
-            if (!WolfTunnels::capChange(LLSD().with("op", "add").with("tunnel", tunnel), answer, err))
+            if (!tunnelCapChangeRetry(LLSD().with("op", "add").with("tunnel", tunnel), answer, err))
             {
                 for (S32 id : rec.mTunnelBoxIds)
                 {
                     LLSD a2;
                     std::string e2;
-                    WolfTunnels::capChange(LLSD().with("op", "remove").with("id", id), a2, e2);
+                    tunnelCapChangeRetry(LLSD().with("op", "remove").with("id", id), a2, e2);
+                    llcoro::suspendUntilTimeout(0.15f);
                 }
                 finishFail("Tunnel cutout failed: " + err);
                 return;
@@ -3424,6 +4872,10 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
                 }
             }
             if (newId >= 0) rec.mTunnelBoxIds.push_back(newId);
+            if (k + 1 < boxes.size())
+            {
+                llcoro::suspendUntilTimeout(0.15f);
+            }
         }
     }
 
@@ -3442,89 +4894,37 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
     }
     std::vector<PrimSpec> specs = generatePrims(plan, params, existingRoadsSnapshot);
     std::vector<LLUUID> allCreated;
+    std::vector<U32> allCreatedLocalIds;
     allCreated.reserve(specs.size());
+    allCreatedLocalIds.reserve(specs.size());
 
     {
         std::string err;
-        const bool ok = spawnAllGreedy(specs, regionId, desc, allCreated, err,
-                                       [&showWork](size_t done, size_t total)
-                                       {
-                                           showWork(llformat("Step 3 of 3: laying road, bridges & tunnels (%d of %d parts)...",
-                                                             (S32)done, (S32)total),
-                                                    0.45f + 0.45f * (F32)done / (F32)llmax((size_t)1, total));
-                                       });
+        const bool ok = spawnAndLinkChunks(
+            specs, regionId, desc, allCreated, allCreatedLocalIds, rec.mRootIds, rec.mRootLocalIds, err,
+            [&showWork](size_t done, size_t total)
+            {
+                showWork(llformat("Step 3 of 3: laying road, bridges & tunnels (%d of %d parts)...",
+                                  (S32)done, (S32)total),
+                         0.45f + 0.49f * (F32)done / (F32)llmax((size_t)1, total));
+            });
         if (!ok)
         {
-            if (!allCreated.empty()) deRezObjects(allCreated);
+            if (!allCreated.empty() || !allCreatedLocalIds.empty())
+            {
+                deRezObjects(allCreated, allCreatedLocalIds, gAgent.getRegion());
+            }
             for (S32 id : rec.mTunnelBoxIds)
             {
                 LLSD a2;
                 std::string e2;
-                WolfTunnels::capChange(LLSD().with("op", "remove").with("id", id), a2, e2);
+                tunnelCapChangeRetry(LLSD().with("op", "remove").with("id", id), a2, e2);
+                llcoro::suspendUntilTimeout(0.15f);
             }
             finishFail(err);
             return;
         }
     }
-
-    showWork("Linking road segments cleanly...", 0.94f);
-    // Group prims into spatial linksets <= 64 prims and <= 40 m span, preferring a deck prim as chunk root
-    // so kerbs remain child prims that future road junctions can cleanly trim.
-    std::vector<LLUUID> chunk;
-    LLVector3 chunkMin, chunkMax;
-    auto flushChunk = [&]()
-    {
-        if (!chunk.empty())
-        {
-            size_t deckIdx = chunk.size();
-            for (size_t i = 0; i < chunk.size(); ++i)
-            {
-                const WolfObjectProps::Props* props = WolfObjectProps::instance().get(chunk[i]);
-                if (props && isDeckName(props->mName))
-                {
-                    deckIdx = i;
-                    break;
-                }
-            }
-            if (deckIdx < chunk.size())
-            {
-                if (deckIdx > 0) std::swap(chunk[0], chunk[deckIdx]);
-                linkChunk(chunk, regionId, rec.mRootIds);
-            }
-            else
-            {
-                // Never make a kerb/parapet/detail prim into a multi-prim linkset root
-                for (const LLUUID& id : chunk) rec.mRootIds.push_back(id);
-            }
-            chunk.clear();
-        }
-    };
-    for (const LLUUID& id : allCreated)
-    {
-        LLViewerObject* o = liveObj(id);
-        if (!o) continue;
-        const LLVector3 p = o->getPositionRegion();
-        if (chunk.empty())
-        {
-            chunkMin = chunkMax = p;
-            chunk.push_back(id);
-            continue;
-        }
-        LLVector3 nextMin(llmin(chunkMin.mV[VX], p.mV[VX]), llmin(chunkMin.mV[VY], p.mV[VY]), llmin(chunkMin.mV[VZ], p.mV[VZ]));
-        LLVector3 nextMax(llmax(chunkMax.mV[VX], p.mV[VX]), llmax(chunkMax.mV[VY], p.mV[VY]), llmax(chunkMax.mV[VZ], p.mV[VZ]));
-        if (chunk.size() >= 64 || (nextMax - nextMin).magVec() > 40.f)
-        {
-            flushChunk();
-            chunkMin = chunkMax = p;
-        }
-        else
-        {
-            chunkMin = nextMin;
-            chunkMax = nextMax;
-        }
-        chunk.push_back(id);
-    }
-    flushChunk();
 
     std::string summary = llformat("Built %.0f m road (%d parts", plan.totalLengthM, (S32)allCreated.size());
     if (plan.bridgeSpanCount > 0) summary += llformat(", %d bridge%s", plan.bridgeSpanCount, plan.bridgeSpanCount > 1 ? "s" : "");
@@ -3566,21 +4966,25 @@ void WolfFloaterRoads::undoCoro(LLHandle<LLFloater> handle, BuiltRoadRecord rec)
         return;
     }
 
-    if (!rec.mRootIds.empty())
+    if (!rec.mRootIds.empty() || !rec.mRootLocalIds.empty())
     {
         showWork("Moving road, bridge & tunnel parts to Trash...", 0.25f);
-        deRezObjects(rec.mRootIds);
+        deRezObjects(rec.mRootIds, rec.mRootLocalIds, gAgent.getRegion());
         llcoro::suspendUntilTimeout(0.35f);
     }
 
     if (!rec.mTunnelBoxIds.empty())
     {
         showWork("Closing tunnel cutouts...", 0.55f);
-        for (S32 id : rec.mTunnelBoxIds)
+        for (size_t k = 0; k < rec.mTunnelBoxIds.size(); ++k)
         {
             LLSD ans;
             std::string err;
-            WolfTunnels::capChange(LLSD().with("op", "remove").with("id", id), ans, err);
+            tunnelCapChangeRetry(LLSD().with("op", "remove").with("id", rec.mTunnelBoxIds[k]), ans, err);
+            if (k + 1 < rec.mTunnelBoxIds.size())
+            {
+                llcoro::suspendUntilTimeout(0.15f);
+            }
         }
     }
 

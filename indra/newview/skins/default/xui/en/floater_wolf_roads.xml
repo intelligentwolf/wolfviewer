@@ -11,7 +11,7 @@
  can_close="true"
  can_minimize="true"
  can_resize="false"
- height="476"
+ height="532"
  layout="topleft"
  name="wolf_roads"
  help_topic="wolf_roads"
@@ -22,7 +22,7 @@
     <scroll_container
      border_visible="false"
      follows="all"
-     height="476"
+     height="532"
      layout="topleft"
      left="0"
      mouse_opaque="false"
@@ -34,7 +34,7 @@
         <panel
          background_visible="false"
          follows="left|top"
-         height="476"
+         height="532"
          layout="topleft"
          left="0"
          mouse_opaque="false"
@@ -195,6 +195,7 @@
                 <combo_box.item label="Timber Deck" name="timber" value="2" />
                 <combo_box.item label="Country Gravel" name="gravel" value="3" />
                 <combo_box.item label="Farm Track" name="farm_track" value="4" />
+                <combo_box.item label="Space Road" name="space_road" value="5" />
             </combo_box>
 
             <text
@@ -221,6 +222,50 @@
              width="78"
              tool_tip="Steeper slopes than this percentage trigger warnings and bridge/tunnel grading" />
 
+            <text
+             follows="left|top"
+             height="20"
+             layout="topleft"
+             left="16"
+             name="roads_air_label"
+             top="228"
+             width="126">Deck altitude (m):</text>
+            <spinner
+             decimal_digits="1"
+             follows="left|top"
+             height="22"
+             increment="0.5"
+             label_width="0"
+             layout="topleft"
+             left="146"
+             max_val="4000.0"
+             min_val="0.0"
+             name="roads_air_z"
+             top="226"
+             value="0.0"
+             width="92"
+             tool_tip="0 = follow terrain. Above 0 = draw the road in the air at this region altitude (metres)" />
+            <button
+             follows="left|top"
+             height="22"
+             label="My Height"
+             layout="topleft"
+             left="246"
+             name="roads_use_my_height"
+             top="226"
+             width="116"
+             tool_tip="Set deck altitude to your avatar's current foot height to draw directly in the air where you are" />
+            <button
+             follows="left|top"
+             height="22"
+             label="On Ground"
+             layout="topleft"
+             left="368"
+             name="roads_use_ground"
+             top="226"
+             width="116"
+             tool_tip="Reset deck altitude to 0 m so the road follows terrain" />
+
             <check_box
              follows="left|top"
              height="20"
@@ -229,7 +274,7 @@
              layout="topleft"
              left="16"
              name="roads_sidewalks"
-             top="230"
+             top="260"
              width="220"
              tool_tip="Add raised stone or timber kerbs along road edges" />
             <check_box
@@ -240,7 +285,7 @@
              layout="topleft"
              left="248"
              name="roads_lights"
-             top="230"
+             top="260"
              width="236"
              tool_tip="Place warm streetlamps and tunnel vault lights automatically along the route" />
             <check_box
@@ -251,9 +296,20 @@
              layout="topleft"
              left="16"
              name="roads_terraform"
-             top="256"
+             top="286"
              width="468"
              tool_tip="Level terrain neatly to meet the road bed on land you hold" />
+            <check_box
+             follows="left|top"
+             height="20"
+             initial_value="true"
+             label="Midday builder lighting (clear sky &amp; horizon while open)"
+             layout="topleft"
+             left="16"
+             name="roads_midday"
+             top="312"
+             width="468"
+             tool_tip="Temporarily light the region with a clear Midday sky while laying out roads, restoring your sky when closed" />
 
             <text
              follows="left|top"
@@ -261,7 +317,7 @@
              layout="topleft"
              left="16"
              name="roads_summary"
-             top="288"
+             top="344"
              width="468"
              word_wrap="true">No waypoints placed yet.</text>
 
@@ -271,7 +327,7 @@
              layout="topleft"
              left="16"
              name="roads_status"
-             top="346"
+             top="402"
              width="468"
              word_wrap="true" />
 
@@ -283,7 +339,7 @@
              layout="topleft"
              left="16"
              name="roads_undo_build"
-             top="410"
+             top="466"
              width="148"
              tool_tip="Move the last built road, bridge, and tunnel parts to Trash and restore terrain" />
             <button
@@ -294,7 +350,7 @@
              layout="topleft"
              left="336"
              name="roads_build"
-             top="410"
+             top="466"
              width="148"
              tool_tip="Grade terrain, open tunnels, and construct the planned road in-world" />
         </panel>

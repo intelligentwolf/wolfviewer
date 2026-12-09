@@ -70,6 +70,10 @@ public:
      *  draws no flat map tile for it.) */
     bool coversCell(U32 x, U32 y) const;
 
+    /** Sample the finest loaded WELV elevation tile covering global (gx, gy) metres.
+     *  Returns true and writes elevation in metres to out_z when valid samples cover (gx, gy). */
+    bool sampleHeightGlobal(F64 gx, F64 gy, F32& out_z) const;
+
     static bool enabled();
 
 private:

@@ -151,6 +151,7 @@ public:
     F32  feelsLikeC() const { return mFeelsLikeC; }
     bool effectiveTempC(F32& out_c) const { if (!hasTemp()) return false; out_c = llmin(mTempC, mFeelsLikeC); return true; }
     bool snowPersist() const { return mHaveRow && mSnowPersist; }
+    bool serverSnowCover(F32& out_cover) const { if (!mHaveRow || !mHasServerSnowCover) return false; out_cover = mServerSnowCover; return true; }
     const std::string& autoEnvPlace() const { return mAutoEnvPlace; }
     F64 autoEnvLat() const { return mAutoEnvLat; }
     F64 autoEnvLon() const { return mAutoEnvLon; }
@@ -318,6 +319,8 @@ private:
     F32                mTempC = 0.f;
     F32                mFeelsLikeC = 0.f;
     bool               mSnowPersist = false;
+    bool               mHasServerSnowCover = false;
+    F32                mServerSnowCover = 0.f;
     bool               mAutoEnvPreviewOn = false;
     bool               mHaveHurricane = false;   // [HURRICANE 2026-10-29/] readHurricane
     WolfHurricane      mHurricane;

@@ -635,6 +635,17 @@ void WolfRegionWeather::readAutoEnv(const LLSD& row)
     mSnowPersist = (row.isMap() && row["snowPersist"].isBoolean())
                  ? row["snowPersist"].asBoolean()
                  : (mHasTemp && llmin(mTempC, mFeelsLikeC) <= 0.5f);
+    F32 sc = 0.f;
+    if (row.isMap() && row.has("snowCover") && read_num(row["snowCover"], sc) && std::isfinite(sc))
+    {
+        mHasServerSnowCover = true;
+        mServerSnowCover = llclamp(sc > 1.001f ? (sc / 100.f) : sc, 0.f, 1.f);
+    }
+    else
+    {
+        mHasServerSnowCover = false;
+        mServerSnowCover = 0.f;
+    }
 }
 
 // [FALLING LEAVES 2026-11-10] ticket 718. Source: wolfstorm/php/wolf_ambient_lib.php wa_place_lat:

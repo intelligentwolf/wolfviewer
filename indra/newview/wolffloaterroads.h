@@ -26,6 +26,9 @@
 
 #include "lleditmenuhandler.h"
 #include "llfloater.h"
+#include "llsettingsdaycycle.h"
+#include "llsettingssky.h"
+#include "llsettingswater.h"
 #include "lluuid.h"
 #include "v3math.h"
 #include "v3dmath.h"
@@ -61,6 +64,9 @@ public:
     void insertClickNear(F32 x, F32 y) override;
     void setStatus(const std::string& text, bool error) override;
     void penStopped() override;
+    bool customSurface() const override;
+    bool pickSurface(S32 x, S32 y, LLVector3& out) const override;
+    bool surfaceZ(F32 x, F32 y, F32& z) const override;
     F32 planeHeight() const override;
     const std::vector<LLVector2>& clicks() const override { return mClicks; }
     bool routeEditing() const override;
@@ -83,6 +89,7 @@ public:
     {
         LLUUID mRegionId;
         std::vector<LLUUID> mRootIds;
+        std::vector<U32> mRootLocalIds;
         std::vector<S32> mTunnelBoxIds;
         S32 mTerraformSteps = 0;
         std::string mLabel;
@@ -90,6 +97,9 @@ public:
 
 private:
     WolfRoadsMath::Params readParams() const;
+    F32 currentAirAltitudeM() const;
+    bool airModeActive() const;
+    F32 avatarFootRegionZ() const;
     void replan();
     void updateControls();
     void relayout();
@@ -98,6 +108,9 @@ private:
     void lookDown();
     void giveCameraBack();
     void updateSeeThrough();
+    void applyMiddayMode();
+    void restoreMiddayMode();
+    void onToggleMidday();
     void askQuestion(const std::string& prompt);
     void clearQuestion();
 
@@ -106,6 +119,8 @@ private:
     void onConfirmYes();
     void onConfirmNo();
     void onSettingChanged();
+    void onUseMyHeight();
+    void onUseGround();
     void onBuild();
     void onUndoLastRoad();
 
@@ -123,6 +138,8 @@ private:
     F64 mNextPropsPollAt = 0.0;
     size_t mLastKnownRoadProps = 0;
     S32 mLastStyle = 0;
+    S32 mObstacleCount = 0;
+    bool mAirZAutoSet = false;
 
     LLUUID mRegionId;
     bool mPenWanted = false;
@@ -137,6 +154,16 @@ private:
     LLVector3d mCamPos;
     LLVector3d mCamFocus;
     LLVector3d mCamFocusSet;
+
+    bool mMiddayApplied = false;
+    bool mHadLocalEnv = false;
+    bool mSavedSkyFixed = false;
+    LLSettingsDay::ptr_t mSavedDay;
+    LLSettingsDay::Seconds mSavedDayLength{ 0 };
+    LLSettingsDay::Seconds mSavedDayOffset{ 0 };
+    LLSettingsSky::ptr_t mSavedSky;
+    LLSettingsWater::ptr_t mSavedWater;
+    LLSettingsSky::ptr_t mAppliedMiddaySky;
 
     std::vector<BuiltRoadRecord> mHistory;
 
@@ -162,9 +189,13 @@ private:
     LLComboBox* mStyleCombo = nullptr;
     LLSpinCtrl* mWidthSpin = nullptr;
     LLSpinCtrl* mMaxGradeSpin = nullptr;
+    LLSpinCtrl* mAirZSpin = nullptr;
+    LLButton* mUseMyHeightBtn = nullptr;
+    LLButton* mUseGroundBtn = nullptr;
     LLCheckBoxCtrl* mSidewalksCheck = nullptr;
     LLCheckBoxCtrl* mLightsCheck = nullptr;
     LLCheckBoxCtrl* mTerraformCheck = nullptr;
+    LLCheckBoxCtrl* mMiddayCheck = nullptr;
     WolfDigProgress* mProgress = nullptr;
 };
 

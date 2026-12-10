@@ -104,6 +104,7 @@
 #include "wolfaimode.h"         // [AI MODE 2026-11-05/]
 #include "wolfvraudio.h"        // [VR AUDIO 2026-11-04/] WolfVRAudio::shutdown
 #include "wolfrecorder.h"       // [W111 VIDEO 2026-11-24/] WolfRecorder::shutdown
+#include "wolfmachinima.h"      // WolfMachinima::shutdown, camera switcher & Auto-Director
 #include "wolfdjaudio.h"        // [WOLF DJ 2026-10-04/] WolfDJMixer::shutdown
 #include "wolffloaterdj.h"      // [WOLF DJ 2026-10-04/] wolfdj_on_app_quit
 #include "wolfdjplayer.h"       // [WOLF DJ 2026-10-04/] WolfDJPlayer::shutdown
@@ -2013,6 +2014,7 @@ bool LLAppViewer::doFrame()
                 pauseMainloopTimeout();
                 saveFinalSnapshot();
 
+                WolfMachinima::shutdown();
                 WolfRecorder::shutdown();  // [W111 VIDEO 2026-11-24/] a recording finishes and its taps go, before voice goes
                 WolfVRAudio::shutdown();   // [VR AUDIO 2026-11-04/] before voice goes
                 if (WolfAIMode::instanceExists()) WolfAIMode::instance().shutdown();   // [AI MODE 2026-11-05/] its taps too
@@ -2253,6 +2255,7 @@ bool LLAppViewer::doFrame()
         }
 
         pingMainloopTimeout("Main:TerminateVoice");
+        WolfMachinima::shutdown();
         WolfRecorder::shutdown();  // [W111 VIDEO 2026-11-24/] a recording finishes and its taps go first
         WolfVRAudio::shutdown();   // [VR AUDIO 2026-11-04/] the headset's taps off the sound engine and voice first
         if (WolfAIMode::instanceExists()) WolfAIMode::instance().shutdown();   // [AI MODE 2026-11-05/] its taps too
@@ -6983,6 +6986,8 @@ void LLAppViewer::idle()
         { WolfVRScreen::SubPart wsp_("updateCamera"); gAgentCamera.updateCamera(); }
     }
     WolfGame::instance().shakeCamera();   // [WOLF GAME 2026-10-09/]
+    WolfMachinima::instance().capturePendingThumbnailsIdle();
+    WolfMachinima::instance().updateAndApplyCamera();
 
     // update media focus
     LLViewerMediaFocus::getInstance()->update();

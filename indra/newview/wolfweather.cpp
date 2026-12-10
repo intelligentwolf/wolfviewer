@@ -1012,6 +1012,36 @@ bool WolfWeather::sheltered(F32 landing_z, F32 ground_z)
     return landing_z > -1e8f && landing_z > ground_z + SHELTER_HEADROOM_M;
 }
 
+bool WolfWeather::isSnowOpenAtAgent(const LLVector3& pos_agent) const
+{
+    if (!mShelterInit || !mShelter.ready() || mShelter.cell() <= 0.f)
+    {
+        return indoors() < 0.5f;
+    }
+    const LLVector3 orig = mShelter.originAgent();
+    const S32 n = mShelter.size();
+    const F32 c = mShelter.cell();
+    const S32 cx = (S32)floorf((pos_agent.mV[VX] - orig.mV[VX]) / c);
+    const S32 cy = (S32)floorf((pos_agent.mV[VY] - orig.mV[VY]) / c);
+    if (cx < 0 || cy < 0 || cx >= n || cy >= n)
+    {
+        return indoors() < 0.5f;
+    }
+    const S32 k = cy * n + cx;
+    const F32 landing = mShelter.landing(k);
+    if (landing >= WolfRoofGrid::UNKNOWN)
+    {
+        // Unrayed cell right after teleport: do not block outdoor tracks during initial sweep.
+        return indoors() < 0.5f;
+    }
+    const F32 roof_z = sheltered(landing, mShelter.ground(k)) ? landing : mShelter.subRoof(k);
+    if (roof_z > -1.e8f && pos_agent.mV[VZ] < roof_z - 1.35f)
+    {
+        return false;
+    }
+    return true;
+}
+
 void WolfWeather::loadSurfaceCache()
 {
     if (mSurfaceCacheLoaded) return;

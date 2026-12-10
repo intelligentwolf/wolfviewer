@@ -29,10 +29,12 @@
 #include "llviewerdisplay.h"
 #include "wolfvrscreen.h"   // [VR BIG SCREEN 2026-11-03/] WolfVRScreen::captureFrame
 #include "wolfrecorder.h"   // [W111 VIDEO 2026-11-24/] WolfRecorder::captureWorld, captureWholeWindowAndDrawIndicator
+#include "wolfmachinima.h"  // WolfMachinima: letterbox world matte & Quiet on Set suppression
 #include "wolfvkbridge.h"   // [VULKAN BACKEND 2026-11-08/] WolfVkBridge::present in place of swapBuffers in Vulkan mode
 #include "wolfmemorylog.h"   // [W106 MEMLOG 2026-11-13/] WolfMemoryLog::idle
 #include "wolfaltitudesky.h"   // <WolfViewer 2026-10-07/> far clip grows with height
 #include "wolfbuilder.h"       // [WOLF BUILDER 2026-10-13/] the builder's grid on the ground
+#include "wolfsnowtracks.h"
 
 #include "fstransporterfx.h"   // WolfViewer teleport beam
 
@@ -803,6 +805,11 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
     auto& world_instance = LLWorld::instance();
     LLVOAvatar::sRenderName = avatar_name_tag_mode > world_instance.getAllowRenderName() ? world_instance.getAllowRenderName() : avatar_name_tag_mode;
     LLVOAvatar::sRenderGroupTitles = LLVOAvatar::sRenderName > 0 ? name_tag_show_group_titles : 0;
+    if (WolfMachinima::quietOnSetActive())
+    {
+        LLVOAvatar::sRenderName = 0;
+        LLVOAvatar::sRenderGroupTitles = 0;
+    }
 // <FS:CR> Aurora sim
 
     gPipeline.mBackfaceCull = true;
@@ -1280,6 +1287,8 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
         stop_glerror();
 
         gGL.setColorMask(true, true);
+
+        WolfSnowTracks::instance().update(gFrameIntervalSeconds);
 
         gPipeline.mRT->deferredScreen.bindTarget();
         if (gUseWireframe)
@@ -1833,8 +1842,10 @@ void render_ui(F32 zoom_factor, int subfield)
     // apply gamma correction and post effects
     { WolfVRScreen::SubPart wsp_(WolfVRScreen::secondEye() ? "ui finalize R" : "ui finalize L");   // [VR FRAME PARTS 2026-11-05]
       gPipeline.renderFinalize(); }
+    WolfMachinima::drawLetterboxWorld();
+    const bool quiet_on_set = WolfMachinima::quietOnSetActive();
     // [VR NAME TAGS 2026-11-13] a headset view: the name tags, hover text and voice dots into this eye's picture first
-    const bool vr_hud_objects_drawn = WolfVRScreen::drawHudObjectsInEye();
+    const bool vr_hud_objects_drawn = quiet_on_set ? false : WolfVRScreen::drawHudObjectsInEye();
     WolfVRScreen::captureWorld();   // [VR 3D 2026-11-03/] VR 3D Mode: the finished world, before the HUD and the UI
     WolfRecorder::captureWorld(vr_hud_objects_drawn);   // [W111 VIDEO 2026-11-24/] Video Recorder, world only: the same finished world ([RECORDING PRIVACY 2026-11-25/] with the name tags in it when a headset view drew them)
     // [VULKAN HUD 2026-11-09] In Vulkan mode the world layer is taken AFTER the HUD attachments (below), so a worn HUD is
@@ -1863,7 +1874,7 @@ void render_ui(F32 zoom_factor, int subfield)
 
         LL_PROFILE_ZONE_NAMED_CATEGORY_UI("HUD");
     { WolfVRScreen::SubPart wsp_(WolfVRScreen::secondEye() ? "ui hudelements R" : "ui hudelements L");   // [VR FRAME PARTS 2026-11-05]
-      render_hud_elements(); }
+      if (!quiet_on_set) render_hud_elements(); }
 // [RLVa:KB] - Checked: RLVa-2.2 (@setoverlay)
         if (RlvActions::hasBehaviour(RLV_BHVR_SETOVERLAY))
         {
@@ -1928,7 +1939,8 @@ void render_ui(F32 zoom_factor, int subfield)
         {
             LL_PROFILE_ZONE_NAMED_CATEGORY_UI("UI 2D"); //LL_RECORD_BLOCK_TIME(FTM_RENDER_UI_2D);
             { WolfVRScreen::SubPart wsp_(WolfVRScreen::secondEye() ? "ui hudobjects R" : "ui hudobjects L");   // [VR FRAME PARTS 2026-11-05]
-              if (!vr_hud_objects_drawn) LLHUDObject::renderAll(); }   // [VR NAME TAGS 2026-11-13/] not twice in one pass
+              if (quiet_on_set) LLHUDObject::renderAllForTimer();
+              else if (!vr_hud_objects_drawn) LLHUDObject::renderAll(); }   // [VR NAME TAGS 2026-11-13/] not twice in one pass
             { WolfVRScreen::SubPart wsp_(WolfVRScreen::secondEye() ? "ui 2d R" : "ui 2d L");   // [VR FRAME PARTS 2026-11-05]
               render_ui_2d(); }
         }

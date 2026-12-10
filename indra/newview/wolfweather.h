@@ -281,6 +281,8 @@ public:
     static constexpr F32 SHELTER_HEADROOM_M = 0.6f;  // a hit this far above the ground is a roof
     static F32  snowCoverStep(F32 cover, bool snowing, S32 level, F32 dt, bool hold_cold = false, F32 melt_scale = 1.f);   // pure, for tests
     static bool sheltered(F32 landing_z, F32 ground_z);
+    /** True when an agent-space point is open to settled snow (terrain or top of outdoor roads/docks/roofs). */
+    bool isSnowOpenAtAgent(const LLVector3& pos_agent) const;
     F32  snowCover() const { return mSnowCover; }
     F32  rainWetness() const { return mRainWetness; }
     F32  rainIntensity() const { return mRainIntensity; }

@@ -705,7 +705,7 @@ void WolfFloaterHuds::refreshTiles()
         if (mStatus->getText() != msg)
         {
             mStatus->setText(msg);
-            mStatus->setColor(LLUIColorTable::instance().getColor(caution ? "WolfHudKitAmber" : "WolfHudKitTextDim"));
+            mStatus->setColor(LLUIColorTable::instance().getColor(caution ? "AlertCautionTextColor" : "LtGray_50"));
         }
     }
 }

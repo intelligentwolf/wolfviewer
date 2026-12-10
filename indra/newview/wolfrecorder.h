@@ -99,9 +99,10 @@ namespace WolfRecorder
     /** Main thread. Enumerates available microphone capture devices (first entry is always System default, id=""). */
     void listMicDevices(std::vector<MicDevice>& out);
 
-    /** Main thread. Tells the recorder whether the Video Recorder window is open and visible for live level metering.
-     *  Closing the window while idle immediately closes the preview microphone and detaches all taps. */
-    void setWindowOpen(bool open);
+    /** Main thread. Tells the recorder whether a recorder-enabled window is open and visible for live level metering
+     *  (slot 0 = Video Recorder, slot 1 = Machinima Studio). Closing all windows while idle closes the preview
+     *  microphone and detaches all taps. */
+    void setWindowOpen(bool open, int slot = 0);
 
     /** Main thread. A small copy of a recent picture (PREVIEW_WIDTH x PREVIEW_HEIGHT RGB, bottom row first), made by
      *  the encoder thread from the pictures it already has (no extra copy from the graphics card). True with the

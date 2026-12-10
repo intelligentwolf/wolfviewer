@@ -631,6 +631,13 @@
              function="Floater.ToggleOrBringToFront"
              parameter="wolf_recorder" />
         </menu_item_call>
+        <menu_item_call
+         label="Machinima Studio..."
+         name="WolfMachinimaStudio">
+            <menu_item_call.on_click
+             function="Floater.ToggleOrBringToFront"
+             parameter="wolf_machinima" />
+        </menu_item_call>
 
       <menu_item_call
         label="Money Tracker"
@@ -2418,6 +2425,9 @@
             <menu_item_separator />
             <menu_item_call label="Video Recorder..." name="WolfToolsVideoRecorder">
                 <menu_item_call.on_click function="Floater.ToggleOrBringToFront" parameter="wolf_recorder" />
+            </menu_item_call>
+            <menu_item_call label="Machinima Studio..." name="WolfToolsMachinimaStudio">
+                <menu_item_call.on_click function="Floater.ToggleOrBringToFront" parameter="wolf_machinima" />
             </menu_item_call>
             <menu_item_check label="Photo Effects..." name="WolfPhotoEffects">
                 <menu_item_check.on_check function="Floater.Visible" parameter="wolf_photo_effects" />

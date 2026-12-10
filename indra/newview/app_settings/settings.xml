@@ -21666,6 +21666,61 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Value</key>
 			<string></string>
 		</map>
+		<key>WolfMachinimaTransition</key>
+		<map>
+			<key>Comment</key>
+			<string>Machinima Studio: camera switch transition style (0 = Instant Cut, 1 = Fast Dolly 0.9s, 2 = Smooth Dolly 1.8s, 3 = Slow Crane 3.2s).</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>S32</string>
+			<key>Value</key>
+			<integer>2</integer>
+		</map>
+		<key>WolfMachinimaPace</key>
+		<map>
+			<key>Comment</key>
+			<string>Machinima Studio: Auto-Director minimum shot hold pace (0 = Fast 2.5s, 1 = Normal 4.5s, 2 = Cinematic 7.5s).</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>S32</string>
+			<key>Value</key>
+			<integer>1</integer>
+		</map>
+		<key>WolfMachinimaLetterbox</key>
+		<map>
+			<key>Comment</key>
+			<string>Machinima Studio: cinema letterbox framing matte (0 = Full 16:9, 1 = 1.85:1 Wide, 2 = 2.39:1 Anamorphic Cinema).</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>S32</string>
+			<key>Value</key>
+			<integer>0</integer>
+		</map>
+		<key>WolfMachinimaQuietOnSet</key>
+		<map>
+			<key>Comment</key>
+			<string>Machinima Studio: hide floating name tags, group titles, chat bubbles, hover text and selection beams while Machinima Studio is active or filming.</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>Boolean</string>
+			<key>Value</key>
+			<integer>1</integer>
+		</map>
+		<key>WolfMachinimaHandheld</key>
+		<map>
+			<key>Comment</key>
+			<string>Machinima Studio: add subtle organic handheld camera breathing motion.</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>Boolean</string>
+			<key>Value</key>
+			<integer>0</integer>
+		</map>
 		<key>WolfVRSoundReady</key>
 		<map>
 			<key>Comment</key>

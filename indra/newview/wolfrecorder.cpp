@@ -310,7 +310,8 @@ namespace
         U32 captured_frame = 0;           // LLFrameTimer frame of the last capture: one picture a frame
     };
     Session gSess;
-    bool gWindowOpen = false;
+    U32 gWindowMask = 0;
+    inline bool anyWindowOpen() { return gWindowMask != 0; }
     bool gPreviewTapsOn = false;
     F64 gLastPreviewTapRefresh = 0.0;
     std::string gLastError, gLastNotice;  // main thread's copy for status() after the worker has ended
@@ -1525,7 +1526,7 @@ namespace
         const F64 now = LLFrameTimer::getElapsedSeconds();
         if (gSess.state == WolfRecorder::State::IDLE)
         {
-            if (gWindowOpen)
+            if (anyWindowOpen())
             {
                 syncAudioControlsFromSettings();
                 drainPreviewMeters(now);
@@ -1768,11 +1769,13 @@ void listMicDevices(std::vector<MicDevice>& out)
 #endif
 }
 
-void setWindowOpen(bool open)
+void setWindowOpen(bool open, int slot)
 {
     ensureIdle();
-    gWindowOpen = open;
-    if (!open && gSess.state == State::IDLE && gPreviewTapsOn)
+    const U32 bit = (slot >= 0 && slot < 32) ? (1u << slot) : 1u;
+    if (open) gWindowMask |= bit;
+    else gWindowMask &= ~bit;
+    if (!anyWindowOpen() && gSess.state == State::IDLE && gPreviewTapsOn)
     {
         gSoundOn = false;
         setTaps(false);
@@ -2009,18 +2012,35 @@ bool isPaused()
 
 void levels(F32 post[SOURCE_COUNT], F32 pre[SOURCE_COUNT], F32& masterL, F32& masterR)
 {
-    const bool active = gSess.state == State::RECORDING || (gSess.state == State::IDLE && gWindowOpen);
+    static U32 sCachedFrame = U32_MAX;
+    static F32 sCachedPost[SOURCE_COUNT] = {};
+    static F32 sCachedPre[SOURCE_COUNT] = {};
+    static F32 sCachedMasterL = 0.f, sCachedMasterR = 0.f;
+
+    const bool active = gSess.state == State::RECORDING || (gSess.state == State::IDLE && anyWindowOpen());
+    const U32 frame = LLFrameTimer::getFrameCount();
+    if (frame != sCachedFrame)
+    {
+        sCachedFrame = frame;
+        for (int i = 0; i < SOURCE_COUNT; ++i)
+        {
+            const F32 po = gPeak[i].exchange(0.f);
+            const F32 pr = gPrePeak[i].exchange(0.f);
+            sCachedPost[i] = active ? po : 0.f;
+            sCachedPre[i] = active ? pr : 0.f;
+        }
+        const F32 ml = gMasterPeakL.exchange(0.f);
+        const F32 mr = gMasterPeakR.exchange(0.f);
+        sCachedMasterL = active ? ml : 0.f;
+        sCachedMasterR = active ? mr : 0.f;
+    }
     for (int i = 0; i < SOURCE_COUNT; ++i)
     {
-        const F32 po = gPeak[i].exchange(0.f);
-        const F32 pr = gPrePeak[i].exchange(0.f);
-        post[i] = active ? po : 0.f;
-        pre[i] = active ? pr : 0.f;
+        post[i] = active ? sCachedPost[i] : 0.f;
+        pre[i] = active ? sCachedPre[i] : 0.f;
     }
-    const F32 ml = gMasterPeakL.exchange(0.f);
-    const F32 mr = gMasterPeakR.exchange(0.f);
-    masterL = active ? ml : 0.f;
-    masterR = active ? mr : 0.f;
+    masterL = active ? sCachedMasterL : 0.f;
+    masterR = active ? sCachedMasterR : 0.f;
 }
 
 void levels(F32 out[SOURCE_COUNT])
@@ -2059,7 +2079,7 @@ bool wantsWholeWindow()
 
 void shutdown()
 {
-    gWindowOpen = false;
+    gWindowMask = 0;
     if (isRecording()) stop();
     setTaps(false);
     gPreviewTapsOn = false;

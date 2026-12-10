@@ -39,6 +39,7 @@
 #include "gltfscenemanager.h"
 #include "wolfvkbridge.h"   // [VULKAN G-BUFFER 2026-11-08] dumpGBufferIfAsked
 #include "llagent.h"
+#include "wolfsnowtracks.h"
 #include "wolfweather.h"
 
 static LLTrace::BlockTimerStatHandle FTM_RENDER_SIMPLE_DEFERRED("Deferred Simple");
@@ -110,7 +111,9 @@ void LLDrawPoolSimple::renderDeferred(S32 pass)
     // renderer per draw call, decided where the call is made
     gDeferredDiffuseProgram.bind();
     WolfWeather::instance().bindSnowCover(&gDeferredDiffuseProgram, gAgent.getRegion());
+    WolfSnowTracks::instance().bind(&gDeferredDiffuseProgram, gAgent.getRegion());
     pushBatches(LLRenderPass::PASS_SIMPLE, true, true);
+    WolfSnowTracks::instance().unbind(&gDeferredDiffuseProgram);
     WolfWeather::instance().unbindSnowCover(&gDeferredDiffuseProgram);
     WolfVkBridge::dumpGBufferIfAsked();   // [G-BUFFER COMPARE 2026-11-08] the attachments after this pass, when asked
 
@@ -130,7 +133,9 @@ void LLDrawPoolAlphaMask::renderDeferred(S32 pass)
     //render static
     shader->bind();
     WolfWeather::instance().bindSnowCover(shader, gAgent.getRegion());
+    WolfSnowTracks::instance().bind(shader, gAgent.getRegion());
     pushMaskBatches(LLRenderPass::PASS_ALPHA_MASK, true, true);
+    WolfSnowTracks::instance().unbind(shader);
     WolfWeather::instance().unbindSnowCover(shader);
 
     //render rigged

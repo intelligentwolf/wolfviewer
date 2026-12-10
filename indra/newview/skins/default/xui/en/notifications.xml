@@ -16338,4 +16338,28 @@ Folder names cannot contain / or \.
   </notification>
   <!-- </FS:Amy> Favorite Wearables folders -->
 
+  <notification
+   icon="alertmodal.tga"
+   name="WolfMachinimaConfirmInterface"
+   type="alertmodal">
+"Show my windows, menus and name tags in the video" is currently turned ON.
+
+Machinima films normally record the 3D world only (without toolbars, chat windows, or menus). Do you want to turn interfaces off or keep them in this recording?
+    <form name="form">
+      <button
+       default="true"
+       index="0"
+       name="WorldOnly"
+       text="World Only (Turn Off UI)"/>
+      <button
+       index="1"
+       name="KeepUI"
+       text="Keep Interfaces On"/>
+      <button
+       index="2"
+       name="Cancel"
+       text="Cancel"/>
+    </form>
+  </notification>
+
 </notifications>

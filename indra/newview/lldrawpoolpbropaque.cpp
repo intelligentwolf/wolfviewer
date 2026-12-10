@@ -33,6 +33,7 @@
 #include "pipeline.h"
 #include "gltfscenemanager.h"
 #include "llagent.h"
+#include "wolfsnowtracks.h"
 #include "wolfweather.h"
 
 LLDrawPoolGLTFPBR::LLDrawPoolGLTFPBR(U32 type) :
@@ -65,6 +66,7 @@ void LLDrawPoolGLTFPBR::renderDeferred(S32 pass)
 
     gDeferredPBROpaqueProgram.bind();
     WolfWeather::instance().bindSnowCover(&gDeferredPBROpaqueProgram, gAgent.getRegion());
+    WolfSnowTracks::instance().bind(&gDeferredPBROpaqueProgram, gAgent.getRegion());
     pushGLTFBatches(mRenderType);
 
     {
@@ -74,6 +76,7 @@ void LLDrawPoolGLTFPBR::renderDeferred(S32 pass)
         LL::GLTFSceneManager::instance().render(true, true);
     }
 
+    WolfSnowTracks::instance().unbind(&gDeferredPBROpaqueProgram);
     WolfWeather::instance().unbindSnowCover(&gDeferredPBROpaqueProgram);
     gDeferredPBROpaqueProgram.bind(true);
     WolfWeather::instance().bindAvatarWeather(gDeferredPBROpaqueProgram.mRiggedVariant);

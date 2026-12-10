@@ -995,12 +995,16 @@ class Enumerator:
         p.features.mIndexedTextureChannels = INDEXED_TEXTURE_CHANNELS
         self.common_permutations(p)
         self.rigged_variant(p)
+        if prof.texture_units > 16:
+            p.defines["WOLF_SNOW_TRACKS"] = "1"
         self.add(p)
 
         p = prog("Deferred Diffuse Alpha Mask Shader", "diffuseV.glsl", "diffuseAlphaMaskIndexedF.glsl", ":1656")
         p.features.mIndexedTextureChannels = INDEXED_TEXTURE_CHANNELS
         self.common_permutations(p)
         self.rigged_variant(p)
+        if prof.texture_units > 16:
+            p.defines["WOLF_SNOW_TRACKS"] = "1"
         self.add(p)
 
         p = prog("Deferred Diffuse Non-Indexed Alpha Mask Shader", "diffuseV.glsl", "diffuseAlphaMaskF.glsl", ":1669")
@@ -1027,6 +1031,8 @@ class Enumerator:
         p = prog("Deferred Bump Shader", "bumpV.glsl", "bumpF.glsl", ":1693")
         self.common_permutations(p)
         self.rigged_variant(p)
+        if prof.texture_units > 16:
+            p.defines["WOLF_SNOW_TRACKS"] = "1"
         self.add(p)
 
         for i in range(LLMATERIAL_SHADER_COUNT * 2):   # :1704-1798
@@ -1054,6 +1060,8 @@ class Enumerator:
             if has_skin:
                 p.defines["HAS_SKIN"] = "1"
                 p.features.hasObjectSkinning = True
+            if not has_skin and alpha_mode != DIFFUSE_ALPHA_MODE_BLEND and prof.texture_units > 16:
+                p.defines["WOLF_SNOW_TRACKS"] = "1"
             if not has_skin and alpha_mode == DIFFUSE_ALPHA_MODE_BLEND:
                 self.wolf_tk_attach(p)
             self.wolf_tk_create(p)
@@ -1062,6 +1070,8 @@ class Enumerator:
         p.features.hasSrgb = True
         self.common_permutations(p)
         self.rigged_variant(p)
+        if prof.texture_units > 16:
+            p.defines["WOLF_SNOW_TRACKS"] = "1"
         self.add(p)
 
         if st.gltf:   # :1821-1847 make_gltf_variants (:546-639)

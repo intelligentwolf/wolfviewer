@@ -671,16 +671,18 @@ void main()
     {
         float sparkle = wolfSnowSparkle(vary_region_pos, pos);
         vec3 snowCol = vec3(0.92, 0.94, 0.98) + vec3(sparkle * 0.4);
+        float eff_cover = cover;
 #ifdef WOLF_SNOW_TRACKS
         float rut = 0.0, berm = 0.0, glaze = 0.0;
         vec2 trackGrad = vec2(0.0);
         wolfSampleSnowTracks(vary_region_pos, cover, rut, berm, glaze, trackGrad);
         if (rut > 0.005 || berm > 0.005 || glaze > 0.005)
         {
-            snowCol = mix(snowCol, vec3(0.73, 0.81, 0.93), clamp(rut * 0.55, 0.0, 0.65));
-            snowCol = mix(snowCol, vec3(0.97, 0.98, 1.00), clamp(berm * 0.45, 0.0, 0.50));
-            vec3 trackN = normalize(normal_matrix * normalize(vec3(-trackGrad * 2.2, 1.0)));
-            nvn = normalize(mix(nvn, trackN, clamp((rut + berm) * 0.85, 0.0, 0.90)));
+            snowCol = mix(snowCol, vec3(0.48, 0.58, 0.74), clamp(rut * 0.76, 0.0, 0.80));
+            snowCol = mix(snowCol, vec3(0.99, 0.995, 1.02), clamp(berm * 0.62, 0.0, 0.65));
+            vec3 wolf_dn = normal_matrix * vec3(-trackGrad * 4.2, 0.0);
+            nvn = wsSafeNormalize(nvn + wolf_dn * clamp((rut + berm) * 0.90, 0.0, 0.95));
+            eff_cover = clamp(cover * (1.0 - rut * 0.22), 0.0, 1.0);
             if (glaze > 0.02)
             {
                 wolf_spec = vec4(vec3(0.18 * glaze), mix(-1.0, 0.68, glaze));
@@ -688,7 +690,7 @@ void main()
             }
         }
 #endif
-        outColor.rgb = mix(outColor.rgb, snowCol, cover);
+        outColor.rgb = mix(outColor.rgb, snowCol, eff_cover);
     }
     // </WolfViewer>
 

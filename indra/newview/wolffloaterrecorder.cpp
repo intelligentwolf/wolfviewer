@@ -890,6 +890,9 @@ bool WolfFloaterRecorder::postBuild()
     mPhotoEffectsBtn->setCommitCallback([](LLUICtrl*, const LLSD&) {
         LLFloaterReg::showInstance("wolf_photo_effects");
     });
+    getChild<LLButton>("machinima_btn")->setCommitCallback([](LLUICtrl*, const LLSD&) {
+        LLFloaterReg::showInstance("wolf_machinima");
+    });
     getChild<LLButton>("open_folder_btn")->setCommitCallback([](LLUICtrl*, const LLSD&) { WolfRecorder::openFolder(); });
     mSavedFolderBtn->setCommitCallback([](LLUICtrl*, const LLSD&) { WolfRecorder::openFolder(); });
     mPlayBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) {
@@ -1401,12 +1404,12 @@ void WolfFloaterRecorder::refresh()
     if (!error.empty())
     {
         mMessage->setText("Problem: " + error);
-        mMessage->setColor(LLUIColorTable::instance().getColor("WolfHudKitAmber"));
+        mMessage->setColor(LLUIColorTable::instance().getColor("AlertCautionTextColor"));
     }
     else
     {
         mMessage->setText(st.notice == "Saved." ? std::string() : st.notice);
-        mMessage->setColor(LLUIColorTable::instance().getColor("WolfHudKitText"));
+        mMessage->setColor(LLUIColorTable::instance().getColor("LabelTextColor"));
     }
 
     const int codec = WolfVRStream::codecState();

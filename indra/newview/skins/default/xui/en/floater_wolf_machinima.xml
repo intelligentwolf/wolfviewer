@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!-- WolfViewer Machinima Studio: Live 6-camera switcher & Smart Auto-Director integrated with WolfRecorder.
+     Persona & story: a resident, DJ, builder, or roleplayer wants to film multi-camera machinima in one finished
+     MP4 without juggling separate editing tools — 1-click scene framing, Auto-Director voice/rhythm cutting,
+     live multi-view monitors, and clean "Quiet on Set" + cinema letterboxing. -->
+<floater
+ can_close="true"
+ can_minimize="true"
+ can_resize="true"
+ height="670"
+ layout="topleft"
+ min_height="560"
+ min_width="600"
+ name="wolf_machinima"
+ save_rect="true"
+ single_instance="true"
+ title="Machinima Studio"
+ width="660">
+
+    <!-- Top Strip: 1-Click Scene Presets -->
+    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="12" name="scene_label" top="30" width="88">Scene Setup:</text>
+    <button follows="left|top" font="SansSerif" height="26" is_toggle="true" label="Conversation" layout="topleft" left="100" name="preset_conv_btn" top="27" width="104"
+     tool_tip="Frame Wide 2-Shot, Close-Ups, Over-Shoulder &amp; Orbit around nearby avatars. Auto-Director cuts automatically to who speaks in Voice or Local Chat." />
+    <button follows="left|top" font="SansSerif" height="26" is_toggle="true" label="Club / Stage" layout="topleft" left="208" name="preset_club_btn" top="27" width="102"
+     tool_tip="Stage Wide, Performer Tight 85mm, Rising Crane, Low Hero, Crowd Reverse &amp; 360 Sweep for DJs and concerts." />
+    <button follows="left|top" font="SansSerif" height="26" is_toggle="true" label="Showcase" layout="topleft" left="314" name="preset_show_btn" top="27" width="96"
+     tool_tip="Push-in reveal, Drone Orbit, Lateral Slider, Low Glide, Tight Detail &amp; Crane Pullback centered on your selected object or view." />
+    <button follows="left|top" font="SansSerif" height="26" is_toggle="true" label="Vehicle / Action" layout="topleft" left="414" name="preset_action_btn" top="27" width="114"
+     tool_tip="Chase Cam, Low Side Mount, Look-Back Nose, Auto-Leapfrogging Fly-By Pan, Heli Orbit &amp; High Tail for vehicles, trains &amp; aircraft." />
+    <button follows="top|right" font="SansSerif" height="26" label="Refresh Shots" layout="topleft" left="534" name="refresh_thumbs_btn" top="27" width="114"
+     tool_tip="Re-capture thumbnail previews for all configured cameras." />
+
+    <!-- Auto-Director & Switching Controls -->
+    <button follows="left|top" font="SansSerifBold" height="26" is_toggle="true" label="Auto-Director" layout="topleft" left="12" name="auto_director_btn" top="58" width="136"
+     tool_tip="Automatically switch between studio cameras based on voice/chat speakers or scene rhythm." />
+    <text follows="left|top" font="SansSerif" height="20" layout="topleft" left="156" name="pace_label" top="62" width="38">Pace:</text>
+    <combo_box follows="left|top" height="24" layout="topleft" left="194" name="pace_combo" top="59" width="130" tool_tip="Minimum time Auto-Director holds each shot before cutting.">
+        <combo_box.item label="Fast (2.5s)" name="pace_fast" value="0" />
+        <combo_box.item label="Normal (4.5s)" name="pace_normal" value="1" />
+        <combo_box.item label="Cinematic (7.5s)" name="pace_cine" value="2" />
+    </combo_box>
+    <text follows="left|top" font="SansSerif" height="20" layout="topleft" left="334" name="switch_label" top="62" width="54">Switch:</text>
+    <combo_box follows="left|top" height="24" layout="topleft" left="388" name="transition_combo" top="59" width="164" tool_tip="How single-click switching moves between cameras (Double-click always does an instant Cut).">
+        <combo_box.item label="Instant Cut" name="trans_cut" value="0" />
+        <combo_box.item label="Fast Dolly (0.9s)" name="trans_fast" value="1" />
+        <combo_box.item label="Smooth Dolly (1.8s)" name="trans_norm" value="2" />
+        <combo_box.item label="Slow Crane (3.2s)" name="trans_slow" value="3" />
+    </combo_box>
+    <button follows="top|right" font="SansSerif" height="26" label="Free Cam" layout="topleft" left="560" name="free_cam_btn" top="58" width="88"
+     tool_tip="Return control back to your normal viewer camera (Hotkey: 0 or Esc)." />
+
+    <!-- Center: 3x2 Live Broadcast Monitor Grid -->
+    <wolf_machinima_monitor_desk follows="all" height="324" layout="topleft" left="10" name="monitor_desk" tab_stop="true" top="90" width="640" />
+
+    <!-- Bottom Studio Rig & Recording Controls -->
+    <icon follows="left|bottom|right" height="106" layout="topleft" left="8" name="studio_inlay" top="420" width="644" color="WolfHudKitInlay" image_name="WolfHudKit_Inlay" mouse_opaque="false" />
+
+    <combo_box follows="left|bottom" height="24" layout="topleft" left="14" name="selected_cam_combo" top="427" width="102"
+     tool_tip="Choose which camera slot (Cam 1-6) the rig buttons edit, without switching your current view (or right-click a tile).">
+        <combo_box.item label="Edit Cam 1" name="sel_0" value="0" />
+        <combo_box.item label="Edit Cam 2" name="sel_1" value="1" />
+        <combo_box.item label="Edit Cam 3" name="sel_2" value="2" />
+        <combo_box.item label="Edit Cam 4" name="sel_3" value="3" />
+        <combo_box.item label="Edit Cam 5" name="sel_4" value="4" />
+        <combo_box.item label="Edit Cam 6" name="sel_5" value="5" />
+    </combo_box>
+    <button follows="left|bottom" font="SansSerif" height="26" label="Set From View" layout="topleft" left="122" name="set_view_btn" top="426" width="114"
+     tool_tip="Move this camera slot to match where your viewer camera is looking right now."
+     label_color="WolfHudKitText" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" hover_glow_amount="0.22" />
+    <button follows="left|bottom" font="SansSerif" height="26" label="Set Dolly End" layout="topleft" left="240" name="set_dolly_btn" top="426" width="106"
+     tool_tip="Turn this camera into a smooth A->B Dolly glide ending at your current view."
+     label_color="WolfHudKitText" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" hover_glow_amount="0.22" />
+    <button follows="left|bottom" font="SansSerif" height="26" label="Lock Selected / Near" layout="topleft" left="350" name="lock_subject_btn" top="426" width="142"
+     tool_tip="Lock this camera to track/follow your selected avatar or build (or the nearest avatar)."
+     label_color="WolfHudKitText" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" hover_glow_amount="0.22" />
+    <text follows="bottom|right" font="SansSerif" height="20" layout="topleft" left="498" name="lens_label" top="430" width="36" text_color="WolfHudKitText">Lens:</text>
+    <combo_box follows="bottom|right" height="24" layout="topleft" left="534" name="lens_combo" top="427" width="112" tool_tip="Cinema focal length for the selected camera slot.">
+        <combo_box.item label="24mm Wide" name="lens_24" value="0" />
+        <combo_box.item label="35mm Cinema" name="lens_35" value="1" />
+        <combo_box.item label="50mm Natural" name="lens_50" value="2" />
+        <combo_box.item label="85mm Portrait" name="lens_85" value="3" />
+    </combo_box>
+
+    <check_box control_name="WolfMachinimaQuietOnSet" follows="left|bottom" height="20" label="Quiet on Set (hide tags &amp; bubbles)" layout="topleft" left="16" name="quiet_check" top="460" width="218"
+     tool_tip="Temporarily hides floating name tags, group titles, chat bubbles, hover text &amp; selection beams while Machinima Studio is open or filming (never alters your saved preferences)."
+     label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
+    <check_box control_name="WolfMachinimaHandheld" follows="left|bottom" height="20" label="Handheld shake" layout="topleft" left="238" name="handheld_check" top="460" width="124"
+     tool_tip="Adds subtle organic camera operator breathing motion."
+     label_text.text_color="WolfHudKitText" label_text.text_readonly_color="WolfHudKitTextDim" />
+    <text follows="bottom|right" font="SansSerif" height="20" layout="topleft" left="368" name="letterbox_label" top="461" width="56" text_color="WolfHudKitText">Aspect:</text>
+    <combo_box follows="bottom|right" height="24" layout="topleft" left="424" name="letterbox_combo" top="458" width="126" tool_tip="Cinema letterbox matte bars baked cleanly into your recorded video.">
+        <combo_box.item label="Full 16:9" name="lb_off" value="0" />
+        <combo_box.item label="1.85:1 Wide" name="lb_185" value="1" />
+        <combo_box.item label="2.39:1 Cinema" name="lb_239" value="2" />
+    </combo_box>
+    <button follows="bottom|right" font="SansSerif" height="26" label="Photo FX..." layout="topleft" left="556" name="photo_fx_btn" top="457" width="90"
+     tool_tip="Open Photo Effects (Sepia, Noir, Van Gogh, Cartoon...) — recorded directly in your MP4."
+     label_color="WolfHudKitText" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" hover_glow_amount="0.22" />
+
+    <text follows="left|bottom|right" font="SansSerif" height="32" layout="topleft" left="16" name="status_text" top="490" width="628" wrap="true" text_color="WolfHudKitText">Choose a 1-click Scene Preset or click any empty tile to capture a camera angle.</text>
+
+    <!-- Recording Transport & Live Audio Bar -->
+    <button follows="left|bottom" font="SansSerifLargeBold" height="48" is_toggle="true" label="Record" layout="topleft" left="12" name="record_btn" top="532" width="136"
+     tool_tip="Start or Stop recording your finished multi-camera film to MP4." />
+    <button follows="left|bottom" font="SansSerifLargeBold" height="48" is_toggle="true" label="Pause" layout="topleft" left="154" name="pause_btn" top="532" width="118"
+     tool_tip="Pause or Resume recording without splitting your MP4 file." />
+
+    <view follows="left|bottom|right" height="48" layout="topleft" left="280" mouse_opaque="false" name="rec_status_bar" top="532" width="370" />
+
+    <button follows="left|bottom" font="SansSerif" height="28" label="Play Video" layout="topleft" left="12" name="play_btn" top="588" visible="false" width="104"
+     tool_tip="Play the finished MP4 video in your system media player." />
+    <button follows="left|bottom" font="SansSerif" height="28" label="Open Folder" layout="topleft" left="122" name="open_folder_btn" top="588" width="112"
+     tool_tip="Open the folder where finished MP4 films are saved." />
+    <button follows="left|bottom" font="SansSerif" height="28" label="Audio Mixer &amp; Settings..." layout="topleft" left="240" name="audio_settings_btn" top="588" width="194"
+     tool_tip="Open Video Recorder to adjust Music/Voice/Mic faders, resolution, FPS, and privacy." />
+    <text follows="bottom|right" font="SansSerif" halign="right" height="20" layout="topleft" left="442" name="rec_detail_text" top="593" width="206">720p · 30 fps</text>
+
+    <text follows="left|bottom|right" font="SansSerifSmall" height="18" layout="topleft" left="14" name="footer_hint" top="624" width="632" text_color="LtGray_50">Hotkeys: 1-6 switch cameras (Shift/double-click = instant Cut, 0/Esc = Free Cam). Machinima Studio is never shown in the MP4.</text>
+
+</floater>

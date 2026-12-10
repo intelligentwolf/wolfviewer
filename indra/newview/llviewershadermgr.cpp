@@ -1706,6 +1706,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gDeferredDiffuseProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
         add_common_permutations(&gDeferredDiffuseProgram);
         success = make_rigged_variant(gDeferredDiffuseProgram, gDeferredSkinnedDiffuseProgram);
+        if (WolfSnowTracks::supported())
+        {
+            gDeferredDiffuseProgram.addPermutation("WOLF_SNOW_TRACKS", "1");
+        }
         success = success && gDeferredDiffuseProgram.createShader();
     }
 
@@ -1719,6 +1723,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gDeferredDiffuseAlphaMaskProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
         add_common_permutations(&gDeferredDiffuseAlphaMaskProgram);
         success = make_rigged_variant(gDeferredDiffuseAlphaMaskProgram, gDeferredSkinnedDiffuseAlphaMaskProgram);
+        if (WolfSnowTracks::supported())
+        {
+            gDeferredDiffuseAlphaMaskProgram.addPermutation("WOLF_SNOW_TRACKS", "1");
+        }
         success = success && gDeferredDiffuseAlphaMaskProgram.createShader();
     }
 
@@ -1805,6 +1813,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gDeferredBumpProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
         add_common_permutations(&gDeferredBumpProgram);
         success = make_rigged_variant(gDeferredBumpProgram, gDeferredSkinnedBumpProgram);
+        if (WolfSnowTracks::supported())
+        {
+            gDeferredBumpProgram.addPermutation("WOLF_SNOW_TRACKS", "1");
+        }
         success = success && gDeferredBumpProgram.createShader();
         llassert(success);
     }
@@ -1890,6 +1902,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
 
             // [WOLF ENV TAKRAM 2026-10-12] decision D14: the alpha-BLENDED materials (DIFFUSE_ALPHA_MODE 1, LLMaterial
             // DIFFUSE_ALPHA_MODE_BLEND) get the aerial perspective and the clouds' shadow; not the skinned ones (avatars)
+            if (!has_skin && alpha_mode != LLMaterial::DIFFUSE_ALPHA_MODE_BLEND && WolfSnowTracks::supported())
+            {
+                gDeferredMaterialProgram[i].addPermutation("WOLF_SNOW_TRACKS", "1");
+            }
             if (!has_skin && alpha_mode == LLMaterial::DIFFUSE_ALPHA_MODE_BLEND) wolf_tk_attach(gDeferredMaterialProgram[i]);
             success = wolf_tk_create(gDeferredMaterialProgram[i]);
             llassert(success);
@@ -1919,6 +1935,10 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         add_common_permutations(&gDeferredPBROpaqueProgram);
 
         success = make_rigged_variant(gDeferredPBROpaqueProgram, gDeferredSkinnedPBROpaqueProgram);
+        if (WolfSnowTracks::supported())
+        {
+            gDeferredPBROpaqueProgram.addPermutation("WOLF_SNOW_TRACKS", "1");
+        }
         if (success)
         {
             success = gDeferredPBROpaqueProgram.createShader();

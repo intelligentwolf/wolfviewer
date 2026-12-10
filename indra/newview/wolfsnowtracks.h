@@ -86,6 +86,9 @@ private:
         FootState mRight;
         RiderState mRider;
         F64 mSeenAt = 0.0;
+        F32 mPrimSupportZ = -1.e9f;
+        LLVector2 mLastRayXY;
+        F64 mLastRayAt = -100.0;
     };
 
     bool allocate();

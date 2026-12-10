@@ -44,6 +44,7 @@
 #include "llstartup.h"
 #include "lltextureentry.h"
 #include "llagent.h"
+#include "wolfsnowtracks.h"
 #include "wolfweather.h"
 #include "llviewercamera.h"
 #include "llviewertexturelist.h"
@@ -559,6 +560,7 @@ void LLDrawPoolBump::renderDeferred(S32 pass)
         if (!rigged)
         {
             WolfWeather::instance().bindSnowCover(LLGLSLShader::sCurBoundShaderPtr, gAgent.getRegion());
+            WolfSnowTracks::instance().bind(LLGLSLShader::sCurBoundShaderPtr, gAgent.getRegion());
         }
 
         U32 type = rigged ? LLRenderPass::PASS_BUMP_RIGGED : LLRenderPass::PASS_BUMP;
@@ -593,6 +595,7 @@ void LLDrawPoolBump::renderDeferred(S32 pass)
 
         if (!rigged)
         {
+            WolfSnowTracks::instance().unbind(LLGLSLShader::sCurBoundShaderPtr);
             WolfWeather::instance().unbindSnowCover(LLGLSLShader::sCurBoundShaderPtr);
         }
         LLGLSLShader::sCurBoundShaderPtr->disableTexture(LLViewerShaderMgr::DIFFUSE_MAP);

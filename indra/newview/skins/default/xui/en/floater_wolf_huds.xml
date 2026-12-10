@@ -27,23 +27,19 @@
  height="970"
  layout="topleft"
  name="wolf_huds"
- bg_opaque_image="WolfHudKit_Plate"
- bg_alpha_image="WolfHudKit_Plate"
- bg_opaque_image_overlay="WolfHudKitImage"
- bg_alpha_image_overlay="WolfHudKitImage"
  save_rect="true"
  single_instance="true"
  title="Wolf HUDs"
  width="824">
-    <text follows="left|top" font="SansSerifLarge" height="28" layout="topleft" left="12" name="intro" text_color="WolfHudKitText" top="30" width="784" wrap="true">Press a picture to show or hide that HUD. A green dot and ON mean it is showing.</text>
+    <text follows="left|top" font="SansSerifLarge" height="28" layout="topleft" left="12" name="intro" top="30" width="784" wrap="true">Press a picture to show or hide that HUD. A green dot and ON mean it is showing.</text>
     <!-- [T958 2026-11-21] ticket 958, Luke Koda: "hide buttons on the HUD that I dont use... pick and choose". Choose tiles... turns
          choosing on (a press then shows or hides a tile here instead of running its HUD; hidden ones are dimmed and say so),
          Done turns it off and the hidden tiles go, the rest closing up. Show all brings every tile back. The choice is the
          resident's own (settings_per_account.xml WolfHudsHidden). Hidden tiles stay in the Wolf World menu, and a HUD keeps
          running when its tile is hidden. wolffloaterhuds.cpp fitToArea keeps this row under the intro however it wraps. -->
-    <button follows="left|top" height="44" label="Choose tiles..." label_selected="Done" layout="topleft" left="12" name="choose_btn" top="64" width="170" is_toggle="true" font="SansSerif" label_color="WolfHudKitText" label_color_selected="WolfHudKitAmber" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+    <button follows="left|top" height="44" label="Choose tiles..." label_selected="Done" layout="topleft" left="12" name="choose_btn" top="64" width="170" is_toggle="true" font="SansSerif"
      tool_tip="Pick which tiles show in this window. Hidden ones stay in the Wolf World menu, and their HUDs still work." />
-    <button follows="left|top" height="44" label="Show all" layout="topleft" left="190" name="show_all_btn" top="64" width="120" visible="false" font="SansSerif" label_color="WolfHudKitText" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+    <button follows="left|top" height="44" label="Show all" layout="topleft" left="190" name="show_all_btn" top="64" width="120" visible="false" font="SansSerif"
      tool_tip="Show every tile in this window again" />
     <!-- [HUDS TILES 2 2026-11-14] the tiles scroll. Seven rows (804 high) no longer fit every screen: 920 tall at UI size 1.0
          is more than the floaters' area of a 1080-high screen at a larger UI size (llfloater.cpp LLFloaterView::adjustToFitScreen
@@ -60,7 +56,7 @@
     <scroll_container follows="all" layout="topleft" left="0" top="114" width="824" height="804" name="tiles_scroll" opaque="false" border_visible="false" reserve_scroll_corner="false">
     <panel follows="left|top" layout="topleft" left="0" top="0" width="796" height="1176" name="tiles_panel" background_visible="false" mouse_opaque="false">
         <!-- Group 1: Land & Building -->
-        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_land" text_color="WolfHudKitAmber" top="4" width="772" mouse_opaque="false">Land &amp; Building</text>
+        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_land" text_color="EmphasisColor" top="4" width="772" mouse_opaque="false">Land &amp; Building</text>
         <!-- Build Roads -->
         <button follows="left|top" layout="topleft" left="12" top="28" width="256" height="108" name="tile_roads" is_toggle="true" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" label="" tab_stop="true" tool_tip="Build Roads: Draw roads, bridges and tunnels with T-junctions and crossroads on your land." />
         <icon follows="left|top" layout="topleft" left="22" top="42" width="80" height="80" name="pic_roads" image_name="WolfHudIcon_roads" mouse_opaque="false" />
@@ -87,7 +83,7 @@
         <text follows="left|top" layout="topleft" left="112" top="226" width="148" height="18" name="state_train" text_color="WolfHudKitTextDim" font="SansSerif" font.style="BOLD" mouse_opaque="false">OFF</text>
 
         <!-- Group 2: Air & Space -->
-        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_air" text_color="WolfHudKitAmber" top="262" width="772" mouse_opaque="false">Air &amp; Space</text>
+        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_air" text_color="EmphasisColor" top="262" width="772" mouse_opaque="false">Air &amp; Space</text>
         <!-- Flight Deck -->
         <button follows="left|top" layout="topleft" left="12" top="286" width="256" height="108" name="tile_plane" is_toggle="true" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" label="" tab_stop="true" tool_tip="Flight Deck: Flying instruments and the autopilot for aeroplanes." />
         <icon follows="left|top" layout="topleft" left="22" top="300" width="80" height="80" name="pic_plane" image_name="WolfHudIcon_plane" mouse_opaque="false" />
@@ -108,7 +104,7 @@
         <text follows="left|top" layout="topleft" left="640" top="368" width="148" height="18" name="state_starfold" text_color="WolfHudKitTextDim" font="SansSerif" font.style="BOLD" mouse_opaque="false">OFF</text>
 
         <!-- Group 3: Roads, Sea & Snow -->
-        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_travel" text_color="WolfHudKitAmber" top="404" width="772" mouse_opaque="false">Roads, Sea &amp; Snow</text>
+        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_travel" text_color="EmphasisColor" top="404" width="772" mouse_opaque="false">Roads, Sea &amp; Snow</text>
         <!-- Car Dashboard -->
         <button follows="left|top" layout="topleft" left="12" top="428" width="256" height="108" name="tile_car" is_toggle="true" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" label="" tab_stop="true" tool_tip="Car Dashboard: Speedometer, gears and a steering wheel for a car, truck or bike." />
         <icon follows="left|top" layout="topleft" left="22" top="442" width="80" height="80" name="pic_car" image_name="WolfHudIcon_car" mouse_opaque="false" />
@@ -159,7 +155,7 @@
         <text follows="left|top" layout="topleft" left="376" top="742" width="148" height="18" name="state_compass" text_color="WolfHudKitTextDim" font="SansSerif" font.style="BOLD" mouse_opaque="false">OFF</text>
 
         <!-- Group 4: Games & Adventures -->
-        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_games" text_color="WolfHudKitAmber" top="778" width="772" mouse_opaque="false">Games &amp; Adventures</text>
+        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_games" text_color="EmphasisColor" top="778" width="772" mouse_opaque="false">Games &amp; Adventures</text>
         <!-- Games & Arcade -->
         <button follows="left|top" layout="topleft" left="12" top="802" width="256" height="108" name="tile_games" is_toggle="true" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" label="" tab_stop="true" tool_tip="Board Games &amp; Retro Arcade: Play Ludo, Word Tiles, Solitaire, Marble Solitaire, Pinball, Arcade Hoops, Blaster &amp; Dance Machine." />
         <icon follows="left|top" layout="topleft" left="22" top="816" width="80" height="80" name="pic_games" image_name="WolfHudIcon_greedy" mouse_opaque="false" />
@@ -192,7 +188,7 @@
         <text follows="left|top" layout="topleft" left="376" top="1000" width="148" height="18" name="state_roleplay" text_color="WolfHudKitTextDim" font="SansSerif" font.style="BOLD" mouse_opaque="false">OFF</text>
 
         <!-- Group 5: Tools & Weather -->
-        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_tools" text_color="WolfHudKitAmber" top="1036" width="772" mouse_opaque="false">Tools &amp; Weather</text>
+        <text follows="left|top" font="SansSerifLarge" font.style="BOLD" height="22" layout="topleft" left="12" name="hdr_tools" text_color="EmphasisColor" top="1036" width="772" mouse_opaque="false">Tools &amp; Weather</text>
         <button follows="left|top" layout="topleft" left="12" top="1060" width="256" height="108" name="tile_weatherprops" is_toggle="true" image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22" label="" tab_stop="true" tool_tip="Weather Props: An umbrella in the rain, a snow shovel in the snow and a leaf rake in autumn, for your avatar." />
         <icon follows="left|top" layout="topleft" left="22" top="1074" width="80" height="80" name="pic_weatherprops" image_name="WolfHudIcon_weatherprops" mouse_opaque="false" />
         <text follows="left|top" layout="topleft" left="112" top="1070" width="148" height="20" name="name_weatherprops" text_color="WolfHudKitText" font="SansSerifLarge" font.style="BOLD" mouse_opaque="false" use_ellipses="true">Weather Props</text>
@@ -205,5 +201,5 @@
         <text follows="left|top" layout="topleft" left="376" top="1142" width="148" height="18" name="state_tutorials" text_color="WolfHudKitTextDim" font="SansSerif" font.style="BOLD" mouse_opaque="false">OFF</text>
     </panel>
     </scroll_container>
-    <text follows="left|bottom" font="SansSerif" height="36" layout="topleft" left="12" name="status" text_color="WolfHudKitTextDim" top="926" width="784" wrap="true" />
+    <text follows="left|bottom" font="SansSerif" height="36" layout="topleft" left="12" name="status" text_color="LtGray_50" top="926" width="784" wrap="true" />
 </floater>

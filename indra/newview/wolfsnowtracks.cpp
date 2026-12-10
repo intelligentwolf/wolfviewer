@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "llagent.h"
@@ -37,7 +38,10 @@
 #include "llviewertexturelist.h"
 #include "llvoavatar.h"
 #include "llvoavatarself.h"
+#include "llvovolume.h"
+#include "llworld.h"
 #include "pipeline.h"
+#include "wolffloatertunnels.h"
 #include "wolfobjectprops.h"
 #include "wolfskis.h"
 #include "wolfterrainlevels.h"
@@ -48,22 +52,96 @@ extern bool gCubeSnapshot;
 namespace
 {
     constexpr F32 MAX_TRACK_DIST_M = 56.f;
-    constexpr F32 STEP_DIST_M = 0.28f;
-    constexpr F32 FOOT_GROUND_TOL_M = 0.26f;
+    constexpr F32 STEP_DIST_M = 0.32f;
+    constexpr F32 FOOT_GROUND_TOL_M = 0.30f;
     constexpr F32 RIDER_GROUND_TOL_M = 0.55f;
 
     F32 supportHeightRegion(LLViewerRegion* regionp, const LLVector3& region_pos)
     {
         if (!regionp) return 0.f;
         const F32 w = regionp->getWidth();
+        const bool in_tunnel = (regionp == gAgent.getRegion()) && WolfTunnels::contains(region_pos);
+        F32 land_z = 0.f;
         if (region_pos.mV[VX] >= 0.f && region_pos.mV[VY] >= 0.f && region_pos.mV[VX] < w && region_pos.mV[VY] < w)
         {
             if (WolfTerrainLevels* sky = regionp->getWolfSkyLevels(); sky && sky->hasLevels())
             {
-                return sky->resolveSupportHeight(region_pos.mV[VX], region_pos.mV[VY], region_pos.mV[VZ], 1.f);
+                land_z = sky->resolveSupportHeight(region_pos.mV[VX], region_pos.mV[VY], region_pos.mV[VZ], 1.f);
+            }
+            else
+            {
+                land_z = regionp->getLand().resolveHeightRegion(region_pos.mV[VX], region_pos.mV[VY]);
             }
         }
-        return regionp->getLand().resolveHeightRegion(region_pos.mV[VX], region_pos.mV[VY]);
+        else
+        {
+            land_z = regionp->getLand().resolveHeightRegion(region_pos.mV[VX], region_pos.mV[VY]);
+        }
+        if (in_tunnel && land_z > region_pos.mV[VZ] + 0.5f)
+        {
+            return -1.e9f;
+        }
+        return land_z;
+    }
+
+    F32 resolveSurfaceHeightRegion(LLViewerRegion* regionp,
+                                   LLVOAvatar* av,
+                                   const LLVector3& probe_reg,
+                                   F32 av_base_reg_z,
+                                   bool allow_ray,
+                                   F32& io_prim_z,
+                                   LLVector2& io_ray_xy,
+                                   F64& io_ray_at,
+                                   F64 now)
+    {
+        F32 gz = supportHeightRegion(regionp, probe_reg);
+
+        // OpenSim sends CollisionPlane = Vector4.UnitW (0, 0, 0, 1) when airborne or without prim contact
+        // (ScenePresence.cs:5238-5263), so only accept valid upward-facing planes near the avatar's feet.
+        const LLVector3 fp_n(av->mFootPlane.mV[VX], av->mFootPlane.mV[VY], av->mFootPlane.mV[VZ]);
+        if (fp_n.lengthSquared() > 0.5f && fp_n.mV[VZ] > 0.35f)
+        {
+            const F32 plane_z = (av->mFootPlane.mV[VW] - probe_reg.mV[VX] * fp_n.mV[VX] - probe_reg.mV[VY] * fp_n.mV[VY]) / fp_n.mV[VZ];
+            if (fabsf(av_base_reg_z - plane_z) <= 0.85f)
+            {
+                gz = llmax(gz, plane_z);
+            }
+        }
+
+        const LLVector2 xy(probe_reg.mV[VX], probe_reg.mV[VY]);
+        if (allow_ray && regionp && ((now - io_ray_at >= 0.12) || (xy - io_ray_xy).lengthSquared() >= 0.04f))
+        {
+            const LLVector3 origin_agent = regionp->getOriginAgent();
+            const F32 z_top = origin_agent.mV[VZ] + llmax(probe_reg.mV[VZ], av_base_reg_z) + 0.55f;
+            const F32 z_bot = origin_agent.mV[VZ] + av_base_reg_z - 0.70f;
+            const LLVector3 s3(origin_agent.mV[VX] + xy.mV[VX], origin_agent.mV[VY] + xy.mV[VY], z_top);
+            const LLVector3 e3(origin_agent.mV[VX] + xy.mV[VX], origin_agent.mV[VY] + xy.mV[VY], z_bot);
+            LLVector4a start, end, hit, hit_norm;
+            start.load3(s3.mV);
+            end.load3(e3.mV);
+            LLVOVolume::sWolfRoofProbe = true;
+            LLViewerObject* obj = gPipeline.lineSegmentIntersectInWorld(start, end, true, false, true, false,
+                                                                        nullptr, nullptr, nullptr, &hit, nullptr, &hit_norm);
+            LLVOVolume::sWolfRoofProbe = false;
+            io_prim_z = -1.e9f;
+            io_ray_xy = xy;
+            io_ray_at = now;
+            if (obj && !obj->isDead() && obj->getPCode() == LL_PCODE_VOLUME
+                && !obj->isAttachment() && !obj->getAvatar() && !obj->isAvatar())
+            {
+                LLVector3 hn(hit_norm.getF32ptr());
+                if (hn.normVec() > 1e-3f && hn.mV[VZ] > 0.45f)
+                {
+                    io_prim_z = hit.getF32ptr()[2] - origin_agent.mV[VZ];
+                }
+            }
+        }
+        if (io_prim_z > -1.e8f && fabsf(av_base_reg_z - io_prim_z) <= 0.90f)
+        {
+            gz = llmax(gz, io_prim_z);
+        }
+
+        return gz;
     }
 
     S32 detectRideKind(LLVOAvatar* av, bool& in_air, F32& carve_scale)
@@ -251,7 +329,7 @@ void WolfSnowTracks::stampSegment(S32 kind, const LLVector2& a, const LLVector2&
 
 void WolfSnowTracks::update(F32 dt)
 {
-    if (gCubeSnapshot || !(dt > 0.f) || mFailed || !supported()) return;
+    if (gCubeSnapshot || LLPipeline::sShadowRender || !(dt > 0.f) || mFailed || !supported()) return;
     const U32 frame = LLFrameTimer::getFrameCount();
     if (frame == mLastUpdateFrame) return;
     mLastUpdateFrame = frame;
@@ -331,9 +409,18 @@ void WolfSnowTracks::update(F32 dt)
         if (ride_kind >= 1)
         {
             const LLVector3 ride_pos = av_region;
-            const F32 ground_z = supportHeightRegion(regionp, ride_pos);
+            const F32 rider_base_reg_z = (ride_kind == 3 || ride_kind == 4)
+                                       ? (ride_pos.mV[VZ] - 0.35f)
+                                       : (ride_pos.mV[VZ] - av->getPelvisToFoot());
+            const F32 ground_z = resolveSurfaceHeightRegion(regionp, av, ride_pos, rider_base_reg_z, true,
+                                                            st.mPrimSupportZ, st.mLastRayXY, st.mLastRayAt, now);
             const bool airborne = ride_air || (ride_pos.mV[VZ] - ground_z > RIDER_GROUND_TOL_M + 0.65f);
-            if (!airborne && ground_z > water_z + 0.05f && st.mRider.mHasPrev)
+            const LLVector3 open_probe(origin_agent.mV[VX] + ride_pos.mV[VX],
+                                       origin_agent.mV[VY] + ride_pos.mV[VY],
+                                       origin_agent.mV[VZ] + ground_z);
+            const bool open_sky = ground_z > water_z + 0.05f
+                               && WolfWeather::instance().isSnowOpenAtAgent(open_probe);
+            if (!airborne && open_sky && st.mRider.mHasPrev)
             {
                 const LLVector2 a(st.mRider.mPrevPos.mV[VX], st.mRider.mPrevPos.mV[VY]);
                 const LLVector2 b(ride_pos.mV[VX], ride_pos.mV[VY]);
@@ -350,7 +437,7 @@ void WolfSnowTracks::update(F32 dt)
                     pending.push_back({ true, ride_kind, a, b, w_m, 0.24f, str, ratio });
                 }
             }
-            if (st.mRider.mWasAir && !airborne && ground_z > water_z + 0.05f)
+            if (st.mRider.mWasAir && !airborne && open_sky)
             {
                 const LLVector3 fwd = LLVector3::x_axis * av->getRotationRegion();
                 pending.push_back({ false, ride_kind, LLVector2(ride_pos.mV[VX], ride_pos.mV[VY]),
@@ -368,14 +455,54 @@ void WolfSnowTracks::update(F32 dt)
         if (!av->isSitting())
         {
             const LLVector3 body_fwd = LLVector3::x_axis * av->getRotationRegion();
-            const LLVector2 body_dir(body_fwd.mV[VX], body_fwd.mV[VY]);
-            auto processFoot = [&](LLJoint* foot, FootState& fs)
+            LLVector2 body_dir(body_fwd.mV[VX], body_fwd.mV[VY]);
+            if (body_dir.lengthSquared() < 1e-5f) body_dir.set(0.f, 1.f);
+            else body_dir.normVec();
+            const LLVector2 body_right(body_dir.mV[VY], -body_dir.mV[VX]);
+            const F32 av_base_reg_z = (av->getRenderPosition().mV[VZ] - origin_agent.mV[VZ]) - av->getPelvisToFoot();
+
+            const bool has_left = av->mFootLeftp != nullptr;
+            const bool has_right = av->mFootRightp != nullptr;
+            LLVector3 left_reg = has_left ? (av->mFootLeftp->getWorldPosition() - origin_agent) : LLVector3::zero;
+            LLVector3 right_reg = has_right ? (av->mFootRightp->getWorldPosition() - origin_agent) : LLVector3::zero;
+
+            LLVector2 stance_offset_l(0.f, 0.f);
+            LLVector2 stance_offset_r(0.f, 0.f);
+            if (has_left && has_right)
             {
-                if (!foot) return;
-                const LLVector3 f_reg = foot->getWorldPosition() - origin_agent;
-                const F32 gz = supportHeightRegion(regionp, f_reg);
-                const bool on_ground = (gz > water_z + 0.05f) && ((f_reg.mV[VZ] - gz) <= FOOT_GROUND_TOL_M);
-                const LLVector2 xy(f_reg.mV[VX], f_reg.mV[VY]);
+                const LLVector2 left_xy(left_reg.mV[VX], left_reg.mV[VY]);
+                const LLVector2 right_xy(right_reg.mV[VX], right_reg.mV[VY]);
+                if (fabsf((left_xy - right_xy) * body_right) < 0.14f)
+                {
+                    stance_offset_l = body_right * -0.08f;
+                    stance_offset_r = body_right *  0.08f;
+                }
+            }
+
+            const LLVector3 body_probe(av_region.mV[VX], av_region.mV[VY], av_base_reg_z);
+            const F32 body_gz = resolveSurfaceHeightRegion(regionp, av, body_probe, av_base_reg_z, true,
+                                                             st.mPrimSupportZ, st.mLastRayXY, st.mLastRayAt, now);
+            const F32 min_foot_reg_z = (has_left && has_right) ? llmin(left_reg.mV[VZ], right_reg.mV[VZ])
+                                     : (has_left ? left_reg.mV[VZ] : (has_right ? right_reg.mV[VZ] : body_gz));
+            F32 rig_offset = 0.f;
+            if (!av->mInAir && fabsf(av_base_reg_z - body_gz) <= 0.55f && min_foot_reg_z > body_gz)
+            {
+                rig_offset = llclamp(min_foot_reg_z - body_gz, 0.f, 0.85f);
+            }
+
+            auto processFoot = [&](const LLVector3& raw_f_reg, const LLVector2& stance_offset, FootState& fs)
+            {
+                LLVector3 f_reg = raw_f_reg;
+                f_reg.mV[VZ] -= rig_offset;
+                const F32 gz = resolveSurfaceHeightRegion(regionp, av, f_reg, av_base_reg_z, false,
+                                                          st.mPrimSupportZ, st.mLastRayXY, st.mLastRayAt, now);
+                const LLVector2 xy(f_reg.mV[VX] + stance_offset.mV[VX], f_reg.mV[VY] + stance_offset.mV[VY]);
+                const LLVector3 open_probe(origin_agent.mV[VX] + xy.mV[VX],
+                                           origin_agent.mV[VY] + xy.mV[VY],
+                                           origin_agent.mV[VZ] + gz);
+                const bool on_ground = (gz > water_z + 0.05f)
+                                    && ((f_reg.mV[VZ] - gz) <= FOOT_GROUND_TOL_M)
+                                    && WolfWeather::instance().isSnowOpenAtAgent(open_probe);
                 if (on_ground)
                 {
                     const bool landed = fs.mWasAir;
@@ -389,15 +516,15 @@ void WolfSnowTracks::update(F32 dt)
                             dir.normVec();
                         }
                         if (dir.lengthSquared() < 1e-5f) dir.set(0.f, 1.f);
-                        pending.push_back({ false, 0, xy, dir, 0.30f, 0.44f, (landed ? 1.f : 0.86f) * cover_str, 0.4f });
+                        pending.push_back({ false, 0, xy, dir, 0.48f, 0.68f, (landed ? 1.f : 0.95f) * cover_str, 0.4f });
                         fs.mLastPos = xy;
                         fs.mHasPrev = true;
                     }
                 }
                 fs.mWasAir = !on_ground;
             };
-            processFoot(av->mFootLeftp, st.mLeft);
-            processFoot(av->mFootRightp, st.mRight);
+            if (has_left) processFoot(left_reg, stance_offset_l, st.mLeft);
+            if (has_right) processFoot(right_reg, stance_offset_r, st.mRight);
         }
     }
 
@@ -502,6 +629,8 @@ void WolfSnowTracks::bind(LLGLSLShader* shader, LLViewerRegion* regionp)
 void WolfSnowTracks::unbind(LLGLSLShader* shader)
 {
     if (!shader) return;
+    static LLStaticHashedString s_rect("wolf_snow_track_rect");
+    shader->uniform4f(s_rect, 0.f, 0.f, 1.f / FIELD_M, 0.f);
     const S32 unit = shader->getTextureChannel(LLShaderMgr::WOLF_SNOW_TRACK_MAP);
     if (unit > -1)
     {

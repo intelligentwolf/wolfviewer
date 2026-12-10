@@ -706,20 +706,23 @@ void main()
         float sparkle = wolfSnowSparkle(vary_region_pos, vary_position);
         vec3 snow_lin = srgb_to_linear(vec3(0.92, 0.94, 0.98)) + vec3(sparkle * 0.45);
         float snow_rough = 0.72 - sparkle * 0.35;
+        float eff_sc = wolf_sc;
 #ifdef WOLF_SNOW_TRACKS
         float rut = 0.0, berm = 0.0, glaze = 0.0;
         vec2 trackGrad = vec2(0.0);
         wolfSampleSnowTracks(vary_region_pos, wolf_sc, rut, berm, glaze, trackGrad);
         if (rut > 0.005 || berm > 0.005 || glaze > 0.005)
         {
-            snow_lin = mix(snow_lin, srgb_to_linear(vec3(0.73, 0.81, 0.93)), clamp(rut * 0.55, 0.0, 0.65));
-            snow_lin = mix(snow_lin, srgb_to_linear(vec3(0.97, 0.98, 1.00)), clamp(berm * 0.45, 0.0, 0.50));
+            snow_lin = mix(snow_lin, srgb_to_linear(vec3(0.50, 0.60, 0.76)), clamp(rut * 0.74, 0.0, 0.78));
+            snow_lin = mix(snow_lin, srgb_to_linear(vec3(0.99, 0.995, 1.02)), clamp(berm * 0.62, 0.0, 0.65));
             snow_rough = mix(snow_rough, 0.14, clamp(glaze * 0.85, 0.0, 0.90));
-            vec3 trackN = normalize(normal_matrix * normalize(vec3(-trackGrad * 2.2, 1.0)));
-            tnorm = normalize(mix(tnorm, trackN, clamp((rut + berm) * 0.85 * wolf_sc, 0.0, 0.90)));
+            wolf_orm.r *= mix(1.0, 1.0 - clamp(rut * 0.52, 0.0, 0.55), wolf_sc);
+            vec3 wolf_dn = normal_matrix * vec3(-trackGrad * 4.2, 0.0);
+            tnorm = normalize(tnorm + wolf_dn * clamp((rut + berm) * 0.90 * wolf_sc, 0.0, 0.95));
+            eff_sc = clamp(wolf_sc * (1.0 - rut * 0.22), 0.0, 1.0);
         }
 #endif
-        wolf_col = mix(wolf_col, snow_lin, wolf_sc);
+        wolf_col = mix(wolf_col, snow_lin, eff_sc);
         wolf_orm.g = mix(wolf_orm.g, snow_rough, wolf_sc);
         wolf_orm.b = mix(wolf_orm.b, 0.0, wolf_sc);
     }

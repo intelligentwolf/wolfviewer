@@ -117,8 +117,33 @@ void main()
     float wolf_em = clamp(max(emissive.r, max(emissive.g, emissive.b)), 0.0, 1.0);
     float wolf_sc = wolfSnowCoverView(vary_position, tnorm) * (1.0 - wolf_em);
     float snowGuard = wolfBakedSnowGuardLinear(col) * (1.0 - wolf_sc);
-    col = mix(col, srgb_to_linear(vec3(0.92, 0.94, 0.98)), wolf_sc);
-    spec.g = mix(spec.g, 0.85, wolf_sc);
+    vec3 wolf_snow_lin = srgb_to_linear(vec3(0.92, 0.94, 0.98));
+    float wolf_eff_sc = wolf_sc;
+    float wolf_snow_rough = 0.85;
+#ifdef WOLF_SNOW_TRACKS
+    if (wolf_sc > 0.0)
+    {
+        vec3 wolf_reg_pos = (wolf_inv_view * vec4(vary_position, 1.0)).xyz - wolf_region_origin;
+        float wolf_rut = 0.0, wolf_berm = 0.0, wolf_glaze = 0.0;
+        vec2 wolf_tgrad = vec2(0.0);
+        wolfSampleSnowTracks(wolf_reg_pos, wolf_sc, wolf_rut, wolf_berm, wolf_glaze, wolf_tgrad);
+        if (wolf_rut > 0.005 || wolf_berm > 0.005 || wolf_glaze > 0.005)
+        {
+            wolf_snow_lin = mix(wolf_snow_lin, srgb_to_linear(vec3(0.50, 0.60, 0.76)), clamp(wolf_rut * 0.74, 0.0, 0.78));
+            wolf_snow_lin = mix(wolf_snow_lin, srgb_to_linear(vec3(0.99, 0.995, 1.02)), clamp(wolf_berm * 0.62, 0.0, 0.65));
+            spec.r *= mix(1.0, 1.0 - clamp(wolf_rut * 0.52, 0.0, 0.55), wolf_sc);
+            wolf_snow_rough = mix(wolf_snow_rough, 0.20, clamp(wolf_glaze * 0.85, 0.0, 0.85));
+            vec3 wolf_dn_w = vec3(-wolf_tgrad * 4.2, 0.0);
+            vec3 wolf_dn_v = vec3(dot(wolf_inv_view[0].xyz, wolf_dn_w),
+                                  dot(wolf_inv_view[1].xyz, wolf_dn_w),
+                                  dot(wolf_inv_view[2].xyz, wolf_dn_w));
+            tnorm = normalize(tnorm + wolf_dn_v * clamp((wolf_rut + wolf_berm) * 0.90 * wolf_sc, 0.0, 0.95));
+            wolf_eff_sc = clamp(wolf_sc * (1.0 - wolf_rut * 0.22), 0.0, 1.0);
+        }
+    }
+#endif
+    col = mix(col, wolf_snow_lin, wolf_eff_sc);
+    spec.g = mix(spec.g, wolf_snow_rough, wolf_sc);
     spec.b = mix(spec.b, 0.0, wolf_sc);
 
     float wetDamp = 0.0, puddleMask = 0.0;

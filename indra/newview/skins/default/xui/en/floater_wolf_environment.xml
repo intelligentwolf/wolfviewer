@@ -89,7 +89,8 @@
       <scroll_list follows="left|top" height="44" layout="topleft" left="8" top="176" width="496" name="place_results"
                    multi_select="false" draw_heading="false" />
       <text follows="left|top" height="16" layout="topleft" left="8" top="227" width="80" name="place_name_lbl">Name</text>
-      <line_editor follows="left|top" height="22" layout="topleft" left="92" top="224" width="412" name="place_name" max_length_bytes="200" />
+      <line_editor follows="left|top" height="22" layout="topleft" left="92" top="224" width="412" name="place_name" max_length_bytes="200"
+                   tool_tip="Display label shown for this place. Editing this box alone does not change Latitude/Longitude or the live weather location — use Search above to pick a new real place." />
       <spinner follows="left|top" height="22" layout="topleft" left="8" top="250" width="230" name="place_lat" label="Latitude"
                label_width="84" decimal_digits="4" increment="0.0001" min_val="-90" max_val="90"
                tool_tip="North is positive. For a fictional world this sets the sun's path (0 = equator)." />

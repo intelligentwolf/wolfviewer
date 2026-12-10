@@ -561,8 +561,13 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         part->mScale.set(0.09f * size_k, 0.09f * size_k);
         part->mStartScale = part->mScale;
         part->mEndScale = part->mScale;
-        part->mStartColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.95f);
-        part->mEndColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.85f);
+        // [t1279 2026-12-09] Blend snow additively like rain: with sceneAmbDown() black, non-emissive
+        // flakes at night can be dimmer than moonlit terrain snow behind them, so alpha-over blending
+        // (BF_ONE_MINUS_SOURCE_ALPHA at 0.95 alpha) darkened snowbanks into dark grey specks. Additive
+        // BF_ONE at 0.70/0.55 alpha adds lit scattered light over the scene and can never darken it.
+        part->mBlendFuncDest = LLRender::BF_ONE;
+        part->mStartColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.70f);
+        part->mEndColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.55f);
         part->mColor = part->mStartColor;
         // [2026-09-12] NOT emissive, for the same reason as the rain above: snow that lights
         // itself is glowing white confetti at night instead of snow.

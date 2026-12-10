@@ -41,6 +41,8 @@
 #include "llstartup.h"
 #include "llviewermenufile.h"
 #include "llnotificationsutil.h"
+#include "llviewerwindow.h"
+#include "llwindow.h"
 #include "wolfvknative.h"
 #include "vk/wolfcoreloader.h"
 
@@ -234,6 +236,20 @@ static bool check_priority(LLReflectionMap* a, LLReflectionMap* b)
 void LLReflectionMapManager::update()
 {
     if (!LLPipeline::sReflectionProbesEnabled || gTeleportDisplay || LLStartUp::getStartupState() < STATE_STARTED)
+    {
+        return;
+    }
+
+    // [T1276 2026-12-10] Match display() (llviewerdisplay.cpp): do not render reflection-probe
+    // cubemap faces while the window is minimized, hidden, or inactive. On Windows Intel UHD 630
+    // OpenGL (ig9icd64.dll 31.0.101.2141), running mDefaultProbe cube-face water passes while
+    // minimized (with display()/SwapBuffers skipped and TextureDiscardMinimizedTime evicting VRAM)
+    // repeatedly faulted inside glDrawRangeElements (0xc0000005 at ig9icd64.dll+0x42ebc).
+    if (!gViewerWindow || !gViewerWindow->getActive()
+        || !gViewerWindow->getWindow()
+        || !gViewerWindow->getWindow()->getVisible()
+        || gViewerWindow->getWindow()->getMinimized()
+        || gNonInteractive)
     {
         return;
     }

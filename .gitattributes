@@ -19,6 +19,7 @@
 *.nib binary
 *.rtf binary
 *.r16 binary
+*.rgb binary
 *.ttf binary
 
 # Executables

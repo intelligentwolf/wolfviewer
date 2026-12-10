@@ -13696,6 +13696,50 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>1.0</real>
     </map>
+    <key>WolfTerrainPaintGrassPreset</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: 3D mesh grass preset (0=Lawn, 1=Meadow, 2=Tall Wild, 3=Wildflowers, 4=Dry Reeds).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>S32</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
+    <key>WolfTerrainPaintGrassHeight</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: 3D mesh grass blade height in metres.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.42</real>
+    </map>
+    <key>WolfTerrainPaintGrassDensity</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: 3D mesh grass clump density (0.05..1.0).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.75</real>
+    </map>
+    <key>WolfTerrainPaintGrassTint</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: optional hex tint for mesh grass (#rrggbb, empty = natural preset colour).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
     <key>WolfMoveControlsButtons</key>
     <map>
       <key>Comment</key>

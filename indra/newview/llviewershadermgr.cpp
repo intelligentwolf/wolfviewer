@@ -358,6 +358,7 @@ LLGLSLShader        gWolfSurfCurlProgram;
 LLGLSLShader        gWolfGodRaysProgram;
 LLGLSLShader        gWolfCloudDeckProgram;   // <WolfViewer 2026-10-07/>
 LLGLSLShader        gWolfUnderSeaProgram;    // [UNDERSEA 2026-11-09/] ticket 652: the swaying sea plants (wolfundersea.cpp)
+LLGLSLShader        gWolfPaintGrassProgram;  // [MESH GRASS 2026-12-10/] wolfterraingrass.cpp: 3D mesh grass
 LLGLSLShader        gWolfFarProxyProgram;    // [W107 FAR HLOD 2026-11-14/] a region's far proxy model (wolffarproxy.cpp)
 LLGLSLShader        gWolfShadowBatchProgram; // [W107 STATIC BATCH 2026-11-14/] shadow casters from shared buffers (wolfstaticshadowbatch.cpp)
 LLGLSLShader        gWolfEnvSkyProgram;            // [WOLF ENV TAKRAM 2026-10-12] wolfenvironmentrender.cpp
@@ -1572,6 +1573,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gDeferredNonIndexedDiffuseAlphaMaskProgram.unload();
         gDeferredNonIndexedDiffuseAlphaMaskNoColorProgram.unload();
         gWolfUnderSeaProgram.unload();   // [UNDERSEA 2026-11-09/]
+        gWolfPaintGrassProgram.unload(); // [MESH GRASS 2026-12-10/]
         gWolfShadowBatchProgram.unload();   // [W107 STATIC BATCH 2026-11-14/]
         gWolfFarProxyProgram.unload();      // [W107 FAR HLOD 2026-11-14/]
         gDeferredBumpProgram.unload();
@@ -1776,6 +1778,21 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         if (!gWolfUnderSeaProgram.createShader())
         {
             LL_WARNS("ShaderLoading") << "Wolf under-sea plants shader failed: the sea plants are drawn without their sway" << LL_ENDL;
+        }
+    }
+
+    // [MESH GRASS 2026-12-10] Painted 3D mesh grass (wolfterraingrass.cpp): wind sway, trampling, snow & rain.
+    if (success)
+    {
+        gWolfPaintGrassProgram.mName = "Wolf Paint Grass Shader";
+        gWolfPaintGrassProgram.mShaderFiles.clear();
+        gWolfPaintGrassProgram.mShaderFiles.push_back(make_pair("deferred/wolfPaintGrassV.glsl", GL_VERTEX_SHADER));
+        gWolfPaintGrassProgram.mShaderFiles.push_back(make_pair("deferred/bumpF.glsl", GL_FRAGMENT_SHADER));
+        gWolfPaintGrassProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        add_common_permutations(&gWolfPaintGrassProgram);
+        if (!gWolfPaintGrassProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "Wolf paint grass shader failed: grass will draw without wind sway" << LL_ENDL;
         }
     }
 

@@ -10,9 +10,9 @@
  can_close="true"
  can_minimize="true"
  can_resize="true"
- height="636"
- min_height="526"
- min_width="300"
+ height="700"
+ min_height="590"
+ min_width="326"
  layout="topleft"
  name="wolf_terrain_paint"
  save_rect="true"
@@ -32,9 +32,9 @@
  class="wolf_panel_terrain_paint"
  left="0"
  top="0"
- width="295"
- height="512">
-    <panel.string name="str_note_all">You hold [REGION]: paint anywhere ([STATE]). The brush lays straight segments and only turns a corner when you do. With Grid on (the default) a texture tiles like the ground textures; with it off it lays square tiles of Tile metres that follow your stroke (a road strip fits a brush as wide as its tile). Water follows the ground you draw over.</panel.string>
+ width="316"
+ height="576">
+    <panel.string name="str_note_all">You hold [REGION]: paint anywhere ([STATE]). The brush lays straight segments and only turns a corner when you do. With Grid on (the default) a texture tiles like the ground textures; with it off it lays square tiles of Tile metres that follow your stroke. Water and 3D Grass follow the ground you draw over.</panel.string>
     <panel.string name="str_note_parcel">You can paint on your own parcels in [REGION] ([STATE]); the brush stops at land that is not yours. The texture runs along your stroke.</panel.string>
     <panel.string name="str_note_no_overlay">Parcel ownership is not known yet — the brush refuses until it is ([REGION], [STATE]).</panel.string>
     <panel.string name="str_off_grid">Ground painting is a Wolf Territories feature; this region is not on the grid.</panel.string>
@@ -93,13 +93,27 @@
     <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_water_level" min_val="0" max_val="10" increment="0.1" initial_value="0.3" decimal_digits="1" tool_tip="Metres above the ground the water surface sits" />
     <text follows="left|top" layout="topleft" left_pad="6" top_delta="2" width="36" height="16" name="paint_water_depth_lbl">Depth</text>
     <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_water_depth" min_val="0.05" max_val="20" increment="0.1" initial_value="1" decimal_digits="1" tool_tip="Depth of the water in metres (colour and fog)" />
-    <text follows="left|top" layout="topleft" left="8" top="316" width="100" height="14" name="paint_width_lbl">Width (m)</text>
+    <!-- [MESH GRASS 2026-12-10] Paint 3D swaying mesh grass: preset, height, and density -->
+    <button follows="left|top" layout="topleft" left="8" top="304" width="66" height="20" name="paint_use_grass" label="Grass" is_toggle="true" tool_tip="Paint 3D mesh grass over the terrain you drag over" />
+    <combo_box follows="left|top" layout="topleft" left_pad="6" top_delta="-1" width="216" height="22" name="paint_grass_preset" tool_tip="Choose a ready-made grass style">
+        <combo_box.item label="Lawn" value="0" />
+        <combo_box.item label="Meadow" value="1" />
+        <combo_box.item label="Tall Wild" value="2" />
+        <combo_box.item label="Wildflowers" value="3" />
+        <combo_box.item label="Dry Reeds" value="4" />
+    </combo_box>
+    <text follows="left|top" layout="topleft" left="8" top="334" width="42" height="16" name="paint_grass_height_lbl">Height</text>
+    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="58" height="20" name="paint_grass_height" min_val="0.08" max_val="2.0" increment="0.05" initial_value="0.42" decimal_digits="2" tool_tip="Blade height in metres" />
+    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="14" height="16" name="paint_grass_m_lbl">m</text>
+    <text follows="left|top" layout="topleft" left_pad="8" top_delta="0" width="46" height="16" name="paint_grass_density_lbl">Density</text>
+    <slider follows="left|top" layout="topleft" left_pad="2" top_delta="1" width="126" height="16" name="paint_grass_density" min_val="0.05" max_val="1.0" increment="0.05" initial_value="0.75" decimal_digits="2" show_text="true" tool_tip="How thickly clumps grow across the painted area" />
+    <text follows="left|top" layout="topleft" left="8" top="364" width="100" height="14" name="paint_width_lbl">Width (m)</text>
     <!-- [2026-10-29 ticket 355] "square would be nice option in painting". Round (every stroke before) or a
          square on the region's grid, as wide as the brush; remembered (WolfTerrainPaintBrushShape). Water is always drawn
-         along its line. On the Width label's row, inside the panel's 288 px (a control past the panel's edge draws but
+         along its line. On the Width label's row, inside the panel's 316 px (a control past the panel's edge draws but
          takes no clicks - see the min_height note at the top). -->
-    <text follows="left|top" layout="topleft" left="118" top="316" width="38" height="14" name="paint_shape_lbl">Shape</text>
-    <radio_group follows="left|top" layout="topleft" left="158" top="314" width="130" height="16" name="paint_shape"
+    <text follows="left|top" layout="topleft" left="118" top="364" width="38" height="14" name="paint_shape_lbl">Shape</text>
+    <radio_group follows="left|top" layout="topleft" left="158" top="362" width="130" height="16" name="paint_shape"
      tool_tip="Round: a circle as wide as the brush. Square: a square as wide as the brush, square to the region's grid (north up). Water is always drawn along your line.">
         <radio_item layout="topleft" left="0" top="0" width="62" height="16" name="round" value="round" label="Round" />
         <radio_item layout="topleft" left="64" top="0" width="66" height="16" name="square" value="square" label="Square" />
@@ -107,18 +121,18 @@
     <slider follows="left|top" layout="topleft" left="8" top_pad="1" width="280" height="16" name="paint_width" min_val="0.25" max_val="32" increment="0.25" initial_value="4" decimal_digits="2" show_text="true" tool_tip="Width of the brush in metres" />
     <text follows="left|top" layout="topleft" left="8" top_pad="4" width="200" height="14" name="paint_transparency_lbl">Transparency (%, 0 = solid)</text>
     <slider follows="left|top" layout="topleft" left="8" top_pad="1" width="280" height="16" name="paint_transparency" min_val="0" max_val="90" increment="5" initial_value="0" decimal_digits="0" show_text="true" tool_tip="How see-through a new stroke is" />
-    <check_box follows="left|top" layout="topleft" left="8" top_pad="6" width="70" height="16" name="paint_erase" label="Erase" tool_tip="Drag to remove paint (and any water it crosses) instead of adding it" />
+    <check_box follows="left|top" layout="topleft" left="8" top_pad="6" width="70" height="16" name="paint_erase" label="Erase" tool_tip="Drag to remove paint, grass, and water it crosses instead of adding it" />
     <button follows="left|top" layout="topleft" left="84" top_delta="-3" width="130" height="22" name="paint_arm" label="Paint on the ground" is_toggle="true" />
-    <text follows="left|top" layout="topleft" left_pad="6" top_delta="4" width="70" height="16" name="paint_count"></text>
-    <text follows="left|top" layout="topleft" left="8" top="412" width="280" height="24" word_wrap="true" font="SansSerifSmall" name="paint_status"></text>
-    <check_box follows="left|top" layout="topleft" left="8" top="438" width="280" height="16" name="paint_enabled" label="Use this paint (off = plain ground)" initial_value="true" />
-    <button follows="left|top" layout="topleft" left="8" top="458" width="60" height="22" name="paint_undo" label="Undo" />
+    <text follows="left|top" layout="topleft" left_pad="6" top_delta="4" width="80" height="16" name="paint_count"></text>
+    <text follows="left|top" layout="topleft" left="8" top="462" width="296" height="24" word_wrap="true" font="SansSerifSmall" name="paint_status"></text>
+    <check_box follows="left|top" layout="topleft" left="8" top="488" width="296" height="16" name="paint_enabled" label="Use this paint (off = plain ground)" initial_value="true" />
+    <button follows="left|top" layout="topleft" left="8" top="508" width="60" height="22" name="paint_undo" label="Undo" />
     <button follows="left|top" layout="topleft" left_pad="4" width="66" height="22" name="paint_clear" label="Clear all" />
     <button follows="left|top" layout="topleft" left_pad="4" width="60" height="22" name="paint_revert" label="Revert" />
     <button follows="left|top" layout="topleft" left_pad="4" width="60" height="22" name="paint_save" label="Save" />
     <!-- [WOLF CAVE 2026-10-12] Paul: "make caves with terrain ... with the paint on terrain tool". The
          Cave Builder (wolfcave.cpp); shown only on Wolf Territories (WolfPanelTerrainPaint::draw). -->
-    <button follows="left|top" layout="topleft" left="8" top="486" width="80" height="22" name="paint_caves" label="Caves..." tool_tip="Dig a walk-in cave into the hill: draw it on the ground, preview it, build it" />
+    <button follows="left|top" layout="topleft" left="8" top="536" width="80" height="22" name="paint_caves" label="Caves..." tool_tip="Dig a walk-in cave into the hill: draw it on the ground, preview it, build it" />
     <text follows="left|top" layout="topleft" left_pad="6" top_delta="4" width="190" height="16" font="SansSerifSmall" name="paint_caves_lbl">dig a cave into the hill</text>
 </panel>
 </floater>

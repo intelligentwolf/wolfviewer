@@ -95,6 +95,7 @@
 #include "llviewerwindow.h"
 #include "fswolfwater.h" // <FS:WolfViewer> wolfwater prim surfaces
 #include "wolfdryvolumes.h"   // [WOLF SEA TUNNEL 2026-10-28/] wolfdry prims: air under the sea
+#include "wolfterraingrass.h"
 #include "wolfterrainpaint.h"
 #include "wolfupdate.h"         // <WolfViewer 2026-10-02/> WolfUpdate::shutdown
 #include "wolfvrstream.h"       // [VR PIPE 2026-11-03/] WolfVRStream::shutdown, [VR STAGES 2026-11-04/] headsetInVR
@@ -6912,6 +6913,7 @@ void LLAppViewer::idle()
     // frame's cull result and crashed in LLOcclusionCullingGroup::checkOcclusion (Paul
     // 09-10, "i drew water and it crashed wolfviewer" — core dump read with gdb).
     { WolfVRScreen::SubPart wsp_("WolfTerrainPaint"); WolfTerrainPaint::instance().idle(); }
+    { WolfVRScreen::SubPart wsp_("WolfTerrainGrass"); WolfTerrainGrass::instance().idle(); }   // [MESH GRASS 2026-12-10]
     // [AI CREDITS 2026-09-11] Ask the service what this account may do and what it holds.
     //
     // WHY HERE. The Build > Create a Model with AI menu item is gated on WolfAI::meshReady(),

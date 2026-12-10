@@ -3101,7 +3101,12 @@ namespace
     std::vector<CutoutBoxSpec> collectTunnelCutouts(const WolfRoadsMath::Plan& plan, F32 widthM, F32 tunnelH)
     {
         std::vector<CutoutBoxSpec> boxes;
-        const F32 boxW = widthM + 2.2f;
+        const F32 innerW = widthM + 1.2f;
+        const F32 wallThick = 0.55f;
+        const F32 outerW = innerW + wallThick * 2.f;
+        const F32 vaultTopH = (2.4f - 0.15f) + outerW * 0.5f;
+        const F32 cutH = llmax(tunnelH, vaultTopH);
+        const F32 boxW = widthM + 2.0f;
         const size_t n = plan.segments.size();
         auto angDiff = [](F32 a, F32 b) -> F32
         {
@@ -3125,7 +3130,7 @@ namespace
                 const WolfRoadsMath::Segment& nextSeg = plan.segments[j + 1];
                 const F32 candMinZ = llmin(minZ, llmin(nextSeg.a.z, nextSeg.b.z));
                 const F32 candMaxZ = llmax(maxZ, llmax(nextSeg.a.z, nextSeg.b.z));
-                if ((candMaxZ + tunnelH + 0.45f) - (candMinZ - 0.4f) > 24.0f) break;
+                if ((candMaxZ + cutH + 0.55f) - (candMinZ - 0.45f) > 24.0f) break;
 
                 const F32 dx = nextSeg.b.x - startPt.x;
                 const F32 dy = nextSeg.b.y - startPt.y;
@@ -3157,15 +3162,22 @@ namespace
             const F32 dx = lastS.b.x - firstS.a.x;
             const F32 dy = lastS.b.y - firstS.a.y;
             const F32 horizLen = hypotf(dx, dy);
-            const F32 zBot = minZ - 0.4f;
-            const F32 zTop = maxZ + tunnelH + 0.45f;
+            const F32 zBot = minZ - 0.45f;
+            const F32 zTop = maxZ + cutH + 0.55f;
+            const F32 extStart = firstS.tunnelStartPortal ? 1.4f : (firstS.padStartM + 0.85f);
+            const F32 extEnd   = lastS.tunnelEndPortal    ? 1.4f : (lastS.padEndM    + 0.85f);
+            const F32 ux = (horizLen > 1e-4f) ? (dx / horizLen) : cosf(firstS.yawRad);
+            const F32 uy = (horizLen > 1e-4f) ? (dy / horizLen) : sinf(firstS.yawRad);
+            const F32 shift = 0.5f * (extEnd - extStart);
 
             CutoutBoxSpec box;
-            box.mCentre.set(0.5f * (firstS.a.x + lastS.b.x), 0.5f * (firstS.a.y + lastS.b.y), 0.5f * (zBot + zTop));
-            box.mSize.set(llclamp(horizLen + firstS.padStartM + lastS.padEndM + 1.0f, 0.6f, 510.0f),
+            box.mCentre.set(0.5f * (firstS.a.x + lastS.b.x) + ux * shift,
+                            0.5f * (firstS.a.y + lastS.b.y) + uy * shift,
+                            0.5f * (zBot + zTop));
+            box.mSize.set(llclamp(horizLen + extStart + extEnd, 0.6f, 510.0f),
                           llclamp(boxW, 0.6f, 510.0f),
-                          llclamp(zTop - zBot, tunnelH + 0.8f, 510.0f));
-            box.mYawDeg = atan2f(dy, dx) * RAD_TO_DEG;
+                          llclamp(zTop - zBot, cutH + 1.0f, 510.0f));
+            box.mYawDeg = atan2f(uy, ux) * RAD_TO_DEG;
             boxes.push_back(box);
             i = j + 1;
         }
@@ -4797,6 +4809,9 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
             const bool hasPrev = (v > 0 && plan.segments[v - 1].kind == WolfRoadsMath::SPAN_GROUND);
             const bool hasNext = (v < segCount && plan.segments[v].kind == WolfRoadsMath::SPAN_GROUND);
             if (!hasPrev && !hasNext) continue;
+            const bool touchesNonGround = (v > 0 && plan.segments[v - 1].kind != WolfRoadsMath::SPAN_GROUND)
+                                       || (v < segCount && plan.segments[v].kind != WolfRoadsMath::SPAN_GROUND);
+            if (touchesNonGround) continue;
 
             const WolfRoadsMath::Vec3& pt = hasNext ? plan.segments[v].a : plan.segments[v - 1].b;
             if (WolfRoadsMath::isPointInJunctionCorridor({ pt.x, pt.y }, plan.junctions, 2.0f)) continue;

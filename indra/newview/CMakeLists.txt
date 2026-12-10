@@ -1101,6 +1101,7 @@ set(viewer_SOURCE_FILES
     wolfai.cpp
     wolfairports.cpp
     wolflslcomplete.cpp
+    wolfterraingrass.cpp
     wolfterrainpaint.cpp
     wolfterrainlayers.cpp
     wolfcave.cpp
@@ -2205,6 +2206,7 @@ set(viewer_HEADER_FILES
     wolfpaint.h  # [LOOK 2026-10-20] the painting kit of the Upload Model and Create with AI windows
     wolfairports.h
     wolflslcomplete.h
+    wolfterraingrass.h
     wolfterrainpaint.h
     wolfterrainlayers.h
     wolfcave.h

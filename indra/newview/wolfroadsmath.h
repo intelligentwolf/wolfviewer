@@ -1607,7 +1607,7 @@ namespace WolfRoadsMath
             {
                 const Sample& sp = plan.samples[i];
                 const float clearM = deckZ[i] - sp.groundZ;
-                if (allowAirTunnels && i > 0 && (sp.groundZ - deckZ[i] >= 1.1f))
+                if (allowAirTunnels && i > 0 && (sp.groundZ - deckZ[i] >= 0.25f))
                 {
                     plan.samples[i].kind = SPAN_TUNNEL;
                 }
@@ -1831,7 +1831,7 @@ namespace WolfRoadsMath
                         const float u = (plan.samples[m].s - plan.samples[c.l].s) / spanS;
                         const float zChord = zL + (zR - zL) * u;
                         deckZ[m] = zChord;
-                        if (plan.samples[m].groundZ - zChord >= 1.1f)
+                        if (plan.samples[m].groundZ - zChord >= 0.25f)
                         {
                             plan.samples[m].kind = SPAN_TUNNEL;
                         }
@@ -2371,10 +2371,19 @@ namespace WolfRoadsMath
                 endIdx = cand;
             }
 
+            ESpanKind segKind = kind;
+            if (endIdx == startIdx + 1 && plan.samples[endIdx].kind != kind)
+            {
+                if (kind == SPAN_TUNNEL || plan.samples[endIdx].kind == SPAN_TUNNEL)
+                {
+                    segKind = SPAN_TUNNEL;
+                }
+            }
+
             Segment seg;
             seg.a = plan.samples[startIdx].pos;
             seg.b = plan.samples[endIdx].pos;
-            seg.kind = kind;
+            seg.kind = segKind;
             const Vec2 dv{ seg.b.x - seg.a.x, seg.b.y - seg.a.y };
             const float horiz = std::max(0.05f, dv.len());
             const float dz = seg.b.z - seg.a.z;
@@ -2395,8 +2404,8 @@ namespace WolfRoadsMath
             if (queryHeight) queryHeight(midPt.x, midPt.y, seg.midGroundZ, dummyW);
 
             plan.segments.push_back(seg);
-            if (kind == SPAN_BRIDGE) plan.bridgeLengthM += seg.lengthM;
-            else if (kind == SPAN_TUNNEL) plan.tunnelLengthM += seg.lengthM;
+            if (segKind == SPAN_BRIDGE) plan.bridgeLengthM += seg.lengthM;
+            else if (segKind == SPAN_TUNNEL) plan.tunnelLengthM += seg.lengthM;
             else plan.groundLengthM += seg.lengthM;
 
             startIdx = endIdx;

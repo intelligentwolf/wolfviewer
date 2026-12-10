@@ -121,6 +121,8 @@ class ViewerManifest(LLManifest,FSViewerManifest):
                 self.path("wolfweather")
                 # [BIRDS 2026-11-02] the birds' calls (wolfbirds.cpp) + SOURCES.md
                 self.path("wolfbirds")
+                # [MESH GRASS 2026-12-10] Poly Haven & ambientCG CC0 3D grass & wildflower meshes + atlas (wolfterraingrass.cpp) + SOURCES.md
+                self.path("wolfgrass")
                 # [SWIM BUBBLES 2026-11-02] the bubble puffs (wolfswimbubbles.cpp) + SOURCES.md
                 self.path("wolfbubbles")
                 # [NATURE SOUNDS 2026-11-03] the night insects, lapping and surf (wolfnaturesounds.cpp) + SOURCES.md

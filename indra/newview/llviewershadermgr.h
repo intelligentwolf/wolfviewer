@@ -229,6 +229,7 @@ extern LLGLSLShader         gWolfSurfCurlProgram;   // [SURF 2026-09-07 phase 2]
 extern LLGLSLShader         gWolfGodRaysProgram;
 extern LLGLSLShader         gWolfCloudDeckProgram;   // <WolfViewer 2026-10-07/> the cloud layer to fly through
 extern LLGLSLShader         gWolfUnderSeaProgram;    // [UNDERSEA 2026-11-09] wolfundersea.cpp: the swaying sea plants
+extern LLGLSLShader         gWolfPaintGrassProgram;  // [MESH GRASS 2026-12-10] wolfterraingrass.cpp: painted 3D mesh grass
 extern LLGLSLShader         gWolfFarProxyProgram;    // [W107 FAR HLOD 2026-11-14] wolffarproxy.cpp: a region's far proxy model into the G-buffer
 extern LLGLSLShader         gWolfShadowBatchProgram; // [W107 STATIC BATCH 2026-11-14] wolfstaticshadowbatch.cpp: shadow casters from shared buffers
 // [WOLF ENV 2026-10-12] the Wolf Environment's own sky, clouds and fog (wolfenvironmentrender.cpp)

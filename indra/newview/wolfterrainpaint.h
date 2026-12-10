@@ -30,6 +30,7 @@
 
 class LLButton;
 class LLCheckBoxCtrl;
+class LLComboBox;
 class LLRadioGroup;
 class LLGLSLShader;
 class LLSliderCtrl;
@@ -119,7 +120,7 @@ public:
     };
     struct Stroke
     {
-        S32 mSlot = 0;       // 0-5, -1 = erase, -2 = water (Paul 09-10: "allow users to draw water")
+        S32 mSlot = 0;       // 0-5, -1 = erase, -2 = water, -3 = mesh grass
         F32 mWidth = 4.f;
         F32 mOpacity = 1.f;
         std::vector<F32> mPoints;   // x0, y0, x1, y1, ... region metres
@@ -130,6 +131,10 @@ public:
         // a square on the region's grid, w a side, swept along the line ("b":"square" in the record). Never on water,
         // which is a ribbon along its line whatever the brush.
         bool mSquare = false;
+        // [MESH GRASS 2026-12-10] slot == -3
+        S32 mGrassPreset = 1;       // 0=Lawn, 1=Meadow, 2=Tall Wild, 3=Wildflowers, 4=Dry Reeds
+        F32 mGrassHeight = 0.42f;   // blade height, m (0.08..2.0)
+        std::string mGrassTint;     // "" (preset natural colour) or lowercase "#rrggbb"
     };
     struct Record
     {
@@ -170,6 +175,23 @@ public:
     static constexpr F32 WATER_DEPTH_DEFAULT = 1.f;
     static constexpr F32 WATER_SIMPLIFY_M = 0.3f;   // Douglas-Peucker tolerance of a finished water stroke
     static constexpr S32 MAX_WATER_PLANES = 512;    // LLVOWater planes per region
+    // [MESH GRASS 2026-12-10] Painted 3D mesh grass presets & limits
+    static constexpr S32 GRASS_PRESETS = 5;
+    static constexpr F32 GRASS_HEIGHT_MIN = 0.08f;
+    static constexpr F32 GRASS_HEIGHT_MAX = 2.0f;
+    struct GrassPresetDef
+    {
+        const char* mName;
+        F32 mDefaultHeight;
+        F32 mDefaultDensity;
+        F32 mPreviewRGB[3];
+    };
+    static const GrassPresetDef& grassPresetDef(S32 preset);
+    static S32  clampGrassPreset(S32 p);
+    static F32  clampGrassHeight(F32 h);
+    static std::string normaliseTint(const std::string& hex);
+    /** Active stroke stream + signature for a live region (includes edits + in-progress grass/erase drag). */
+    bool activeStrokesFor(U64 handle, std::vector<Stroke>& out_strokes, std::string& out_sig, bool& out_enabled) const;
     /** [SWIM BUBBLES 2026-11-02] Append every live painted-water plane (one per water-stroke segment, every region's
      *  layer): wolfswimbubbles.cpp asks whether a mouth is under one. */
     void appendWaterPlanes(std::vector<LLVOWater*>& out) const;
@@ -212,9 +234,9 @@ public:
     bool  canPaintAt(F32 x, F32 y, F32 w) const;
     bool  canPaintSegment(F32 x0, F32 y0, F32 x1, F32 y1, F32 w) const;
     /** The brush over the agent's terrain (region metres). */
-    /** slot -2 = water: `level` metres above the ground, `depth` metres deep. */
+    /** slot -2 = water: `level` m above ground, `depth` m deep. slot -3 = mesh grass. */
     bool  beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 level = WATER_LEVEL_DEFAULT, F32 depth = WATER_DEPTH_DEFAULT,
-                      bool square = false);
+                      bool square = false, S32 grass_preset = 1, F32 grass_height = 0.42f, const std::string& grass_tint = "");
     void  extendStroke(F32 x, F32 y);
     const Stroke* endStroke();
     bool  strokeInProgress() const { return mLiveStroke; }
@@ -330,7 +352,9 @@ private:
     std::unique_ptr<Edit> mEdit;
     bool mLiveStroke = false;
     bool mLiveIsWater = false;
+    bool mLiveIsGrass = false;
     Stroke mLiveWater;
+    Stroke mLiveGrass;
     std::string mLastRefusal;
     // Rubber band (terrain_paint.js extendStroke): fixed corners, the hand's path since the last
     // one, the cursor, and the deviation that fixes a corner.
@@ -414,6 +438,8 @@ private:
     void onModeSlot(S32 slot);
     void onUseSlot(S32 slot);
     void onWaterParam();
+    void onGrassPreset();
+    void onGrassParam();
     void onWidth();
     void onShape();             // [ticket 355]
     void onTransparency();
@@ -436,6 +462,10 @@ private:
     LLButton*       mUseWater = nullptr;
     LLSpinCtrl*     mWaterLevel = nullptr;
     LLSpinCtrl*     mWaterDepth = nullptr;
+    LLButton*       mUseGrass = nullptr;
+    LLComboBox*     mGrassPreset = nullptr;
+    LLSpinCtrl*     mGrassHeight = nullptr;
+    LLSliderCtrl*   mGrassDensity = nullptr;
     LLButton*       mClearSlot[WolfTerrainPaint::SLOTS] = {};
     LLButton*       mModeSlot[WolfTerrainPaint::SLOTS] = {};
     LLSliderCtrl*   mWidth = nullptr;

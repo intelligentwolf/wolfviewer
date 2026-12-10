@@ -25,6 +25,7 @@
 #include "llagent.h"
 #include "llbutton.h"
 #include "llcheckboxctrl.h"
+#include "llcombobox.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
 #include "llfloatertools.h"
@@ -138,6 +139,35 @@ WolfTerrainPaint::~WolfTerrainPaint()
 F32 WolfTerrainPaint::clampWidth(F32 w)   { return std::isfinite(w) ? llclamp(w, MIN_WIDTH, MAX_WIDTH) : 4.f; }
 F32 WolfTerrainPaint::clampOpacity(F32 o) { return std::isfinite(o) ? llclamp(o, 0.05f, 1.f) : 1.f; }
 F32 WolfTerrainPaint::clampScale(F32 s)   { return std::isfinite(s) ? llclamp(s, MIN_SCALE, MAX_SCALE) : 4.f; }
+S32 WolfTerrainPaint::clampGrassPreset(S32 p) { return llclamp(p, 0, GRASS_PRESETS - 1); }
+F32 WolfTerrainPaint::clampGrassHeight(F32 h) { return std::isfinite(h) ? llclamp(h, GRASS_HEIGHT_MIN, GRASS_HEIGHT_MAX) : 0.42f; }
+
+const WolfTerrainPaint::GrassPresetDef& WolfTerrainPaint::grassPresetDef(S32 preset)
+{
+    static const GrassPresetDef DEFS[GRASS_PRESETS] = {
+        { "Lawn",        0.18f, 0.85f, { 0.26f, 0.54f, 0.20f } },
+        { "Meadow",      0.42f, 0.75f, { 0.34f, 0.56f, 0.22f } },
+        { "Tall Wild",   0.85f, 0.70f, { 0.38f, 0.50f, 0.20f } },
+        { "Wildflowers", 0.48f, 0.75f, { 0.42f, 0.58f, 0.25f } },
+        { "Dry Reeds",   1.15f, 0.65f, { 0.62f, 0.54f, 0.28f } },
+    };
+    return DEFS[clampGrassPreset(preset)];
+}
+
+std::string WolfTerrainPaint::normaliseTint(const std::string& hex)
+{
+    if (hex.size() != 7 || hex[0] != '#') return "";
+    std::string out = "#";
+    for (size_t i = 1; i < 7; ++i)
+    {
+        char c = hex[i];
+        if (c >= '0' && c <= '9') out += c;
+        else if (c >= 'a' && c <= 'f') out += c;
+        else if (c >= 'A' && c <= 'F') out += (char)(c - 'A' + 'a');
+        else return "";
+    }
+    return out;
+}
 
 // Source: terrain_paint.js TerrainPaint.strokeKey — the same rounding, so a stroke saved by one
 // viewer is "the same stroke" to the other on a 409 merge.
@@ -153,6 +183,10 @@ std::string WolfTerrainPaint::strokeKey(const Stroke& s)
         k += "|z:";
         for (F32 v : s.mZ) k += llformat("%.2f,", round2(v));
         k += llformat("|d:%.2f", round2(s.mDepth));
+    }
+    else if (s.mSlot == -3)
+    {
+        k += llformat("|g:%d|h:%.2f|c:%s", clampGrassPreset(s.mGrassPreset), round2(s.mGrassHeight), s.mGrassTint.c_str());
     }
     return k;
 }
@@ -389,6 +423,46 @@ WolfTerrainPaint::Record WolfTerrainPaint::parseRecord(const LLSD& r)
             bool ok = false;
             Stroke st = parseStroke(s, ok);
             if (ok) rec.mStrokes.push_back(st);
+        }
+        // [MESH GRASS 2026-12-10] Sibling layout.grass interleaved at each entry's chronological `at` slot index.
+        if (r["layout"]["grass"].isArray())
+        {
+            const size_t base_n = rec.mStrokes.size();
+            std::vector<std::vector<Stroke>> buckets(base_n + 1);
+            for (const LLSD& gs : llsd::inArray(r["layout"]["grass"]))
+            {
+                if (!gs.isMap() || !gs["p"].isArray()) continue;
+                Stroke st;
+                st.mSlot = -3;
+                st.mWidth = clampWidth(gs.has("w") ? (F32)gs["w"].asReal() : 4.f);
+                st.mOpacity = clampOpacity(gs.has("o") ? (F32)gs["o"].asReal() : 0.75f);
+                const LLSD& gp = gs["p"];
+                for (S32 i = 0; i + 1 < (S32)gp.size(); i += 2)
+                {
+                    const F32 x = (F32)gp[i].asReal(), y = (F32)gp[i + 1].asReal();
+                    if (!std::isfinite(x) || !std::isfinite(y)) continue;
+                    st.mPoints.push_back(x);
+                    st.mPoints.push_back(y);
+                }
+                if (st.mPoints.size() < 2) continue;
+                st.mSquare = gs.has("b") && gs["b"].asString() == "square";
+                st.mGrassPreset = clampGrassPreset(gs.has("g") ? gs["g"].asInteger() : 1);
+                st.mGrassHeight = clampGrassHeight(gs.has("h") ? (F32)gs["h"].asReal() : grassPresetDef(st.mGrassPreset).mDefaultHeight);
+                if (gs.has("c")) st.mGrassTint = normaliseTint(gs["c"].asString());
+                const size_t at = (size_t)llclamp(gs.has("at") ? gs["at"].asInteger() : (S32)base_n, 0, (S32)base_n);
+                buckets[at].push_back(std::move(st));
+            }
+            if (!buckets.empty())
+            {
+                std::vector<Stroke> merged;
+                merged.reserve(rec.mStrokes.size() + 8);
+                for (size_t i = 0; i <= base_n; ++i)
+                {
+                    for (Stroke& g : buckets[i]) merged.push_back(std::move(g));
+                    if (i < base_n) merged.push_back(std::move(rec.mStrokes[i]));
+                }
+                rec.mStrokes = std::move(merged);
+            }
         }
         // [WOLF TERRAIN TEXTURES 2026-10-16] a stored value that does not parse is treated as
         // absent, as php/terrain_paint.php wolf_textures_stored does.
@@ -768,8 +842,8 @@ void WolfTerrainPaint::rebuildWater(Layer& L, LLViewerRegion* regionp, const std
 std::string WolfTerrainPaint::texSig(const std::string& key, const Slot* textures, const std::vector<Stroke>& strokes)
 {
     S32 n = 0; size_t pts = 0;
-    for (const Stroke& s : strokes) if (s.mSlot != -2) { ++n; pts += s.mPoints.size(); }
-    // The edit REVISION is dropped: it moves on every water stroke, undo and toggle, none of
+    for (const Stroke& s : strokes) if (s.mSlot >= -1) { ++n; pts += s.mPoints.size(); }
+    // The edit REVISION is dropped: it moves on every water/grass stroke, undo and toggle, none of
     // which should rebake the map (the counts and tiles catch the ones that should). terrain_paint.js same.
     std::string base = key;
     if (key.rfind("edit:", 0) == 0) base = "edit:" + key.substr(key.find_last_of(':') + 1);
@@ -830,7 +904,7 @@ void WolfTerrainPaint::startBake(Layer& L, const std::vector<Stroke>& strokes)
     for (S32 i = 0; i < SLOTS; ++i) L.mUsed[i] = false;
     for (const Stroke& s : strokes) if (s.mSlot >= 0 && s.mSlot < SLOTS) L.mUsed[s.mSlot] = true;
     L.mPending.clear();
-    for (const Stroke& s : strokes) if (s.mSlot != -2) L.mPending.push_back(s);
+    for (const Stroke& s : strokes) if (s.mSlot >= -1) L.mPending.push_back(s);
     L.mHasPaint = !L.mPending.empty();
     L.mPendingIndex = 0;
     L.mBaking = !L.mPending.empty();
@@ -1347,7 +1421,61 @@ void WolfTerrainPaint::editPaletteChanged()
     ++mEdit->mRev;
 }
 
-bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 level, F32 depth, bool square)
+bool WolfTerrainPaint::activeStrokesFor(U64 handle, std::vector<Stroke>& out_strokes, std::string& out_sig, bool& out_enabled) const
+{
+    out_strokes.clear();
+    out_sig.clear();
+    out_enabled = false;
+    if (!WolfGrid::showsWolfRegion()) return false;
+    if (mEdit && mEdit->mHandle == handle)
+    {
+        out_enabled = mEdit->mEnabled;
+        out_strokes = mEdit->mStrokes;
+        std::string live_sig;
+        LLViewerRegion* agent_rgn = gAgent.getRegion();
+        if (mLiveStroke && agent_rgn && agent_rgn->getHandle() == handle)
+        {
+            if (mLiveIsGrass)
+            {
+                out_strokes.push_back(mLiveGrass);
+                live_sig = llformat("|lg:%d:%.2f:%.2f:%d:%.2f", (S32)mLiveGrass.mPoints.size(),
+                                    mLiveGrass.mWidth, mLiveGrass.mOpacity, mLiveGrass.mGrassPreset, mLiveGrass.mGrassHeight);
+                if (!mLiveGrass.mPoints.empty())
+                {
+                    live_sig += llformat(":%.2f,%.2f", mLiveGrass.mPoints[mLiveGrass.mPoints.size() - 2],
+                                         mLiveGrass.mPoints[mLiveGrass.mPoints.size() - 1]);
+                }
+            }
+            else if (!mLiveIsWater)
+            {
+                auto it = mLayers.find(handle);
+                if (it != mLayers.end() && it->second.mLive)
+                {
+                    out_strokes.push_back(it->second.mLiveStroke);
+                    live_sig = llformat("|ll:%d:%d", it->second.mLiveStroke.mSlot, (S32)it->second.mLiveStroke.mPoints.size());
+                    if (!it->second.mLiveStroke.mPoints.empty())
+                    {
+                        live_sig += llformat(":%.2f,%.2f",
+                                             it->second.mLiveStroke.mPoints[it->second.mLiveStroke.mPoints.size() - 2],
+                                             it->second.mLiveStroke.mPoints[it->second.mLiveStroke.mPoints.size() - 1]);
+                    }
+                }
+            }
+        }
+        out_sig = llformat("edit:%u:%d:%d", mEdit->mRev, out_enabled ? 1 : 0, (S32)out_strokes.size()) + live_sig;
+        return true;
+    }
+    auto it = mByHandle.find(handle);
+    if (it == mByHandle.end() || !wolf_record_is_live_region(it->second.mUuid, handle)) return false;
+    const Record& r = it->second;
+    out_enabled = r.mStored && r.mEnabled;
+    out_strokes = r.mStrokes;
+    out_sig = llformat("v:%d:%d:%d", r.mVersion, out_enabled ? 1 : 0, (S32)out_strokes.size());
+    return true;
+}
+
+bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 level, F32 depth, bool square,
+                                   S32 grass_preset, F32 grass_height, const std::string& grass_tint)
 {
     Edit* ed = beginEdit();
     LLViewerRegion* rgn = gAgent.getRegion();
@@ -1369,10 +1497,33 @@ bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 lev
         mBandHasCursor = false;
         mBandTol = llmax(0.3f, clampWidth(w) * 0.12f);
         mLiveIsWater = true;
+        mLiveIsGrass = false;
+        mLiveStroke = true;
+        return true;
+    }
+    if (slot == -3)
+    {
+        // Mesh grass: rubber-band polyline with preset, height, density, optional colour tint, and brush shape.
+        mLiveGrass = Stroke();
+        mLiveGrass.mSlot = -3;
+        mLiveGrass.mWidth = clampWidth(w);
+        mLiveGrass.mOpacity = clampOpacity(o);
+        mLiveGrass.mSquare = square;
+        mLiveGrass.mGrassPreset = clampGrassPreset(grass_preset);
+        mLiveGrass.mGrassHeight = clampGrassHeight(grass_height);
+        mLiveGrass.mGrassTint = normaliseTint(grass_tint);
+        mLiveGrass.mPoints = { round2(x), round2(y) };
+        mBandAnchors = { round2(x), round2(y) };
+        mBandRaw.clear();
+        mBandHasCursor = false;
+        mBandTol = llmax(0.3f, clampWidth(w) * 0.12f);
+        mLiveIsWater = false;
+        mLiveIsGrass = true;
         mLiveStroke = true;
         return true;
     }
     mLiveIsWater = false;
+    mLiveIsGrass = false;
     mBandAnchors = { round2(x), round2(y) };
     mBandRaw.clear();
     mBandHasCursor = false;
@@ -1480,6 +1631,11 @@ void WolfTerrainPaint::extendStroke(F32 x, F32 y)
             mLiveWater.mZ.push_back(round2(rgn->getLand().resolveHeightRegion(pts[k], pts[k + 1]) + mLiveWater.mLevel));
         return;
     }
+    if (mLiveIsGrass)
+    {
+        mLiveGrass.mPoints = pts;
+        return;
+    }
     auto it = mLayers.find(rgn->getHandle());
     if (it == mLayers.end() || !it->second.mLive) return;
     Layer& L = it->second;
@@ -1500,6 +1656,14 @@ const WolfTerrainPaint::Stroke* WolfTerrainPaint::endStroke()
         simplifyWater(mLiveWater, WATER_SIMPLIFY_M);
         mEdit->mStrokes.push_back(mLiveWater);
         editChanged();   // idle rebuilds the water planes; the paint map's texSig is unchanged
+        return &mEdit->mStrokes.back();
+    }
+    if (mLiveIsGrass)
+    {
+        mLiveIsGrass = false;
+        if (!was_live) return nullptr;
+        mEdit->mStrokes.push_back(mLiveGrass);
+        editChanged();
         return &mEdit->mStrokes.back();
     }
     auto it = mLayers.find(rgn->getHandle());
@@ -1579,6 +1743,7 @@ LLSD WolfTerrainPaint::editLayoutLLSD() const
     LLSD layout;
     LLSD tex = LLSD::emptyArray();
     LLSD strokes = LLSD::emptyArray();
+    LLSD grass = LLSD::emptyArray();
     if (mEdit)
     {
         for (S32 i = 0; i < SLOTS; ++i)
@@ -1586,10 +1751,34 @@ LLSD WolfTerrainPaint::editLayoutLLSD() const
             if (mEdit->mTextures[i].mId.isNull()) tex.append(LLSD());
             else tex.append(LLSD().with("id", mEdit->mTextures[i].mId.asString()).with("scale", (F64)mEdit->mTextures[i].mScale).with("mode", mEdit->mTextures[i].mWorld ? "world" : "road"));
         }
-        for (const Stroke& s : mEdit->mStrokes) strokes.append(strokeToLLSD(s));
+        S32 non_grass_count = 0;
+        for (const Stroke& s : mEdit->mStrokes)
+        {
+            if (s.mSlot == -3)
+            {
+                LLSD g;
+                g["w"] = (F64)round2(s.mWidth);
+                g["o"] = (F64)round2(s.mOpacity);
+                LLSD p = LLSD::emptyArray();
+                for (F32 v : s.mPoints) p.append((F64)round2(v));
+                g["p"] = p;
+                if (s.mSquare) g["b"] = "square";
+                g["g"] = clampGrassPreset(s.mGrassPreset);
+                g["h"] = (F64)round2(s.mGrassHeight);
+                if (!s.mGrassTint.empty()) g["c"] = s.mGrassTint;
+                g["at"] = non_grass_count;
+                grass.append(g);
+            }
+            else
+            {
+                strokes.append(strokeToLLSD(s));
+                ++non_grass_count;
+            }
+        }
     }
     layout["textures"] = tex;
     layout["strokes"] = strokes;
+    layout["grass"] = grass;
     // [ticket 355] this viewer writes every stroke's shape: the service takes a stroke without "b" as round. Without this flag
     // (an older viewer) it keeps the shape of a stored square stroke posted back unchanged, which that viewer cannot write.
     layout["shapes"] = 1;
@@ -1749,7 +1938,12 @@ bool WolfToolTerrainPaint::handleMouseDown(S32 x, S32 y, MASK mask)
     const S32 slot = mErase ? -1 : mSlot;
     static LLCachedControl<F32> water_level(gSavedSettings, "WolfTerrainPaintWaterLevel", WolfTerrainPaint::WATER_LEVEL_DEFAULT);
     static LLCachedControl<F32> water_depth(gSavedSettings, "WolfTerrainPaintWaterDepth", WolfTerrainPaint::WATER_DEPTH_DEFAULT);
-    if (!tp.beginStroke(slot, w, brushOpacity(), rx, ry, (F32)water_level, (F32)water_depth, slot != -2 && brushSquare()))
+    static LLCachedControl<S32> grass_preset(gSavedSettings, "WolfTerrainPaintGrassPreset", 1);
+    static LLCachedControl<F32> grass_height(gSavedSettings, "WolfTerrainPaintGrassHeight", 0.42f);
+    static LLCachedControl<F32> grass_density(gSavedSettings, "WolfTerrainPaintGrassDensity", 0.75f);
+    const F32 opacity = (slot == -3) ? WolfTerrainPaint::clampOpacity((F32)grass_density) : brushOpacity();
+    if (!tp.beginStroke(slot, w, opacity, rx, ry, (F32)water_level, (F32)water_depth, slot != -2 && brushSquare(),
+                        (S32)grass_preset, (F32)grass_height, std::string()))
     {
         WolfTerrainPaint::Edit* ed = tp.edit();
         if (tp.agentLayerBaking()) mMessage = "The region's paint is still loading — try again in a moment.";
@@ -1803,7 +1997,8 @@ void WolfToolTerrainPaint::finishStroke()
     if (s)
     {
         const WolfTerrainPaint::Edit* ed = WolfTerrainPaint::instance().edit();
-        mMessage = llformat("%s of %d point%s laid — %d in all. Save to keep it.", s->mSlot == -2 ? "Water" : "Stroke",
+        const char* what = s->mSlot == -2 ? "Water" : (s->mSlot == -3 ? "Grass" : "Stroke");
+        mMessage = llformat("%s of %d point%s laid — %d in all. Save to keep it.", what,
                             (S32)(s->mPoints.size() / 2), s->mPoints.size() == 2 ? "" : "s", ed ? (S32)ed->mStrokes.size() : 0);
     }
     if (hasMouseCapture()) setMouseCapture(false);
@@ -1863,7 +2058,8 @@ void WolfToolTerrainPaint::render()
     gGL.matrixMode(LLRender::MM_MODELVIEW);
     gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
     LLGLDepthTest depth(GL_TRUE);
-    gGL.color4f(1.f, 0.70f, 0.28f, mDragging ? 1.f : 0.85f);
+    if (!mErase && mSlot == -3) gGL.color4f(0.38f, 0.88f, 0.42f, mDragging ? 1.f : 0.85f);
+    else gGL.color4f(1.f, 0.70f, 0.28f, mDragging ? 1.f : 0.85f);
     gGL.begin(LLRender::LINES);
     const S32 N = 48;
     for (S32 k = 0; k < N; ++k)
@@ -1931,6 +2127,26 @@ bool WolfPanelTerrainPaint::postBuild()
     mWaterDepth->setCommitCallback(boost::bind(&WolfPanelTerrainPaint::onWaterParam, this));
     mWaterLevel->set(gSavedSettings.getF32("WolfTerrainPaintWaterLevel"));
     mWaterDepth->set(gSavedSettings.getF32("WolfTerrainPaintWaterDepth"));
+    mUseGrass     = getChild<LLButton>("paint_use_grass");
+    mGrassPreset  = getChild<LLComboBox>("paint_grass_preset");
+    mGrassHeight  = getChild<LLSpinCtrl>("paint_grass_height");
+    mGrassDensity = getChild<LLSliderCtrl>("paint_grass_density");
+    mUseGrass->setCommitCallback(boost::bind(&WolfPanelTerrainPaint::onUseSlot, this, -3));
+    if (mGrassPreset)
+    {
+        mGrassPreset->selectNthItem(WolfTerrainPaint::clampGrassPreset(gSavedSettings.getS32("WolfTerrainPaintGrassPreset")));
+        mGrassPreset->setCommitCallback(boost::bind(&WolfPanelTerrainPaint::onGrassPreset, this));
+    }
+    if (mGrassHeight)
+    {
+        mGrassHeight->set(WolfTerrainPaint::clampGrassHeight(gSavedSettings.getF32("WolfTerrainPaintGrassHeight")));
+        mGrassHeight->setCommitCallback(boost::bind(&WolfPanelTerrainPaint::onGrassParam, this));
+    }
+    if (mGrassDensity)
+    {
+        mGrassDensity->setValue(WolfTerrainPaint::clampOpacity(gSavedSettings.getF32("WolfTerrainPaintGrassDensity")));
+        mGrassDensity->setCommitCallback(boost::bind(&WolfPanelTerrainPaint::onGrassParam, this));
+    }
     mWidth        = getChild<LLSliderCtrl>("paint_width");
     // [ticket 355] the brush shape, as it was left (round unless square was chosen)
     mShape        = getChild<LLRadioGroup>("paint_shape");
@@ -2050,6 +2266,7 @@ void WolfPanelTerrainPaint::refresh()
         if (mNote) mNote->setText(getString(tp.fetching() ? "str_fetching" : "str_off_grid"));
         for (S32 i = 0; i < WolfTerrainPaint::SLOTS; ++i) { mTex[i]->setEnabled(false); mScale[i]->setEnabled(false); mUse[i]->setEnabled(false); mClearSlot[i]->setEnabled(false); mModeSlot[i]->setEnabled(false); }
         mUseWater->setEnabled(false);
+        if (mUseGrass) mUseGrass->setEnabled(false);
         mArm->setEnabled(false); mSave->setEnabled(false); mUndo->setEnabled(false); mClear->setEnabled(false); mEnabled->setEnabled(false);
         if (mCount) mCount->setText(LLStringUtil::null);
         mShownHandle = 0; mShownVersion = -1; mShownRev = 0xffffffff;
@@ -2087,10 +2304,19 @@ void WolfPanelTerrainPaint::rebuild()
         mModeSlot[i]->setEnabled(s.mId.notNull());
         mModeSlot[i]->setToggleState(s.mId.notNull() && s.mWorld);
     }
-    S32 water = 0;
-    for (const WolfTerrainPaint::Stroke& st : ed->mStrokes) if (st.mSlot == -2) ++water;
+    S32 water = 0, grass = 0;
+    for (const WolfTerrainPaint::Stroke& st : ed->mStrokes)
+    {
+        if (st.mSlot == -2) ++water;
+        else if (st.mSlot == -3) ++grass;
+    }
     mUseWater->setEnabled(true);
     mUseWater->setLabel(water ? llformat("Water (%d)", water) : std::string("Water"));
+    if (mUseGrass)
+    {
+        mUseGrass->setEnabled(true);
+        mUseGrass->setLabel(grass ? llformat("Grass (%d)", grass) : std::string("Grass"));
+    }
     mEnabled->set(ed->mEnabled);
     mEnabled->setEnabled(all);
     mArm->setEnabled(ed->mEnabled);
@@ -2161,12 +2387,35 @@ void WolfPanelTerrainPaint::onUseSlot(S32 slot)
     WolfToolTerrainPaint::getInstance()->setSlot(slot);
     for (S32 i = 0; i < WolfTerrainPaint::SLOTS; ++i) if (mUse[i]) mUse[i]->setToggleState(i == slot);
     if (mUseWater) mUseWater->setToggleState(slot == -2);
+    if (mUseGrass) mUseGrass->setToggleState(slot == -3);
 }
 
 void WolfPanelTerrainPaint::onWaterParam()
 {
     gSavedSettings.setF32("WolfTerrainPaintWaterLevel", llclamp(mWaterLevel->get(), 0.f, 10.f));
     gSavedSettings.setF32("WolfTerrainPaintWaterDepth", llclamp(mWaterDepth->get(), 0.05f, 20.f));
+}
+
+void WolfPanelTerrainPaint::onGrassPreset()
+{
+    if (!mGrassPreset) return;
+    S32 raw = mGrassPreset->getCurrentIndex();
+    if (raw < 0) raw = mGrassPreset->getValue().asInteger();
+    const S32 preset = WolfTerrainPaint::clampGrassPreset(raw);
+    const WolfTerrainPaint::GrassPresetDef& def = WolfTerrainPaint::grassPresetDef(preset);
+    gSavedSettings.setS32("WolfTerrainPaintGrassPreset", preset);
+    gSavedSettings.setF32("WolfTerrainPaintGrassHeight", def.mDefaultHeight);
+    gSavedSettings.setF32("WolfTerrainPaintGrassDensity", def.mDefaultDensity);
+    if (mGrassHeight) mGrassHeight->set(def.mDefaultHeight);
+    if (mGrassDensity) mGrassDensity->setValue(def.mDefaultDensity);
+    onUseSlot(-3);
+    setStatus(llformat("Grass preset: %s (height %.2f m, density %d%%).", def.mName, def.mDefaultHeight, ll_round(def.mDefaultDensity * 100.f)), false);
+}
+
+void WolfPanelTerrainPaint::onGrassParam()
+{
+    if (mGrassHeight) gSavedSettings.setF32("WolfTerrainPaintGrassHeight", WolfTerrainPaint::clampGrassHeight(mGrassHeight->get()));
+    if (mGrassDensity) gSavedSettings.setF32("WolfTerrainPaintGrassDensity", WolfTerrainPaint::clampOpacity(mGrassDensity->getValueF32()));
 }
 
 void WolfPanelTerrainPaint::onWidth()

@@ -92,6 +92,7 @@ macro (wolfvk_compile_shaders _target)
         set(WOLFVK_ARGS --glslang "${GLSLANG_VALIDATOR}" --shaders "${WOLFVK_SHADERS_DIR}" --vulkan-out "${WOLFVK_SPV_DIR}"
             --wolfcore-dir "${_WOLFVK_WC_DIR}"
             --vulkan-min-ratio 0.6
+            --vulkan-reuse-if-fresh
             --json "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.json")
         if (SHADER_CHECK)
           list(APPEND WOLFVK_ARGS --no-fail)

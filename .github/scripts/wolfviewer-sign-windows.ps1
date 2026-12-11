@@ -162,14 +162,16 @@ switch ($Stage) {
             }
         }
         if (-not $makensis) { throw 'makensis.exe not found' }
-        if (-not (Test-Path -LiteralPath $b.Installer -PathType Leaf)) { throw "the build produced no $($b.Installer)" }
+        $existed = Test-Path -LiteralPath $b.Installer -PathType Leaf
+        if (-not $existed -and $env:WV_DEFER_NSIS -ne 'true') { throw "the build produced no $($b.Installer)" }
 
-        $before = (Get-Item -LiteralPath $b.Installer).LastWriteTimeUtc
+        $before = if ($existed) { (Get-Item -LiteralPath $b.Installer).LastWriteTimeUtc } else { [datetime]::MinValue }
         # Same arguments as viewer_manifest.py:1201.
         & $makensis /V2 $b.Nsi
         if ($LASTEXITCODE -ne 0) { throw "makensis exited with $LASTEXITCODE" }
+        if (-not (Test-Path -LiteralPath $b.Installer -PathType Leaf)) { throw "makensis produced no $($b.Installer)" }
         $after = (Get-Item -LiteralPath $b.Installer).LastWriteTimeUtc
-        if ($after -le $before) { throw "makensis did not rewrite $($b.Installer)" }
+        if ($existed -and ($after -le $before)) { throw "makensis did not rewrite $($b.Installer)" }
         Write-Host "rebuilt $($b.Installer)"
     }
 

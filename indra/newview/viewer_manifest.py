@@ -1270,9 +1270,11 @@ class Windows_x86_64_Manifest(ViewerManifest):
                     nsis_path = possible_path
                     break
 
-        self.run_command([possible_path, '/V2', self.dst_path_of(tempfile)])
-
-        self.fs_sign_win_installer(substitution_strings) # <FS:ND/> Sign files, step two. Sign installer.
+        if os.environ.get('WV_DEFER_NSIS') == 'true':
+            print("WV_DEFER_NSIS=true: wrote %s; deferring makensis to post-signing repack" % self.dst_path_of(tempfile))
+        else:
+            self.run_command([possible_path, '/V2', self.dst_path_of(tempfile)])
+            self.fs_sign_win_installer(substitution_strings) # <FS:ND/> Sign files, step two. Sign installer.
         self.fs_save_windows_symbols()
 
         self.created_path(self.dst_path_of(installer_file))

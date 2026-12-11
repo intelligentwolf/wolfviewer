@@ -957,6 +957,12 @@ LLWindowWin32::~LLWindowWin32()
 void LLWindowWin32::show()
 {
     LL_DEBUGS("Window") << "Setting window to show" << LL_ENDL;
+    if (!mWindowHandle)
+    {
+        return;
+    }
+    const S32 prev_cw = mClientRect.right - mClientRect.left;
+    const S32 prev_ch = mClientRect.bottom - mClientRect.top;
     // [WOLF SPLASH 2026-10-21] a maximize asked for while hidden (see maximize) is applied now, in the same call that
     // shows the window, so it never appears at its normal size first
     if (mMaximizeOnShow && !IsWindowVisible(mWindowHandle))
@@ -970,6 +976,37 @@ void LLWindowWin32::show()
     }
     SetForegroundWindow(mWindowHandle);
     SetFocus(mWindowHandle);
+    if (mWindowThread)
+    {
+        HWND hwnd = mWindowHandle;
+        mWindowThread->post([hwnd]()
+        {
+            if (hwnd)
+            {
+                SetFocus(hwnd);
+            }
+        });
+    }
+    RECT rect;
+    RECT client_rect;
+    if (GetWindowRect(mWindowHandle, &rect) &&
+        GetClientRect(mWindowHandle, &client_rect))
+    {
+        mRect = rect;
+        mClientRect = client_rect;
+        const S32 new_cw = client_rect.right - client_rect.left;
+        const S32 new_ch = client_rect.bottom - client_rect.top;
+        if (new_cw > 0 && new_ch > 0 && (new_cw != prev_cw || new_ch != prev_ch))
+        {
+            post([this, new_cw, new_ch]()
+            {
+                if (mCallbacks)
+                {
+                    mCallbacks->handleResize(this, new_cw, new_ch);
+                }
+            });
+        }
+    }
 }
 
 void LLWindowWin32::hide()
@@ -1502,6 +1539,14 @@ bool LLWindowWin32::switchContext(bool fullscreen, const LLCoordScreen& size, bo
             OSMessageBox(mCallbacks->translateString("MBDevContextErr"),
                 mCallbacks->translateString("MBError"), OSMB_OK);
             return false;
+        }
+        RECT rect;
+        RECT client_rect;
+        if (GetWindowRect(mWindowHandle, &rect) &&
+            GetClientRect(mWindowHandle, &client_rect))
+        {
+            mRect = rect;
+            mClientRect = client_rect;
         }
         mhRC = 0;
         SetWindowLongPtr(mWindowHandle, GWLP_USERDATA, (LONG_PTR)this);
@@ -5972,8 +6017,10 @@ void LLWindowWin32::updateWindowRect()
     RECT rect;
     RECT client_rect;
 
-    if (GetWindowRect(mWindowHandle, &rect) &&
-        GetClientRect(mWindowHandle, &client_rect))
+    HWND hwnd = (mWindowThread && mWindowThread->mWindowHandleThrd) ? mWindowThread->mWindowHandleThrd : mWindowHandle;
+    if (hwnd &&
+        GetWindowRect(hwnd, &rect) &&
+        GetClientRect(hwnd, &client_rect))
     {
         post([=]
             {

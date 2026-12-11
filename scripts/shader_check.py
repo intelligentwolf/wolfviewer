@@ -2211,6 +2211,8 @@ def main(argv=None):
                     help="[STORE STAMP 2026-11-26] no check, no compile: exit 0 when DIR/stamp.json says the store there was made from "
                          "these scripts, this shader tree, this glslang and these options (--quick, --vulkan-strip-unused, "
                          "--profile, --scenario, --filter), else say why and exit 3. The build runs it first and regenerates on 3.")
+    ap.add_argument("--vulkan-reuse-if-fresh", action="store_true",
+                    help="with --vulkan-out: if the output directory already passes stamp.json freshness and spv_store_check.py, reuse it without recompiling")
     ap.add_argument("--wolfcore-dir", help="directory containing libwolfcore + tools/shader_vulkan.py (default: $WOLF_WOLFCORE_DIR)")
     ap.add_argument("--no-wolfcore", action="store_true", help="ignore any WolfCore install and verify open-source shader fallback stubs only")
     ap.add_argument("--no-fail", action="store_true",
@@ -2267,6 +2269,33 @@ def main(argv=None):
     if args.vulkan_out and (shader_vulkan is None or vault is None):
         print("shader_check: --vulkan-out requires WolfCore (--wolfcore-dir or WOLF_WOLFCORE_DIR)", file=sys.stderr)
         return 2
+
+    if args.vulkan_out and args.vulkan_reuse_if_fresh:
+        glslang_chk, glslang_ver_chk = find_glslang(args.glslang)
+        if glslang_chk:
+            want = shader_vulkan.store_stamp(args.shaders, glslang_ver_chk, vk_options,
+                                             vault=vault, shader_check_path=os.path.abspath(__file__))
+            stamp_path = os.path.join(args.vulkan_out, "stamp.json")
+            try:
+                with open(stamp_path, encoding="utf-8") as fh:
+                    have = json.load(fh)
+            except (OSError, ValueError):
+                have = None
+            if isinstance(have, dict) and have.get("complete") and all(have.get(k) == want[k] for k in want):
+                import spv_store_check
+                spv_errs, spv_line = spv_store_check.check(args.vulkan_out)
+                programs = int(have.get("programs", 0) or 0)
+                compiled = int(have.get("compiled", 0) or 0)
+                ratio_ok = programs > 0 and (compiled / programs) >= args.vulkan_min_ratio
+                if not spv_errs and ratio_ok:
+                    if args.json:
+                        with open(args.json, "w", encoding="utf-8") as jfh:
+                            json.dump({"reused_fresh_store": True, "stamp": have}, jfh, indent=1, sort_keys=True)
+                    print("shader_check: reusing verified fresh SPIR-V store %s (%s; transform %s, shaders %s)"
+                          % (args.vulkan_out, spv_line, want["transform"], want["shaders"]))
+                    return 0
+                print("shader_check: cached SPIR-V store %s failed verification (%s); rebuilding"
+                      % (args.vulkan_out, "; ".join(spv_errs) if spv_errs else "below min_ratio"))
 
     profiles = GPU_PROFILES
     scenarios = settings_scenarios()

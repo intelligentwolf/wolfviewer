@@ -202,6 +202,7 @@ float wolfCaustic(vec3 region_pos)
 uniform sampler2D wolfPaintMap;
 // <WolfViewer 2026-09-18> SNOW ON THE GROUND (shared helper wolftk/wolfSnowCoverF.glsl)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
+#wolf_include "deferred/wolfSnowDetailF.glsl"
 vec3 wolfSnowCover(vec3 ground, vec3 region_pos, float up)
 {
     float cover = wolfSnowCoverWeight(region_pos, up, vec2(0.0));
@@ -701,11 +702,12 @@ void main()
     float wolf_up = clamp(normalize(vary_vertex_normal).z, 0.0, 1.0);
     float wolf_sc = wolfSnowCoverWeight(vary_region_pos, wolf_up, vec2(0.0));
     float snowGuard = wolfBakedSnowGuardLinear(wolf_col) * (1.0 - wolf_sc);
-    if (wolf_sc > 0.0)
+    if (wolf_sc > 0.001)
     {
-        float sparkle = wolfSnowSparkle(vary_region_pos, vary_position);
-        vec3 snow_lin = srgb_to_linear(vec3(0.92, 0.94, 0.98)) + vec3(sparkle * 0.45);
-        float snow_rough = 0.72 - sparkle * 0.35;
+        vec3 snow_srgb;
+        float snow_rough, snow_glint;
+        wolfSnowDetailTerrain(vary_region_pos, vary_position, normal_matrix, wolf_sc, tnorm, snow_srgb, snow_rough, snow_glint);
+        vec3 snow_lin = srgb_to_linear(snow_srgb) + vec3(snow_glint * 0.22);
         float eff_sc = wolf_sc;
 #ifdef WOLF_SNOW_TRACKS
         float rut = 0.0, berm = 0.0, glaze = 0.0;

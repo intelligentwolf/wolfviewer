@@ -570,7 +570,7 @@
         </text>
         <!-- [AUTO DRAW DISTANCE CHECKBOX 2026-11-21] Paul: "in the graphics settings add the checkbox to control auto draw
          distance". The same setting as Wolf World > Display & Effects > Adaptive Draw Distance (WolfAdaptiveDrawDistance,
-         on by default, wolfadaptivedrawdistance.cpp). The slider above stays the resident's own RenderFarClip, which that
+         off by default, wolfadaptivedrawdistance.cpp). The slider above stays the resident's own RenderFarClip, which that
          module never changes: it only lowers the distance in use, never above the slider. -->
         <check_box
          control_name="WolfAdaptiveDrawDistance"

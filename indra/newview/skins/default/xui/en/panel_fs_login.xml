@@ -15,11 +15,11 @@
      https://www.wolf-grid.com/
   </panel.string>
   <string name="reg_in_client_url" translate="false">
-    http://secondlife.eniac15.lindenlab.com/reg-in-client/
+    https://www.wolf-grid.com/join
   </string>
   <panel.string
       name="forgot_password_url">
-    http://secondlife.com/account/request.php
+    https://www.wolf-grid.com/forgot-password
   </panel.string>
   <string name="ServerComboTooltip">
     An existing grid or a grid URI

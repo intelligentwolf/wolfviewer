@@ -77,7 +77,12 @@ LLViewerPart::LLViewerPart() :
     mLastUpdateTime(0.f),
     mSkipOffset(0.f),
     mVPCallback(nullptr),
-    mImagep(nullptr)
+    mImagep(nullptr),
+    mAtlasCols(1),
+    mAtlasRows(1),
+    mAtlasCell(0),
+    mSpinAngle(0.f),
+    mSpinRate(0.f)
 {
     mPartSourcep = nullptr;
     mParent      = nullptr;
@@ -123,6 +128,11 @@ void LLViewerPart::init(LLPointer<LLViewerPartSource> sourcep, LLViewerTexture *
     mPartSourcep = sourcep;
 
     mImagep = imagep;
+    mAtlasCols = 1;
+    mAtlasRows = 1;
+    mAtlasCell = 0;
+    mSpinAngle = 0.f;
+    mSpinRate = 0.f;
 }
 
 

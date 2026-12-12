@@ -120,6 +120,191 @@ namespace
         const F32 line_reg = wolfEffectiveSnowLineRegionM(llmax(0.f, (F32)user_line), has_temp, temp_c, water_h);
         return line_reg > 0.f ? (origin_z + line_reg) : 0.f;
     }
+
+    F32 smoothstepf(F32 e0, F32 e1, F32 x)
+    {
+        const F32 t = llclamp((x - e0) / llmax(e1 - e0, 1e-5f), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    }
+
+    F32 aaStroke(F32 dist, F32 half_w, F32 aa = 0.042f)
+    {
+        return 1.f - smoothstepf(half_w - aa, half_w + aa, dist);
+    }
+
+    // Distance to a 60-deg side branch off a primary hexagonal spine (u, v).
+    F32 snowBranchDist(F32 u, F32 v, F32 u0, F32 len, F32 dir_u = 0.5f, F32 dir_v = 0.8660254f)
+    {
+        const F32 du = u - u0;
+        const F32 proj = du * dir_u + v * dir_v;
+        const F32 clamped = llclamp(proj, 0.f, len);
+        const F32 px = u0 + dir_u * clamped;
+        const F32 py = dir_v * clamped;
+        return sqrtf((u - px) * (u - px) + (v - py) * (v - py));
+    }
+
+    // [t1294] Synthesize one shared 256x128 (4x2 cells of 64x64) RGBA atlas with
+    // 8 distinct natural hexagonal snowflake morphologies so falling snow has real
+    // crystalline variety in a single batched texture draw.
+    LLPointer<LLViewerTexture> buildSnowflakeAtlasTexture()
+    {
+        constexpr S32 CELL = 64;
+        constexpr S32 COLS = 4;
+        constexpr S32 ROWS = 2;
+        constexpr S32 W = CELL * COLS;
+        constexpr S32 H = CELL * ROWS;
+        constexpr F32 R_MAX = 23.5f; // Leaves >= 8.5 px transparent margin around each 64x64 cell
+
+        LLPointer<LLImageRaw> raw = new LLImageRaw(W, H, 4);
+        U8* data = raw->getData();
+        if (!data)
+        {
+            return nullptr;
+        }
+
+        for (S32 cell = 0; cell < COLS * ROWS; ++cell)
+        {
+            const S32 cx = cell % COLS;
+            const S32 cy = cell / COLS;
+            for (S32 ly = 0; ly < CELL; ++ly)
+            {
+                const S32 gy = cy * CELL + ly;
+                for (S32 lx = 0; lx < CELL; ++lx)
+                {
+                    const S32 gx = cx * CELL + lx;
+                    const F32 dx = (F32)lx + 0.5f - (F32)CELL * 0.5f;
+                    const F32 dy = (F32)ly + 0.5f - (F32)CELL * 0.5f;
+                    const F32 r = sqrtf(dx * dx + dy * dy) / R_MAX;
+                    const F32 ang = atan2f(dy, dx);
+                    const F32 a = fabsf(fmodf(ang + F_TWO_PI, F_PI / 3.f) - F_PI / 6.f);
+                    const F32 u = r * cosf(a);
+                    const F32 v = r * sinf(a);
+                    const F32 hex_r = u + 0.57735027f * v;
+
+                    F32 crystal = 0.f;
+                    switch (cell)
+                    {
+                    case 0: // Classic 6-arm fern dendrite
+                    {
+                        if (u >= -0.02f && u <= 0.96f)
+                        {
+                            crystal = llmax(crystal, aaStroke(v, 0.036f));
+                        }
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.24f, 0.28f), 0.028f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.44f, 0.32f), 0.026f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.64f, 0.22f), 0.024f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.80f, 0.11f), 0.020f));
+                        crystal = llmax(crystal, aaStroke(hex_r, 0.14f) * 0.85f);
+                        break;
+                    }
+                    case 1: // Faceted stellar hexagonal plate with inner crystal rings
+                    {
+                        crystal = llmax(crystal, aaStroke(hex_r, 0.54f) * 0.62f);
+                        crystal = llmax(crystal, aaStroke(fabsf(hex_r - 0.54f), 0.035f));
+                        crystal = llmax(crystal, aaStroke(fabsf(hex_r - 0.30f), 0.028f));
+                        if (u >= 0.f && u <= 0.94f)
+                        {
+                            crystal = llmax(crystal, aaStroke(v, 0.042f));
+                        }
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.62f, 0.20f), 0.030f));
+                        break;
+                    }
+                    case 2: // Bold broad-arm branched star
+                    {
+                        if (u >= 0.f && u <= 0.95f)
+                        {
+                            const F32 w = 0.055f - 0.025f * llclamp(u, 0.f, 1.f);
+                            crystal = llmax(crystal, aaStroke(v, w));
+                        }
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.34f, 0.34f), 0.034f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.58f, 0.22f), 0.030f));
+                        crystal = llmax(crystal, aaStroke(hex_r, 0.22f));
+                        break;
+                    }
+                    case 3: // Sectored hexagonal flower plate
+                    {
+                        crystal = llmax(crystal, aaStroke(hex_r, 0.82f) * (0.40f + 0.55f * aaStroke(v, 0.22f)));
+                        crystal = llmax(crystal, aaStroke(fabsf(hex_r - 0.78f), 0.040f));
+                        crystal = llmax(crystal, aaStroke(fabsf(hex_r - 0.44f), 0.032f));
+                        if (u >= 0.f && u <= 0.96f)
+                        {
+                            crystal = llmax(crystal, aaStroke(v, 0.038f));
+                        }
+                        break;
+                    }
+                    case 4: // 12-rayed double dendritic crystal
+                    {
+                        if (u >= 0.f && u <= 0.95f)
+                        {
+                            crystal = llmax(crystal, aaStroke(v, 0.034f));
+                        }
+                        // Secondary arms tilted 30 deg relative to primary axes
+                        const F32 a2 = F_PI / 6.f - a;
+                        const F32 u2 = r * cosf(a2);
+                        const F32 v2 = r * sinf(a2);
+                        if (u2 >= 0.f && u2 <= 0.76f)
+                        {
+                            crystal = llmax(crystal, aaStroke(fabsf(v2), 0.030f));
+                        }
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.48f, 0.24f), 0.024f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.72f, 0.14f), 0.022f));
+                        crystal = llmax(crystal, aaStroke(r, 0.16f));
+                        break;
+                    }
+                    case 5: // Fluffy rimed powder / graupel crystal tuft
+                    {
+                        const F32 core = expf(-r * r * 5.2f);
+                        const F32 spokes = (u >= 0.f && u <= 0.88f) ? aaStroke(v, 0.065f) * (1.f - smoothstepf(0.55f, 0.92f, u)) : 0.f;
+                        const F32 tuft = aaStroke(r, 0.56f, 0.20f) * 0.65f;
+                        crystal = llmax(core * 0.90f, llmax(spokes * 0.85f, tuft));
+                        break;
+                    }
+                    case 6: // Hollow-ring crystal needle star
+                    {
+                        crystal = llmax(crystal, aaStroke(fabsf(hex_r - 0.28f), 0.042f));
+                        if (u >= 0.18f && u <= 0.96f)
+                        {
+                            crystal = llmax(crystal, aaStroke(v, 0.036f));
+                        }
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.54f, 0.26f), 0.026f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.74f, 0.16f), 0.024f));
+                        break;
+                    }
+                    default: // Cell 7: Crown-tip stellar dendrite
+                    {
+                        crystal = llmax(crystal, aaStroke(hex_r, 0.18f));
+                        if (u >= 0.f && u <= 0.94f)
+                        {
+                            crystal = llmax(crystal, aaStroke(v, 0.038f));
+                        }
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.30f, 0.26f), 0.028f));
+                        crystal = llmax(crystal, aaStroke(snowBranchDist(u, v, 0.68f, 0.20f, 0.65f, 0.76f), 0.032f));
+                        crystal = llmax(crystal, aaStroke(fabsf(r - 0.82f), 0.03f) * aaStroke(v, 0.14f));
+                        break;
+                    }
+                    }
+
+                    // Keep edge outside crystal radius strictly 0 so adjacent atlas cells never bleed.
+                    const F32 edge_mask = 1.f - smoothstepf(0.92f, 1.02f, r);
+                    const F32 soft_halo = (cell == 5) ? 0.f : (0.14f * expf(-r * r * 4.5f) * edge_mask);
+                    const F32 alpha = llclamp((crystal * edge_mask) + soft_halo, 0.f, 1.f);
+
+                    const size_t idx = ((size_t)gy * W + gx) * 4;
+                    data[idx + 0] = 255;
+                    data[idx + 1] = 255;
+                    data[idx + 2] = 255;
+                    data[idx + 3] = (U8)ll_round(alpha * 255.f);
+                }
+            }
+        }
+
+        LLPointer<LLViewerTexture> tex = LLViewerTextureManager::getLocalTexture(raw.get(), true);
+        if (tex.notNull())
+        {
+            tex->setAddressMode(LLTexUnit::TAM_CLAMP);
+        }
+        return tex;
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -436,6 +621,10 @@ void WolfWeatherPartSource::update(const F32 dt)
     F32 water = -1.e9f;
     mWaterFloor = LLViewerCamera::getInstance()->underwaterLevel(water) ? water : -1.e9f;
     mSnowLineAgentZ = (mMode == RAIN) ? effectiveSnowLineAgentZ() : 0.f;
+    if ((mMode == SNOW || mSnowLineAgentZ > 0.f) && mSnowImagep.isNull())
+    {
+        mSnowImagep = buildSnowflakeAtlasTexture();
+    }
     if (LLViewerCamera::getInstance()->cameraUnderWater())
     {
         mCarry = 0.f;
@@ -543,6 +732,20 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
     }
     else
     {
+        if (mSnowImagep.isNull())
+        {
+            mSnowImagep = buildSnowflakeAtlasTexture();
+        }
+        if (mSnowImagep.notNull())
+        {
+            part->mImagep = mSnowImagep;
+        }
+        part->mAtlasCols = 4;
+        part->mAtlasRows = 2;
+        part->mAtlasCell = (U8)ll_rand(8);
+        part->mSpinAngle = ll_frand(F_TWO_PI);
+        part->mSpinRate = ll_frand(2.2f) - 1.1f;
+
         const LLColor4 flake_draw = (mMode == RAIN)
             ? (WolfWeatherProfile::neutralColor(WolfWeatherProfile::SNOW) * ((F32)mProfile.mBrightness / 100.f))
             : draw;
@@ -558,7 +761,8 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         const F32 life = pathLife(part->mPosAgent, part->mVelocity, SNOW_AGE_S);
         if (life <= 0.f) { delete part; return; }
         part->mMaxAge = life;
-        part->mScale.set(0.09f * size_k, 0.09f * size_k);
+        const F32 flake_d = 0.115f * size_k * (0.72f + ll_frand(0.62f));
+        part->mScale.set(flake_d, flake_d);
         part->mStartScale = part->mScale;
         part->mEndScale = part->mScale;
         // [t1279 2026-12-09] Blend snow additively like rain: with sceneAmbDown() black, non-emissive

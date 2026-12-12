@@ -29,7 +29,7 @@ out vec4 frag_data[4];
 
 in vec4 vertex_color;
 in vec2 vary_texcoord0;
-in vec2 screenpos;
+in float vary_twinkle;
 
 uniform vec3 wolf_star_tint;   // [WOLF ENV 2026-10-12/]
 // [WolfViewer 2026-10-28 Captain Wolf] 1: the native Wolf sky is drawing the real catalogue (LLVOWLSky::drawStars), whose
@@ -39,12 +39,6 @@ uniform float wolf_star_phys;
 uniform sampler2D diffuseMap;
 uniform float blend_factor;
 uniform float custom_alpha;
-uniform float time;
-
-float twinkle(){
-    float d = fract(screenpos.x + screenpos.y);
-    return abs(d);
-}
 
 // See:
 // ALM off: class1/environment/starsF.glsl
@@ -93,7 +87,7 @@ void main()
     float factor = smoothstep(0.0f, 0.9f, custom_alpha);
 
     col.a = (col.a * factor) * 32.0f;
-    col.a *= twinkle();
+    col.a *= vary_twinkle;
 
     frag_data[1] = vec4(0.0f);
     frag_data[2] = vec4(0.0, 1.0, 0.0, GBUFFER_FLAG_SKIP_ATMOS);

@@ -174,6 +174,8 @@ private:
     F32  mWaterFloor = -1.e9f;
     // [t1231 2026-12-08] Elevation snow-line (agent Z, 0 = off): rain above this height falls as snow.
     F32  mSnowLineAgentZ = 0.f;
+    // [t1294] Procedural 4x2 crystalline snowflake sprite atlas shared across snow particles.
+    LLPointer<LLViewerTexture> mSnowImagep;
 };
 
 class WolfWeather : public LLSingleton<WolfWeather>, public WolfObjectSweep::Client

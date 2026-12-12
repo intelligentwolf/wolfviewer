@@ -58,6 +58,7 @@ vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 uniform mat4 inv_modelview;
 #if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
+#wolf_include "deferred/wolfSnowDetailF.glsl"
 #else
 uniform float wolf_avatar_snow;
 uniform float wolf_avatar_wet;
@@ -470,12 +471,13 @@ void main()
     float wolf_not_em = 1.0 - clamp(emissive, 0.0, 1.0);
     float wolf_sc = wolfSnowCoverView(vary_position, norm) * wolf_not_em;
     float snowGuard = wolfBakedSnowGuard(diffcol.rgb) * (1.0 - wolf_sc);
-    vec3 wolf_snow_col = vec3(0.92, 0.94, 0.98);
-    float wolf_eff_sc = wolf_sc;
-#ifdef WOLF_SNOW_TRACKS
-    if (wolf_sc > 0.0)
+    if (wolf_sc > 0.001)
     {
-        vec3 wolf_reg_pos = (wolf_inv_view * vec4(vary_position, 1.0)).xyz - wolf_region_origin;
+        vec3 wolf_snow_col, wolf_reg_pos;
+        float wolf_snow_rough, wolf_glint;
+        wolfSnowDetailObject(vary_position, wolf_sc, 1.0, norm, wolf_snow_col, wolf_reg_pos, wolf_snow_rough, wolf_glint);
+        float wolf_eff_sc = wolf_sc;
+#ifdef WOLF_SNOW_TRACKS
         float wolf_rut = 0.0, wolf_berm = 0.0, wolf_glaze = 0.0;
         vec2 wolf_tgrad = vec2(0.0);
         wolfSampleSnowTracks(wolf_reg_pos, wolf_sc, wolf_rut, wolf_berm, wolf_glaze, wolf_tgrad);
@@ -490,12 +492,12 @@ void main()
             norm = normalize(norm + wolf_dn_v * clamp((wolf_rut + wolf_berm) * 0.90 * wolf_sc, 0.0, 0.95));
             wolf_eff_sc = clamp(wolf_sc * (1.0 - wolf_rut * 0.22), 0.0, 1.0);
         }
-    }
 #endif
-    diffcol.rgb = mix(diffcol.rgb, wolf_snow_col, wolf_eff_sc);
-    spec.rgb = mix(spec.rgb, vec3(0.04), wolf_sc);
-    glossiness = mix(glossiness, 0.08, wolf_sc);
-    env *= (1.0 - wolf_sc);
+        diffcol.rgb = mix(diffcol.rgb, wolf_snow_col, wolf_eff_sc);
+        spec.rgb = mix(spec.rgb, vec3(0.04 + 0.22 * wolf_glint), wolf_sc);
+        glossiness = mix(glossiness, clamp(0.10 + 0.65 * wolf_glint, 0.08, 0.82), wolf_sc);
+        env *= (1.0 - wolf_sc);
+    }
 
     float wetDamp = 0.0, puddleMask = 0.0;
     vec2 puddleFx = vec2(0.0);

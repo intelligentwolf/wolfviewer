@@ -242,9 +242,13 @@ namespace
     {
         if (sCap > 0.f)
         {
-            putInUse(sBase);
+            const F32 own = (gSavedDrawDistance > 0.f)
+                ? sBase
+                : llmax(sBase, gSavedSettings.getF32("RenderFarClip"));
+            sBase = own;
+            putInUse(own);
             LL_INFOS("WolfAdaptiveDD") << "released (" << why << "): draw distance back to the resident's own "
-                                       << llformat("%.0f", sBase) << " m" << LL_ENDL;
+                                       << llformat("%.0f", own) << " m" << LL_ENDL;
         }
         sCap = 0.f;
         sApplied = -1.f;
@@ -369,6 +373,17 @@ bool holding()
 
 void idle()
 {
+    static bool sCheckedDefaultOffMigration = false;
+    if (!sCheckedDefaultOffMigration)
+    {
+        sCheckedDefaultOffMigration = true;
+        if (!gSavedSettings.getBOOL("WolfAdaptiveDrawDistanceDefaultOffV1"))
+        {
+            gSavedSettings.setBOOL("WolfAdaptiveDrawDistanceDefaultOffV1", true);
+            gSavedSettings.setBOOL("WolfAdaptiveDrawDistance", false);
+        }
+    }
+
     const F64 now = LLFrameTimer::getElapsedSeconds();
 
     // 1. The resident's own draw distance. Anything else that sets the draw distance in use (the Preferences slider through
@@ -390,7 +405,7 @@ void idle()
     sLastSetting = setting;
 
     // 2. Standing aside: the cap goes at once.
-    static LLCachedControl<bool> enabled(gSavedSettings, "WolfAdaptiveDrawDistance", true);
+    static LLCachedControl<bool> enabled(gSavedSettings, "WolfAdaptiveDrawDistance", false);
     const char* aside = nullptr;
     if (LLStartUp::getStartupState() < STATE_STARTED)
     {

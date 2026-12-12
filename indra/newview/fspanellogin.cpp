@@ -1155,12 +1155,17 @@ void FSPanelLogin::onClickNewAccount(void*)
 {
     if (sInstance)
     {
+        if (WolfGrid::isWolfTerritories())
+        {
+            LLWeb::loadURLExternal("https://www.wolf-grid.com/join");
+            return;
+        }
 #ifdef OPENSIM
         LLSD grid_info;
         LLGridManager::getInstance()->getGridData(grid_info);
 
         if (LLGridManager::getInstance()->isInOpenSim() && grid_info.has(GRID_REGISTER_NEW_ACCOUNT))
-            LLWeb::loadURLInternal(grid_info[GRID_REGISTER_NEW_ACCOUNT]);
+            LLWeb::loadURLExternal(grid_info[GRID_REGISTER_NEW_ACCOUNT]);
         else
 #endif // OPENSIM
             // <FS:PP> Load Firestorm's registration page from within the viewer itself
@@ -1199,12 +1204,17 @@ void FSPanelLogin::onClickForgotPassword(void*)
 {
     if (sInstance)
     {
+        if (WolfGrid::isWolfTerritories())
+        {
+            LLWeb::loadURLExternal("https://www.wolf-grid.com/forgot-password");
+            return;
+        }
 #ifdef OPENSIM
         LLSD grid_info;
         LLGridManager::getInstance()->getGridData(grid_info);
 
         if (LLGridManager::getInstance()->isInOpenSim() && grid_info.has(GRID_FORGOT_PASSWORD))
-            LLWeb::loadURLInternal(grid_info[GRID_FORGOT_PASSWORD]);
+            LLWeb::loadURLExternal(grid_info[GRID_FORGOT_PASSWORD]);
         else
 #endif // OPENSIM
         LLWeb::loadURLExternal(sInstance->getString( "forgot_password_url" ));

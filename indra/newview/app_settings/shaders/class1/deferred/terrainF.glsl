@@ -131,6 +131,7 @@ uniform float wolf_terrain_snow_line;
 uniform vec2 wolf_noise_offset;
 // <WolfViewer 2026-09-18> SNOW ON THE GROUND (shared helper wolftk/wolfSnowCoverF.glsl)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
+#wolf_include "deferred/wolfSnowDetailF.glsl"
 
 float wsTerrainHash(ivec2 p)
 {
@@ -644,6 +645,9 @@ void main()
     // </WolfViewer>
 
     float snowLineW = 0.0;
+    vec3 nvn = wsSafeNormalize(vary_normal);
+    vec4 wolf_spec = vec4(0.0, 0.0, 0.0, -1.0);
+    float wolf_env = 0.0;
     if (wolf_terrain_look > 0.5)
     {
         // <WolfViewer> terrain look, steps 2 and 3
@@ -656,7 +660,18 @@ void main()
             float snowW = smoothstep(wolf_terrain_snow_line - 4.0, wolf_terrain_snow_line + 6.0,
                                      vary_region_pos.z + (n1 - 0.5) * 8.0)
                           * (1.0 - smoothstep(0.30, 0.55, steep));
-            outColor.rgb = mix(outColor.rgb, vec3(0.92, 0.94, 0.98), snowW);
+            if (snowW > 0.001)
+            {
+                vec3 elevSnowCol;
+                float elevRough, elevGlint;
+                wolfSnowDetailTerrain(vary_region_pos, pos, normal_matrix, snowW, nvn, elevSnowCol, elevRough, elevGlint);
+                outColor.rgb = mix(outColor.rgb, elevSnowCol, snowW);
+                if (elevGlint > 0.02)
+                {
+                    wolf_spec = vec4(max(wolf_spec.rgb, vec3(0.22 * elevGlint * snowW)),
+                                     max(wolf_spec.a, mix(0.25, 0.78, clamp(elevGlint, 0.0, 1.0))));
+                }
+            }
             snowLineW = snowW;
         }
     }
@@ -664,14 +679,17 @@ void main()
     // <WolfViewer 2026-09-18> snow that has settled from the weather
     float cover = wolfSnowCoverWeight(vary_region_pos, vary_up, wolf_noise_offset);
     float snowGuard = max(snowLineW, wolfBakedSnowGuard(outColor.rgb) * (1.0 - cover));
-    vec3 nvn = wsSafeNormalize(vary_normal);
-    vec4 wolf_spec = vec4(0.0, 0.0, 0.0, -1.0);
-    float wolf_env = 0.0;
-    if (cover > 0.0)
+    if (cover > 0.001)
     {
-        float sparkle = wolfSnowSparkle(vary_region_pos, pos);
-        vec3 snowCol = vec3(0.92, 0.94, 0.98) + vec3(sparkle * 0.4);
+        vec3 snowCol;
+        float snowRough, snowGlint;
+        wolfSnowDetailTerrain(vary_region_pos, pos, normal_matrix, cover, nvn, snowCol, snowRough, snowGlint);
         float eff_cover = cover;
+        if (snowGlint > 0.02)
+        {
+            wolf_spec = vec4(max(wolf_spec.rgb, vec3(0.22 * snowGlint * cover)),
+                             max(wolf_spec.a, mix(0.25, 0.78, clamp(snowGlint, 0.0, 1.0))));
+        }
 #ifdef WOLF_SNOW_TRACKS
         float rut = 0.0, berm = 0.0, glaze = 0.0;
         vec2 trackGrad = vec2(0.0);
@@ -685,7 +703,8 @@ void main()
             eff_cover = clamp(cover * (1.0 - rut * 0.22), 0.0, 1.0);
             if (glaze > 0.02)
             {
-                wolf_spec = vec4(vec3(0.18 * glaze), mix(-1.0, 0.68, glaze));
+                wolf_spec = vec4(max(wolf_spec.rgb, vec3(0.18 * glaze)),
+                                 max(wolf_spec.a, mix(-1.0, 0.68, glaze)));
                 wolf_env = max(wolf_env, 0.16 * glaze);
             }
         }

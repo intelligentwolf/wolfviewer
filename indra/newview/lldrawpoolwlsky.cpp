@@ -342,7 +342,9 @@ void LLDrawPoolWLSky::renderStarsDeferred(const LLVector3& camPosLocal) const
         gDeferredStarProgram.uniform3f(s_wolf_star_tint, tint.mV[0], tint.mV[1], tint.mV[2]);
     }
 
-    sStarTime = (F32)LLFrameTimer::getElapsedSeconds() * 0.5f;
+    // [WolfViewer 2026-12-11 Ticket #1318] Wrap in F64 at 100 * 2*pi (~628.32 s) so F32 `time` keeps
+    // sub-millisecond precision over multi-hour sessions and two-decimal angular speeds wrap seamlessly.
+    sStarTime = (F32)fmod(LLFrameTimer::getElapsedSeconds(), 100.0 * (F64)F_TWO_PI);
 
     gDeferredStarProgram.uniform1f(LLShaderMgr::WATER_TIME, sStarTime);
 

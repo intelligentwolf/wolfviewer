@@ -4575,7 +4575,10 @@ namespace
         U32 detected_mb = static_cast<U32>(std::max<VkDeviceSize>(512, vram_bytes / (1024ull * 1024ull)));
         if (vk_apple)
         {
-            detected_mb = std::min<U32>(4096u, std::max<U32>(1024u, detected_mb / 2u));
+            // MoltenVK reports Metal's recommendedMaxWorkingSetSize (~66-75% of unified RAM), and
+            // LLViewerTextureList::updateImages divides mVRAM by RenderTextureVRAMDivisor (2) again.
+            // Keep 75% up to 16 GB so 16-64 GB Apple Silicon Macs are not artificially choked at 4 GB.
+            detected_mb = std::min<U32>(16384u, std::max<U32>(2048u, (detected_mb * 3u) / 4u));
         }
         else if (info.isIntegrated())
         {

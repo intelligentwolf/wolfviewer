@@ -10,6 +10,8 @@
       <key>loginpage</key><string>https://www.wolf-grid.com/</string>
       <key>loginuri</key><array><string>https://grid.wolfterritories.org/</string></array>
       <key>name</key><string>grid.wolfterritories.org:8002</string>
+      <key>password</key><string>https://www.wolf-grid.com/forgot-password</string>
+      <key>register</key><string>https://www.wolf-grid.com/join</string>
       <key>slurl_base</key><string>hop://grid.wolfterritories.org:8002/</string>
       <key>web_profile_url</key><string>https://www.wolf-grid.com/</string>
     </map>

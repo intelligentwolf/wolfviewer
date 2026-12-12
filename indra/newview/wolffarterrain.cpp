@@ -42,6 +42,7 @@
 #include "llworldmipmap.h"
 #include "pipeline.h"
 #include "wolfaltitudesky.h"
+#include "wolffarground.h"
 #include "wolfgrid.h"
 #include "wolfmapglobe.h"
 #include "noise.h"
@@ -94,6 +95,50 @@ namespace
             || LLFloaterReg::instanceVisible("wolf_tunnels")
             || LLFloaterReg::instanceVisible("wolf_terraform")
             || LLFloaterReg::instanceVisible("wolf_track");
+    }
+
+    // [t1312 2026-12-11] Signature (and all-complete flag) of a connected region's already-received
+    // 256 m terrain cells overlapping tile (z, tx, ty), so WolfFarTerrain never paints stale coarse
+    // mountains over flat or lowered ground whose real LLSurface patches have already arrived.
+    U64 tileGroundCompleteSig(LLViewerRegion* region, U32 rx, U32 ry, U32 rw, U32 rh, S32 z, U32 tx, U32 ty,
+                              bool& out_all_complete)
+    {
+        out_all_complete = false;
+        if (!region || !WolfFarGround::instanceExists())
+        {
+            return 0;
+        }
+        const U32 span = 1u << (z - 1);
+        const U32 x0 = llmax(rx, tx), x1 = llmin(rx + rw, tx + span);
+        const U32 y0 = llmax(ry, ty), y1 = llmin(ry + rh, ty + span);
+        if (x0 >= x1 || y0 >= y1)
+        {
+            return 0;
+        }
+        // LLSurface terrain only streams within a few km (~16 cells radius), so any overlap wider
+        // than 32 cells per axis cannot be 100% ground-complete; return early to stay O(1) at z=7/8.
+        if ((x1 - x0) > 32 || (y1 - y0) > 32)
+        {
+            return 0;
+        }
+        WolfFarGround& fg = WolfFarGround::instance();
+        U64 sig = 14695981039346656037ull;
+        bool all_done = true;
+        for (U32 cy = y0; cy < y1; ++cy)
+        {
+            for (U32 cx = x0; cx < x1; ++cx)
+            {
+                const bool done = fg.isCellGroundComplete(region, cx * CELL_M, cy * CELL_M);
+                sig ^= (U64)(done ? 1u : 0u);
+                sig *= 1099511628211ull;
+                if (!done)
+                {
+                    all_done = false;
+                }
+            }
+        }
+        out_all_complete = all_done;
+        return sig;
     }
 }
 
@@ -347,9 +392,16 @@ void WolfFarTerrain::idleBody()
                 continue;
             }
             Piece& p = it->second;
-            if (p.mState == Piece::READY && !p.mBuildFailed && (p.mVB.isNull() || p.mBuiltOrigin != origin))
+            LLViewerRegion* piece_region = LLWorld::getInstance()->getRegionFromHandle(
+                to_region_handle(p.mRegionX * CELL_M, p.mRegionY * CELL_M));
+            bool dummy_all = false;
+            const U64 complete_sig = tileGroundCompleteSig(
+                piece_region, p.mRegionX, p.mRegionY, p.mRegionW, p.mRegionH,
+                std::get<2>(key), std::get<3>(key), std::get<4>(key), dummy_all);
+            if (p.mState == Piece::READY
+                && ((!p.mBuildFailed && (p.mVB.isNull() || p.mBuiltOrigin != origin)) || p.mBuiltCompleteSig != complete_sig))
             {
-                buildMesh(key, p);
+                buildMesh(key, p, piece_region, complete_sig);
                 p.mBuildFailed = p.mVB.isNull();
                 ++builds;
             }
@@ -464,12 +516,12 @@ void WolfFarTerrain::refresh()
     // the regions to draw: the connected ones at their own size, then the rest of the map. A map block carries the
     // size as a U16 (llworldmapmessage.cpp MapBlockReply SizeX/SizeY), so a region past 65,535 m (Ireland, 460,800 m)
     // arrives wrapped, and a huge region's map block is only fetched when the camera is near its corner
-    struct FarRegion { U32 mX, mY, mW, mH; };
+    struct FarRegion { U32 mX, mY, mW, mH; LLViewerRegion* mRegion = nullptr; };
     std::vector<FarRegion> regions;
     // <WolfViewer 2026-11-14> only the regions that reach into the reach box (the world map keeps every region it has
     // ever been told about; the draw pass below walks each one from the z8 tiles)
-    auto add_region = [&](U32 ox, U32 oy, U32 w_cells, U32 h_cells) {
-        const FarRegion fr{ ox / CELL_M, oy / CELL_M, w_cells, h_cells };
+    auto add_region = [&](U32 ox, U32 oy, U32 w_cells, U32 h_cells, LLViewerRegion* rgn) {
+        const FarRegion fr{ ox / CELL_M, oy / CELL_M, w_cells, h_cells, rgn };
         if ((F64)(fr.mX + fr.mW) * CELL_M <= x0 || (F64)fr.mX * CELL_M >= x1
             || (F64)(fr.mY + fr.mH) * CELL_M <= y0 || (F64)fr.mY * CELL_M >= y1)
         {
@@ -482,7 +534,7 @@ void WolfFarTerrain::refresh()
         U32 ox = 0, oy = 0;
         from_region_handle(r->getHandle(), &ox, &oy);
         const U32 cells = llmax((U32)r->getWidth(), CELL_M) / CELL_M;
-        add_region(ox, oy, cells, cells);
+        add_region(ox, oy, cells, cells, r);
     }
     for (const auto& kv : LLWorldMap::getInstance()->getRegionMap())
     {
@@ -493,7 +545,7 @@ void WolfFarTerrain::refresh()
         }
         U32 ox = 0, oy = 0;
         from_region_handle(kv.first, &ox, &oy);
-        add_region(ox, oy, llmax((U32)info->getSizeX(), CELL_M) / CELL_M, llmax((U32)info->getSizeY(), CELL_M) / CELL_M);
+        add_region(ox, oy, llmax((U32)info->getSizeX(), CELL_M) / CELL_M, llmax((U32)info->getSizeY(), CELL_M) / CELL_M, nullptr);
     }
 
     // <WolfViewer 2026-11-14> ticket 853 (Benny Moonstone, flying slowly with a 4,096 m draw distance: blocky
@@ -511,7 +563,20 @@ void WolfFarTerrain::refresh()
     std::set<std::tuple<S32, U32, U32>> pictures;   // tiles whose map picture is kept loading
     auto overlaps = [](const FarRegion& fr, S32 z, U32 tx, U32 ty) {
         const U32 span = 1u << (z - 1);
-        return !(fr.mX + fr.mW <= tx || fr.mX >= tx + span || fr.mY + fr.mH <= ty || fr.mY >= ty + span);
+        if (fr.mX + fr.mW <= tx || fr.mX >= tx + span || fr.mY + fr.mH <= ty || fr.mY >= ty + span)
+        {
+            return false;
+        }
+        if (fr.mRegion)
+        {
+            bool all_complete = false;
+            tileGroundCompleteSig(fr.mRegion, fr.mX, fr.mY, fr.mW, fr.mH, z, tx, ty, all_complete);
+            if (all_complete)
+            {
+                return false;
+            }
+        }
+        return true;
     };
     auto tile_dist = [&](S32 z, U32 tx, U32 ty) {
         const F64 size = tileMetres(z);
@@ -807,7 +872,7 @@ void WolfFarTerrain::fetchCoro(PieceKey key, std::string url)
     p.mRetryAt = now + (status.getType() == HTTP_NOT_FOUND ? RETRY_MISSING_SECS : RETRY_ERROR_SECS);
 }
 
-void WolfFarTerrain::buildMesh(const PieceKey& key, Piece& p)
+void WolfFarTerrain::buildMesh(const PieceKey& key, Piece& p, LLViewerRegion* piece_region, U64 complete_sig)
 {
     p.mVB = nullptr;
     p.mIndices = 0;
@@ -824,6 +889,40 @@ void WolfFarTerrain::buildMesh(const PieceKey& key, Piece& p)
     const LLVector3d cam = gAgentCamera.getCameraPositionGlobal();
     auto valid = [&](S32 i, S32 j) { return p.mHeights[j * N + i] != ELEV_NO_DATA; };
     auto hgt = [&](S32 i, S32 j) { return (F32)p.mHeights[j * N + i] * 0.25f; };
+    WolfFarGround* fg = (piece_region && WolfFarGround::instanceExists()) ? &WolfFarGround::instance() : nullptr;
+    const U32 reg_cx0 = p.mRegionX, reg_cy0 = p.mRegionY;
+    const U32 reg_cx1 = p.mRegionX + p.mRegionW, reg_cy1 = p.mRegionY + p.mRegionH;
+    auto quad_covered = [&](S32 i, S32 j) {
+        if (!fg)
+        {
+            return false;
+        }
+        const F64 qx0 = gx0 + i * step, qx1 = gx0 + (i + 1) * step - 1e-3;
+        const F64 qy0 = gy0 + j * step, qy1 = gy0 + (j + 1) * step - 1e-3;
+        if (qx1 < 0.0 || qy1 < 0.0)
+        {
+            return false;
+        }
+        const U32 cx0 = llmax(reg_cx0, (U32)(llmax(0.0, qx0) / CELL_M));
+        const U32 cx1 = llmin(reg_cx1, (U32)(llmax(0.0, qx1) / CELL_M) + 1u);
+        const U32 cy0 = llmax(reg_cy0, (U32)(llmax(0.0, qy0) / CELL_M));
+        const U32 cy1 = llmin(reg_cy1, (U32)(llmax(0.0, qy1) / CELL_M) + 1u);
+        if (cx0 >= cx1 || cy0 >= cy1 || (cx1 - cx0) > 32 || (cy1 - cy0) > 32)
+        {
+            return false;
+        }
+        for (U32 cy = cy0; cy < cy1; ++cy)
+        {
+            for (U32 cx = cx0; cx < cx1; ++cx)
+            {
+                if (!fg->isCellGroundComplete(piece_region, cx * CELL_M, cy * CELL_M))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
 
     // vertices: every sample with data; then skirts down from the tile's edges (they hide the cracks between levels)
     std::vector<S32> vindex(N * N, -1);
@@ -843,7 +942,7 @@ void WolfFarTerrain::buildMesh(const PieceKey& key, Piece& p)
     {
         for (S32 i = 0; i < N - 1; ++i)
         {
-            if (valid(i, j) && valid(i + 1, j) && valid(i, j + 1) && valid(i + 1, j + 1))
+            if (valid(i, j) && valid(i + 1, j) && valid(i, j + 1) && valid(i + 1, j + 1) && !quad_covered(i, j))
             {
                 ++quads;
             }
@@ -924,7 +1023,7 @@ void WolfFarTerrain::buildMesh(const PieceKey& key, Piece& p)
     {
         for (S32 i = 0; i < N - 1; ++i)
         {
-            if (!(valid(i, j) && valid(i + 1, j) && valid(i, j + 1) && valid(i + 1, j + 1)))
+            if (!(valid(i, j) && valid(i + 1, j) && valid(i, j + 1) && valid(i + 1, j + 1)) || quad_covered(i, j))
             {
                 continue;
             }
@@ -962,6 +1061,7 @@ void WolfFarTerrain::buildMesh(const PieceKey& key, Piece& p)
     p.mVB = vb;
     p.mIndices = count;
     p.mBuiltOrigin = gAgent.getAgentOriginGlobal();
+    p.mBuiltCompleteSig = complete_sig;
 }
 
 void WolfFarTerrain::renderDeferred()

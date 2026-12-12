@@ -158,6 +158,16 @@ vec3 wolfSkyColour(vec3 dir)
 // <WolfViewer 2026-10-07> Paul at midday: the first version mirrored that haze, so the whole sea came
 // out white-grey. Water mirrors the sky at the MIRRORED angle - as far above the horizon as the ray
 // is below it - which is bluer; the body is deep water, lit by the sun and sky.
+// Decode stock sRGB G-buffer sky light, add linear display-referred aurora (0..1), and re-encode without clamping HDR > 1.
+vec3 wolfAddLinearAuroraToSrgbGbuf(vec3 gbufSrgb, vec3 aurLin)
+{
+    if (dot(aurLin, aurLin) <= 0.0) return gbufSrgb;
+    vec3 cl = max(srgb_to_linear(max(gbufSrgb, vec3(0.0))) + aurLin, vec3(0.0));
+    vec3 lo = cl * 12.92;
+    vec3 hi = 1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055;
+    return mix(hi, lo, lessThan(cl, vec3(0.0031308)));
+}
+
 vec3 wolfHorizonSea(vec3 dir, vec3 sky)
 {
     const float R = 6371000.0;
@@ -181,7 +191,7 @@ vec3 wolfHorizonSea(vec3 dir, vec3 sky)
     vec3 mirrored = wolfSkyColour(mirror_dir);
     if (wolf_aurora > 0.0)
     {
-        mirrored += srgb_to_linear(wolfAuroraDisplay(vec3(mirror_dir.z, mirror_dir.x, mirror_dir.y)));
+        mirrored = wolfAddLinearAuroraToSrgbGbuf(mirrored, wolfAuroraDisplay(vec3(mirror_dir.z, mirror_dir.x, mirror_dir.y)));
     }
     vec3 sunlight = (sun_up_factor == 1) ? sunlight_color : moonlight_color * 0.7;
     vec3 body = waterFogColorLinear * (sunlight * max(lightnorm.y, 0.0) + ambient_color);
@@ -231,13 +241,14 @@ void main()
             color.rgb = wolfHorizonSea(normalize(vary_wolf_sky_dir - vec3(0.0, 50.0, 0.0)), color.rgb);
         }
         // <WolfViewer 2026-09-18> Light ADDED to the night sky. The dome frame is (north, up,
-        // east); the aurora wants (east, north, up). This buffer is linear and wolfAuroraDisplay is
-        // display-referred (0..1, the eye's tone reproduction), hence srgb_to_linear. Clouds are
-        // drawn after the dome, so they cover it; the fog and the daylight are already in wolf_aurora.
+        // east); the aurora wants (east, north, up). softenLightF.glsl srgb_to_linear decodes
+        // this G-buffer target, and wolfAuroraDisplay returns linear 0..1 display-referred light, so
+        // add it in decoded linear space before re-encoding. Clouds are drawn after the dome, so
+        // they cover it; the fog and the daylight are already in wolf_aurora.
         if (wolf_aurora > 0.0)
         {
             vec3 wd = normalize(vary_wolf_sky_dir);
-            color.rgb += srgb_to_linear(wolfAuroraDisplay(vec3(wd.z, wd.x, wd.y)));   // <WolfViewer 2026-10-12/> [WOLF AURORA]
+            color.rgb = wolfAddLinearAuroraToSrgbGbuf(color.rgb, wolfAuroraDisplay(vec3(wd.z, wd.x, wd.y)));   // <WolfViewer 2026-10-12/> [WOLF AURORA]
         }
         // [STARFOLD 2026-11-24] the space system's planet (wolfStarfoldSkyF.glsl), in front of the sky behind it; the dome
         // frame is (north, up, east) as for the aurora above

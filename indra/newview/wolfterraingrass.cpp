@@ -233,14 +233,14 @@ namespace
     };
 
     const PresetVis PRESET_VIS[WolfTerrainPaint::GRASS_PRESETS] = {
-        // 0: Lawn — stationary manicured Grass005 turf + dense upright 3D mowed blades
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 6,  1.00f, 0.08f, 0.0f,   56 },
-        // 1: Meadow — soft turf carpet + dense green tufts + whisper-gentle breeze
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 18, 1.35f, 0.28f, 0.012f, 52 },
-        // 2: Tall Wild — subtle turf + mixed green/dry tufts + gentle sway
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 16, 0.95f, 0.36f, 0.020f, 48 },
-        // 3: Wildflowers — lush turf + dense meadow tufts + tall multi-blossom wildflowers
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 16, 1.25f, 0.28f, 0.012f, 54 },
+        // 0: Lawn — stationary manicured Grass005 turf core + dense upright 3D mowed blade fringe
+        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 10, 1.00f, 0.30f, 0.0f,   56 },
+        // 1: Meadow — dense interlocking 3D green tufts + whisper-gentle breeze (no flat carpet edges)
+        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 22, 1.35f, 2.00f, 0.012f, 52 },
+        // 2: Tall Wild — mixed green/dry 3D tufts + gentle sway (no flat carpet edges)
+        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 18, 0.95f, 2.00f, 0.020f, 48 },
+        // 3: Wildflowers — lush 3D meadow tufts + tall multi-blossom wildflowers (no flat carpet edges)
+        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 20, 1.25f, 2.00f, 0.012f, 54 },
         // 4: Dry Reeds — bare earth + tall sunlit golden dry tufts & stalks
         { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 16, 0.80f, 2.00f, 0.024f, 40 },
     };
@@ -795,12 +795,20 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
 
                 const TurfCorner* corners[4] = { &c00, &c10, &c11, &c01 };
                 const TurfCorner* dom = corners[0];
-                for (S32 ci = 1; ci < 4; ++ci)
+                F32 avg_cov = 0.f;
+                for (S32 ci = 0; ci < 4; ++ci)
                 {
+                    avg_cov += corners[ci]->mCov;
                     if (corners[ci]->mCov > dom->mCov) dom = corners[ci];
                 }
+                avg_cov *= 0.25f;
                 const F32 thresh = PRESET_VIS[dom->mPreset].mTurfThresh;
-                if (dom->mCov < thresh) continue;
+                S32 inside_corners = 0;
+                for (S32 ci = 0; ci < 4; ++ci)
+                {
+                    if (corners[ci]->mCov >= thresh * 0.55f) ++inside_corners;
+                }
+                if (avg_cov < thresh || inside_corners < 3) continue;
 
                 if (batches.empty() || (batches.back().mVerts.size() + 4) > BATCH_MAX_VERTS)
                 {
@@ -816,9 +824,9 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
                 for (S32 ci = 0; ci < 4; ++ci)
                 {
                     const TurfCorner& tc = *corners[ci];
-                    const F32 feather = smoothstepf(thresh, 0.42f, tc.mCov);
+                    const F32 feather = smoothstepf(thresh * 0.5f, 0.68f, tc.mCov);
                     const F32 undul = (value_noise2(tc.mPx * 3.5f, tc.mPy * 3.5f, 0x7E12F1ULL) - 0.5f) * 0.016f;
-                    const F32 z_off = -0.055f + 0.072f * feather + undul * (1.f - 0.6f * feather);
+                    const F32 z_off = -0.085f + 0.100f * feather + undul * (1.f - 0.6f * feather);
                     const LLVector3 p(tc.mPx - rx0, tc.mPy - ry0, tc.mZ - c.mZBase + z_off);
                     const LLVector2 uv(pingpong_q2(tc.mPx), pingpong_q2(tc.mPy));
                     mb.mVerts.push_back({ p, tc.mN, turf_tan, uv, turf_sway, tc.mCol });
@@ -880,11 +888,13 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
                 std::string tint;
                 eval_paint_at(px, py, local, cov, preset, height_m, density, tint);
 
-                if (cov < 0.08f) continue;
+                const F32 min_cov = (preset == 0) ? 0.06f : 0.08f;
+                if (cov < min_cov) continue;
 
                 const PresetVis& pv = PRESET_VIS[preset];
                 if (k >= pv.mMaxClumpsPerSqM) continue;
-                const F32 spawn_prob = llclamp(density * cov * 1.18f, 0.f, 1.f);
+                const F32 eff_cov = (preset == 0) ? smoothstepf(0.05f, 0.36f, cov) : cov;
+                const F32 spawn_prob = llclamp(density * eff_cov * 1.18f, 0.f, 1.f);
                 if (dens_roll > spawn_prob) continue;
 
                 const F32 gz = land.resolveHeightRegion(px, py);

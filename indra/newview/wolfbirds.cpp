@@ -387,6 +387,19 @@ namespace
 
     LLVector3 flat(const LLVector3& v) { return LLVector3(v.mV[VX], v.mV[VY], 0.f); }
 
+    // Set climb rate to vz while preserving total airspeed in the horizontal plane so steep slopes never stall cruising.
+    LLVector3 clamp_climb_keep_speed(LLVector3 want, F32 vz, F32 speed, F32 yaw)
+    {
+        want.mV[VZ] = vz;
+        const F32 vh_want = sqrtf(llmax(0.f, speed * speed - vz * vz));
+        LLVector3 wh = flat(want);
+        const F32 wh_len = wh.length();
+        if (wh_len > 1e-3f) wh *= vh_want / wh_len;
+        else wh.setVec(cosf(yaw) * vh_want, sinf(yaw) * vh_want, 0.f);
+        want.setVec(wh.mV[VX], wh.mV[VY], vz);
+        return want;
+    }
+
     /** [BIRDS MID 2026-11-02] ticket 463: how far out a flock's centre may be (at most FAR_M), drawn in to stay inside the
      *  draw distance. The main camera's far clip is the draw distance plus the altitude extra (llviewerdisplay.cpp
      *  final_far = gAgentCamera.mDrawDistance ... += WolfAltitudeSky::farClipExtra()); read from those, not from
@@ -866,6 +879,7 @@ bool WolfBirds::spawnFlock(LLViewerRegion* region, Kind kind, S32 count, F64 now
         to.mV[VZ] = 0.f;
         to.normVec();
         b.mVel = to * b.mSpeed;
+        b.mYaw = atan2f(b.mVel.mV[VY], b.mVel.mV[VX]);
         b.mPhase = ll_frand(F_TWO_PI);
         b.mAlt = frand_range(sp.mAltMin, sp.mAltMax);
         b.mOrbitOffset = LLVector3(frand_range(-30.f, 30.f), frand_range(-30.f, 30.f), 0.f);
@@ -943,6 +957,7 @@ bool WolfBirds::flyBy(LLViewerRegion* region, S32 count, F64 now)
             b.mSpeed = sp.mSpeed * frand_range(0.9f, 1.1f);
             b.mSize = frand_range(0.9f, 1.1f);
             b.mVel = to * b.mSpeed;
+            b.mYaw = atan2f(b.mVel.mV[VY], b.mVel.mV[VX]);
             b.mPhase = ll_frand(F_TWO_PI);
             b.mWaypoint = f.mExit;
             b.mFlapFor = frand_range(0.3f, 0.6f);
@@ -1751,9 +1766,9 @@ void WolfBirds::keepClear(Bird& b, F32 dt, bool divert)
     }
     LLViewerRegion* r = gAgent.getRegion();
     if (!r || !mHaveBuilt || mCells <= 0 || b.mPos.mV[VZ] > ground + 50.f) return;
-    LLVector3 dir = flat(b.mVel);
-    if (dir.isExactlyZero()) dir.setVec(1.f, 0.f, 0.f);
-    dir.normVec();
+    const LLVector3 fv = flat(b.mVel);
+    const F32 vh = fv.length();
+    const LLVector3 dir = (vh > 1e-4f) ? (fv / vh) : LLVector3(cosf(b.mYaw), sinf(b.mYaw), 0.f);
     // [WILDLIFE SHOWS 2026-11-21] Shadow's rig test (debug trace of a fly-by at Tranquility Isle 600,900): the push away
     // from built cells 15 m ahead (a big tree by the avatar counts as built) bent every fly-by 30 m off its line, so none
     // came nearer than 46 m. A fly-by keeps its line (flyBy picks one over open land where it is in view) and climbs only
@@ -1764,29 +1779,47 @@ void WolfBirds::keepClear(Bird& b, F32 dt, bool divert)
         return;
     }
     const LLVector3 o = r->getOriginAgent();
-    const LLVector3 ahead = b.mPos + dir * 15.f;
-    const S32 cx0 = (S32)floorf((ahead.mV[VX] - o.mV[VX]) / CELL_M), cy0 = (S32)floorf((ahead.mV[VY] - o.mV[VY]) / CELL_M);
-    F32 rx = 0.f, ry = 0.f;
-    bool hit = false;
+    const S32 cx0 = (S32)floorf((b.mPos.mV[VX] - o.mV[VX]) / CELL_M);
+    const S32 cy0 = (S32)floorf((b.mPos.mV[VY] - o.mV[VY]) / CELL_M);
+    F32 rx = 0.f, ry = 0.f, ahead_threat = 0.f;
     for (S32 cy = cy0 - 2; cy <= cy0 + 2; ++cy)
     {
         for (S32 cx = cx0 - 2; cx <= cx0 + 2; ++cx)
         {
             if (cx < 0 || cy < 0 || cx >= mCells || cy >= mCells) continue;
             if ((F32)mBuilt[(size_t)(cy * mCells + cx)] < BUILT_WEIGHT) continue;
-            const F32 dx = b.mPos.mV[VX] - (o.mV[VX] + ((F32)cx + 0.5f) * CELL_M);
-            const F32 dy = b.mPos.mV[VY] - (o.mV[VY] + ((F32)cy + 0.5f) * CELL_M);
-            const F32 d2 = llmax(16.f, dx * dx + dy * dy);
-            rx += dx / d2;
-            ry += dy / d2;
-            hit = true;
+            const F32 tcx = (o.mV[VX] + ((F32)cx + 0.5f) * CELL_M) - b.mPos.mV[VX];
+            const F32 tcy = (o.mV[VY] + ((F32)cy + 0.5f) * CELL_M) - b.mPos.mV[VY];
+            const F32 d2 = llmax(16.f, tcx * tcx + tcy * tcy);
+            const F32 d = sqrtf(d2);
+            if (d > 28.f) continue;
+            const F32 fwd_dot = (tcx * dir.mV[VX] + tcy * dir.mV[VY]) / d;
+            if (fwd_dot <= 0.f) continue;   // Ignore built cells behind the bird so clearings never bounce it back and forth.
+            const F32 w = fwd_dot / d2;
+            rx -= tcx * w;
+            ry -= tcy * w;
+            ahead_threat = llmax(ahead_threat, fwd_dot * (28.f - d) / 28.f);
         }
     }
-    if (!hit) return;
-    const F32 k = 600.f * dt;   // the same push as wolf_birds.js _keepClear (tested there: none low over a town)
-    b.mVel.mV[VX] += rx * k;
-    b.mVel.mV[VY] += ry * k;
-    if (built(b.mPos)) b.mVel.mV[VZ] += 6.f * dt;
+    const bool in_built = built(b.mPos);
+    if (ahead_threat <= 0.f && !in_built) return;
+    if (ahead_threat > 0.f)
+    {
+        const Kind kind = mFlocks[(size_t)b.mFlock].mKind;
+        const F32 max_turn = (kind == GULL || kind == TERN) ? 1.8f : 2.6f;
+        const F32 lat_push = rx * (-dir.mV[VY]) + ry * dir.mV[VX];
+        const F32 turn_sign = (fabsf(lat_push) > 1e-4f) ? (lat_push >= 0.f ? 1.f : -1.f) : (b.mOrbitDir >= 0.f ? 1.f : -1.f);
+        const F32 ang = turn_sign * max_turn * llmin(1.f, ahead_threat * 2.5f) * dt;
+        const F32 ca = cosf(ang), sa = sinf(ang);
+        const F32 nx = dir.mV[VX] * ca - dir.mV[VY] * sa;
+        const F32 ny = dir.mV[VX] * sa + dir.mV[VY] * ca;
+        const F32 keep_vh = llmax(vh, b.mSpeed * 0.8f);
+        b.mVel.mV[VX] = nx * keep_vh;
+        b.mVel.mV[VY] = ny * keep_vh;
+        const F32 bank = llclamp(atanf(keep_vh * (ang / llmax(dt, 1e-3f)) / BIRD_G_MS2), -1.0f, 1.0f);
+        b.mBank += (bank - b.mBank) * llmin(1.f, dt * 4.f);
+    }
+    if (in_built || ahead_threat > 0.35f) b.mVel.mV[VZ] = llmin(b.mVel.mV[VZ] + 5.f * dt, 3.5f);
 }
 
 void WolfBirds::moveGull(Bird& b, Flock& f, F32 dt)
@@ -1798,10 +1831,7 @@ void WolfBirds::moveGull(Bird& b, Flock& f, F32 dt)
     const F32 ang = atan2f(r.mV[VY], r.mV[VX]) + b.mOrbitDir * 0.6f;   // aim a little round the circle
     LLVector3 aim(c.mV[VX] + cosf(ang) * b.mOrbitR, c.mV[VY] + sinf(ang) * b.mOrbitR, 0.f);
     aim.mV[VZ] = surfaceZ(aim) + b.mAlt;
-    LLVector3 want = aim - b.mPos;
-    want.normVec();
-    want *= b.mSpeed;
-    want.mV[VZ] = llclamp(want.mV[VZ], -1.5f, 1.5f);
+    LLVector3 want = clamp_climb_keep_speed(aim - b.mPos, llclamp((aim.mV[VZ] - b.mPos.mV[VZ]) * 0.25f, -1.5f, 1.5f), b.mSpeed, b.mYaw);
     steer(b, want, 4.f, dt);
     // Glide most of the time; a few beats now and then, and whenever it has to climb.
     if (b.mFlapFor > 0.f) b.mFlapFor -= dt;
@@ -1831,25 +1861,32 @@ void WolfBirds::moveTern(Bird& b, Flock& f, F32 dt)
         }
         LLVector3 aim = b.mWaypoint;
         aim.mV[VZ] = surfaceZ(aim) + b.mAlt + 1.2f * sinf(b.mPhase * 0.08f);
-        LLVector3 want = aim - b.mPos;
-        want.normVec();
-        want *= b.mSpeed;
+        const LLVector3 raw_want = aim - b.mPos;
+        const LLVector3 want = clamp_climb_keep_speed(raw_want, llclamp(raw_want.mV[VZ] * 0.4f, -2.5f, 2.5f), b.mSpeed, b.mYaw);
         steer(b, want, 6.f, dt);
         if (ll_frand() < 0.04f * dt && overWater(b.mPos)) { b.mState = 1; b.mStateFor = frand_range(1.2f, 2.2f); }
         break;
     }
     case 1:   // hover
-        steer(b, LLVector3(0.f, 0.f, 0.f) + flat(b.mVel) * 0.15f, 8.f, dt);
+        steer(b, LLVector3(cosf(b.mYaw) * 0.35f, sinf(b.mYaw) * 0.35f, 0.f), 8.f, dt);
         if (b.mStateFor <= 0.f) b.mState = (ll_frand() < 0.6f) ? 2 : 0;
         break;
     case 2:   // plunge
-        steer(b, LLVector3(flat(b.mVel).mV[VX] * 0.3f, flat(b.mVel).mV[VY] * 0.3f, -7.f), 20.f, dt);
+    {
+        const LLVector3 fh = (flat(b.mVel).lengthSquared() > 0.04f) ? flat(b.mVel) * 0.3f
+                                                                    : LLVector3(cosf(b.mYaw) * 0.35f, sinf(b.mYaw) * 0.35f, 0.f);
+        steer(b, LLVector3(fh.mV[VX], fh.mV[VY], -7.f), 20.f, dt);
         if (b.mPos.mV[VZ] <= surface + 1.6f) { b.mState = 3; b.mStateFor = 2.f; }
         break;
+    }
     default:  // climb away
-        steer(b, LLVector3(b.mVel.mV[VX], b.mVel.mV[VY], 0.f) * 0.5f + LLVector3(0.f, 0.f, 3.f) + flat(f.mCentre - b.mPos) * 0.05f, 8.f, dt);
+    {
+        const LLVector3 fh = (flat(b.mVel).lengthSquared() > 0.04f) ? flat(b.mVel) * 0.5f
+                                                                    : LLVector3(cosf(b.mYaw) * 0.35f, sinf(b.mYaw) * 0.35f, 0.f);
+        steer(b, fh + LLVector3(0.f, 0.f, 3.f) + flat(f.mCentre - b.mPos) * 0.05f, 8.f, dt);
         if (b.mStateFor <= 0.f) b.mState = 0;
         break;
+    }
     }
     b.mFlapFor = 1.f;   // terns flap all the time
 }
@@ -1934,7 +1971,10 @@ void WolfBirds::moveFlocking(Bird& b, Flock& f, S32 index, F32 dt)
     // cruise at its own speed
     const F32 sp = want.length();
     if (sp > 1e-3f) want *= b.mSpeed / sp;
-    if (!f.mRoosting) want.mV[VZ] = llclamp(want.mV[VZ], -3.f, 3.f);
+    if (!f.mRoosting)
+    {
+        want = clamp_climb_keep_speed(want, llclamp(want.mV[VZ], -3.f, 3.f), b.mSpeed, b.mYaw);
+    }
     steer(b, want, starling ? 14.f : 10.f, dt);
 
     // wings: small birds bound (a burst of beats, then a closed-wing glide); starlings beat with short glides
@@ -2412,6 +2452,10 @@ void WolfBirds::buildMesh(S32& verts)
         {
             const F32 cp = cosf(b.mPitch);
             fwd.setVec(cosf(b.mYaw) * cp, sinf(b.mYaw) * cp, -sinf(b.mPitch));
+        }
+        else if (flat(b.mVel).lengthSquared() <= 0.04f)
+        {
+            fwd.setVec(cosf(b.mYaw) * 0.2f, sinf(b.mYaw) * 0.2f, b.mVel.mV[VZ]);
         }
         if (fwd.isExactlyZero()) fwd.setVec(1.f, 0.f, 0.f);
         fwd.normVec();

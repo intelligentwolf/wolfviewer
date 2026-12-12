@@ -80,6 +80,11 @@ public:
     F32             mStartGlow;
     F32             mEndGlow;
     LLColor4U       mGlow;
+    U8              mAtlasCols = 1;
+    U8              mAtlasRows = 1;
+    U8              mAtlasCell = 0;
+    F32             mSpinAngle = 0.f;
+    F32             mSpinRate  = 0.f;
 
 
     static U32      sNextPartID;

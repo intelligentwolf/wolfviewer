@@ -28,6 +28,7 @@
 
 class LLImageRaw;
 class LLVertexBuffer;
+class LLViewerRegion;
 class LLViewerTexture;
 class LLViewerFetchedTexture;
 
@@ -90,6 +91,7 @@ private:
         LLPointer<LLVertexBuffer> mVB;
         U32 mIndices = 0;
         LLVector3d mBuiltOrigin;             // the agent frame origin the vertices are relative to
+        U64 mBuiltCompleteSig = 0;           // connected-region groundComplete signature baked into mVB
         U32 mRegionX = 0, mRegionY = 0;      // the region, grid cells
         U32 mRegionW = 0, mRegionH = 0;      // its size, cells
         LLPointer<LLViewerTexture> mGround;  // the region's own ground textures, baked for this piece (connected regions)
@@ -110,7 +112,7 @@ private:
     void idleBody();
     void jerkProbe(F32 idle_ms);   // <WolfViewer 2026-10-08/> flight smoothness log (WolfJerk), seated only
     void fetch(const PieceKey& key);
-    void buildMesh(const PieceKey& key, Piece& p);
+    void buildMesh(const PieceKey& key, Piece& p, LLViewerRegion* region, U64 complete_sig);
     bool bakeGround(const PieceKey& key, Piece& p);
     LLImageRaw* detailSample(LLViewerFetchedTexture* tex);
     void clearAll();

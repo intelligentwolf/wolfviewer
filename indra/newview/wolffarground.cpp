@@ -183,7 +183,7 @@ void WolfFarGround::refresh()
                 // distance), so the land vanished into the sea until it arrived. The tile lies at the water level, under
                 // the real ground wherever that has come (only land shows: its water is cut away).
                 if (LLViewerRegion* region = connected(handle) ? LLWorld::getInstance()->getRegionFromHandle(handle) : nullptr;
-                    region && groundComplete(region, x, y))
+                    region && isCellGroundComplete(region, x, y))
                 {
                     continue;
                 }
@@ -227,7 +227,7 @@ void WolfFarGround::refresh()
 // llsurface.cpp LLSurface::decompressDCTPatch -> LLSurfacePatch::setHasReceivedData (a patch with heights);
 // llsurfacepatch.cpp ensureVObj (a patch without them draws nothing); llsurface.h findPatch (null = never made, so no
 // heights). The first patch without heights ends the count, so an empty cell costs one look.
-bool WolfFarGround::groundComplete(LLViewerRegion* region, U32 x, U32 y)
+bool WolfFarGround::isCellGroundComplete(LLViewerRegion* region, U32 x, U32 y)
 {
     const U64 handle = to_region_handle(x, y);
     if (mGroundComplete.count(handle))

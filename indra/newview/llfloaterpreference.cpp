@@ -1568,7 +1568,12 @@ void LLFloaterPreference::onClose(bool app_quitting)
     // </FS:Ansariel> [FS Login Panel]
     if (!app_quitting)
     {
-        cancel();
+        cancel({"WolfAdaptiveDrawDistance", "RenderFarClip", "FSDrawDistanceVRAMOptimization", "FSRenderFarClipStepping"});
+        const std::string client_settings = gSavedSettings.getString("ClientSettingsFile");
+        if (!client_settings.empty())
+        {
+            gSavedSettings.saveToFile(client_settings, true);
+        }
     }
 }
 

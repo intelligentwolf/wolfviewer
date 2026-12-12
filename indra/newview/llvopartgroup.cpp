@@ -561,6 +561,27 @@ void LLVOPartGroup::getGeometry(const LLViewerPart& part,
             up.normalize3fast();
             right.normalize3fast();
         }
+        else if (part.mSpinAngle != 0.f || part.mSpinRate != 0.f)
+        {
+            const F32 theta = part.mSpinAngle + part.mSpinRate * part.mLastUpdateTime;
+            const F32 c = cosf(theta);
+            const F32 s = sinf(theta);
+
+            LLVector4a new_right = right;
+            new_right.mul(c);
+            LLVector4a u_sin = up;
+            u_sin.mul(s);
+            new_right.add(u_sin);
+
+            LLVector4a new_up = up;
+            new_up.mul(c);
+            LLVector4a r_sin = right;
+            r_sin.mul(s);
+            new_up.sub(r_sin);
+
+            right = new_right;
+            up = new_up;
+        }
 
         right.mul(0.5f*part.mScale.mV[0]);
         up.mul(0.5f*part.mScale.mV[1]);
@@ -634,6 +655,35 @@ void LLVOPartGroup::getGeometry(S32 idx,
     *colorsp++ = pcolor;
     *colorsp++ = color;
     *colorsp++ = color;
+
+    if (texcoordsp.get())
+    {
+        if (part.mAtlasCols > 1 || part.mAtlasRows > 1)
+        {
+            const S32 cols = llmax(1, (S32)part.mAtlasCols);
+            const S32 rows = llmax(1, (S32)part.mAtlasRows);
+            const S32 cell = (S32)part.mAtlasCell % (cols * rows);
+            const S32 cx = cell % cols;
+            const S32 cy = cell / cols;
+            const F32 pad_u = 0.03f / (F32)cols;
+            const F32 pad_v = 0.03f / (F32)rows;
+            const F32 u0 = (F32)cx / (F32)cols + pad_u;
+            const F32 u1 = (F32)(cx + 1) / (F32)cols - pad_u;
+            const F32 v0 = (F32)cy / (F32)rows + pad_v;
+            const F32 v1 = (F32)(cy + 1) / (F32)rows - pad_v;
+            *texcoordsp++ = LLVector2(u0, v1);
+            *texcoordsp++ = LLVector2(u0, v0);
+            *texcoordsp++ = LLVector2(u1, v1);
+            *texcoordsp++ = LLVector2(u1, v0);
+        }
+        else
+        {
+            *texcoordsp++ = LLVector2(0.f, 1.f);
+            *texcoordsp++ = LLVector2(0.f, 0.f);
+            *texcoordsp++ = LLVector2(1.f, 1.f);
+            *texcoordsp++ = LLVector2(1.f, 0.f);
+        }
+    }
 
     //if (pglow.mV[3] || part.mGlow.mV[3])
     { //only write glow if it is not zero
@@ -838,11 +888,13 @@ void LLParticlePartition::getGeometry(LLSpatialGroup* group)
 
     LLStrider<LLVector4a> verticesp;
     LLStrider<LLVector3> normalsp;
+    LLStrider<LLVector2> texcoordsp;
     LLStrider<LLColor4U> colorsp;
     LLStrider<LLColor4U> emissivep;
 
     buffer->getVertexStrider(verticesp);
     buffer->getNormalStrider(normalsp);
+    buffer->getTexCoord0Strider(texcoordsp);
     buffer->getColorStrider(colorsp);
     buffer->getEmissiveStrider(emissivep);
 
@@ -863,9 +915,9 @@ void LLParticlePartition::getGeometry(LLSpatialGroup* group)
         LLStrider<LLVector3> cur_norm = normalsp + geom_idx;
         LLStrider<LLColor4U> cur_col = colorsp + geom_idx;
         LLStrider<LLColor4U> cur_glow = emissivep + geom_idx;
+        LLStrider<LLVector2> cur_tc = texcoordsp + geom_idx;
 
         // not actually used
-        LLStrider<LLVector2> cur_tc;
         LLStrider<U16> cur_idx;
 
 

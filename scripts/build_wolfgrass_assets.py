@@ -14,6 +14,7 @@ import math
 import struct
 import urllib.request
 import zipfile
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -27,13 +28,13 @@ OUT_DIRS = [
 CACHE_DIR = REPO_ROOT / "build-linux-x86_64" / "_wolfgrass_cache"
 UA = "WolfViewer-AssetBuilder/1.0"
 
-# Verified tuft pixel crop boxes (x0, y0_top, x1, y1_bot) in 1024x1024 grass_medium_01 atlas
+# Cleanly isolated & repacked tuft boxes (x0, y0_top, x1, y1_bot) in 1024x1024 grass_medium_01 Q0/Q1
 TUFT_BOXES = [
-    (203, 760, 448,  898),
-    (605, 760, 812,  898),
-    ( 32, 902, 192, 1022),
-    (252, 902, 506, 1022),
-    (594, 902, 796, 1022),
+    (112, 697, 433,  844),
+    (552, 737, 820,  844),
+    ( 28, 905, 226, 1014),
+    (302, 908, 583, 1014),
+    (712, 881, 947, 1014),
 ]
 
 # Verified crisp isolated wildflower blossom crop boxes in 1024x1024 celandine_01 atlas (0.000 alpha on all 4 borders)
@@ -145,14 +146,177 @@ def compute_tangents(pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, tris: np.
     return tan
 
 
+def _rooted_mask(fg: np.ndarray, seed_y: int | None = None, seed_x: int | None = None, root_rows: int = 8) -> np.ndarray:
+    """Return 8-connected mask of pixels attached to the tuft component and grounded root band."""
+    sh, sw = fg.shape
+    comp = fg
+    if seed_y is not None and seed_x is not None:
+        sy, sx = seed_y, seed_x
+        if not fg[sy, sx]:
+            found = False
+            for dy in range(-5, 6):
+                for dx in range(-5, 6):
+                    ny, nx = sy + dy, sx + dx
+                    if 0 <= ny < sh and 0 <= nx < sw and fg[ny, nx]:
+                        sy, sx = ny, nx
+                        found = True
+                        break
+                if found:
+                    break
+        comp = np.zeros_like(fg)
+        if fg[sy, sx]:
+            q = deque([(sy, sx)])
+            comp[sy, sx] = True
+            while q:
+                ry, rx = q.popleft()
+                for dy in (-1, 0, 1):
+                    ny = ry + dy
+                    if ny < 0 or ny >= sh:
+                        continue
+                    for dx in (-1, 0, 1):
+                        nx = rx + dx
+                        if 0 <= nx < sw and not comp[ny, nx] and fg[ny, nx]:
+                            comp[ny, nx] = True
+                            q.append((ny, nx))
+
+    rooted = np.zeros_like(comp)
+    rq = deque()
+    for ry in range(max(0, sh - root_rows), sh):
+        for rx in np.where(comp[ry])[0]:
+            ix = int(rx)
+            if not rooted[ry, ix]:
+                rooted[ry, ix] = True
+                rq.append((ry, ix))
+    while rq:
+        ry, rx = rq.popleft()
+        for dy in (-1, 0, 1):
+            ny = ry + dy
+            if ny < 0 or ny >= sh:
+                continue
+            for dx in (-1, 0, 1):
+                nx = rx + dx
+                if 0 <= nx < sw and not rooted[ny, nx] and comp[ny, nx]:
+                    rooted[ny, nx] = True
+                    rq.append((ny, nx))
+    return rooted
+
+
+def repack_clean_tufts(d: np.ndarray, n: np.ndarray, a: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Isolate the 5 photographed grass tufts from neighboring foliage/UV-bleed and repack with wide transparent moats."""
+    specs = [
+        (340, 860, 195, 756, 506,  896, 490),  # T0: wide lush tuft; taper right 16px before brown UV-bleed quad
+        (700, 840, 595, 772, 856,  871, 836),  # T1: medium tuft; taper long right single whisker to pointed tip
+        (120, 960,  22, 889, 209,  990, None), # T2: compact arching tuft above 3 vertical bleed pillars
+        (370, 975, 242, 902, 512, 1000, None), # T3: spreading tuft above bottom vertical bleed stripe
+        (690, 970, 588, 880, 811, 1005, None), # T4: tall arching tuft
+    ]
+    placements = [
+        (120,  842),
+        (560,  842),
+        ( 36, 1012),
+        (310, 1012),
+        (720, 1012),
+    ]
+    fg_full = a > 16
+    extracted = []
+    for sx, sy, x0, y0, x1, y_root, right_taper_x in specs:
+        sub_fg = fg_full[y0:y_root, x0:x1]
+        sh, sw = sub_fg.shape
+        rooted = _rooted_mask(sub_fg, sy - y0, sx - x0)
+        sub_a = np.where(rooted, a[y0:y_root, x0:x1], 0).astype(np.float32)
+        if right_taper_x is not None:
+            loc_t0 = right_taper_x - x0
+            for cx in range(max(0, loc_t0), sw):
+                t = 1.0 - (cx - loc_t0 + 1) / max(1.0, float(sw - loc_t0))
+                sub_a[:, cx] *= max(0.0, t * t)
+        sub_a_u8 = np.clip(np.round(sub_a), 0, 255).astype(np.uint8)
+        sub_a_u8 = np.where(_rooted_mask(sub_a_u8 > 16), sub_a_u8, 0)
+        yy, xx = np.where(sub_a_u8 > 0)
+        bx0, by0, bx1, by1 = int(xx.min()), int(yy.min()), int(xx.max()) + 1, sh
+        extracted.append((
+            d[y0 + by0:y0 + by1, x0 + bx0:x0 + bx1].copy(),
+            n[y0 + by0:y0 + by1, x0 + bx0:x0 + bx1].copy(),
+            sub_a_u8[by0:by1, bx0:bx1].copy(),
+        ))
+
+    d_out = d.copy()
+    n_out = n.copy()
+    a_out = a.copy()
+    # Lower tuft band (682..1024) is unused by glTF meshes 3/4/5 (max_uv_y=674.7) or BLADE_STRIP_BOX (y<=480)
+    a_out[682:1024, :] = 0
+    n_out[682:1024, :] = np.array([128.0, 128.0, 255.0], dtype=n.dtype)
+
+    for idx, ((sub_d, sub_n, sub_a), (dx, dy_root)) in enumerate(zip(extracted, placements)):
+        h, w = sub_a.shape
+        dy0 = dy_root - h
+        d_out[dy0:dy_root, dx:dx + w] = sub_d
+        n_out[dy0:dy_root, dx:dx + w] = sub_n
+        a_out[dy0:dy_root, dx:dx + w] = sub_a
+        # Extrude root row downward 6 texels so bilinear/mipmap sampling at v_root stays grounded
+        bleed_end = min(1024, dy_root + 6)
+        d_out[dy_root:bleed_end, dx:dx + w] = sub_d[-1:, :, :]
+        n_out[dy_root:bleed_end, dx:dx + w] = sub_n[-1:, :, :]
+        a_out[dy_root:bleed_end, dx:dx + w] = sub_a[-1:, :]
+
+        expected_box = (dx - 8, dy0 - 8, dx + w + 8, dy_root + 2)
+        assert expected_box == TUFT_BOXES[idx], f"TUFT_BOX[{idx}] mismatch: {expected_box} != {TUFT_BOXES[idx]}"
+
+    return d_out, n_out, a_out
+
+
+def isolate_celandine_sprites(a: np.ndarray) -> np.ndarray:
+    """Zero unused foliage in Q3 outside STEM_BOX and the centered connected blossoms in BLOSSOM_BOXES."""
+    a_clean = np.zeros_like(a)
+    sx0, sy0, sx1, sy1 = STEM_BOX
+    a_clean[max(0, sy0 - 4):min(1024, sy1 + 4), max(0, sx0 - 4):min(1024, sx1 + 4)] = \
+        a[max(0, sy0 - 4):min(1024, sy1 + 4), max(0, sx0 - 4):min(1024, sx1 + 4)]
+
+    for bx0, by0, bx1, by1 in BLOSSOM_BOXES:
+        sub = a[by0:by1, bx0:bx1]
+        fg = sub > 16
+        sh, sw = fg.shape
+        cy, cx = sh // 2, sw // 2
+        if not fg[cy, cx]:
+            found = False
+            for r in range(1, 12):
+                for dy in range(-r, r + 1):
+                    for dx in range(-r, r + 1):
+                        ny, nx = cy + dy, cx + dx
+                        if 0 <= ny < sh and 0 <= nx < sw and fg[ny, nx]:
+                            cy, cx = ny, nx
+                            found = True
+                            break
+                    if found:
+                        break
+                if found:
+                    break
+        comp = np.zeros_like(fg)
+        if fg[cy, cx]:
+            q = deque([(cy, cx)])
+            comp[cy, cx] = True
+            while q:
+                ry, rx = q.popleft()
+                for dy in (-1, 0, 1):
+                    ny = ry + dy
+                    if ny < 0 or ny >= sh:
+                        continue
+                    for dx in (-1, 0, 1):
+                        nx = rx + dx
+                        if 0 <= nx < sw and not comp[ny, nx] and fg[ny, nx]:
+                            comp[ny, nx] = True
+                            q.append((ny, nx))
+        a_clean[by0:by1, bx0:bx1] = np.where(comp, sub, 0)
+    return a_clean
+
+
 def build_tuft_rosette(box: tuple, qx: int, qy_top: int, group_id: int) -> dict:
     """
     Build a 3-plane crossed 3D curving grass tuft rosette (36 verts, 36 tris)
     mapped cleanly to one real studio-photographed Poly Haven tuft crop box.
     """
     x0, y0, x1, y1 = box
-    pad_u = 3.0 / 1024.0
-    pad_v = 3.0 / 1024.0
+    pad_u = 2.0 / 1024.0
+    pad_v = 2.0 / 1024.0
     u_loc0 = max(0.002, x0 / 1024.0 + pad_u)
     u_loc1 = min(0.998, x1 / 1024.0 - pad_u)
     v_top_g = max(0.002, y0 / 1024.0 + pad_v)
@@ -164,7 +328,8 @@ def build_tuft_rosette(box: tuple, qx: int, qy_top: int, group_id: int) -> dict:
     v_tip  = ((1 - qy_top) + (1.0 - v_top_g)) * 0.5
 
     pos_list, nrm_list, uv_list, tris_list = [], [], [], []
-    w_half = 1.05
+    aspect = (x1 - x0) / max(1.0, float(y1 - y0))
+    w_half = 1.05 * float(np.clip(aspect / 2.20, 0.82, 1.22))
     u_cols = (0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0)
     v_rows = (0.0, 0.5, 1.0)
 
@@ -473,6 +638,54 @@ def process_gltf_mesh(gltf: dict, bin_bytes: bytes, mesh_idx: int, qx: int, qy_t
     max_z = float(pos[:, 2].max())
     nat_h = max(1e-4, max_z - min_z)
     pos[:, 2] -= min_z
+
+    # Prune unrooted floating scan debris clusters and seat near-ground perimeter blades on z=0
+    nv_raw = len(pos)
+    adj = [set() for _ in range(nv_raw)]
+    for i0, i1, i2 in tris:
+        a_i, b_i, c_i = int(i0), int(i1), int(i2)
+        adj[a_i].update((b_i, c_i))
+        adj[b_i].update((a_i, c_i))
+        adj[c_i].update((a_i, b_i))
+    dists = np.linalg.norm(pos[:, None, :] - pos[None, :, :], axis=-1)
+    ni, nj = np.where(dists < 0.006)
+    for ii, jj in zip(ni, nj):
+        if ii != jj:
+            adj[int(ii)].add(int(jj))
+
+    seen = [False] * nv_raw
+    keep_v = np.zeros(nv_raw, dtype=bool)
+    for v in range(nv_raw):
+        if seen[v]:
+            continue
+        stack = [v]
+        seen[v] = True
+        comp = []
+        while stack:
+            u = stack.pop()
+            comp.append(u)
+            for nb in adj[u]:
+                if not seen[nb]:
+                    seen[nb] = True
+                    stack.append(nb)
+        c_min_z = float(pos[comp, 2].min())
+        if c_min_z <= 0.06 * nat_h:
+            if c_min_z > 0.002:
+                pos[comp, 2] -= c_min_z
+            keep_v[comp] = True
+
+    if not np.all(keep_v):
+        old_to_new = np.full(nv_raw, -1, dtype=np.int64)
+        kept_idx = np.flatnonzero(keep_v)
+        old_to_new[kept_idx] = np.arange(len(kept_idx), dtype=np.int64)
+        pos = pos[kept_idx]
+        raw_n = raw_n[kept_idx]
+        uv_g = uv_g[kept_idx]
+        tri_mask = keep_v[tris[:, 0]] & keep_v[tris[:, 1]] & keep_v[tris[:, 2]]
+        tris = old_to_new[tris[tri_mask]]
+        nat_h = max(1e-4, float(pos[:, 2].max() - pos[:, 2].min()))
+        pos[:, 2] -= float(pos[:, 2].min())
+
     root_mask = pos[:, 2] < 0.18 * nat_h
     cx = float(pos[root_mask, 0].mean()) if np.any(root_mask) else float(pos[:, 0].mean())
     cy = float(pos[root_mask, 1].mean()) if np.any(root_mask) else float(pos[:, 1].mean())
@@ -531,6 +744,10 @@ def main():
 
         d = np.clip(color_fn(d, a), 0.0, 255.0).astype(np.uint8)
         if alpha_path is not None:
+            if (qx, qy_top) in ((0, 0), (1, 0)):
+                d, n, a = repack_clean_tufts(d, n, a)
+            elif (qx, qy_top) == (1, 1):
+                a = isolate_celandine_sprites(a)
             opaque_mean = d[a > 128].mean(axis=0).round(1)
             print(f"  quad ({qx},{qy_top}) {name}: opaque_mean={opaque_mean.tolist()} pct_opaque={(a > 128).mean() * 100:.1f}%")
             d = dilate_rgb(d, a, fallback_rgb, passes=12)

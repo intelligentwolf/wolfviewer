@@ -139,6 +139,8 @@ public:
     U8   mDiffuseAlphaMode = 0;
     U8   mBump = 0;
     U8   mShiny = 0;
+    LLUUID mWolfDynRootId;
+    U8 mWolfSnowMode = 0; // 0 = static/rigged, 1 = moving world object, 2 = non-rigged attachment
     bool mFullbright = false;
     bool mHasGlow = false;
 

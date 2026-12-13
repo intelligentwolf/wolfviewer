@@ -613,7 +613,8 @@ LLSD HttpCoroRawHandler::handleSuccess(LLCore::HttpResponse * response, LLCore::
 LLSD HttpCoroRawHandler::parseBody(LLCore::HttpResponse *response, bool &success) const
 {
     success = true;
-    return LLSD();
+    LLCore::HttpStatus status = response->getStatus();
+    return handleSuccess(response, status);
 }
 
 //========================================================================

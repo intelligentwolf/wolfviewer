@@ -4087,6 +4087,12 @@ public:
                     return false;
                 }
 
+                if (LLVOVolume::sWolfRoofProbeStaticOnly &&
+                    (drawable->isActive() || drawable->isState(LLDrawable::ANIMATED_CHILD)))
+                {
+                    return false;
+                }
+
                 LLVector4a intersection;
                 bool skip_check = false;
                 if (vobj->isAvatar())

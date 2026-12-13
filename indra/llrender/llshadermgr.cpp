@@ -602,6 +602,14 @@ namespace
                 "#endif\n"
                 "uniform vec3 wolf_region_origin;\n"
                 "uniform mat4 wolf_inv_view;\n"
+                "#ifndef WOLF_INV_MODELVIEW_DEFINED\n"
+                "uniform mat4 inv_modelview;\n"
+                "#define WOLF_INV_MODELVIEW_DEFINED 1\n"
+                "#endif\n"
+                "uniform vec4 wolf_obj_snow_u;\n"
+                "uniform vec4 wolf_obj_snow_v;\n"
+                "uniform vec4 wolf_obj_snow_up;\n"
+                "uniform vec4 wolf_obj_snow_cfg;\n"
                 "float wolfHash12I(ivec2 p) { return 0.0; }\n"
                 "float wolfHash13I(ivec3 p) { return 0.0; }\n"
                 "float wolfSnowNoise(vec2 p) { return 0.0; }\n"
@@ -609,6 +617,9 @@ namespace
                 "float wolfSnowSparkle(vec3 region_pos, vec3 view_pos) { return 0.0; }\n"
                 "float wolfShelterCellOpen(vec2 texelCoord, float worldZ) { return 1.0; }\n"
                 "float wolfShelterOpenAt(vec3 region_pos) { return 1.0; }\n"
+                "vec3 wolfObjectLocalSurfPos(vec3 view_pos) { return vec3(0.0); }\n"
+                "float wolfDynShelterCellOpen(vec2 texelCoord, float localH) { return 1.0; }\n"
+                "float wolfDynShelterOpenAt(vec3 localSurfPos) { return 1.0; }\n"
                 "float wolfSnowCoverWeight(vec3 region_pos, float world_up, vec2 noise_offset) { return 0.0; }\n"
                 "float wolfSnowCoverView(vec3 view_pos, vec3 view_norm) { return 0.0; }\n"
                 "void wolfRainSurface(vec3 region_pos, float world_up, float ao_val, float snow_cover, float view_dist, out float wet_damp, out float puddle_mask, out vec2 ripple_slope, out vec2 puddle_fx) { wet_damp = 0.0; puddle_mask = 0.0; ripple_slope = vec2(0.0); puddle_fx = vec2(0.0); }\n"
@@ -655,6 +666,7 @@ namespace
             out_text =
                 "vec3 wolfAuroraRadiance(vec3 dir, out float scotopic) { scotopic = 0.0; return vec3(0.0); }\n"
                 "vec3 wolfAuroraRadiance(vec3 dir) { return vec3(0.0); }\n"
+                "vec3 wolfAuroraPhysical(vec3 dir, vec3 transmittance) { return vec3(0.0); }\n"
                 "vec3 wolfAuroraDisplay(vec3 dir) { return vec3(0.0); }\n";
             return true;
         }

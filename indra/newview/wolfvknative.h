@@ -61,6 +61,9 @@ namespace WolfVkNative
     // Called at end of main-loop frame when display did not call present() (e.g. minimized / unshown frame).
     void endUnshownFrame();
 
+    // Flush any open recording and wait for retired Vulkan resources (e.g. released render targets) to free memory.
+    void flushReleasedResources();
+
     // Submit any open snapshot frame and read back the bound LLRenderTarget (or window target if none is bound).
     // Color readbacks return tightly packed 4-byte RGBA/BGRA pixels in OpenGL bottom-up row order (out_bgra true
     // when BGRA); depth readbacks return tightly packed 32-bit floats in OpenGL bottom-up row order.

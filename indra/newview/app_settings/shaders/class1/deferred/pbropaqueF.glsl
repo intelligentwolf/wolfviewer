@@ -65,7 +65,10 @@ vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
 uniform mat3 normal_matrix;
 
+#ifndef WOLF_INV_MODELVIEW_DEFINED
 uniform mat4 inv_modelview;
+#define WOLF_INV_MODELVIEW_DEFINED 1
+#endif
 #if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
 #wolf_include "deferred/wolfSnowDetailF.glsl"

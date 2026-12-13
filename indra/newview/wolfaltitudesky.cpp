@@ -149,6 +149,16 @@ F32 WolfAltitudeSky::horizonSeaHeight()
 
 bool WolfAltitudeSky::cloudDeck(CloudDeck& out)
 {
+    static bool sCheckedDefaultOffMigration = false;
+    if (!sCheckedDefaultOffMigration)
+    {
+        sCheckedDefaultOffMigration = true;
+        if (!gSavedSettings.getBOOL("WolfViewerFlyCloudsDefaultOffV1"))
+        {
+            gSavedSettings.setBOOL("WolfViewerFlyCloudsDefaultOffV1", true);
+            gSavedSettings.setBOOL("WolfViewerFlyClouds", false);
+        }
+    }
     static LLCachedControl<bool> on(gSavedSettings, "WolfViewerFlyClouds", false);   // <WolfViewer 2026-10-11/> off by default - Paul: "get rid of that horrible bright cloud"
     if (!on || !WolfGrid::showsWolfRegion() || !WolfWeather::instanceExists() || !WolfWeather::enabled())
     {

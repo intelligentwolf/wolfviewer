@@ -1594,6 +1594,13 @@ namespace
             return true;
         }
 
+        bool hasValidImage(U32 name) const override
+        {
+            if (name == 0) return false;
+            WolfVkImage* img = find(name);
+            return img && img->isValid() && img->view() != VK_NULL_HANDLE;
+        }
+
         WolfVkImage* find(U32 name) const
         {
             const Slot* slot = findSlot(name);
@@ -5197,6 +5204,19 @@ void endUnshownFrame()
     sDrawsLastFrame = sDrawsThisFrame;
     sDrawsThisFrame = 0;
     sUniforms.forgetBound();
+}
+
+void flushReleasedResources()
+{
+    if (!sActive || !sDevice.hasDevice() || sDevice.hung()) return;
+    if (sFrameOpen)
+    {
+        endUnshownFrame();
+    }
+    if (!sDevice.hung())
+    {
+        sDevice.waitIdleAndFlushDeferred();
+    }
 }
 
 bool readSnapshotTarget(bool depth, std::vector<U8>& out_bytes, U32& out_width, U32& out_height, bool& out_bgra)

@@ -172,8 +172,8 @@ namespace
 
     // Source: wolf_aurora.js QUALITY - the table's size (square, the stereographic hemisphere), the
     // march's steps and the frames a pass over the table takes, per graphics level (RenderQualityPerformance 0..6)
-    const S32 QUALITY[7][3] = { { 384, 14, 4 }, { 448, 16, 6 }, { 512, 16, 8 }, { 576, 18, 8 }, { 640, 18, 12 }, { 768, 20, 16 }, { 896, 22, 20 } };
-    constexpr F32 ACCUMULATE = 0.5f;      // Source: wolf_aurora.js ACCUMULATE - the moving average's weight for a new march
+    const S32 QUALITY[7][3] = { { 384, 28, 4 }, { 448, 32, 6 }, { 512, 36, 8 }, { 576, 40, 8 }, { 640, 44, 10 }, { 768, 48, 12 }, { 896, 56, 12 } };
+    constexpr F32 ACCUMULATE = 0.25f;      // Source: wolf_aurora.js ACCUMULATE - the moving average's weight for a new march
 
     F64 clampd(F64 x, F64 a, F64 b) { return x < a ? a : (x > b ? b : x); }
     F64 nodeAlt(S32 i) { const F64 x = (F64)i / (NODES - 1); return 80.0 + 320.0 * x * x; }

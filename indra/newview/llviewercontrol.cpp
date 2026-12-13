@@ -272,6 +272,11 @@ bool handleSetShaderChanged(const LLSD& newvalue)
         LLPipeline::refreshCachedSettings();
     }
 
+    if (LLViewerShaderMgr::sSkipReload)
+    {
+        return true;
+    }
+
     // else, leave terrain detail as is
     // [WolfViewer 2026-10-15] wolfdisplay (Intel Alder Lake-N) 10-15: choosing High changed a dozen settings, each one a
     // full shader reload of 20-30 s on the main thread - minutes frozen, until the region dropped the agent ("You have been
@@ -326,9 +331,12 @@ bool handleRenderTransparentWaterChanged(const LLSD& newvalue)
     if (gPipeline.isInit())
     {
         gPipeline.updateRenderTransparentWater();
-        gPipeline.releaseGLBuffers();
-        gPipeline.createGLBuffers();
-        LLViewerShaderMgr::instance()->setShaders();
+        if (!LLViewerShaderMgr::sSkipReload)
+        {
+            gPipeline.releaseGLBuffers();
+            gPipeline.createGLBuffers();
+            LLViewerShaderMgr::instance()->setShaders();
+        }
     }
     LLWorld::getInstance()->updateWaterObjects();
     return true;
@@ -349,7 +357,7 @@ static bool handleWindowResized(const LLSD& newvalue)
 
 static bool handleReleaseGLBufferChanged(const LLSD& newvalue)
 {
-    if (gPipeline.isInit())
+    if (gPipeline.isInit() && !LLViewerShaderMgr::sSkipReload)
     {
         gPipeline.releaseGLBuffers();
         gPipeline.createGLBuffers();
@@ -378,7 +386,7 @@ static bool handleEnableHDR(const LLSD& newvalue)
 
 static bool handleLUTBufferChanged(const LLSD& newvalue)
 {
-    if (gPipeline.isInit())
+    if (gPipeline.isInit() && !LLViewerShaderMgr::sSkipReload)
     {
         gPipeline.releaseLUTBuffers();
         gPipeline.createLUTBuffers();
@@ -592,9 +600,12 @@ static bool handleReflectionProbeDetailChanged(const LLSD& newvalue)
         LLPipeline::refreshCachedSettings();
         gPipeline.mReflectionMapManager.reset();
         gPipeline.mHeroProbeManager.reset();
-        gPipeline.releaseGLBuffers();
-        gPipeline.createGLBuffers();
-        LLViewerShaderMgr::instance()->setShaders();
+        if (!LLViewerShaderMgr::sSkipReload)
+        {
+            gPipeline.releaseGLBuffers();
+            gPipeline.createGLBuffers();
+            LLViewerShaderMgr::instance()->setShaders();
+        }
     }
     return true;
 }
@@ -622,8 +633,11 @@ static bool handleHeroProbeResolutionChanged(const LLSD &newvalue)
     {
         LLPipeline::refreshCachedSettings();
         gPipeline.mHeroProbeManager.reset();
-        gPipeline.releaseGLBuffers();
-        gPipeline.createGLBuffers();
+        if (!LLViewerShaderMgr::sSkipReload)
+        {
+            gPipeline.releaseGLBuffers();
+            gPipeline.createGLBuffers();
+        }
     }
     return true;
 }

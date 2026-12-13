@@ -73,6 +73,9 @@ namespace WolfVkBridge
     // deferred destructions) as a shown one does.
     void endUnshownFrame();
 
+    // Submit any open recording and drain deferred Vulkan resource destructions after releasing render targets.
+    void flushReleasedResources();
+
     // Called from render_ui() after renderFinalize(), where the finished world (no HUD, no UI) is in the default
     // framebuffer: in Vulkan mode the world layer is read back and GL's colour is cleared so the UI lands on a
     // transparent layer of its own.

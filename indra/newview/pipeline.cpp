@@ -978,6 +978,7 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
         ret = FBO_FAILURE;
 
         releaseScreenBuffers();
+        WolfVkBridge::flushReleasedResources();
 
         //reduce resolution
         while (resY > 0 && resX > 0)
@@ -988,6 +989,7 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
                 return FBO_SUCCESS_LOWRES;
             }
             releaseScreenBuffers();
+            WolfVkBridge::flushReleasedResources();
 
             resX /= 2;
             if (allocateScreenBufferInternal(resX, resY))
@@ -995,6 +997,7 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
                 return FBO_SUCCESS_LOWRES;
             }
             releaseScreenBuffers();
+            WolfVkBridge::flushReleasedResources();
         }
 
         LL_WARNS() << "Unable to allocate screen buffer at any resolution!" << LL_ENDL;
@@ -1124,12 +1127,12 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
         }
 
         //water reflection texture (always needed as scratch space whether or not transparent water is enabled)
-        mWaterDis.allocate(resX, resY, screenFormat, true);
+        if (!mWaterDis.allocate(resX, resY, screenFormat, true)) return false;
 
         if(RenderScreenSpaceReflections)
         {
             LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("SSRBuffer"); // <FS:Beq/> improve Tracy scoping 
-            mSceneMap.allocate(resX, resY, screenFormat, true);
+            if (!mSceneMap.allocate(resX, resY, screenFormat, true)) return false;
         }
         else
         {
@@ -1137,17 +1140,15 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
         }
 
         {LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("mPostMapBuffer"); // <FS:Beq/> improve Tracy scoping 
-        mPostPingMap.allocate(resX, resY, GL_RGBA);
-        mPostPongMap.allocate(resX, resY, GL_RGBA);
+        if (!mPostPingMap.allocate(resX, resY, GL_RGBA)) return false;
+        if (!mPostPongMap.allocate(resX, resY, GL_RGBA)) return false;
         } // <FS:Beq/> improve Tracy scoping 
         // The water exclusion mask needs its own depth buffer so we can take care of the problem of multiple water planes.
         // Should we ever make water not just a plane, it also aids with that as well as the water planes will be rendered into the mask.
         // Why do we do this? Because it saves us some janky logic in the exclusion shader when we generate the mask.
         // Regardless, this should always only be an R8 texture unless we choose to start having multiple kinds of exclusion that 8 bits can't handle.
         // - Geenz 2025-02-06
-        bool success = mWaterExclusionMask.allocate(resX, resY, GL_R8, true);
-
-        assert(success);
+        if (!mWaterExclusionMask.allocate(resX, resY, GL_R8, true)) return false;
 
         // used to scale down textures
         // See LLViwerTextureList::updateImagesCreateTextures and LLImageGL::scaleDown
@@ -1482,6 +1483,8 @@ void LLPipeline::releaseGLBuffers()
 
     gBumpImageList.destroyGL();
     LLVOAvatar::resetImpostors();
+
+    WolfVkBridge::flushReleasedResources();
 }
 
 void LLPipeline::releaseLUTBuffers()
@@ -1521,6 +1524,14 @@ void LLPipeline::releaseScreenBuffers()
     mHeroProbeRT.deferredLight.release();
 
     mPreviewScreen.release(); // <FS:Beq/> dedicated preview target
+
+    mFXAAMap.release();
+    mSMAABlendBuffer.release();
+    mWaterDis.release();
+    mSceneMap.release();
+    mPostPingMap.release();
+    mPostPongMap.release();
+    mWaterExclusionMask.release();
 }
 
 void LLPipeline::releaseSunShadowTarget(U32 index)
@@ -8653,6 +8664,7 @@ void LLPipeline::gammaCorrect(LLRenderTarget* src, LLRenderTarget* dst)
 // from the camera basis, the strength from the sun's elevation and the camera's depth
 // below the surface under the EEP fog density, and the chop cascade of the spectral ocean
 // breaks the beams up where it is running. Source: wolfstorm/js/rendering/underwater_rays.js.
+#include "wolfeepreference.h"
 #include "wolfoceanfft.h"
 // <WolfViewer 2026-10-07> THE CLOUD LAYER TO FLY THROUGH (wolfaltitudesky.h cloudDeck,
 // deferred/wolfCloudDeckF.glsl). Two steps, because mRT->screen shares its depth buffer with
@@ -8679,13 +8691,18 @@ void LLPipeline::wolfCloudDeck()
     }
     LL_PROFILE_GPU_ZONE("wolf cloud deck");
     LLViewerCamera* cam = LLViewerCamera::getInstance();
-    LLVector3 light = env.getLightDirection();
-    light.normalize();
-    const bool sun = env.getIsSunUp();
-    static LLCachedControl<F32> sunlight_scale(gSavedSettings, "RenderSkySunlightScale", 1.5f);
-    static LLCachedControl<F32> ambient_scale(gSavedSettings, "RenderSkyAmbientScale", 1.5f);
-    const LLColor3 sun_col = linearColor3(sun ? psky->getSunlightColor() : psky->getMoonlightColor() * 0.7f) * (F32)sunlight_scale;
-    const LLColor3 amb_col = linearColor3(LLColor3(psky->getTotalAmbient())) * (F32)ambient_scale;
+    const bool sun_up = psky->getIsSunUp();
+    const bool moon_up = psky->getIsMoonUp();
+    LLVector3 light = sun_up ? env.getSunDirection() : (moon_up ? env.getMoonDirection() : LLVector3(0.f, 0.f, -1.f));
+    if (light.normalize() < 1e-4f)
+    {
+        light.set(0.f, 0.f, -1.f);
+    }
+    // [Ticket #1327] Match the stock EEP deferred scene's linear lighting (WolfEepReference::surfaceLights:
+    // attenuated through LL's air, normalised in classic mode, zero direct light when neither body is up,
+    // and ambient in mRT->screen's linear units instead of raw 0..3 getSunlightColor/getTotalAmbient).
+    LLColor3 sun_col, amb_col;
+    WolfEepReference::surfaceLights(psky, sun_col, amb_col);
     const LLVector3d origin = gAgent.getPosGlobalFromAgent(LLVector3::zero);
     const F32 t = gFrameTimeSeconds;
 

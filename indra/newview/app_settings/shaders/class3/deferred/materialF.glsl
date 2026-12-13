@@ -55,7 +55,10 @@ void mirrorClip(vec3 pos);
 vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
 #if (DIFFUSE_ALPHA_MODE != DIFFUSE_ALPHA_MODE_BLEND) && !defined(IS_HUD)
+#ifndef WOLF_INV_MODELVIEW_DEFINED
 uniform mat4 inv_modelview;
+#define WOLF_INV_MODELVIEW_DEFINED 1
+#endif
 #if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
 #wolf_include "deferred/wolfSnowDetailF.glsl"

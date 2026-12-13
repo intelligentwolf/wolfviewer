@@ -298,6 +298,8 @@ namespace
     // GRASS: open, flat, unbuilt land, above the shore (chosen: 1 m over the water plane, and at most 10 degrees).
     constexpr F32 GRASS_ABOVE_WATER_M = 1.f;
     constexpr F32 GRASS_MAX_SLOPE = 0.18f;  // tan 10 degrees
+    constexpr F32 HILL_MAX_SLOPE = 0.48f;        // ~25.6 deg alpine meadows & slopes for mountain-encounter landing
+    constexpr F32 CLIFF_LEDGE_MAX_SLOPE = 0.42f; // ~22.8 deg coastal ledges & slopes for gulls
     constexpr F32 PATCH_R_M = 5.f;          // a feeding flock spreads over this radius (chosen: a few metres, as seen in town)
     //
     // DOWN: what they do there. House sparrows feeding: "head-up and pecking events was 26.40 +- 2.95 and 54.20 +- 5.35 ...
@@ -544,6 +546,8 @@ void WolfBirds::reset()
     mFlocks.clear();
     mPerches.clear();   // [BIRDS LANDING/]
     mThreats.clear();
+    mCellTop.clear();
+    mCellTopScan.clear();
     mNextDirect = 0.0;
     mNextFlyBy = 0.0;   // [WILDLIFE SHOWS 2026-11-21/] the first fly-by comes soon after a teleport
 }
@@ -559,6 +563,38 @@ F32 WolfBirds::surfaceZ(const LLVector3& agent) const
     const F32 land = LLWorld::getInstance()->resolveLandHeightAgent(agent);
     LLViewerRegion* r = LLWorld::getInstance()->getRegionFromPosAgent(agent);
     return r ? llmax(land, r->getWaterHeight()) : land;
+}
+
+F32 WolfBirds::obstacleZ(const LLVector3& agent) const
+{
+    F32 z = surfaceZ(agent);
+    LLViewerRegion* r = gAgent.getRegion();
+    if (!r || !mHaveBuilt || mCells <= 0 || (S32)mCellTop.size() != mCells * mCells) return z;
+    const LLVector3 o = r->getOriginAgent();
+    const S32 cx = (S32)floorf((agent.mV[VX] - o.mV[VX]) / CELL_M);
+    const S32 cy = (S32)floorf((agent.mV[VY] - o.mV[VY]) / CELL_M);
+    if (cx < 0 || cy < 0 || cx >= mCells || cy >= mCells) return z;
+    const F32 top_rel = mCellTop[(size_t)(cy * mCells + cx)];
+    if (top_rel > -1e5f) z = llmax(z, o.mV[VZ] + top_rel);
+    return z;
+}
+
+F32 WolfBirds::pathRidgeZ(const LLVector3& from, const LLVector3& to, F32 max_look_m) const
+{
+    F32 z = obstacleZ(from);
+    LLVector3 d = flat(to - from);
+    const F32 len = d.length();
+    if (len > 0.5f)
+    {
+        d /= len;
+        const F32 reach = llmin(len, max_look_m);
+        for (S32 k = 1; k <= 5; ++k)
+        {
+            const F32 s = reach * (0.2f * (F32)k);
+            z = llmax(z, obstacleZ(from + d * s));
+        }
+    }
+    return z;
 }
 
 bool WolfBirds::overWater(const LLVector3& agent) const
@@ -602,6 +638,7 @@ void WolfBirds::scanBuilds(LLViewerRegion* region, F64 now)
         if (now < mNextScan) return;
         mCells = llclamp((S32)ceilf(region->getWidth() / CELL_M), 1, MAX_CELLS);
         mBuiltScan.assign((size_t)(mCells * mCells), 0);
+        mCellTopScan.assign((size_t)(mCells * mCells), -1e6f);
         mPerchCandsScan.clear();   // [BIRDS LANDING/]
         mScanIndex = 0;
     }
@@ -622,20 +659,48 @@ void WolfBirds::scanBuilds(LLViewerRegion* region, F64 now)
         const S32 cy = (S32)floorf((p.mV[VY] - o.mV[VY]) / CELL_M);
         if (cx < 0 || cy < 0 || cx >= mCells || cy >= mCells) continue;
         const LLVector3 s = obj->getScale();
+        const LLQuaternion q = obj->getRotationRegion();
+        const LLVector3 ax = LLVector3(1.f, 0.f, 0.f) * q;
+        const LLVector3 ay = LLVector3(0.f, 1.f, 0.f) * q;
+        const LLVector3 az = LLVector3(0.f, 0.f, 1.f) * q;
+        const F32 hx = 0.5f * (fabsf(ax.mV[VX]) * s.mV[VX] + fabsf(ay.mV[VX]) * s.mV[VY] + fabsf(az.mV[VX]) * s.mV[VZ]);
+        const F32 hy = 0.5f * (fabsf(ax.mV[VY]) * s.mV[VX] + fabsf(ay.mV[VY]) * s.mV[VY] + fabsf(az.mV[VY]) * s.mV[VZ]);
+        const F32 hz = 0.5f * (fabsf(ax.mV[VZ]) * s.mV[VX] + fabsf(ay.mV[VZ]) * s.mV[VY] + fabsf(az.mV[VZ]) * s.mV[VZ]);
         const F32 w = 1.f + llmax(s.mV[VX], llmax(s.mV[VY], s.mV[VZ])) / 8.f;
         U16& c = mBuiltScan[(size_t)(cy * mCells + cx)];
         c = (U16)llmin(60000.f, (F32)c + w);
+        const F32 top = p.mV[VZ] + hz;
+        if (top - ground >= 2.5f && top - ground <= SKYBOX_ABOVE_M)
+        {
+            const F32 top_rel = top - o.mV[VZ];
+            const S32 x0 = llmax(0, llmax(cx - 8, (S32)floorf((p.mV[VX] - hx - o.mV[VX]) / CELL_M)));
+            const S32 x1 = llmin(mCells - 1, llmin(cx + 8, (S32)floorf((p.mV[VX] + hx - o.mV[VX]) / CELL_M)));
+            const S32 y0 = llmax(0, llmax(cy - 8, (S32)floorf((p.mV[VY] - hy - o.mV[VY]) / CELL_M)));
+            const S32 y1 = llmin(mCells - 1, llmin(cy + 8, (S32)floorf((p.mV[VY] + hy - o.mV[VY]) / CELL_M)));
+            const bool spread_built = (llmax(hx, hy) * 2.f >= CELL_M && hz >= 2.0f);
+            for (S32 iy = y0; iy <= y1; ++iy)
+            {
+                for (S32 ix = x0; ix <= x1; ++ix)
+                {
+                    F32& cell_top = mCellTopScan[(size_t)(iy * mCells + ix)];
+                    if (top_rel > cell_top) cell_top = top_rel;
+                    if (spread_built && (ix != cx || iy != cy))
+                    {
+                        U16& cc = mBuiltScan[(size_t)(iy * mCells + ix)];
+                        cc = (U16)llmin(60000.f, (F32)cc + w);
+                    }
+                }
+            }
+        }
         // [BIRDS LANDING 2026-11-02] a prim whose top could be a perch, near enough to the camera for a gull to use: one
-        // to aim a perch ray at (seekPerch). Its top from its largest side, as the rotation is not known here; the ray finds
-        // the real surface.
-        const F32 top = p.mV[VZ] + 0.5f * llmax(s.mV[VX], llmax(s.mV[VY], s.mV[VZ]));
+        // to aim a perch ray at (seekPerch).
         if ((S32)mPerchCandsScan.size() < MAX_PERCH_CANDIDATES && top - ground >= PERCH_MIN_M && top - ground <= PERCH_MAX_M
             && flat(p - cam).length() <= perch_reach)
         {
             PerchCandidate pc;
             pc.mRegionPos = p - o;
-            pc.mHalfX = 0.5f * s.mV[VX];
-            pc.mHalfY = 0.5f * s.mV[VY];
+            pc.mHalfX = hx;
+            pc.mHalfY = hy;
             pc.mTop = top - o.mV[VZ];
             mPerchCandsScan.push_back(pc);
         }
@@ -645,6 +710,7 @@ void WolfBirds::scanBuilds(LLViewerRegion* region, F64 now)
     {
         mPerchCands.swap(mPerchCandsScan);   // [BIRDS LANDING/]
         mBuilt.swap(mBuiltScan);
+        mCellTop.swap(mCellTopScan);
         mHaveBuilt = true;
         mScanIndex = -1;
         mNextScan = now + SCAN_SECS;
@@ -928,6 +994,7 @@ bool WolfBirds::flyBy(LLViewerRegion* region, S32 count, F64 now)
         LLVector3 entry = c - left * (sg * FLYBY_IN_M);
         if (overWater(entry)) continue;   // they come over the land, not in from the sea
         const F32 ground = surfaceZ(c);
+        if (pathRidgeZ(entry, c + left * (sg * 50.f), FLYBY_IN_M + 50.f) > ground + 14.f) continue;
         Flock f;
         f.mKind = SMALL;
         f.mZone = zone;
@@ -1030,10 +1097,16 @@ bool WolfBirds::shoreAt(const LLVector3& p) const
 
 bool WolfBirds::grassAt(const LLVector3& p) const
 {
+    return hillLandAt(p, GRASS_MAX_SLOPE);
+}
+
+bool WolfBirds::hillLandAt(const LLVector3& p, F32 max_slope) const
+{
     LLViewerRegion* r = LLWorld::getInstance()->getRegionFromPosAgent(p);
     if (!r || !inRegion(gAgent.getRegion(), p, -8.f) || built(p)) return false;
-    const F32 above = LLWorld::getInstance()->resolveLandHeightAgent(p) - r->getWaterHeight();
-    return above >= GRASS_ABOVE_WATER_M && slopeAt(p) <= GRASS_MAX_SLOPE;
+    const F32 land = LLWorld::getInstance()->resolveLandHeightAgent(p);
+    const F32 above = land - r->getWaterHeight();
+    return above >= GRASS_ABOVE_WATER_M && slopeAt(p) <= max_slope && obstacleZ(p) <= land + 0.5f;
 }
 
 F32 WolfBirds::flushRadius(U8 threat, Kind kind)
@@ -1103,11 +1176,37 @@ void WolfBirds::leave(Flock& f, const LLVector3& cam)
     LLVector3 dir = flat(f.mCentre - cam);
     if (dir.isExactlyZero()) dir.setVec(1.f, 0.f, 0.f);
     dir.normVec();
+    const F32 base_ang = atan2f(dir.mV[VY], dir.mV[VX]);
+    const F32 offsets[8] = { 0.f, 0.6f, -0.6f, 1.2f, -1.2f, 2.0f, -2.0f, F_PI };
+    const bool sea_kind = (f.mKind == GULL || f.mKind == TERN);
+    LLVector3 best_dir = dir;
+    F32 best_score = 1e9f;
+    F32 best_ridge = surfaceZ(f.mCentre);
+    for (F32 off : offsets)
+    {
+        const F32 a = base_ang + off;
+        const LLVector3 d(cosf(a), sinf(a), 0.f);
+        F32 ridge = surfaceZ(f.mCentre);
+        F32 land_pen = 0.f;
+        for (F32 dist : { 45.f, 95.f, 160.f })
+        {
+            const LLVector3 sp = f.mCentre + d * dist;
+            ridge = llmax(ridge, obstacleZ(sp));
+            if (sea_kind && !overWater(sp)) land_pen += 35.f;
+        }
+        const F32 score = ridge + land_pen + fabsf(off) * 15.f;
+        if (score < best_score)
+        {
+            best_score = score;
+            best_dir = d;
+            best_ridge = ridge;
+        }
+    }
     f.mLeaving = true;
     f.mRoosting = false;
     f.mDown = false;
-    f.mExit = cam + dir * 500.f;
-    f.mExit.mV[VZ] = f.mCentre.mV[VZ] + 40.f;
+    f.mExit = cam + best_dir * 500.f;
+    f.mExit.mV[VZ] = llmax(f.mCentre.mV[VZ], best_ridge) + 45.f;
 }
 
 /**
@@ -1237,7 +1336,8 @@ void WolfBirds::chooseLanding(Bird& b, Flock& f, S32 index, F64 now)
         {
             const F32 a = ll_frand(F_TWO_PI), d = frand_range(10.f, SHORE_SEARCH_M);
             LLVector3 p = flat(f.mCentre) + LLVector3(cosf(a) * d, sinf(a) * d, 0.f);
-            if (!shoreAt(p) || threatNear(p, GULL, RESETTLE_FID_MULT)) continue;
+            const bool spot_ok = shoreAt(p) || (k >= 5 && hillLandAt(p, CLIFF_LEDGE_MAX_SLOPE));
+            if (!spot_ok || threatNear(p, GULL, RESETTLE_FID_MULT)) continue;
             p.mV[VZ] = LLWorld::getInstance()->resolveLandHeightAgent(p);
             spot = p;
             kind = SPOT_SHORE;
@@ -1316,7 +1416,8 @@ void WolfBirds::settleFlock(Flock& f, S32 flock_index)
         LLVector3 p = (by_me ? me : flat(c)) + LLVector3(cosf(a) * d, sinf(a) * d, 0.f);
         if (f.mFlushed && flat(p - f.mFlushedFrom).length() < keep_off) continue;
         // by the avatar: outside its flush distance with the patch's spread (NEAR_SETTLE_MIN_M - PATCH_R_M = 10 m)
-        if (!grassAt(p) || threatNear(p, SMALL, by_me ? NEAR_SETTLE_MIN_M / FLUSH_PERSON_SMALL_M : RESETTLE_FID_MULT)) continue;
+        if (!hillLandAt(p, HILL_MAX_SLOPE)
+            || threatNear(p, SMALL, by_me ? NEAR_SETTLE_MIN_M / FLUSH_PERSON_SMALL_M : RESETTLE_FID_MULT)) continue;
         p.mV[VZ] = LLWorld::getInstance()->resolveLandHeightAgent(p);
         const S32 clear = spotClear(p);
         if (clear < 0) { f.mSettleIn = 0.3f; return; }
@@ -1330,7 +1431,7 @@ void WolfBirds::settleFlock(Flock& f, S32 flock_index)
             if (b.mFlock != flock_index || b.mLand != AIR) continue;
             const F32 ba = ll_frand(F_TWO_PI), bd = PATCH_R_M * sqrtf(ll_frand());
             LLVector3 s = p + LLVector3(cosf(ba) * bd, sinf(ba) * bd, 0.f);
-            if (!grassAt(s)) s = p;
+            if (!hillLandAt(s, HILL_MAX_SLOPE)) s = p;
             s.mV[VZ] = LLWorld::getInstance()->resolveLandHeightAgent(s);
             b.mLand = APPROACH;
             b.mSpot = SPOT_GRASS;
@@ -1544,14 +1645,25 @@ void WolfBirds::moveApproach(Bird& b, Flock& f, F32 dt)
     }
     else
     {
-        // a glide slope of 1 in 3 down to the spot, slowing as it comes in
+        // a glide slope of 1 in 3 down to the spot, slowing as it comes in; lift over any hill brow along the way
         LLVector3 aim = goal;
         aim.mV[VZ] += llmin(dh * GLIDE_SLOPE, 40.f);
+        F32 accel = (kind == SMALL) ? 14.f : 8.f;
+        if (dh > 3.5f)
+        {
+            const LLVector3 dir_xy = flat(goal - b.mPos) / dh;
+            const F32 brow = pathRidgeZ(b.mPos, b.mPos + dir_xy * (dh - 2.f), llmin(dh - 2.f, 45.f));
+            if (brow + 2.2f > aim.mV[VZ])
+            {
+                aim.mV[VZ] = brow + 2.2f;
+                accel = 14.f;
+            }
+        }
         LLVector3 want = aim - b.mPos;
         const F32 len = llmax(want.length(), 1e-3f);
         const F32 speed = llclamp(dh * 0.6f + 0.6f, 1.f, b.mSpeed);
         want *= speed / len;
-        steer(b, want, kind == SMALL ? 14.f : 8.f, dt);
+        steer(b, want, accel, dt);
     }
     // a gull glides in and beats in the last few metres (the flare); a small bird flaps
     b.mFlapFor = (kind != GULL || dh < 6.f) ? 0.2f : 0.f;
@@ -1637,7 +1749,10 @@ void WolfBirds::moveDown(Bird& b, Flock& f, F32 dt)
         else if (b.mSpot == SPOT_SHORE)
         {
             const LLVector3 next = p + fwd * (WALK_MS * dt);
-            if (!shoreAt(next) || threatNear(next, kind, 1.f)) { b.mAct = ACT_REST; b.mYaw += frand_range(2.f, 4.f); }
+            if (!(shoreAt(next) || hillLandAt(next, CLIFF_LEDGE_MAX_SLOPE)) || threatNear(next, kind, 1.f))
+            {
+                b.mAct = ACT_REST; b.mYaw += frand_range(2.f, 4.f);
+            }
             else { p = next; b.mStep += dt * WALK_MS / (TARSUS_GULL_M * 2.f * b.mSize); }   // a stride of two leg lengths (chosen)
         }
         else if (b.mSpot == SPOT_GRASS)
@@ -1651,12 +1766,13 @@ void WolfBirds::moveDown(Bird& b, Flock& f, F32 dt)
             }
             const F32 step = HOP_M / HOP_S * dt;
             const LLVector3 next = p + fwd * step;
-            if (grassAt(next))
+            auto can_hop = [&](const LLVector3& q) { return hillLandAt(q, HILL_MAX_SLOPE); };
+            if (can_hop(next))
             {
                 p = next;
                 b.mLift = HOP_H * sinf(F_PI * (b.mStep - floorf(b.mStep)));
             }
-            else if (grassAt(p - fwd * step))
+            else if (can_hop(p - fwd * step))
             {
                 b.mYaw += F_PI;
             }
@@ -1736,46 +1852,83 @@ void WolfBirds::steer(Bird& b, const LLVector3& desired_vel, F32 max_accel, F32 
     b.mBank += (bank - b.mBank) * llmin(1.f, dt * 4.f);
 }
 
-/** Every bird: keep above the surface below, and out of built cells: pushed away from every built cell of the 5 x 5 round
- *  the point 15 m ahead of it, and climbing while over one, unless it is already 50 m above it. */
+/** Every bird: keep above rising terrain and prim obstacles, pull up smoothly ahead of ridges,
+ *  deflect horizontally along steep cliff faces, and steer around crowded built cells. */
 void WolfBirds::keepClear(Bird& b, F32 dt, bool divert)
 {
-    const F32 ground = surfaceZ(b.mPos);
+    const F32 ground = obstacleZ(b.mPos);
+    const F32 gx = (obstacleZ(b.mPos + LLVector3(2.f, 0.f, 0.f)) - obstacleZ(b.mPos - LLVector3(2.f, 0.f, 0.f))) * 0.25f;
+    const F32 gy = (obstacleZ(b.mPos + LLVector3(0.f, 2.f, 0.f)) - obstacleZ(b.mPos - LLVector3(0.f, 2.f, 0.f))) * 0.25f;
+    const F32 slope = sqrtf(gx * gx + gy * gy);
+    // Keep perpendicular clearance off steep slopes/cliffs (vertical 1.5 m shrinks to ~0.7 m perpendicular on 60 deg rock)
+    const F32 min_clear = 1.8f + llmin(4.2f, slope * 1.6f);
+
+    const LLVector3 fv = flat(b.mVel);
+    const F32 vh = fv.length();
+    const LLVector3 dir = (vh > 1e-4f) ? (fv / vh) : LLVector3(cosf(b.mYaw), sinf(b.mYaw), 0.f);
+    const F32 uphill_vz = llmax(0.f, fv.mV[VX] * gx + fv.mV[VY] * gy);
+
     if (!b.mRising)
     {
-        if (b.mPos.mV[VZ] < ground + 1.5f)
+        if (vh > 0.5f)
         {
-            b.mPos.mV[VZ] = ground + 1.5f;
-            if (b.mVel.mV[VZ] < 0.f) b.mVel.mV[VZ] = 0.f;
+            const F32 t1 = 0.45f, t2 = 1.1f;
+            const F32 z1 = obstacleZ(b.mPos + fv * t1) + min_clear;
+            const F32 z2 = obstacleZ(b.mPos + fv * t2) + min_clear;
+            const F32 vz_need = llmax((z1 - b.mPos.mV[VZ]) / t1, (z2 - b.mPos.mV[VZ]) / t2);
+            if (vz_need > b.mVel.mV[VZ])
+            {
+                b.mVel.mV[VZ] = llmin(b.mSpeed * 0.72f, llmax(b.mVel.mV[VZ] + 24.f * dt, vz_need * 0.5f));
+                b.mFlapFor = llmax(b.mFlapFor, 0.5f);
+                b.mGlideFor = 0.f;
+            }
+            if (divert && vz_need > b.mSpeed * 0.52f && slope > 0.35f)
+            {
+                const F32 up_dot = (gx * dir.mV[VX] + gy * dir.mV[VY]) / slope;
+                if (up_dot > 0.05f)
+                {
+                    const F32 cross = dir.mV[VX] * (-gy) - dir.mV[VY] * (-gx);
+                    const F32 turn_sign = (fabsf(cross) > 1e-4f) ? (cross >= 0.f ? 1.f : -1.f) : (b.mOrbitDir >= 0.f ? 1.f : -1.f);
+                    const F32 ang = turn_sign * 2.8f * llmin(1.f, up_dot * 1.5f) * dt;
+                    const F32 ca = cosf(ang), sa = sinf(ang);
+                    b.mVel.mV[VX] = (dir.mV[VX] * ca - dir.mV[VY] * sa) * vh;
+                    b.mVel.mV[VY] = (dir.mV[VX] * sa + dir.mV[VY] * ca) * vh;
+                    const F32 bank = llclamp(atanf(vh * (ang / llmax(dt, 1e-3f)) / BIRD_G_MS2), -1.0f, 1.0f);
+                    b.mBank += (bank - b.mBank) * llmin(1.f, dt * 4.f);
+                }
+            }
+        }
+        if (b.mPos.mV[VZ] < ground + min_clear)
+        {
+            b.mPos.mV[VZ] = ground + min_clear;
+            if (b.mVel.mV[VZ] < uphill_vz + 1.2f)
+            {
+                b.mVel.mV[VZ] = llmin(b.mSpeed * 0.75f, uphill_vz + 1.2f);
+            }
+            b.mFlapFor = llmax(b.mFlapFor, 0.4f);
+            b.mGlideFor = 0.f;
         }
     }
     else
     {
-        // [BIRDS LANDING 2026-11-02] just off the ground or water: the floor over the surface under it rises from 0.1 m (about
-        // the height a bird stands at, chosen) at RISE_MS to the usual 1.5 m, so it climbs out instead of jumping up in one
-        // frame, and follows rising ground; over water the floor is the drawn wave, not the rest level.
+        // [BIRDS LANDING 2026-11-02] just off the ground or water: the floor rises smoothly from 0.1 m to min_clear.
         b.mRiseT += dt;
-        const F32 floor = llmin(1.5f, 0.1f + RISE_MS * b.mRiseT);
+        const F32 floor = llmin(min_clear, 0.1f + RISE_MS * b.mRiseT);
         const F32 base = overWater(b.mPos) ? llmax(ground, floatZ(b, b.mPos)) : ground;
         if (b.mPos.mV[VZ] < base + floor)
         {
             b.mPos.mV[VZ] = base + floor;
-            if (b.mVel.mV[VZ] < RISE_MS) b.mVel.mV[VZ] = RISE_MS;
+            const F32 want_vz = llmin(b.mSpeed * 0.7f, llmax(RISE_MS, uphill_vz + 0.5f));
+            if (b.mVel.mV[VZ] < want_vz) b.mVel.mV[VZ] = want_vz;
         }
-        if (floor >= 1.5f) b.mRising = false;
+        if (floor >= min_clear) b.mRising = false;
     }
     LLViewerRegion* r = gAgent.getRegion();
     if (!r || !mHaveBuilt || mCells <= 0 || b.mPos.mV[VZ] > ground + 50.f) return;
-    const LLVector3 fv = flat(b.mVel);
-    const F32 vh = fv.length();
-    const LLVector3 dir = (vh > 1e-4f) ? (fv / vh) : LLVector3(cosf(b.mYaw), sinf(b.mYaw), 0.f);
-    // [WILDLIFE SHOWS 2026-11-21] Shadow's rig test (debug trace of a fly-by at Tranquility Isle 600,900): the push away
-    // from built cells 15 m ahead (a big tree by the avatar counts as built) bent every fly-by 30 m off its line, so none
-    // came nearer than 46 m. A fly-by keeps its line (flyBy picks one over open land where it is in view) and climbs only
-    // over what is under it.
+    // [WILDLIFE SHOWS 2026-11-21] a fly-by keeps its line and climbs only over what is under it.
     if (!divert)
     {
-        if (built(b.mPos)) b.mVel.mV[VZ] += 6.f * dt;   // only what is under it: off the builds it comes down again
+        if (built(b.mPos)) b.mVel.mV[VZ] += 6.f * dt;
         return;
     }
     const LLVector3 o = r->getOriginAgent();
@@ -1819,7 +1972,7 @@ void WolfBirds::keepClear(Bird& b, F32 dt, bool divert)
         const F32 bank = llclamp(atanf(keep_vh * (ang / llmax(dt, 1e-3f)) / BIRD_G_MS2), -1.0f, 1.0f);
         b.mBank += (bank - b.mBank) * llmin(1.f, dt * 4.f);
     }
-    if (in_built || ahead_threat > 0.35f) b.mVel.mV[VZ] = llmin(b.mVel.mV[VZ] + 5.f * dt, 3.5f);
+    if (in_built || ahead_threat > 0.35f) b.mVel.mV[VZ] = llmin(b.mVel.mV[VZ] + 5.f * dt, b.mSpeed * 0.6f);
 }
 
 void WolfBirds::moveGull(Bird& b, Flock& f, F32 dt)
@@ -1830,9 +1983,22 @@ void WolfBirds::moveGull(Bird& b, Flock& f, F32 dt)
     if (r.isExactlyZero()) r.setVec(1.f, 0.f, 0.f);
     const F32 ang = atan2f(r.mV[VY], r.mV[VX]) + b.mOrbitDir * 0.6f;   // aim a little round the circle
     LLVector3 aim(c.mV[VX] + cosf(ang) * b.mOrbitR, c.mV[VY] + sinf(ang) * b.mOrbitR, 0.f);
-    aim.mV[VZ] = surfaceZ(aim) + b.mAlt;
-    LLVector3 want = clamp_climb_keep_speed(aim - b.mPos, llclamp((aim.mV[VZ] - b.mPos.mV[VZ]) * 0.25f, -1.5f, 1.5f), b.mSpeed, b.mYaw);
-    steer(b, want, 4.f, dt);
+    // Pull orbit center gently back over sea if it swings onto coastal mountains
+    if (surfaceZ(aim) > surfaceZ(f.mCentre) + 6.f)
+    {
+        b.mOrbitOffset *= llmax(0.f, 1.f - 0.6f * dt);
+    }
+    const F32 ridge = pathRidgeZ(b.mPos, aim, 48.f);
+    aim.mV[VZ] = llmax(obstacleZ(aim), ridge) + b.mAlt;
+    const bool climb = (aim.mV[VZ] > b.mPos.mV[VZ] + 2.f) || (ridge + 4.f > b.mPos.mV[VZ]);
+    const F32 max_up = climb ? b.mSpeed * 0.65f : 1.5f;
+    LLVector3 want = clamp_climb_keep_speed(aim - b.mPos, llclamp((aim.mV[VZ] - b.mPos.mV[VZ]) * 0.4f, -1.5f, max_up), b.mSpeed, b.mYaw);
+    steer(b, want, climb ? 9.f : 4.f, dt);
+    if (climb)
+    {
+        b.mFlapFor = llmax(b.mFlapFor, 1.f);
+        b.mGlideFor = 0.f;
+    }
     // Glide most of the time; a few beats now and then, and whenever it has to climb.
     if (b.mFlapFor > 0.f) b.mFlapFor -= dt;
     else if (b.mGlideFor > 0.f) b.mGlideFor -= dt;
@@ -1846,7 +2012,7 @@ void WolfBirds::moveGull(Bird& b, Flock& f, F32 dt)
 void WolfBirds::moveTern(Bird& b, Flock& f, F32 dt)
 {
     // Patrol low over the water, flapping; now and then hover, then plunge to the surface and climb away.
-    const F32 surface = surfaceZ(b.mPos);
+    const F32 surface = obstacleZ(b.mPos);
     b.mStateFor -= dt;
     switch (b.mState)
     {
@@ -1855,28 +2021,45 @@ void WolfBirds::moveTern(Bird& b, Flock& f, F32 dt)
         LLVector3 to = b.mWaypoint - b.mPos;
         if (flat(to).length() < 8.f || b.mStateFor < -30.f)
         {
-            b.mWaypoint = f.mCentre + LLVector3(frand_range(-50.f, 50.f), frand_range(-50.f, 50.f), 0.f);
-            if (!overWater(b.mWaypoint)) b.mWaypoint = f.mCentre;
+            b.mWaypoint = f.mCentre;
+            for (S32 attempt = 0; attempt < 6; ++attempt)
+            {
+                const LLVector3 cand = f.mCentre + LLVector3(frand_range(-50.f, 50.f), frand_range(-50.f, 50.f), 0.f);
+                bool all_sea = overWater(cand);
+                if (all_sea)
+                {
+                    const LLVector3 d = flat(cand - b.mPos);
+                    for (F32 frac : { 0.33f, 0.67f })
+                    {
+                        if (!overWater(b.mPos + d * frac)) { all_sea = false; break; }
+                    }
+                }
+                if (all_sea) { b.mWaypoint = cand; break; }
+            }
             b.mStateFor = 0.f;
         }
         LLVector3 aim = b.mWaypoint;
-        aim.mV[VZ] = surfaceZ(aim) + b.mAlt + 1.2f * sinf(b.mPhase * 0.08f);
+        const F32 ridge = pathRidgeZ(b.mPos, aim, 45.f);
+        aim.mV[VZ] = llmax(obstacleZ(aim), ridge) + b.mAlt + 1.2f * sinf(b.mPhase * 0.08f);
         const LLVector3 raw_want = aim - b.mPos;
-        const LLVector3 want = clamp_climb_keep_speed(raw_want, llclamp(raw_want.mV[VZ] * 0.4f, -2.5f, 2.5f), b.mSpeed, b.mYaw);
-        steer(b, want, 6.f, dt);
+        const bool climb = (raw_want.mV[VZ] > 2.f) || (ridge + 3.f > b.mPos.mV[VZ]);
+        const F32 max_up = climb ? b.mSpeed * 0.65f : 2.5f;
+        const LLVector3 want = clamp_climb_keep_speed(raw_want, llclamp(raw_want.mV[VZ] * 0.45f, -2.5f, max_up), b.mSpeed, b.mYaw);
+        steer(b, want, climb ? 10.f : 6.f, dt);
         if (ll_frand() < 0.04f * dt && overWater(b.mPos)) { b.mState = 1; b.mStateFor = frand_range(1.2f, 2.2f); }
         break;
     }
     case 1:   // hover
+        if (!overWater(b.mPos) || b.mPos.mV[VZ] <= surface + 1.8f) { b.mState = 3; b.mStateFor = 2.f; break; }
         steer(b, LLVector3(cosf(b.mYaw) * 0.35f, sinf(b.mYaw) * 0.35f, 0.f), 8.f, dt);
         if (b.mStateFor <= 0.f) b.mState = (ll_frand() < 0.6f) ? 2 : 0;
         break;
     case 2:   // plunge
     {
+        if (!overWater(b.mPos) || b.mPos.mV[VZ] <= surface + 1.8f) { b.mState = 3; b.mStateFor = 2.f; break; }
         const LLVector3 fh = (flat(b.mVel).lengthSquared() > 0.04f) ? flat(b.mVel) * 0.3f
                                                                     : LLVector3(cosf(b.mYaw) * 0.35f, sinf(b.mYaw) * 0.35f, 0.f);
         steer(b, LLVector3(fh.mV[VX], fh.mV[VY], -7.f), 20.f, dt);
-        if (b.mPos.mV[VZ] <= surface + 1.6f) { b.mState = 3; b.mStateFor = 2.f; }
         break;
     }
     default:  // climb away
@@ -1957,12 +2140,18 @@ void WolfBirds::moveFlocking(Bird& b, Flock& f, S32 index, F32 dt)
         want += (coh - b.mPos) * (starling ? 0.25f : 0.4f);
         want += sep * 2.5f;
     }
-    // the flock's target, with its height over the ground
+    // the flock's target, lifted above any mountain ridge along the flight path
     LLVector3 aim = f.mTarget;
-    if (!f.mRoosting) aim.mV[VZ] = surfaceZ(aim) + b.mAlt;
-    // [WILDLIFE SHOWS 2026-11-21] a fly-by's target is 400 m away: it keeps its height over the ground under it, not over
-    // the ground at its exit (rig trace: a fly-by aimed at a hill's height crossed 15 m up, out of view)
-    if (f.mFlyBy) aim.mV[VZ] = surfaceZ(b.mPos) + b.mAlt;
+    F32 ridge = 0.f;
+    bool climbing_ridge = false;
+    if (!f.mRoosting)
+    {
+        const LLVector3 fv = flat(b.mVel);
+        const LLVector3 look_to = f.mFlyBy ? (b.mPos + (fv.lengthSquared() > 0.25f ? fv * 3.5f : flat(aim - b.mPos))) : aim;
+        ridge = pathRidgeZ(b.mPos, look_to, f.mFlyBy ? 36.f : 65.f);
+        aim.mV[VZ] = (f.mFlyBy ? ridge : llmax(obstacleZ(aim), ridge)) + b.mAlt;
+        climbing_ridge = (ridge + llmin(b.mAlt, 5.f) > b.mPos.mV[VZ] + 1.f);
+    }
     LLVector3 to = aim - b.mPos;
     const F32 dist = to.length();
     const F32 pull = starling ? llclamp((dist - 25.f) / 40.f, 0.05f, 1.f)
@@ -1973,11 +2162,23 @@ void WolfBirds::moveFlocking(Bird& b, Flock& f, S32 index, F32 dt)
     if (sp > 1e-3f) want *= b.mSpeed / sp;
     if (!f.mRoosting)
     {
-        want = clamp_climb_keep_speed(want, llclamp(want.mV[VZ], -3.f, 3.f), b.mSpeed, b.mYaw);
+        if (climbing_ridge)
+        {
+            const F32 clear_z = ridge + llmin(b.mAlt, 5.f);
+            const F32 need_vz = llmin(b.mSpeed * 0.68f, (clear_z - b.mPos.mV[VZ]) * 0.85f);
+            if (want.mV[VZ] < need_vz) want.mV[VZ] = need_vz;
+        }
+        const F32 max_up = (climbing_ridge || aim.mV[VZ] > b.mPos.mV[VZ] + 4.f) ? b.mSpeed * 0.68f : 3.f;
+        want = clamp_climb_keep_speed(want, llclamp(want.mV[VZ], -3.f, max_up), b.mSpeed, b.mYaw);
     }
-    steer(b, want, starling ? 14.f : 10.f, dt);
+    steer(b, want, climbing_ridge ? 16.f : (starling ? 14.f : 10.f), dt);
 
     // wings: small birds bound (a burst of beats, then a closed-wing glide); starlings beat with short glides
+    if (climbing_ridge)
+    {
+        b.mFlapFor = llmax(b.mFlapFor, 0.5f);
+        b.mGlideFor = 0.f;
+    }
     if (b.mFlapFor > 0.f) { b.mFlapFor -= dt; if (b.mFlapFor <= 0.f) b.mGlideFor = starling ? frand_range(0.3f, 0.9f) : frand_range(0.18f, 0.32f); }
     else if (b.mGlideFor > 0.f) { b.mGlideFor -= dt; b.mVel.mV[VZ] -= (starling ? 0.5f : 1.5f) * dt; }
     else b.mFlapFor = starling ? frand_range(0.8f, 2.0f) : frand_range(0.28f, 0.45f);
@@ -2007,6 +2208,18 @@ void WolfBirds::move(F32 dt, F64 now)
         if (!f.mDown)
         {
             if (mSitTight) f.mSettleIn = llmin(f.mSettleIn, SIT_TIGHT_LAND_S);
+            // If heading into rising mountain terrain ahead, try settling on a hillside/ledge sooner
+            if (f.mWary <= 0.f && f.mSettleIn > 0.8f)
+            {
+                for (const Bird& b : mBirds)
+                {
+                    if (b.mFlock == fi && b.mLand == AIR)
+                    {
+                        if (pathRidgeZ(b.mPos, f.mTarget, 42.f) > b.mPos.mV[VZ] + 3.f) f.mSettleIn = 0.8f;
+                        break;
+                    }
+                }
+            }
             f.mSettleIn -= dt;
             if (f.mSettleIn <= 0.f && f.mWary <= 0.f) settleFlock(f, fi);
             continue;
@@ -2050,13 +2263,17 @@ void WolfBirds::move(F32 dt, F64 now)
             // distance is long; inside the draw distance less 10 m when it is short, see flock_reach_m);
             // [WILDLIFE SHOWS 2026-11-21] the kind's own reach (kind_reach_m: the small birds nearer)
             const F32 drift_max = kind_reach_m(f.mKind) + 30.f;
-            if (inRegion(region, c, -8.f) && overWater(c) == sea_kind && !built(c) && (flat(c - cam).length() < drift_max))
+            if (inRegion(region, c, -8.f) && overWater(c) == sea_kind && !built(c) && (flat(c - cam).length() < drift_max)
+                && (sea_kind || slopeAt(c) <= 0.85f))
             {
                 c.mV[VZ] = surfaceZ(c);
                 f.mCentre = c;
             }
             f.mTarget = f.mCentre + LLVector3(frand_range(-40.f, 40.f), frand_range(-40.f, 40.f), 0.f);
-            if (built(f.mTarget) || overWater(f.mTarget) != sea_kind) f.mTarget = f.mCentre;
+            if (built(f.mTarget) || overWater(f.mTarget) != sea_kind || (!sea_kind && slopeAt(f.mTarget) > 0.85f))
+            {
+                f.mTarget = f.mCentre;
+            }
         }
     }
 
@@ -2088,6 +2305,11 @@ void WolfBirds::move(F32 dt, F64 now)
             if (f.mKind == GULL && !f.mLeaving && f.mWary <= 0.f)
             {
                 if (mSitTight) b.mNextLand = llmin(b.mNextLand, SIT_TIGHT_LAND_S);
+                if (f.mZone != WolfRegionWeather::BIRDS_TROPICAL && b.mNextLand > 1.2f
+                    && pathRidgeZ(b.mPos, b.mPos + flat(b.mVel) * 3.f, 36.f) > b.mPos.mV[VZ] + 2.f)
+                {
+                    b.mNextLand = 1.2f;
+                }
                 b.mNextLand -= dt;
                 if (b.mNextLand <= 0.f) chooseLanding(b, f, i, now);
             }
@@ -2292,6 +2514,8 @@ void WolfBirds::idle()
     {
         mRegionId = region->getRegionID();
         mHaveBuilt = false;
+        mCellTop.clear();
+        mCellTopScan.clear();
         mPerchCands.clear();   // [BIRDS LANDING/] region metres of the old region
         mPerchCandsScan.clear();
         mPerches.clear();

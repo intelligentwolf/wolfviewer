@@ -514,6 +514,8 @@ public:
     // lineSegmentIntersectInWorld calls: a roof whose click action is "Ignore" — common on
     // mesh and sculpted builds, so clicks pass to what is behind — must still stop the rain.
     static bool sWolfRoofProbe;
+    // <WolfViewer 2026-12-12> #1336 Exclude active/moving objects from static mShelter rays.
+    static bool sWolfRoofProbeStaticOnly;
 protected:
 
     friend class LLVolumeImplFlexible;

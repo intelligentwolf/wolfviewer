@@ -2449,6 +2449,16 @@ void endUnshownFrame()
     }
 }
 
+void flushReleasedResources()
+{
+    if (!WolfVkNative::isActive()) return;
+    WolfVkNative::flushReleasedResources();
+    if (WolfVkNative::isHung())
+    {
+        stopAtRunTime("the graphics card did not finish a Vulkan frame (" + WolfVkNative::hungReason() + ")");
+    }
+}
+
 bool present()
 {
     if (WolfVkNative::isActive())

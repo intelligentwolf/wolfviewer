@@ -723,7 +723,15 @@ void LLFeatureManager::setGraphicsLevel(U32 level, bool skipFeatures)
     applyFeatures(skipFeatures);
 
     LLViewerShaderMgr::sSkipReload = false;
-    LLViewerShaderMgr::instance()->setShaders();
+    if (gPipeline.isInit())
+    {
+        extern S32 gWolfShaderReloadStage;
+        if (gWolfShaderReloadStage == 0) gWolfShaderReloadStage = 2;
+    }
+    else
+    {
+        LLViewerShaderMgr::instance()->setShaders();
+    }
     gPipeline.refreshCachedSettings();
 }
 

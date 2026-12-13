@@ -54,6 +54,7 @@
 #include "llvoavatar.h"
 #include "llviewershadermgr.h"
 #include "wolfvkbridge.h"   // [POSE CHECK 2026-11-08] poseCheckModelMatrix (applyModelMatrix)
+#include "wolfweather.h"    // <WolfViewer 2026-12-12> #1336 applyObjectSnow
 
 S32 LLDrawPool::sNumDrawPools = 0;
 
@@ -576,24 +577,40 @@ void LLRenderPass::pushRiggedMaskBatches(U32 type, bool texture, bool batch_text
     }
 }
 
+namespace
+{
+    void applyModelMatrixGL(const LLMatrix4* model_matrix)
+    {
+        if (model_matrix != gGLLastMatrix)
+        {
+            gGLLastMatrix = model_matrix;
+            gGL.matrixMode(LLRender::MM_MODELVIEW);
+            gGL.loadMatrix(gGLModelView);
+            if (model_matrix)
+            {
+                gGL.multMatrix((GLfloat*) model_matrix->mMatrix);
+            }
+            WolfVkBridge::poseCheckModelMatrix(model_matrix);   // [POSE CHECK 2026-11-08/] debug: Vulkan pass vs GL, same frame
+            gPipeline.mMatrixOpCount++;
+        }
+    }
+}
+
 void LLRenderPass::applyModelMatrix(const LLDrawInfo& params)
 {
-    applyModelMatrix(params.mModelMatrix);
+    applyModelMatrixGL(params.mModelMatrix);
+    if (WolfWeather::instanceExists())
+    {
+        WolfWeather::instance().applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, params.mWolfSnowMode, params.mWolfDynRootId, params.mModelMatrix);
+    }
 }
 
 void LLRenderPass::applyModelMatrix(const LLMatrix4* model_matrix)
 {
-    if (model_matrix != gGLLastMatrix)
+    applyModelMatrixGL(model_matrix);
+    if (WolfWeather::instanceExists())
     {
-        gGLLastMatrix = model_matrix;
-        gGL.matrixMode(LLRender::MM_MODELVIEW);
-        gGL.loadMatrix(gGLModelView);
-        if (model_matrix)
-        {
-            gGL.multMatrix((GLfloat*) model_matrix->mMatrix);
-        }
-        WolfVkBridge::poseCheckModelMatrix(model_matrix);   // [POSE CHECK 2026-11-08/] debug: Vulkan pass vs GL, same frame
-        gPipeline.mMatrixOpCount++;
+        WolfWeather::instance().applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, 0, LLUUID::null, nullptr);
     }
 }
 

@@ -6412,26 +6412,29 @@ void LLAppViewer::idle()
     {
         extern S32 gWolfShaderReloadStage;
         static bool s_shown = false;
-        if (gWolfShaderReloadStage == 2)
+        if (gWolfShaderReloadStage > 0 && gFocusMgr.getMouseCapture() == nullptr)
         {
-            gWolfShaderReloadStage = 1;
-            if (gViewerWindow && LLStartUp::getStartupState() >= STATE_STARTED
-                && gAgent.getTeleportState() == LLAgent::TELEPORT_NONE && !gViewerWindow->getShowProgress())
+            if (gWolfShaderReloadStage == 2)
             {
-                gViewerWindow->setProgressString("Compiling shaders... this can take a minute on some graphics cards");
-                gViewerWindow->setShowProgress(true, false);
-                s_shown = true;
+                gWolfShaderReloadStage = 1;
+                if (gViewerWindow && LLStartUp::getStartupState() >= STATE_STARTED
+                    && gAgent.getTeleportState() == LLAgent::TELEPORT_NONE && !gViewerWindow->getShowProgress())
+                {
+                    gViewerWindow->setProgressString("Compiling shaders... this can take a minute on some graphics cards");
+                    gViewerWindow->setShowProgress(true, false);
+                    s_shown = true;
+                }
             }
-        }
-        else if (gWolfShaderReloadStage == 1)
-        {
-            gWolfShaderReloadStage = 0;
-            LLViewerShaderMgr::instance()->setShaders();
-            if (s_shown && gViewerWindow && gAgent.getTeleportState() == LLAgent::TELEPORT_NONE)
+            else if (gWolfShaderReloadStage == 1)
             {
-                gViewerWindow->setShowProgress(false, false);
+                gWolfShaderReloadStage = 0;
+                LLViewerShaderMgr::instance()->setShaders();
+                if (s_shown && gViewerWindow && gAgent.getTeleportState() == LLAgent::TELEPORT_NONE)
+                {
+                    gViewerWindow->setShowProgress(false, false);
+                }
+                s_shown = false;
             }
-            s_shown = false;
         }
     }
 

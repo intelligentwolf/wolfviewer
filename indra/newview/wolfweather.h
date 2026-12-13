@@ -91,6 +91,8 @@ public:
     LLVector3 originAgent() const;
     /** The cell the camera stands in, or -1. */
     S32  cameraCell() const { return mCameraCell; }
+    /** [SNOW #1336] Skip active/moving objects so moving vehicles bake into their own local shelter tiles. */
+    void setIgnoreActiveObjects(bool ignore) { mIgnoreActiveObjects = ignore; }
 
 private:
     void rayCell(S32 k, F32 camera_z);
@@ -98,6 +100,7 @@ private:
     F32  mHalf = 0.f;
     F32  mCell = 0.f;
     bool mAnchored = false;
+    bool mIgnoreActiveObjects = false;
     F64  mOriginX = 0.0, mOriginY = 0.0;   // global metres of cell (0,0)'s corner
     LLVector3 mOriginAgent;                // that corner in agent space, as of the last update()
     S32  mNext = 0;
@@ -278,6 +281,10 @@ public:
     // above (the precipitation's own roof test, kept here so it lives on while the cover melts);
     // ground with something above it gets none. Beyond the grid the ground counts as open.
     static constexpr S32 SHELTER_N = 64;
+    static constexpr S32 SHELTER_ATLAS_TILES = 4;    // 4x4 grid of 64x64 tiles = 256x256 atlas (tile 0 static, 1..15 dynamic linksets)
+    static constexpr S32 SHELTER_ATLAS_DIM = SHELTER_N * SHELTER_ATLAS_TILES;
+    static constexpr S32 DYN_SHELTER_SLOTS = 15;
+    static constexpr S32 DYN_SHELTER_RAYS_PER_FRAME = 512; // 8 rows/frame -> full 64x64 tile in 8 frames
     static constexpr F32 SHELTER_HALF_M = 70.f;      // the snow box: 140 m round the camera
     static constexpr S32 SHELTER_RAYS_PER_FRAME = 48;
     static constexpr F32 SHELTER_HEADROOM_M = 0.6f;  // a hit this far above the ground is a roof
@@ -292,6 +299,8 @@ public:
     /** Terrain draw pools: the cover, rain wetness/puddles, the roof grid and where it sits, region metres. */
     void bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp);
     void unbindSnowCover(LLGLSLShader* shader);
+    /** Per-batch local coordinates & local shelter tile for moving objects (mode 1) and non-rigged attachments (mode 2). */
+    void applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& root_id, const LLMatrix4* model_matrix);
     /** Avatar/attachment shaders: outdoor snowfall accumulation + active rain sheen. */
     void bindAvatarWeather(LLGLSLShader* shader);
     // </WolfViewer>
@@ -430,6 +439,30 @@ private:
     F32  mShelterRegionOriginZ = 0.f;
     bool mShelterDirty = false;
     bool mBindLogged = false;
+
+    struct DynShelterSlot
+    {
+        LLUUID mRootId;
+        U64    mGeomSig = 0;
+        F64    mLastUsed = 0.0;
+        LLVector3 mLocalU = LLVector3(1.f, 0.f, 0.f);
+        LLVector3 mLocalV = LLVector3(0.f, 1.f, 0.f);
+        LLVector3 mLocalUp = LLVector3(0.f, 0.f, 1.f);
+        F32    mMinU = -0.5f, mMaxU = 0.5f;
+        F32    mMinV = -0.5f, mMaxV = 0.5f;
+        F32    mMinH = -0.5f, mMaxH = 0.5f;
+        F32    mInvSpanU = 1.f;
+        F32    mInvSpanV = 1.f;
+        bool   mNeedsTile = false;
+        bool   mBaked = false;
+        S32    mNextRow = 0;
+        std::vector<F32> mHeights;
+    };
+    DynShelterSlot mDynShelterSlots[DYN_SHELTER_SLOTS];
+    LLGLSLShader*  mLastObjSnowShader = nullptr;
+    U8             mLastObjSnowMode = 255;
+    LLUUID         mLastObjSnowRootId;
+    const LLMatrix4* mLastObjSnowMatrix = nullptr;
     // </WolfViewer>
 };
 

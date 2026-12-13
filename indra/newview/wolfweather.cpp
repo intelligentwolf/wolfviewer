@@ -496,7 +496,9 @@ void WolfRoofGrid::rayCell(S32 k, F32 camera_z)
     start.load3(s3.mV);
     end.load3(e3.mV);
     LLVOVolume::sWolfRoofProbe = true;
+    LLVOVolume::sWolfRoofProbeStaticOnly = mIgnoreActiveObjects;
     const bool roof_hit = gPipeline.lineSegmentIntersectInWorld(start, end, true, false, true, false, NULL, NULL, NULL, &hit, NULL, NULL, NULL);
+    LLVOVolume::sWolfRoofProbeStaticOnly = false;
     LLVOVolume::sWolfRoofProbe = false;
     const F32 hz = roof_hit ? hit.getF32ptr()[2] : NOTHING;
 
@@ -1608,8 +1610,22 @@ void WolfWeather::updateShelter()
     if (!mShelterInit)
     {
         mShelter.configure(SHELTER_N, SHELTER_HALF_M);
+        mShelter.setIgnoreActiveObjects(true);
         mShelterData.assign((size_t)SHELTER_N * SHELTER_N * 4, 0);
-        mShelterRaw = new LLImageRaw(SHELTER_N, SHELTER_N, 4);
+        mShelterRaw = new LLImageRaw(SHELTER_ATLAS_DIM, SHELTER_ATLAS_DIM, 4);
+        U8* init_raw = mShelterRaw->getData();
+        for (S32 y = 0; y < SHELTER_ATLAS_DIM; ++y)
+        {
+            for (S32 x = 0; x < SHELTER_ATLAS_DIM; ++x)
+            {
+                const size_t idx = ((size_t)y * SHELTER_ATLAS_DIM + x) * 4;
+                const bool is_static_tile = (x < SHELTER_N && y < SHELTER_N);
+                init_raw[idx + 0] = is_static_tile ? 0 : 255;
+                init_raw[idx + 1] = is_static_tile ? 0 : 255;
+                init_raw[idx + 2] = 0;
+                init_raw[idx + 3] = 255;
+            }
+        }
         mShelterInit = true;
     }
     mShelterRegionOriginZ = origin_z;
@@ -1634,20 +1650,402 @@ void WolfWeather::updateShelter()
         }
         const U8 lo = (U8)(enc & 0xFF);
         const U8 hi = (U8)((enc >> 8) & 0xFF);
-        const size_t idx = (size_t)k * 4;
-        if (mShelterData[idx] != lo || mShelterData[idx + 1] != hi || mShelterData[idx + 3] != 255)
+        const size_t sidx = (size_t)k * 4;
+        const S32 tx = k % SHELTER_N;
+        const S32 ty = k / SHELTER_N;
+        const size_t aidx = ((size_t)ty * SHELTER_ATLAS_DIM + tx) * 4;
+        if (mShelterData[sidx] != lo || mShelterData[sidx + 1] != hi || mShelterData[sidx + 3] != 255)
         {
-            mShelterData[idx] = lo;
-            mShelterData[idx + 1] = hi;
-            mShelterData[idx + 2] = 0;
-            mShelterData[idx + 3] = 255;
+            mShelterData[sidx + 0] = lo;
+            mShelterData[sidx + 1] = hi;
+            mShelterData[sidx + 2] = 0;
+            mShelterData[sidx + 3] = 255;
             mShelterDirty = true;
         }
-        raw[idx] = mShelterData[idx];
-        raw[idx + 1] = mShelterData[idx + 1];
-        raw[idx + 2] = 0;
-        raw[idx + 3] = 255;
+        raw[aidx + 0] = mShelterData[sidx + 0];
+        raw[aidx + 1] = mShelterData[sidx + 1];
+        raw[aidx + 2] = 0;
+        raw[aidx + 3] = 255;
     }
+
+    // Bake local roof heightmaps for any active moving linksets queued by applyObjectSnow()
+    S32 ray_budget = DYN_SHELTER_RAYS_PER_FRAME;
+    for (S32 slot_idx = 0; slot_idx < DYN_SHELTER_SLOTS && ray_budget > 0; ++slot_idx)
+    {
+        DynShelterSlot& slot = mDynShelterSlots[slot_idx];
+        if (slot.mRootId.isNull() || !slot.mNeedsTile || slot.mBaked) continue;
+        LLViewerObject* root_obj = gObjectList.findObject(slot.mRootId);
+        if (!root_obj || root_obj->isDead() || root_obj->mDrawable.isNull())
+        {
+            slot.mRootId.setNull();
+            slot.mNeedsTile = false;
+            continue;
+        }
+        LLDrawable* root_draw = root_obj->mDrawable;
+        const LLMatrix4& root_mat_ll = root_draw->isActive() ? root_draw->getRenderMatrix() : root_draw->getWorldMatrix();
+        const glm::mat4 root_mat = glm::make_mat4((const F32*)root_mat_ll.mMatrix);
+        const glm::mat4 inv_root = glm::inverse(root_mat);
+
+        struct RayPrim
+        {
+            LLVOVolume* vp;
+            F32 u0, u1, v0, v1;
+        };
+        std::vector<RayPrim> prims;
+        auto add_prim = [&](LLViewerObject* obj)
+        {
+            if (!obj || obj->isDead() || obj->isAvatar() || obj->isAttachment()) return;
+            LLVOVolume* vp = dynamic_cast<LLVOVolume*>(obj);
+            if (!vp) return;
+            LLVolume* vol = vp->getVolume();
+            if (!vol || vol->getNumVolumeFaces() <= 0) return;
+
+            const LLVector3 ppos = vp->getRenderPosition();
+            const LLQuaternion prot = vp->getRenderRotation();
+            const LLVector3 pscale = vp->getScale();
+            F32 pu0 = 1e9f, pu1 = -1e9f, pv0 = 1e9f, pv1 = -1e9f;
+            bool any = false;
+            const glm::vec3 lu(slot.mLocalU.mV[VX], slot.mLocalU.mV[VY], slot.mLocalU.mV[VZ]);
+            const glm::vec3 lv(slot.mLocalV.mV[VX], slot.mLocalV.mV[VY], slot.mLocalV.mV[VZ]);
+            for (S32 f = 0; f < vol->getNumVolumeFaces(); ++f)
+            {
+                const LLVolumeFace& face = vol->getVolumeFace(f);
+                if (face.mNumVertices < 3) continue;
+                const F32* b0 = face.mExtents[0].getF32ptr();
+                const F32* b1 = face.mExtents[1].getF32ptr();
+                for (S32 c = 0; c < 8; ++c)
+                {
+                    LLVector3 corner((c & 1) ? b1[0] : b0[0], (c & 2) ? b1[1] : b0[1], (c & 4) ? b1[2] : b0[2]);
+                    corner.scaleVec(pscale);
+                    const LLVector3 ag = corner * prot + ppos;
+                    const glm::vec3 rl = glm::vec3(inv_root * glm::vec4(ag.mV[VX], ag.mV[VY], ag.mV[VZ], 1.f));
+                    const F32 u = glm::dot(rl, lu);
+                    const F32 v = glm::dot(rl, lv);
+                    pu0 = llmin(pu0, u); pu1 = llmax(pu1, u);
+                    pv0 = llmin(pv0, v); pv1 = llmax(pv1, v);
+                    any = true;
+                }
+            }
+            if (!any) return;
+            // Filter thin vertical poles, railings, masts, and antennas so they never block open deck snow
+            if ((pu1 - pu0) < 0.45f && (pv1 - pv0) < 0.45f) return;
+            prims.push_back({ vp, pu0 - 0.1f, pu1 + 0.1f, pv0 - 0.1f, pv1 + 0.1f });
+        };
+        add_prim(root_obj);
+        for (LLViewerObject* childp : root_obj->getChildren())
+        {
+            add_prim(childp);
+        }
+
+        if ((S32)slot.mHeights.size() != SHELTER_N * SHELTER_N)
+        {
+            slot.mHeights.assign((size_t)SHELTER_N * SHELTER_N, WolfRoofGrid::NOTHING);
+        }
+        const F32 span_u = slot.mMaxU - slot.mMinU;
+        const F32 span_v = slot.mMaxV - slot.mMinV;
+        const F32 cell_u = span_u / (F32)SHELTER_N;
+        const F32 cell_v = span_v / (F32)SHELTER_N;
+        const glm::vec3 lu(slot.mLocalU.mV[VX], slot.mLocalU.mV[VY], slot.mLocalU.mV[VZ]);
+        const glm::vec3 lv(slot.mLocalV.mV[VX], slot.mLocalV.mV[VY], slot.mLocalV.mV[VZ]);
+        const glm::vec3 lup(slot.mLocalUp.mV[VX], slot.mLocalUp.mV[VY], slot.mLocalUp.mV[VZ]);
+        const F32 ray_h0 = slot.mMaxH + 1.0f;
+        const F32 ray_h1 = slot.mMinH - 1.0f;
+
+        LLVOVolume::sWolfRoofProbe = true;
+        while (slot.mNextRow < SHELTER_N && ray_budget >= SHELTER_N)
+        {
+            const S32 row = slot.mNextRow++;
+            ray_budget -= SHELTER_N;
+            const F32 v = slot.mMinV + ((F32)row + 0.5f) * cell_v;
+            for (S32 col = 0; col < SHELTER_N; ++col)
+            {
+                const F32 u = slot.mMinU + ((F32)col + 0.5f) * cell_u;
+                const glm::vec3 r_top = lu * u + lv * v + lup * ray_h0;
+                const glm::vec3 r_bot = lu * u + lv * v + lup * ray_h1;
+                const glm::vec3 a_top = glm::vec3(root_mat * glm::vec4(r_top, 1.f));
+                const glm::vec3 a_bot = glm::vec3(root_mat * glm::vec4(r_bot, 1.f));
+                LLVector4a s4, e4, hit4;
+                s4.load3(glm::value_ptr(a_top));
+                e4.load3(glm::value_ptr(a_bot));
+                F32 best_h = WolfRoofGrid::NOTHING;
+                for (const RayPrim& rp : prims)
+                {
+                    if (u < rp.u0 || u > rp.u1 || v < rp.v0 || v > rp.v1) continue;
+                    if (rp.vp->lineSegmentIntersect(s4, e4, -1, true, false, true, NULL, &hit4, NULL, NULL, NULL))
+                    {
+                        const F32* hp = hit4.getF32ptr();
+                        const glm::vec3 hr = glm::vec3(inv_root * glm::vec4(hp[0], hp[1], hp[2], 1.f));
+                        const F32 h = glm::dot(hr, lup);
+                        if (h > best_h)
+                        {
+                            best_h = h;
+                            e4 = hit4; // shorten segment to find only higher hits
+                        }
+                    }
+                }
+                slot.mHeights[(size_t)row * SHELTER_N + col] = best_h;
+            }
+        }
+        LLVOVolume::sWolfRoofProbe = false;
+
+        if (slot.mNextRow >= SHELTER_N)
+        {
+            // Despike 1-texel masts/antennas inside single-mesh hulls against lower neighbors
+            std::vector<F32> clean = slot.mHeights;
+            for (S32 r = 0; r < SHELTER_N; ++r)
+            {
+                for (S32 c = 0; c < SHELTER_N; ++c)
+                {
+                    const F32 hc = slot.mHeights[(size_t)r * SHELTER_N + c];
+                    if (hc <= WolfRoofGrid::NOTHING * 0.5f) continue;
+                    S32 same_or_higher = 0;
+                    F32 lower_max = WolfRoofGrid::NOTHING;
+                    for (S32 dy = -1; dy <= 1; ++dy)
+                    {
+                        for (S32 dx = -1; dx <= 1; ++dx)
+                        {
+                            if (dx == 0 && dy == 0) continue;
+                            const S32 nr = r + dy, nc = c + dx;
+                            if (nr < 0 || nr >= SHELTER_N || nc < 0 || nc >= SHELTER_N) continue;
+                            const F32 hn = slot.mHeights[(size_t)nr * SHELTER_N + nc];
+                            if (hn >= hc - 1.0f) ++same_or_higher;
+                            else if (hn > lower_max) lower_max = hn;
+                        }
+                    }
+                    if (same_or_higher < 3)
+                    {
+                        clean[(size_t)r * SHELTER_N + c] = lower_max;
+                    }
+                }
+            }
+            const S32 tile = slot_idx + 1;
+            const S32 bx = (tile & 3) * SHELTER_N;
+            const S32 by = (tile >> 2) * SHELTER_N;
+            for (S32 r = 0; r < SHELTER_N; ++r)
+            {
+                for (S32 c = 0; c < SHELTER_N; ++c)
+                {
+                    const F32 h = clean[(size_t)r * SHELTER_N + c];
+                    U16 enc = 65535;
+                    if (h > WolfRoofGrid::NOTHING * 0.5f)
+                    {
+                        const S32 scaled = ll_round((h + 512.f) * 32.f);
+                        enc = (U16)llclamp(scaled, 1, 65534);
+                    }
+                    const size_t aidx = ((size_t)(by + r) * SHELTER_ATLAS_DIM + (bx + c)) * 4;
+                    raw[aidx + 0] = (U8)(enc & 0xFF);
+                    raw[aidx + 1] = (U8)((enc >> 8) & 0xFF);
+                    raw[aidx + 2] = 0;
+                    raw[aidx + 3] = 255;
+                }
+            }
+            mShelterDirty = true;
+            slot.mBaked = true;
+        }
+    }
+}
+
+void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& root_id, const LLMatrix4* model_matrix)
+{
+    if (!shader || !shader->isComplete()) return;
+    static LLCachedControl<bool> snow_on_avatars(gSavedSettings, "WolfSnowOnAvatars", true);
+    static LLStaticHashedString s_u("wolf_obj_snow_u");
+    static LLStaticHashedString s_v("wolf_obj_snow_v");
+    static LLStaticHashedString s_up("wolf_obj_snow_up");
+    static LLStaticHashedString s_cfg("wolf_obj_snow_cfg");
+
+    const bool active_av_snow = snow_on_avatars && (mAvatarSnow > 0.f);
+    const bool surface_active = (mSnowCover > 0.f || mRainWetness > 0.f || active_av_snow);
+    const U8 eff_mode = surface_active ? mode : 0;
+
+    if (shader == mLastObjSnowShader && eff_mode == mLastObjSnowMode
+        && (eff_mode != 1 || (root_id == mLastObjSnowRootId && model_matrix == mLastObjSnowMatrix)))
+    {
+        return;
+    }
+
+    if (shader->getUniformLocation(s_cfg) < 0)
+    {
+        mLastObjSnowShader = shader;
+        mLastObjSnowMode = eff_mode;
+        mLastObjSnowRootId = root_id;
+        mLastObjSnowMatrix = model_matrix;
+        return;
+    }
+
+    if (eff_mode == 0)
+    {
+        shader->uniform4f(s_cfg, 0.f, 0.f, 0.f, 0.f);
+        mLastObjSnowShader = shader;
+        mLastObjSnowMode = 0;
+        mLastObjSnowRootId.setNull();
+        mLastObjSnowMatrix = nullptr;
+        return;
+    }
+
+    if (eff_mode == 2)
+    {
+        glm::vec3 up(0.f, 0.f, 1.f);
+        if (model_matrix)
+        {
+            const F32* mm = &model_matrix->mMatrix[0][0];
+            glm::vec3 cand(mm[2], mm[6], mm[10]);
+            const F32 len = glm::length(cand);
+            if (len > 1e-4f) up = cand / len;
+        }
+        const glm::vec3 axis = (fabsf(up.x) < 0.8f) ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
+        const glm::vec3 u = glm::normalize(axis - up * glm::dot(axis, up));
+        const glm::vec3 v = glm::cross(up, u);
+        const F32 av_snow = active_av_snow ? (mAvatarSnow * llclamp(1.f - mIndoors, 0.f, 1.f)) : 0.f;
+        shader->uniform4f(s_u, u.x, u.y, u.z, 0.f);
+        shader->uniform4f(s_v, v.x, v.y, v.z, 0.f);
+        shader->uniform4f(s_up, up.x, up.y, up.z, 0.f);
+        shader->uniform4f(s_cfg, 3.f, av_snow, 0.f, 0.f);
+        mLastObjSnowShader = shader;
+        mLastObjSnowMode = 2;
+        mLastObjSnowRootId.setNull();
+        mLastObjSnowMatrix = model_matrix;
+        return;
+    }
+
+    // eff_mode == 1: moving world object/linkset
+    LLViewerObject* root_obj = root_id.isNull() ? nullptr : gObjectList.findObject(root_id);
+    if (!root_obj || root_obj->isDead() || root_obj->mDrawable.isNull())
+    {
+        shader->uniform4f(s_cfg, 0.f, 0.f, 0.f, 0.f);
+        mLastObjSnowShader = shader;
+        mLastObjSnowMode = 0;
+        return;
+    }
+
+    LLDrawable* root_draw = root_obj->mDrawable;
+    const LLMatrix4& root_mat_ll = root_draw->isActive() ? root_draw->getRenderMatrix() : root_draw->getWorldMatrix();
+    const glm::mat4 root_mat = glm::make_mat4((const F32*)root_mat_ll.mMatrix);
+    glm::vec3 cur_up(root_mat[0][2], root_mat[1][2], root_mat[2][2]);
+    const F32 ulen = glm::length(cur_up);
+    cur_up = (ulen > 1e-4f) ? (cur_up / ulen) : glm::vec3(0.f, 0.f, 1.f);
+
+    // Geometry signature: tracks child prim count & loaded volume face counts so LOD/streaming swaps re-bake cleanly
+    U64 geom_sig = ((U64)root_obj->numChildren() + 1ull) << 32;
+    auto sig_add = [&](LLViewerObject* obj)
+    {
+        if (!obj || obj->isDead() || obj->isAvatar() || obj->isAttachment()) return;
+        if (LLVolume* vol = obj->getVolume()) geom_sig += (U64)vol->getNumVolumeFaces() + 1ull;
+    };
+    sig_add(root_obj);
+    for (LLViewerObject* childp : root_obj->getChildren()) sig_add(childp);
+
+    const F64 now = LLFrameTimer::getElapsedSeconds();
+    S32 slot_idx = -1;
+    S32 free_idx = -1;
+    S32 lru_idx = 0;
+    F64 lru_time = 1e30;
+    for (S32 i = 0; i < DYN_SHELTER_SLOTS; ++i)
+    {
+        if (mDynShelterSlots[i].mRootId == root_id) { slot_idx = i; break; }
+        if (mDynShelterSlots[i].mRootId.isNull() && free_idx < 0) free_idx = i;
+        if (mDynShelterSlots[i].mLastUsed < lru_time) { lru_time = mDynShelterSlots[i].mLastUsed; lru_idx = i; }
+    }
+    if (slot_idx < 0) slot_idx = (free_idx >= 0) ? free_idx : lru_idx;
+    DynShelterSlot& slot = mDynShelterSlots[slot_idx];
+    slot.mLastUsed = now;
+
+    const bool reset_slot = (slot.mRootId != root_id)
+                         || (slot.mGeomSig != geom_sig)
+                         || (glm::dot(cur_up, glm::vec3(slot.mLocalUp.mV[VX], slot.mLocalUp.mV[VY], slot.mLocalUp.mV[VZ])) < 0.90f);
+    if (reset_slot)
+    {
+        slot.mRootId = root_id;
+        slot.mGeomSig = geom_sig;
+        const glm::vec3 axis = (fabsf(cur_up.x) < 0.8f) ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
+        const glm::vec3 u = glm::normalize(axis - cur_up * glm::dot(axis, cur_up));
+        const glm::vec3 v = glm::cross(cur_up, u);
+        slot.mLocalU.set(u.x, u.y, u.z);
+        slot.mLocalV.set(v.x, v.y, v.z);
+        slot.mLocalUp.set(cur_up.x, cur_up.y, cur_up.z);
+
+        const glm::mat4 inv_root = glm::inverse(root_mat);
+        F32 mn_u = 1e9f, mx_u = -1e9f, mn_v = 1e9f, mx_v = -1e9f, mn_h = 1e9f, mx_h = -1e9f;
+        bool any_vol = false;
+        auto bounds_add = [&](LLViewerObject* obj)
+        {
+            if (!obj || obj->isDead() || obj->isAvatar() || obj->isAttachment()) return;
+            LLVOVolume* vp = dynamic_cast<LLVOVolume*>(obj);
+            if (!vp) return;
+            LLVolume* vol = vp->getVolume();
+            if (!vol || vol->getNumVolumeFaces() <= 0) return;
+            const LLVector3 ppos = vp->getRenderPosition();
+            const LLQuaternion prot = vp->getRenderRotation();
+            const LLVector3 pscale = vp->getScale();
+            for (S32 f = 0; f < vol->getNumVolumeFaces(); ++f)
+            {
+                const LLVolumeFace& face = vol->getVolumeFace(f);
+                if (face.mNumVertices < 3) continue;
+                const F32* b0 = face.mExtents[0].getF32ptr();
+                const F32* b1 = face.mExtents[1].getF32ptr();
+                for (S32 c = 0; c < 8; ++c)
+                {
+                    LLVector3 corner((c & 1) ? b1[0] : b0[0], (c & 2) ? b1[1] : b0[1], (c & 4) ? b1[2] : b0[2]);
+                    corner.scaleVec(pscale);
+                    const LLVector3 ag = corner * prot + ppos;
+                    const glm::vec3 rl = glm::vec3(inv_root * glm::vec4(ag.mV[VX], ag.mV[VY], ag.mV[VZ], 1.f));
+                    const F32 pu = glm::dot(rl, u), pv = glm::dot(rl, v), ph = glm::dot(rl, cur_up);
+                    mn_u = llmin(mn_u, pu); mx_u = llmax(mx_u, pu);
+                    mn_v = llmin(mn_v, pv); mx_v = llmax(mx_v, pv);
+                    mn_h = llmin(mn_h, ph); mx_h = llmax(mx_h, ph);
+                    any_vol = true;
+                }
+            }
+        };
+        bounds_add(root_obj);
+        for (LLViewerObject* childp : root_obj->getChildren()) bounds_add(childp);
+        if (!any_vol)
+        {
+            mn_u = mn_v = mn_h = -0.5f;
+            mx_u = mx_v = mx_h = 0.5f;
+        }
+        slot.mMinU = mn_u - 0.15f; slot.mMaxU = mx_u + 0.15f;
+        slot.mMinV = mn_v - 0.15f; slot.mMaxV = mx_v + 0.15f;
+        slot.mMinH = mn_h;         slot.mMaxH = mx_h;
+        slot.mInvSpanU = 1.f / llmax(slot.mMaxU - slot.mMinU, 0.25f);
+        slot.mInvSpanV = 1.f / llmax(slot.mMaxV - slot.mMinV, 0.25f);
+        slot.mNeedsTile = any_vol && ((slot.mMaxH - slot.mMinH) > 1.15f);
+        slot.mBaked = false;
+        slot.mNextRow = 0;
+    }
+
+    glm::vec3 u_out(slot.mLocalU.mV[VX], slot.mLocalU.mV[VY], slot.mLocalU.mV[VZ]);
+    glm::vec3 v_out(slot.mLocalV.mV[VX], slot.mLocalV.mV[VY], slot.mLocalV.mV[VZ]);
+    glm::vec3 up_out(slot.mLocalUp.mV[VX], slot.mLocalUp.mV[VY], slot.mLocalUp.mV[VZ]);
+    F32 off_u = -slot.mMinU;
+    F32 off_v = -slot.mMinV;
+    F32 off_h = 0.f;
+
+    if (model_matrix != &root_mat_ll)
+    {
+        // Support animated child prims (own matrix) and agent-space active prims (nullptr -> identity)
+        const glm::mat4 child_mat = model_matrix ? glm::make_mat4((const F32*)model_matrix->mMatrix) : glm::mat4(1.f);
+        const glm::mat4 rel = glm::inverse(root_mat) * child_mat;
+        const glm::mat3 rel_t = glm::transpose(glm::mat3(rel));
+        const glm::vec3 t_rel(rel[3]);
+        off_u += glm::dot(t_rel, u_out);
+        off_v += glm::dot(t_rel, v_out);
+        off_h += glm::dot(t_rel, up_out);
+        u_out  = rel_t * u_out;
+        v_out  = rel_t * v_out;
+        up_out = rel_t * up_out;
+    }
+
+    const F32 mode_val = (slot.mNeedsTile && slot.mBaked) ? 2.f : 1.f;
+    const F32 tile_val = (F32)(slot_idx + 1);
+    shader->uniform4f(s_u, u_out.x, u_out.y, u_out.z, off_u);
+    shader->uniform4f(s_v, v_out.x, v_out.y, v_out.z, off_v);
+    shader->uniform4f(s_up, up_out.x, up_out.y, up_out.z, off_h);
+    shader->uniform4f(s_cfg, mode_val, tile_val, slot.mInvSpanU, slot.mInvSpanV);
+    mLastObjSnowShader = shader;
+    mLastObjSnowMode = 1;
+    mLastObjSnowRootId = root_id;
+    mLastObjSnowMatrix = model_matrix;
 }
 
 void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
@@ -1662,7 +2060,16 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
     static LLStaticHashedString s_rain_int("wolf_rain_intensity");
     static LLStaticHashedString s_weather_time("wolf_weather_time");
     static LLStaticHashedString s_indoors("wolf_indoors");
+    static LLStaticHashedString s_obj_cfg("wolf_obj_snow_cfg");
     if (!shader) return;
+    mLastObjSnowShader = nullptr;
+    mLastObjSnowMode = 255;
+    mLastObjSnowRootId.setNull();
+    mLastObjSnowMatrix = nullptr;
+    if (shader->getUniformLocation(s_obj_cfg) > -1)
+    {
+        shader->uniform4f(s_obj_cfg, 0.f, 0.f, 0.f, 0.f);
+    }
     {
         const glm::mat4 iview = glm::inverse(glm::make_mat4(gGLModelView));
         shader->uniformMatrix4fv(s_inv_view, 1, GL_FALSE, glm::value_ptr(iview));
@@ -1697,7 +2104,7 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
     }
     else if (mShelterDirty && mShelterImage.notNull() && mShelterRaw.notNull())
     {
-        mShelterImage->setSubImage(mShelterRaw.get(), 0, 0, SHELTER_N, SHELTER_N);
+        mShelterImage->setSubImage(mShelterRaw.get(), 0, 0, SHELTER_ATLAS_DIM, SHELTER_ATLAS_DIM);
         mShelterDirty = false;
     }
     // The grid sits in agent space round the camera; the shaders work in REGION metres.

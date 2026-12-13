@@ -215,8 +215,11 @@ private:
 
     // the place
     F32 surfaceZ(const LLVector3& agent) const;       // max(land, water)
+    F32 obstacleZ(const LLVector3& agent) const;      // surfaceZ + tall rock/building prim tops
+    F32 pathRidgeZ(const LLVector3& from, const LLVector3& to, F32 max_look_m) const;
     bool overWater(const LLVector3& agent) const;
     bool built(const LLVector3& agent) const;
+    bool hillLandAt(const LLVector3& agent, F32 max_slope) const;
     bool inRegion(LLViewerRegion* region, const LLVector3& agent, F32 margin) const;
     void scanBuilds(LLViewerRegion* region, F64 now);
 
@@ -237,6 +240,8 @@ private:
     // built cells: CELL_M squares over the agent's region, an object count per cell
     std::vector<U16> mBuilt;
     std::vector<U16> mBuiltScan;   // the scan in progress (spread over frames)
+    std::vector<F32> mCellTop;     // highest solid non-skybox prim top (region Z) per cell, -1e6f if none
+    std::vector<F32> mCellTopScan;
     S32 mCells = 0;                // cells per side
     S32 mScanIndex = -1;           // next gObjectList index of the scan in progress, -1 = none
     F64 mNextScan = 0.0;

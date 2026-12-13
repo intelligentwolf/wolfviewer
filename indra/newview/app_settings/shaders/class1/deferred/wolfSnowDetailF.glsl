@@ -11,6 +11,7 @@ float wolfSnowCrystalGlint(vec3 region_pos, vec3 view_pos, vec3 view_norm)
     vec3 key1 = normalize(vec3(0.32, 0.44, 0.84));
     vec3 key2 = normalize(vec3(-0.38, 0.28, 0.88));
     float glint = 0.0;
+    bool is_local = wolf_obj_snow_cfg.x > 0.5;
 
     // Tier 1: close fine powder diamond facets (~1.85 cm grains, 0..16 m)
     if (dist < 16.0)
@@ -21,12 +22,23 @@ float wolfSnowCrystalGlint(vec3 region_pos, vec3 view_pos, vec3 view_norm)
         {
             float b1 = wolfHash13I(cid1 + ivec3(17, 31, 53));
             float c1 = wolfHash13I(cid1 + ivec3(71, 13, 29));
-            vec3 wn1 = normalize(vec3(b1 * 2.0 - 1.0, c1 * 2.0 - 1.0, 1.55));
-            vec3 fn1 = vec3(
-                dot(wolf_inv_view[0].xyz, wn1),
-                dot(wolf_inv_view[1].xyz, wn1),
-                dot(wolf_inv_view[2].xyz, wn1)
-            );
+            vec3 fn1;
+            if (is_local)
+            {
+                vec3 ln1 = normalize((b1 * 2.0 - 1.0) * wolf_obj_snow_u.xyz
+                                   + (c1 * 2.0 - 1.0) * wolf_obj_snow_v.xyz
+                                   + 1.55 * wolf_obj_snow_up.xyz);
+                fn1 = vec3(dot(inv_modelview[0].xyz, ln1),
+                           dot(inv_modelview[1].xyz, ln1),
+                           dot(inv_modelview[2].xyz, ln1));
+            }
+            else
+            {
+                vec3 wn1 = normalize(vec3(b1 * 2.0 - 1.0, c1 * 2.0 - 1.0, 1.55));
+                fn1 = vec3(dot(wolf_inv_view[0].xyz, wn1),
+                           dot(wolf_inv_view[1].xyz, wn1),
+                           dot(wolf_inv_view[2].xyz, wn1));
+            }
             vec3 fnorm1 = normalize(mix(view_norm, normalize(fn1), 0.75));
             vec3 refl1 = reflect(-V, fnorm1);
             float l1 = max(dot(refl1, key1), 0.0);
@@ -46,12 +58,23 @@ float wolfSnowCrystalGlint(vec3 region_pos, vec3 view_pos, vec3 view_norm)
         {
             float b2 = wolfHash13I(cid2 + ivec3(23, 41, 11));
             float c2 = wolfHash13I(cid2 + ivec3(59, 7, 37));
-            vec3 wn2 = normalize(vec3(b2 * 2.0 - 1.0, c2 * 2.0 - 1.0, 1.65));
-            vec3 fn2 = vec3(
-                dot(wolf_inv_view[0].xyz, wn2),
-                dot(wolf_inv_view[1].xyz, wn2),
-                dot(wolf_inv_view[2].xyz, wn2)
-            );
+            vec3 fn2;
+            if (is_local)
+            {
+                vec3 ln2 = normalize((b2 * 2.0 - 1.0) * wolf_obj_snow_u.xyz
+                                   + (c2 * 2.0 - 1.0) * wolf_obj_snow_v.xyz
+                                   + 1.65 * wolf_obj_snow_up.xyz);
+                fn2 = vec3(dot(inv_modelview[0].xyz, ln2),
+                           dot(inv_modelview[1].xyz, ln2),
+                           dot(inv_modelview[2].xyz, ln2));
+            }
+            else
+            {
+                vec3 wn2 = normalize(vec3(b2 * 2.0 - 1.0, c2 * 2.0 - 1.0, 1.65));
+                fn2 = vec3(dot(wolf_inv_view[0].xyz, wn2),
+                           dot(wolf_inv_view[1].xyz, wn2),
+                           dot(wolf_inv_view[2].xyz, wn2));
+            }
             vec3 fnorm2 = normalize(mix(view_norm, normalize(fn2), 0.65));
             vec3 refl2 = reflect(-V, fnorm2);
             float m1 = max(dot(refl2, key1), 0.0);
@@ -144,7 +167,9 @@ void wolfSnowDetailObject(
     out float out_rough,
     out float out_glint)
 {
-    out_reg_pos = (wolf_inv_view * vec4(view_pos, 1.0)).xyz - wolf_region_origin;
+    vec3 world_reg_pos = (wolf_inv_view * vec4(view_pos, 1.0)).xyz - wolf_region_origin;
+    bool is_local = wolf_obj_snow_cfg.x > 0.5;
+    out_reg_pos = is_local ? wolfObjectLocalSurfPos(view_pos) : world_reg_pos;
 
     float up_mix = blanket_smooth * smoothstep(0.25, 0.95, snow_cover) * 0.38;
     if (up_mix > 0.001)
@@ -159,11 +184,25 @@ void wolfSnowDetailObject(
 
     vec2 slope;
     wolfSnowReliefAndAlbedo(out_reg_pos, view_pos, view_norm, snow_cover, out_snow_srgb, slope, out_rough, out_glint);
-    vec3 wn = vec3(-slope, 0.0);
-    vec3 dn_v = vec3(
-        dot(wolf_inv_view[0].xyz, wn),
-        dot(wolf_inv_view[1].xyz, wn),
-        dot(wolf_inv_view[2].xyz, wn)
-    );
+    vec3 dn_v;
+    if (is_local)
+    {
+        vec3 dn_l = -slope.x * wolf_obj_snow_u.xyz - slope.y * wolf_obj_snow_v.xyz;
+        dn_v = vec3(
+            dot(inv_modelview[0].xyz, dn_l),
+            dot(inv_modelview[1].xyz, dn_l),
+            dot(inv_modelview[2].xyz, dn_l)
+        );
+    }
+    else
+    {
+        vec3 wn = vec3(-slope, 0.0);
+        dn_v = vec3(
+            dot(wolf_inv_view[0].xyz, wn),
+            dot(wolf_inv_view[1].xyz, wn),
+            dot(wolf_inv_view[2].xyz, wn)
+        );
+    }
     view_norm = normalize(view_norm + dn_v * clamp(snow_cover, 0.0, 1.0));
+    if (is_local) out_reg_pos = world_reg_pos;
 }

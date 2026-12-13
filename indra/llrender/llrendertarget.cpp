@@ -332,13 +332,24 @@ bool LLRenderTarget::addColorAttachment(U32 color_fmt)
     if (!provided)
     {
         clear_glerror();
+        bool ok = true;
         if (gGLManager.mIsNativeVulkan && mGenerateMipMaps != LLTexUnit::TMG_NONE && LLImageGL::sWolfVkNativeStore)
         {
-            LLImageGL::sWolfVkNativeStore->uploadImage2D(tex, 0, color_fmt, mResX, mResY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr, false, true);
+            ok = LLImageGL::sWolfVkNativeStore->uploadImage2D(tex, 0, color_fmt, mResX, mResY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr, false, true);
         }
         else
         {
             LLImageGL::setManualImage(LLTexUnit::getInternalType(mUsage), 0, color_fmt, mResX, mResY, GL_RGBA, GL_UNSIGNED_BYTE, NULL, false);
+            if (gGLManager.mIsNativeVulkan)
+            {
+                ok = LLImageGL::sWolfVkNativeStore && LLImageGL::sWolfVkNativeStore->hasValidImage(tex);
+            }
+        }
+        if (gGLManager.mIsNativeVulkan && !ok)
+        {
+            LLImageGL::deleteTextures(1, &tex);
+            LL_WARNS() << "Could not allocate Native Vulkan color buffer for render target (" << mResX << "x" << mResY << ")." << LL_ENDL;
+            return false;
         }
         if (!gGLManager.mIsNativeVulkan && glGetError() != GL_NO_ERROR)
         {
@@ -429,6 +440,17 @@ bool LLRenderTarget::allocateDepth()
     clear_glerror();
     LLImageGL::setManualImage(internal_type, 0, sWolfDepth32F ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT24, mResX, mResY, GL_DEPTH_COMPONENT, sWolfDepth32F ? GL_FLOAT : GL_UNSIGNED_INT, NULL, false);   // [AMD PERF 2026-11-08/] sWolfDepth32F: testing
     gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
+
+    if (gGLManager.mIsNativeVulkan)
+    {
+        if (!LLImageGL::sWolfVkNativeStore || !LLImageGL::sWolfVkNativeStore->hasValidImage(mDepth))
+        {
+            LLImageGL::deleteTextures(1, &mDepth);
+            mDepth = 0;
+            LL_WARNS() << "Unable to allocate Native Vulkan depth buffer for render target (" << mResX << "x" << mResY << ")." << LL_ENDL;
+            return false;
+        }
+    }
 
     sBytesAllocated += mResX*mResY*4;
 

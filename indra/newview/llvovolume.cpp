@@ -108,6 +108,7 @@ F32 LLVOVolume::sLODSlopDistanceFactor = 0.5f; //Changing this to zero, effectiv
 F32 LLVOVolume::sDistanceFactor = 1.0f;
 S32 LLVOVolume::sNumLODChanges = 0;
 bool LLVOVolume::sWolfRoofProbe = false;   // <WolfViewer 2026-09-20/>
+bool LLVOVolume::sWolfRoofProbeStaticOnly = false; // <WolfViewer 2026-12-12/> #1336
 S32 LLVOVolume::mRenderComplexity_last = 0;
 S32 LLVOVolume::mRenderComplexity_current = 0;
 LLPointer<LLObjectMediaDataClient> LLVOVolume::sObjectMediaClient = NULL;
@@ -5678,6 +5679,8 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
     }
 
     const LLMatrix4* model_mat = NULL;
+    U8 wolf_snow_mode = 0;
+    LLUUID wolf_dyn_root_id;
 
     LLDrawable* drawable = facep->getDrawable();
     if(!drawable)
@@ -5706,6 +5709,21 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
         // region matrix (its origin is zero and its region pointer is not to be trusted).
         LLSpatialPartition* part = group->getSpatialPartition();
         model_mat = (part && part->isBridge()) ? &(drawable->getRegion()->mRenderMatrix) : &(group->mWolfRenderMatrix);
+    }
+
+    if (!rigged)
+    {
+        LLViewerObject* vobj = drawable->getVObj();
+        if (vobj && vobj->isAttachment())
+        {
+            wolf_snow_mode = 2;
+        }
+        else if (drawable->isActive() || drawable->isState(LLDrawable::ANIMATED_CHILD))
+        {
+            wolf_snow_mode = 1;
+            LLViewerObject* root_obj = vobj ? vobj->getRootEdit() : nullptr;
+            wolf_dyn_root_id = root_obj ? root_obj->getID() : (vobj ? vobj->getID() : LLUUID::null);
+        }
     }
 
     //drawable->getVObj()->setDebugText(llformat("%d", drawable->isState(LLDrawable::ANIMATED_CHILD)));
@@ -5804,6 +5822,8 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
         (!mat || (info->mShiny == shiny)) && // need to break batches when a material is shared, but legacy settings are different
         info->mTextureMatrix == tex_mat &&
         info->mModelMatrix == model_mat &&
+        info->mWolfSnowMode == wolf_snow_mode &&
+        info->mWolfDynRootId == wolf_dyn_root_id &&
         info->mShaderMask == shader_mask &&
         info->mAvatar == facep->mAvatar &&
         info->getSkinHash() == facep->getSkinHash())
@@ -5832,6 +5852,8 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
         draw_vec.push_back(draw_info);
         draw_info->mTextureMatrix = tex_mat;
         draw_info->mModelMatrix = model_mat;
+        draw_info->mWolfSnowMode = wolf_snow_mode;
+        draw_info->mWolfDynRootId = wolf_dyn_root_id;
 
         draw_info->mBump  = bump;
         draw_info->mShiny = shiny;

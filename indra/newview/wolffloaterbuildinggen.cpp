@@ -443,8 +443,7 @@ std::string WolfFloaterBuildingGen::requestText() const
 
 std::string WolfFloaterBuildingGen::styleId() const
 {
-    const std::string id = mStyle->getValue().asString();
-    return id.empty() ? std::string(STYLE_AUTO) : id;
+    return std::string(STYLE_AUTO);
 }
 
 std::string WolfFloaterBuildingGen::quoteKey() const

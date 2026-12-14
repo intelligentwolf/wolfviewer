@@ -45,7 +45,7 @@
     <string name="quote_research">This includes researching this style; you are charged what it really costs, usually much less.</string>
     <string name="quote_missing">The yard did not say what designing it costs - try again in a moment.</string>
     <string name="quote_moved">Designing it now costs at most [M]. Check it, then press Plan it again.</string>
-    <string name="changed_while_checking">Your words or the style changed while the cost was being checked. Wait for the new cost, then press Plan it again.</string>
+    <string name="changed_while_checking">Your words changed while the cost was being checked. Wait for the new cost, then press Plan it again.</string>
     <string name="checking_cost">Checking what designing it costs...</string>
     <string name="request_needed">Describe the building you want, or add a picture of it, first.</string>
     <string name="plan_short">You do not have enough AI credits to plan it.</string>
@@ -114,7 +114,7 @@
          Build it, so both presses are always on show with the status line; the plan's result scrolls into view. -->
     <scroll_container follows="all" height="580" layout="topleft" left="0" name="body_scroll" top="20" width="720"
      reserve_scroll_corner="false" opaque="false">
-    <panel follows="left|top" height="668" layout="topleft" left="0" name="body" top="0" width="704" background_visible="false">
+    <panel follows="left|top" height="580" layout="topleft" left="0" name="body" top="0" width="704" background_visible="false">
     <!-- left: the plan. The read-only boxes are opaque (DkGray, the dark of every skin, paired there with
          TextFgReadOnlyColor, the read-only text): the default TextBgReadOnlyColor is 5% white and let the world, hover text
          included, show through. -->
@@ -150,29 +150,27 @@
      tool_tip="Plan from your words only" />
     <text follows="left|top" height="28" layout="topleft" left="444" name="picture_state" top="182" width="248" wrap="true" />
 
-    <!-- [W111 2026-11-24] 12 px more room above "2. Style": the picture row's two-line hint (picture_state, to y 210) sat
-         against the heading (Paul). Everything below in this column moves down with it; the body panel is 12 px taller. -->
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="style_label" top="224" width="336">2. Style</text>
-    <combo_box follows="left|top" height="23" layout="topleft" left="356" name="style" top="242" width="336"
-     tool_tip="The period and place it is built in" />
-    <!-- the style's description: a fixed box that scrolls (a text label grows past its rect and ran into 3. Options) -->
-    <text_editor follows="left|top" height="52" layout="topleft" left="356" name="style_info" top="270" width="336" word_wrap="true"
-     read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0" />
+    <!-- Style is inferred automatically from the resident's description; keep hidden widgets so C++ lookup stays valid -->
+    <text follows="left|top" font="SansSerifBold" height="1" layout="topleft" left="356" name="style_label" top="216" width="336" visible="false">Style</text>
+    <combo_box follows="left|top" height="1" layout="topleft" left="356" name="style" top="216" width="336" visible="false"
+     tool_tip="Style is chosen automatically from your description" />
+    <text_editor follows="left|top" height="1" layout="topleft" left="356" name="style_info" top="216" width="336" word_wrap="true"
+     read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0" visible="false" />
 
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="options_label" top="328" width="336">3. Options</text>
-    <check_box follows="left|top" height="16" label="Wartime damage" layout="topleft" left="356" name="option_1" top="346" width="336" />
-    <check_box follows="left|top" height="16" label="Interiors with doors and stairs" layout="topleft" left="356" name="option_2" top="366" width="336" />
-    <check_box follows="left|top" height="16" label="Street props" layout="topleft" left="356" name="option_3" top="386" width="336" />
-    <check_box follows="left|top" height="16" label="Lit at night" layout="topleft" left="356" name="option_4" top="406" width="336" />
+    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="options_label" top="224" width="336">2. Options</text>
+    <check_box follows="left|top" height="16" label="Wartime damage" layout="topleft" left="356" name="option_1" top="242" width="336" />
+    <check_box follows="left|top" height="16" label="Interiors with doors and stairs" layout="topleft" left="356" name="option_2" top="262" width="336" />
+    <check_box follows="left|top" height="16" label="Street props" layout="topleft" left="356" name="option_3" top="282" width="336" />
+    <check_box follows="left|top" height="16" label="Lit at night" layout="topleft" left="356" name="option_4" top="302" width="336" />
 
-    <text_editor follows="left|top" height="52" layout="topleft" left="356" name="quote_text" top="428" width="336" word_wrap="true"
+    <text_editor follows="left|top" height="52" layout="topleft" left="356" name="quote_text" top="324" width="336" word_wrap="true"
      read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0"
      tool_tip="What designing it costs in AI credits: what the AI costs us, plus 10%. You are never charged more than the figure shown." />
 
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="price_label" top="514" width="336">4. Price to build it</text>
-    <text_editor follows="left|top" height="90" layout="topleft" left="356" name="price_text" top="532" width="336" word_wrap="true"
+    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="price_label" top="392" width="336">3. Price to build it</text>
+    <text_editor follows="left|top" height="90" layout="topleft" left="356" name="price_text" top="410" width="336" word_wrap="true"
      read_only="true" allow_scroll="true" parse_urls="false" max_length="8000" bg_readonly_color="DkGray" />
-    <text follows="left|top" height="34" layout="topleft" left="356" name="balance_text" top="628" width="336" wrap="true" />
+    <text follows="left|top" height="34" layout="topleft" left="356" name="balance_text" top="506" width="336" wrap="true" />
     </panel>
     </scroll_container>
 
@@ -185,7 +183,7 @@
     <button follows="right|bottom" height="23" layout="topleft" left="440" name="buy_btn" top="674" width="130" label="Buy credits..."
      tool_tip="Open the AI credits shop in your browser" />
     <button follows="right|bottom" height="23" layout="topleft" left="588" name="build_btn" top="674" width="120" label="Build it"
-     tool_tip="Have the yard build this plan and put it in your inventory. The price to build it is shown under 4." />
+     tool_tip="Have the yard build this plan and put it in your inventory. The price to build it is shown under 3." />
     <button follows="right|bottom" height="23" layout="topleft" left="316" name="plan_btn" top="674" width="118" label="Plan it"
-     tool_tip="Have the yard design it, for the cost shown under 3. Nothing is built yet." />
+     tool_tip="Have the yard design it, for the cost shown under 2. Nothing is built yet." />
 </floater>

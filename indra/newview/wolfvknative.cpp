@@ -1915,7 +1915,7 @@ namespace
 
     void flushPendingClearForTarget(WolfVkRenderTarget* rt)
     {
-        if (!rt || (!sPendingClearColor && !sPendingClearDepth) || sActiveTarget != nullptr)
+        if (!rt || !rt->isComplete() || (!sPendingClearColor && !sPendingClearDepth) || sActiveTarget != nullptr)
         {
             return;
         }
@@ -3909,14 +3909,14 @@ namespace
 
     WolfVkRenderTarget* currentTarget()
     {
-        if (sBoundLayerTarget && sBoundLayerTarget->isComplete())
+        if (sBoundLayerTarget)
         {
-            return sBoundLayerTarget;
+            return sBoundLayerTarget->isComplete() ? sBoundLayerTarget : nullptr;
         }
         if (LLRenderTarget::sBoundTarget)
         {
             WolfVkRenderTarget* rt = sRenderTargetOwner.getOrBuild(*LLRenderTarget::sBoundTarget);
-            if (rt && rt->isComplete()) return rt;
+            return (rt && rt->isComplete()) ? rt : nullptr;
         }
         return &sWindowTarget;
     }
@@ -3925,7 +3925,13 @@ namespace
     {
         if (!ensureFrameOpen()) return false;
         WolfVkRenderTarget* target = currentTarget();
-        if (!target) return false;
+        if (!target)
+        {
+            endActivePass();
+            sPendingClearColor = false;
+            sPendingClearDepth = false;
+            return false;
+        }
         if (sActiveTarget == target) return true;
 
         endActivePass();
@@ -4009,12 +4015,21 @@ namespace
         const bool clr_depth = (mask & GL_DEPTH_BUFFER_BIT) != 0;
         if (!clr_color && !clr_depth) return;
 
+        WolfVkRenderTarget* cur_target = currentTarget();
+        if (!cur_target)
+        {
+            if (sActiveTarget) endActivePass();
+            sPendingClearColor = false;
+            sPendingClearDepth = false;
+            return;
+        }
+
         // Point 4: Avoid breaking an active render pass on clear!
         // 1) If the active pass has 0 recorded ops so far and is non-scissored, merge directly into LOAD_OP_CLEAR!
         // 2) If draws have already been recorded in the active pass (e.g. clearing depth before HUD/UI), emit
         //    vkCmdClearAttachments inside the open render pass with ZERO pass breaks!
         const bool scissored = LLGLState::wolfVkIsEnabled(GL_SCISSOR_TEST);
-        if (scissored && sActiveTarget != currentTarget())
+        if (scissored && sActiveTarget != cur_target)
         {
             // A scissored clear on an unopened or stale pass (e.g. VR UI layer allow-list cleanup after flushing draws)
             // must preserve existing contents with LOAD_OP_LOAD and emit ClearAttachments for the scissor rect.
@@ -4023,7 +4038,7 @@ namespace
                 ensureRenderPassOpen();
             }
         }
-        if (sActiveTarget && sActiveTarget == currentTarget())
+        if (sActiveTarget && sActiveTarget == cur_target)
         {
             if (sPassOps.empty() && !scissored)
             {
@@ -4157,6 +4172,11 @@ namespace
         const bool want_depth_write = LLGLDepthTest::wolfVkDepthEnabled() && LLGLDepthTest::wolfVkWriteEnabled();
         bool samples_dest_depth = false;
         WolfVkRenderTarget* dest_rt = currentTarget();
+        if (!dest_rt)
+        {
+            if (sActiveTarget) endActivePass();
+            return true;
+        }
         {
             if (sActiveTarget && sActiveTarget != dest_rt)
             {

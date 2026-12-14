@@ -25,7 +25,7 @@
 // Wire compatibility:
 //  - Works with any OpenSim / SL region providing PersistentChatConversationsRequest + PersistentChatHistoryRequest
 //    capabilities (Linden V26.5 LLSD XML format).
-//  - Merges 1-to-1 ("direct") IM transcripts chronologically into Firestorm's per-account P2P .txt log files
+//  - Merges 1-to-1 ("direct") IM transcripts chronologically into WolfViewer's per-account P2P .txt log files
 //    without duplicates (tracking msg_id + formatted line cursors in wolf_im_sync_state.llsd), refreshes open
 //    IM sessions, and honours the resident's local mute list and transcript logging preferences.
 //  - On Wolf Territories accounts, Preferences > Privacy > Logs & Transcripts also manages the encrypted 14-day

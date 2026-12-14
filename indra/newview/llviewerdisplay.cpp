@@ -1099,6 +1099,20 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
 
         {
             LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("display - 2")
+            if (!gResizeScreenTexture && gPipeline.shadersLoaded() &&
+                (!gPipeline.mRT->deferredScreen.isComplete() ||
+                 !gPipeline.mRT->screen.isComplete() ||
+                 !gPipeline.mPostPingMap.isComplete() ||
+                 !gPipeline.mPostPongMap.isComplete()))
+            {
+                static F64 s_next_screen_rt_retry = 0.0;
+                const F64 now = LLTimer::getTotalSeconds();
+                if (now >= s_next_screen_rt_retry)
+                {
+                    s_next_screen_rt_retry = now + 1.0;
+                    gResizeScreenTexture = true;
+                }
+            }
             if (gResizeScreenTexture)
             {
                 gPipeline.resizeScreenTexture();

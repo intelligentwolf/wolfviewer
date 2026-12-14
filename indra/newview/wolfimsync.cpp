@@ -670,7 +670,7 @@ namespace
             // Order oldest -> newest for chronological append
             std::reverse(fetched_newest_first.begin(), fetched_newest_first.end());
 
-            // Resolve peer username to match Firestorm's exact P2P transcript filename
+            // Resolve peer username to match WolfViewer's exact P2P transcript filename
             std::string peer_username;
             std::string peer_complete_name;
             resolveAvatarUserName(cw.peer_id, session, peer_username, peer_complete_name);

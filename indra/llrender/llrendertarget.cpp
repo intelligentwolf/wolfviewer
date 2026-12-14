@@ -128,12 +128,57 @@ LLRenderTarget::~LLRenderTarget()
 void LLRenderTarget::resize(U32 resx, U32 resy)
 {
     //for accounting, get the number of pixels added/subtracted
-    S32 pix_diff = (resx*resy)-(mResX*mResY);
+    const U32 old_x = mResX;
+    const U32 old_y = mResY;
+    S32 pix_diff = (resx*resy)-(old_x*old_y);
+
+    llassert(mInternalFormat.size() == mTex.size());
+
+    if (gGLManager.mIsNativeVulkan)
+    {
+        if (!LLImageGL::sWolfVkNativeStore)
+        {
+            release();
+            return;
+        }
+        const bool gen_mips = (mGenerateMipMaps != LLTexUnit::TMG_NONE);
+        for (U32 i = 0; i < mTex.size(); ++i)
+        {
+            gGL.getTexUnit(0)->bindManual(mUsage, mTex[i]);
+            if (!LLImageGL::sWolfVkNativeStore->uploadImage2D(mTex[i], 0, mInternalFormat[i], resx, resy,
+                                                              GL_RGBA, GL_UNSIGNED_BYTE, NULL, false, gen_mips))
+            {
+                LL_WARNS() << "Native Vulkan render target resize failed (" << resx << "x" << resy << "), releasing target." << LL_ENDL;
+                mResX = old_x;
+                mResY = old_y;
+                release();
+                return;
+            }
+            sBytesAllocated += pix_diff*4;
+        }
+        if (mDepth)
+        {
+            gGL.getTexUnit(0)->bindManual(mUsage, mDepth);
+            if (!LLImageGL::sWolfVkNativeStore->uploadImage2D(mDepth, 0, sWolfDepth32F ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT24,
+                                                              resx, resy, GL_DEPTH_COMPONENT, sWolfDepth32F ? GL_FLOAT : GL_UNSIGNED_INT,
+                                                              NULL, false, false))
+            {
+                LL_WARNS() << "Native Vulkan render target depth resize failed (" << resx << "x" << resy << "), releasing target." << LL_ENDL;
+                mResX = old_x;
+                mResY = old_y;
+                release();
+                return;
+            }
+            sBytesAllocated += pix_diff*4;
+        }
+        mResX = resx;
+        mResY = resy;
+        if (sWolfVkNativeOwner) sWolfVkNativeOwner->onTargetChanged(*this);
+        return;
+    }
 
     mResX = resx;
     mResY = resy;
-
-    llassert(mInternalFormat.size() == mTex.size());
 
     for (U32 i = 0; i < mTex.size(); ++i)
     { //resize color attachments
@@ -159,7 +204,23 @@ bool LLRenderTarget::allocate(U32 resx, U32 resy, U32 color_fmt, bool depth, LLT
     llassert(usage == LLTexUnit::TT_TEXTURE);
     llassert(!isBoundInStack());
 
-    if(mResX == resx && mResY == resy && mUsage == usage && depth == mUseDepth && mGenerateMipMaps == generateMipMaps)
+    bool complete = isComplete();
+    if (complete && gGLManager.mIsNativeVulkan && LLImageGL::sWolfVkNativeStore)
+    {
+        for (U32 tex : mTex)
+        {
+            if (!LLImageGL::sWolfVkNativeStore->hasValidImage(tex))
+            {
+                complete = false;
+                break;
+            }
+        }
+        if (complete && depth && mDepth && !LLImageGL::sWolfVkNativeStore->hasValidImage(mDepth))
+        {
+            complete = false;
+        }
+    }
+    if (complete && mResX == resx && mResY == resy && mUsage == usage && depth == mUseDepth && mGenerateMipMaps == generateMipMaps)
     {
         return true;
     }
@@ -186,6 +247,7 @@ bool LLRenderTarget::allocate(U32 resx, U32 resy, U32 color_fmt, bool depth, LLT
         if (!allocateDepth())
         {
             LL_WARNS() << "Failed to allocate depth buffer for render target." << LL_ENDL;
+            release();
             return false;
         }
     }
@@ -195,8 +257,13 @@ bool LLRenderTarget::allocate(U32 resx, U32 resy, U32 color_fmt, bool depth, LLT
         static U32 sNativeFBO = 1;
         mFBO = sNativeFBO++;
         bool ok = addColorAttachment(color_fmt);
-        if (ok && sWolfVkNativeOwner) sWolfVkNativeOwner->onTargetChanged(*this);
-        return ok;
+        if (!ok)
+        {
+            release();
+            return false;
+        }
+        if (sWolfVkNativeOwner) sWolfVkNativeOwner->onTargetChanged(*this);
+        return true;
     }
 
     glGenFramebuffers(1, (GLuint *) &mFBO);
@@ -210,7 +277,12 @@ bool LLRenderTarget::allocate(U32 resx, U32 resy, U32 color_fmt, bool depth, LLT
         glBindFramebuffer(GL_FRAMEBUFFER, sCurFBO);
     }
 
-    return addColorAttachment(color_fmt);
+    if (!addColorAttachment(color_fmt))
+    {
+        release();
+        return false;
+    }
+    return true;
 }
 
 void LLRenderTarget::setColorAttachment(LLImageGL* img, LLGLuint use_name)

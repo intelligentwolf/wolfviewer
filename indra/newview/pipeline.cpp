@@ -910,6 +910,7 @@ void LLPipeline::resizeShadowTexture()
 {
     releaseSunShadowTargets();
     releaseSpotShadowTargets();
+    WolfVkBridge::flushReleasedResources();
     allocateShadowBuffer(mRT->screen.getWidth(), mRT->screen.getHeight()); // <FS:Beq> revert and correct previous shadowres fix that leads to FPS drop (FIRE-3200)
     gResizeShadowTexture = false;
 }
@@ -944,6 +945,7 @@ void LLPipeline::resizeScreenTexture()
             releaseScreenBuffers();
             releaseSunShadowTargets();
             releaseSpotShadowTargets();
+            WolfVkBridge::flushReleasedResources();
             allocateScreenBuffer(resX,resY);
             gResizeScreenTexture = false;
         }
@@ -978,6 +980,7 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
         ret = FBO_FAILURE;
 
         releaseScreenBuffers();
+        releaseShadowBuffers();
         WolfVkBridge::flushReleasedResources();
 
         //reduce resolution
@@ -989,6 +992,7 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
                 return FBO_SUCCESS_LOWRES;
             }
             releaseScreenBuffers();
+            releaseShadowBuffers();
             WolfVkBridge::flushReleasedResources();
 
             resX /= 2;
@@ -997,6 +1001,7 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
                 return FBO_SUCCESS_LOWRES;
             }
             releaseScreenBuffers();
+            releaseShadowBuffers();
             WolfVkBridge::flushReleasedResources();
         }
 
@@ -1096,7 +1101,7 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
         mRT->deferredLight.release();
     }
 
-    allocateShadowBuffer(resX, resY);
+    if (!allocateShadowBuffer(resX, resY)) return false;
 
     if (!gCubeSnapshot) // hack to not re-allocate various targets for cube snapshots
     {
@@ -1532,6 +1537,7 @@ void LLPipeline::releaseScreenBuffers()
     mPostPingMap.release();
     mPostPongMap.release();
     mWaterExclusionMask.release();
+    mUIScreen.release();
 }
 
 void LLPipeline::releaseSunShadowTarget(U32 index)
@@ -10087,22 +10093,31 @@ void LLPipeline::renderFinalize()
     }
 
     // Present the screen target.
-
-    gDeferredPostNoDoFNoiseProgram.bind(); // Add noise as part of final render to screen pass to avoid damaging other post effects
-
-    // Whatever is last in the above post processing chain should _always_ be rendered directly here.  If not, expect problems.
-    gDeferredPostNoDoFNoiseProgram.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, sourceBuffer);
-    gDeferredPostNoDoFNoiseProgram.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &mRT->deferredScreen, true);
-
-    gDeferredPostNoDoFNoiseProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (GLfloat)sourceBuffer->getWidth(), (GLfloat)sourceBuffer->getHeight());
-
+    LLRenderTarget* presentSource = (sourceBuffer && sourceBuffer->isComplete()) ? sourceBuffer
+                                  : (mPostPingMap.isComplete() ? &mPostPingMap
+                                  : (mRT->screen.isComplete() ? &mRT->screen : nullptr));
+    if (presentSource)
     {
-        LLGLDepthTest depth_test(GL_TRUE, GL_TRUE, GL_ALWAYS);
-        mScreenTriangleVB->setBuffer();
-        mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
-    }
+        gDeferredPostNoDoFNoiseProgram.bind(); // Add noise as part of final render to screen pass to avoid damaging other post effects
 
-    gDeferredPostNoDoFNoiseProgram.unbind();
+        // Whatever is last in the above post processing chain should _always_ be rendered directly here.  If not, expect problems.
+        gDeferredPostNoDoFNoiseProgram.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, presentSource);
+        gDeferredPostNoDoFNoiseProgram.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &mRT->deferredScreen, true);
+
+        gDeferredPostNoDoFNoiseProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (GLfloat)presentSource->getWidth(), (GLfloat)presentSource->getHeight());
+
+        {
+            LLGLDepthTest depth_test(GL_TRUE, GL_TRUE, GL_ALWAYS);
+            mScreenTriangleVB->setBuffer();
+            mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+        }
+
+        gDeferredPostNoDoFNoiseProgram.unbind();
+    }
+    else
+    {
+        requestResizeScreenTexture();
+    }
 
     gGL.setSceneBlendType(LLRender::BT_ALPHA);
 
@@ -13342,20 +13357,44 @@ void LLPipeline::generateImpostor(LLVOAvatar* avatar, bool preview_avatar, bool 
         {
             if (!avatar->mImpostor.isComplete())
             {
-                avatar->mImpostor.allocate(resX, resY, GL_RGBA, true);
+                bool ok = avatar->mImpostor.allocate(resX, resY, GL_RGBA, true);
 
-                if (LLPipeline::sRenderDeferred)
+                if (ok && LLPipeline::sRenderDeferred)
                 {
-                    addDeferredAttachments(avatar->mImpostor, true);
+                    ok = addDeferredAttachments(avatar->mImpostor, true);
                 }
 
-                gGL.getTexUnit(0)->bind(&avatar->mImpostor);
-                gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
-                gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+                if (ok)
+                {
+                    gGL.getTexUnit(0)->bind(&avatar->mImpostor);
+                    gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
+                    gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+                }
+                else
+                {
+                    avatar->mImpostor.release();
+                }
             }
             else if (resX != avatar->mImpostor.getWidth() || resY != avatar->mImpostor.getHeight())
             {
                 avatar->mImpostor.resize(resX, resY);
+            }
+
+            if (!avatar->mImpostor.isComplete())
+            {
+                avatar->mImpostor.release();
+                sUseOcclusion = occlusion;
+                sReflectionRender = false;
+                sImpostorRender = false;
+                sShadowRender = false;
+                popRenderTypeMask();
+                gGL.matrixMode(LLRender::MM_PROJECTION);
+                gGL.popMatrix();
+                gGL.matrixMode(LLRender::MM_MODELVIEW);
+                gGL.popMatrix();
+                LLVertexBuffer::unbind();
+                LLGLState::checkStates();
+                return;
             }
 
             avatar->mImpostor.bindTarget();

@@ -189,6 +189,28 @@ def main() -> None:
     if vk_src_dir is not None:
         vk_img = (vk_src_dir / "wolfvkimage.cpp").read_text(encoding="utf-8")
         assert "placed in shared host memory after device-local VRAM exhaustion" in vk_img
+        assert "VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT" in vk_img[vk_img.index("shared host memory") - 600:vk_img.index("shared host memory")]
+        vk_alloc = (vk_src_dir / "wolfvkallocator.cpp").read_text(encoding="utf-8")
+        assert "linear && (mMemProps.memoryTypes[memory_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)" in vk_alloc
+
+    cur_tgt_start = vk_native.index("WolfVkRenderTarget* currentTarget()")
+    cur_tgt_end = vk_native.index("bool ensureRenderPassOpen()", cur_tgt_start)
+    cur_tgt = vk_native[cur_tgt_start:cur_tgt_end]
+    assert "return (rt && rt->isComplete()) ? rt : nullptr;" in cur_tgt
+    assert "return sBoundLayerTarget->isComplete() ? sBoundLayerTarget : nullptr;" in cur_tgt
+
+    rt_src = read("indra/llrender/llrendertarget.cpp")
+    rt_alloc = rt_src[rt_src.index("bool LLRenderTarget::allocate("):rt_src.index("void LLRenderTarget::setColorAttachment(")]
+    assert "bool complete = isComplete();" in rt_alloc
+    assert rt_alloc.count("release();") >= 4
+
+    pipe_src = read("indra/newview/pipeline.cpp")
+    rs_shadow = pipe_src[pipe_src.index("void LLPipeline::resizeShadowTexture()"):pipe_src.index("void LLPipeline::resizeScreenTexture()")]
+    assert "WolfVkBridge::flushReleasedResources();" in rs_shadow
+    assert rs_shadow.index("WolfVkBridge::flushReleasedResources();") < rs_shadow.index("allocateShadowBuffer(")
+    rs_screen = pipe_src[pipe_src.index("void LLPipeline::resizeScreenTexture()"):pipe_src.index("bool LLPipeline::allocateScreenBuffer(")]
+    assert "WolfVkBridge::flushReleasedResources();" in rs_screen
+    assert rs_screen.index("WolfVkBridge::flushReleasedResources();") < rs_screen.index("allocateScreenBuffer(")
 
     print("PASS: all native Vulkan source-level guards verified")
 

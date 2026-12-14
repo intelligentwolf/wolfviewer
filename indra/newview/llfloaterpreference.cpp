@@ -41,6 +41,7 @@
 #include "llagentcamera.h"
 #include "llcheckboxctrl.h"
 #include "wolfrecordprivacy.h"   // [RECORDING PRIVACY 2026-11-25/] Preferences > Privacy: "Don't include me in other people's recordings"
+#include "wolfimsync.h"          // [WOLF IM SYNC 2026-12-14/] Preferences > Privacy > Logs & Transcripts: synced IM history toggle & wipe
 #include "llcolorswatch.h"
 #include "llcombobox.h"
 #include "llcommandhandler.h"
@@ -3915,6 +3916,29 @@ public:
         mNoRecordingCheck = getChild<LLCheckBoxCtrl>("WolfNoRecording");
         mNoRecordingCheck->setCommitCallback([](LLUICtrl* ctrl, const LLSD&) { WolfRecordPrivacy::setOwn(ctrl->getValue().asBoolean()); });
 
+        // [WOLF IM SYNC 2026-12-14] Wolf Territories encrypted IM backup toggle + instant wipe
+        mImSyncCheck = findChild<LLCheckBoxCtrl>("WolfImSync");
+        if (mImSyncCheck)
+        {
+            mImSyncCheck->setCommitCallback([](LLUICtrl* ctrl, const LLSD&) { WolfImSync::setOwn(ctrl->getValue().asBoolean()); });
+        }
+        mImSyncStatus = findChild<LLTextBox>("WolfImSyncStatus");
+        mImSyncWipeBtn = findChild<LLButton>("WolfImSyncWipe");
+        if (mImSyncWipeBtn)
+        {
+            mImSyncWipeBtn->setCommitCallback([](LLUICtrl*, const LLSD&)
+            {
+                LLNotificationsUtil::add("WolfConfirmWipeImSync", LLSD(), LLSD(),
+                    [](const LLSD& notification, const LLSD& response)
+                    {
+                        if (LLNotificationsUtil::getSelectedOption(notification, response) == 0)
+                        {
+                            WolfImSync::wipeOwn();
+                        }
+                    });
+            });
+        }
+
         return LLPanelPreference::postBuild();
     }
     // </FS:Ansariel>
@@ -3927,6 +3951,24 @@ public:
             const WolfRecordPrivacy::Own own = WolfRecordPrivacy::ownState();
             mNoRecordingCheck->setEnabled(own == WolfRecordPrivacy::Own::KNOWN);
             if (own != WolfRecordPrivacy::Own::SAVING) mNoRecordingCheck->set(WolfRecordPrivacy::ownOptedOut());
+        }
+        if (mImSyncCheck)
+        {
+            const WolfImSync::Own own = WolfImSync::ownState();
+            const bool ready = (own == WolfImSync::Own::KNOWN);
+            mImSyncCheck->setEnabled(ready);
+            if (own != WolfImSync::Own::SAVING && own != WolfImSync::Own::WIPING)
+            {
+                mImSyncCheck->set(ready && WolfImSync::ownEnabled());
+            }
+            if (mImSyncWipeBtn)
+            {
+                mImSyncWipeBtn->setEnabled(ready);
+            }
+            if (mImSyncStatus)
+            {
+                mImSyncStatus->setText(WolfImSync::ownStatusText());
+            }
         }
         LLPanelPreference::draw();
     }
@@ -3972,6 +4014,9 @@ private:
     FSCopyTransInventoryDropTarget* mInvDropTarget;
     std::string                     mAutoresponseItem;
     LLCheckBoxCtrl*                 mNoRecordingCheck = nullptr;   // [RECORDING PRIVACY 2026-11-25/]
+    LLCheckBoxCtrl*                 mImSyncCheck = nullptr;        // [WOLF IM SYNC 2026-12-14/]
+    LLTextBox*                      mImSyncStatus = nullptr;       // [WOLF IM SYNC 2026-12-14/]
+    LLButton*                       mImSyncWipeBtn = nullptr;      // [WOLF IM SYNC 2026-12-14/]
 
     // <FS:Ansariel> DebugLookAt checkbox status not working properly
     void onChangeDebugLookAt()

@@ -353,6 +353,43 @@
 		 height="16"
 		 width="350" />
 
+	   <!-- [WOLF IM SYNC 2026-12-14] wolfimsync.h: Wolf Territories 14-day encrypted 1-to-1 IM backup & wipe -->
+	   <check_box
+		 enabled="false"
+		 height="16"
+		 label="Sync my instant messages across devices (14-day encrypted backup)"
+		 tool_tip="Keeps 14 days of your 1-to-1 instant messages encrypted on Wolf Territories so WolfViewer and WolfStorm stay in sync across devices. Untick to disable and revoke sync access immediately."
+		 layout="topleft"
+		 left="15"
+		 name="WolfImSync"
+		 top_pad="16"
+		 width="480" />
+	   <text
+		 type="string"
+		 length="1"
+		 follows="left|top"
+		 height="14"
+		 layout="topleft"
+		 left="35"
+		 mouse_opaque="false"
+		 name="WolfImSyncStatus"
+		 text_color="LtGray_50"
+		 top_pad="4"
+		 width="470">
+		Wolf Territories residents only (log in to manage).
+	   </text>
+	   <button
+		 enabled="false"
+		 follows="left|top"
+		 height="23"
+		 label="Wipe synced IM history..."
+		 tool_tip="Permanently delete all encrypted synced IM messages stored on the Wolf Territories server for your account. Local transcript files on this computer are not deleted."
+		 layout="topleft"
+		 left="35"
+		 name="WolfImSyncWipe"
+		 top_pad="6"
+		 width="210" />
+
     </panel>
 
     <!--LookAt-->

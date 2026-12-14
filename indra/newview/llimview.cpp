@@ -44,6 +44,7 @@
 #include "lltrans.h"
 #include "lltranslate.h"
 #include "wolfvoicemessage.h"   // [VOICE MESSAGES 2026-11-10/]
+#include "wolfimsync.h"         // [WOLF IM SYNC 2026-12-14/] prioritize peer IM history sync on session open/reload
 #include "lluictrlfactory.h"
 #include "llfloaterimsessiontab.h"
 #include "llagent.h"
@@ -1535,6 +1536,11 @@ void LLIMModel::LLIMSession::chatFromLogFile(LLLogChat::ELogLineType type, const
 
 void LLIMModel::LLIMSession::loadHistory()
 {
+    if (isP2P() && mOtherParticipantID.notNull())
+    {
+        WolfImSync::prioritizePeer(mOtherParticipantID);
+    }
+
     mMsgs.clear();
     mLastHistoryCacheMsgs.clear();
     mLastHistoryCacheDateTime.clear();

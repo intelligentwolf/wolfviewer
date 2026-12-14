@@ -7374,6 +7374,39 @@ Press Save in the Build floater's Paint tab to keep it.
      yestext="Quit and lose the paint"/>
   </notification>
 
+  <!-- [WOLF IM SYNC 2026-12-14] wolfimsync.cpp: Wipe synced IM history confirmation & feedback notice. -->
+  <notification
+   icon="alertmodal.tga"
+   name="WolfConfirmWipeImSync"
+   type="alertmodal">
+    <unique/>
+Permanently wipe all encrypted synced 1-to-1 IM history stored on the Wolf Territories server for your account?
+
+This cannot be undone on the server. Local transcript files saved on this computer will not be deleted.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Cancel"/>
+      <button
+       index="0"
+       name="Yes"
+       text="Wipe synced IMs"/>
+    </form>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="WolfImSyncNotice"
+   type="alertmodal">
+[MESSAGE]
+    <usetemplate
+     name="okbutton"
+     yestext="OK"/>
+  </notification>
+
   <!-- [LAG DETECTOR 2026-09-29] wolffloaterlagdetector.cpp Return / Delete confirmations. -->
   <notification
    icon="alertmodal.tga"

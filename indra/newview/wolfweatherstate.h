@@ -178,7 +178,7 @@ inline float wolfEffectiveSnowLineRegionM(float user_snow_line_m,
 }
 
 // Ticket #1357: Distinguish genuinely moving/rocking vehicles & actively animating child prims
-// from stationary buildings whose root drawable carries ACTIVE | ACTIVE_CHILD after a door opened.
+// from stationary buildings whose root drawable carries ACTIVE (e.g. initial placement, parent link, or script updates).
 inline bool wolfIsDynamicSnowPrim(
     bool is_attachment_or_avatar,
     bool is_animated_child,
@@ -187,7 +187,6 @@ inline bool wolfIsDynamicSnowPrim(
     bool root_has_velocity_or_omega,
     bool root_is_boat_rocking,
     bool root_is_active,
-    bool root_has_active_child_flag,
     double seconds_since_root_move)
 {
     if (is_attachment_or_avatar || is_animated_child || child_has_velocity_or_omega)
@@ -198,16 +197,9 @@ inline bool wolfIsDynamicSnowPrim(
     {
         return true;
     }
-    if (root_is_active)
+    if (root_is_active && seconds_since_root_move >= 0.0 && seconds_since_root_move <= 10.0)
     {
-        if (!root_has_active_child_flag)
-        {
-            return true;
-        }
-        if (seconds_since_root_move >= 0.0 && seconds_since_root_move <= 10.0)
-        {
-            return true;
-        }
+        return true;
     }
     return false;
 }

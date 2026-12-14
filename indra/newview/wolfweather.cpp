@@ -1630,6 +1630,25 @@ void WolfWeather::updateShelter()
         }
         mShelterInit = true;
     }
+    // Reclaim dead or newly-stationary dynamic slots before sweeping tile 0 so static roofs update immediately
+    for (S32 slot_idx = 0; slot_idx < DYN_SHELTER_SLOTS; ++slot_idx)
+    {
+        DynShelterSlot& slot = mDynShelterSlots[slot_idx];
+        if (slot.mRootId.isNull()) continue;
+        LLViewerObject* root_obj = gObjectList.findObject(slot.mRootId);
+        if (!root_obj || root_obj->isDead() || root_obj->mDrawable.isNull()
+            || !isDynamicSnowObject(root_obj, root_obj->mDrawable))
+        {
+            slot.mRootId.setNull();
+            slot.mGeomSig = 0;
+            slot.mNeedsTile = false;
+            slot.mBaked = false;
+            slot.mHasTileData = false;
+            slot.mBakeNeedsTile = false;
+            slot.mNextRow = 0;
+            mShelter.wake();
+        }
+    }
     mShelterRegionOriginZ = origin_z;
     mShelter.update(LLViewerCamera::getInstance()->getOrigin(), SHELTER_RAYS_PER_FRAME);
     U8* raw = mShelterRaw->getData();
@@ -1675,12 +1694,16 @@ void WolfWeather::updateShelter()
     for (S32 slot_idx = 0; slot_idx < DYN_SHELTER_SLOTS && ray_budget > 0; ++slot_idx)
     {
         DynShelterSlot& slot = mDynShelterSlots[slot_idx];
-        if (slot.mRootId.isNull() || !slot.mNeedsTile || slot.mBaked) continue;
+        if (slot.mRootId.isNull() || !slot.mBakeNeedsTile || slot.mBaked) continue;
         LLViewerObject* root_obj = gObjectList.findObject(slot.mRootId);
         if (!root_obj || root_obj->isDead() || root_obj->mDrawable.isNull())
         {
             slot.mRootId.setNull();
+            slot.mGeomSig = 0;
             slot.mNeedsTile = false;
+            slot.mHasTileData = false;
+            slot.mBakeNeedsTile = false;
+            slot.mNextRow = 0;
             continue;
         }
         LLDrawable* root_draw = root_obj->mDrawable;
@@ -1707,8 +1730,8 @@ void WolfWeather::updateShelter()
             const LLVector3 pscale = vp->getScale();
             F32 pu0 = 1e9f, pu1 = -1e9f, pv0 = 1e9f, pv1 = -1e9f;
             bool any = false;
-            const glm::vec3 lu(slot.mLocalU.mV[VX], slot.mLocalU.mV[VY], slot.mLocalU.mV[VZ]);
-            const glm::vec3 lv(slot.mLocalV.mV[VX], slot.mLocalV.mV[VY], slot.mLocalV.mV[VZ]);
+            const glm::vec3 lu(slot.mBakeLocalU.mV[VX], slot.mBakeLocalU.mV[VY], slot.mBakeLocalU.mV[VZ]);
+            const glm::vec3 lv(slot.mBakeLocalV.mV[VX], slot.mBakeLocalV.mV[VY], slot.mBakeLocalV.mV[VZ]);
             for (S32 f = 0; f < vol->getNumVolumeFaces(); ++f)
             {
                 const LLVolumeFace& face = vol->getVolumeFace(f);
@@ -1743,25 +1766,25 @@ void WolfWeather::updateShelter()
         {
             slot.mHeights.assign((size_t)SHELTER_N * SHELTER_N, WolfRoofGrid::NOTHING);
         }
-        const F32 span_u = slot.mMaxU - slot.mMinU;
-        const F32 span_v = slot.mMaxV - slot.mMinV;
+        const F32 span_u = slot.mBakeMaxU - slot.mBakeMinU;
+        const F32 span_v = slot.mBakeMaxV - slot.mBakeMinV;
         const F32 cell_u = span_u / (F32)SHELTER_N;
         const F32 cell_v = span_v / (F32)SHELTER_N;
-        const glm::vec3 lu(slot.mLocalU.mV[VX], slot.mLocalU.mV[VY], slot.mLocalU.mV[VZ]);
-        const glm::vec3 lv(slot.mLocalV.mV[VX], slot.mLocalV.mV[VY], slot.mLocalV.mV[VZ]);
-        const glm::vec3 lup(slot.mLocalUp.mV[VX], slot.mLocalUp.mV[VY], slot.mLocalUp.mV[VZ]);
-        const F32 ray_h0 = slot.mMaxH + 1.0f;
-        const F32 ray_h1 = slot.mMinH - 1.0f;
+        const glm::vec3 lu(slot.mBakeLocalU.mV[VX], slot.mBakeLocalU.mV[VY], slot.mBakeLocalU.mV[VZ]);
+        const glm::vec3 lv(slot.mBakeLocalV.mV[VX], slot.mBakeLocalV.mV[VY], slot.mBakeLocalV.mV[VZ]);
+        const glm::vec3 lup(slot.mBakeLocalUp.mV[VX], slot.mBakeLocalUp.mV[VY], slot.mBakeLocalUp.mV[VZ]);
+        const F32 ray_h0 = slot.mBakeMaxH + 1.0f;
+        const F32 ray_h1 = slot.mBakeMinH - 1.0f;
 
         LLVOVolume::sWolfRoofProbe = true;
         while (slot.mNextRow < SHELTER_N && ray_budget >= SHELTER_N)
         {
             const S32 row = slot.mNextRow++;
             ray_budget -= SHELTER_N;
-            const F32 v = slot.mMinV + ((F32)row + 0.5f) * cell_v;
+            const F32 v = slot.mBakeMinV + ((F32)row + 0.5f) * cell_v;
             for (S32 col = 0; col < SHELTER_N; ++col)
             {
-                const F32 u = slot.mMinU + ((F32)col + 0.5f) * cell_u;
+                const F32 u = slot.mBakeMinU + ((F32)col + 0.5f) * cell_u;
                 const glm::vec3 r_top = lu * u + lv * v + lup * ray_h0;
                 const glm::vec3 r_bot = lu * u + lv * v + lup * ray_h1;
                 const glm::vec3 a_top = glm::vec3(root_mat * glm::vec4(r_top, 1.f));
@@ -1841,8 +1864,18 @@ void WolfWeather::updateShelter()
                     raw[aidx + 3] = 255;
                 }
             }
+            slot.mLocalU = slot.mBakeLocalU;
+            slot.mLocalV = slot.mBakeLocalV;
+            slot.mLocalUp = slot.mBakeLocalUp;
+            slot.mMinU = slot.mBakeMinU; slot.mMaxU = slot.mBakeMaxU;
+            slot.mMinV = slot.mBakeMinV; slot.mMaxV = slot.mBakeMaxV;
+            slot.mMinH = slot.mBakeMinH; slot.mMaxH = slot.mBakeMaxH;
+            slot.mInvSpanU = slot.mBakeInvSpanU;
+            slot.mInvSpanV = slot.mBakeInvSpanV;
+            slot.mNeedsTile = slot.mBakeNeedsTile;
             mShelterDirty = true;
             slot.mBaked = true;
+            slot.mHasTileData = true;
         }
     }
 }
@@ -1921,21 +1954,22 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
     }
 
     LLDrawable* root_draw = root_obj->mDrawable;
+    if (!isDynamicSnowObject(root_obj, root_draw))
+    {
+        shader->uniform4f(s_cfg, 0.f, 0.f, 0.f, 0.f);
+        mLastObjSnowShader = shader;
+        mLastObjSnowMode = 0;
+        return;
+    }
+
     const LLMatrix4& root_mat_ll = root_draw->isActive() ? root_draw->getRenderMatrix() : root_draw->getWorldMatrix();
     const glm::mat4 root_mat = glm::make_mat4((const F32*)root_mat_ll.mMatrix);
     glm::vec3 cur_up(root_mat[0][2], root_mat[1][2], root_mat[2][2]);
     const F32 ulen = glm::length(cur_up);
     cur_up = (ulen > 1e-4f) ? (cur_up / ulen) : glm::vec3(0.f, 0.f, 1.f);
 
-    // Geometry signature: tracks child prim count & loaded volume face counts so LOD/streaming swaps re-bake cleanly
-    U64 geom_sig = ((U64)root_obj->numChildren() + 1ull) << 32;
-    auto sig_add = [&](LLViewerObject* obj)
-    {
-        if (!obj || obj->isDead() || obj->isAvatar() || obj->isAttachment()) return;
-        if (LLVolume* vol = obj->getVolume()) geom_sig += (U64)vol->getNumVolumeFaces() + 1ull;
-    };
-    sig_add(root_obj);
-    for (LLViewerObject* childp : root_obj->getChildren()) sig_add(childp);
+    // Geometry signature: tracks child prim count (ignores LOD face-count swaps that otherwise force re-bakes on camera turns)
+    const U64 geom_sig = (U64)root_obj->numChildren() + 1ull;
 
     const F64 now = LLFrameTimer::getElapsedSeconds();
     S32 slot_idx = -1;
@@ -1952,9 +1986,13 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
     DynShelterSlot& slot = mDynShelterSlots[slot_idx];
     slot.mLastUsed = now;
 
-    const bool reset_slot = (slot.mRootId != root_id)
+    const bool same_root = (slot.mRootId == root_id);
+    const glm::vec3 cur_cmp_up = (same_root && !slot.mBaked)
+                               ? glm::vec3(slot.mBakeLocalUp.mV[VX], slot.mBakeLocalUp.mV[VY], slot.mBakeLocalUp.mV[VZ])
+                               : glm::vec3(slot.mLocalUp.mV[VX], slot.mLocalUp.mV[VY], slot.mLocalUp.mV[VZ]);
+    const bool reset_slot = !same_root
                          || (slot.mGeomSig != geom_sig)
-                         || (glm::dot(cur_up, glm::vec3(slot.mLocalUp.mV[VX], slot.mLocalUp.mV[VY], slot.mLocalUp.mV[VZ])) < 0.90f);
+                         || (glm::dot(cur_up, cur_cmp_up) < 0.90f);
     if (reset_slot)
     {
         slot.mRootId = root_id;
@@ -1962,9 +2000,9 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
         const glm::vec3 axis = (fabsf(cur_up.x) < 0.8f) ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
         const glm::vec3 u = glm::normalize(axis - cur_up * glm::dot(axis, cur_up));
         const glm::vec3 v = glm::cross(cur_up, u);
-        slot.mLocalU.set(u.x, u.y, u.z);
-        slot.mLocalV.set(v.x, v.y, v.z);
-        slot.mLocalUp.set(cur_up.x, cur_up.y, cur_up.z);
+        slot.mBakeLocalU.set(u.x, u.y, u.z);
+        slot.mBakeLocalV.set(v.x, v.y, v.z);
+        slot.mBakeLocalUp.set(cur_up.x, cur_up.y, cur_up.z);
 
         const glm::mat4 inv_root = glm::inverse(root_mat);
         F32 mn_u = 1e9f, mx_u = -1e9f, mn_v = 1e9f, mx_v = -1e9f, mn_h = 1e9f, mx_h = -1e9f;
@@ -2006,12 +2044,25 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
             mn_u = mn_v = mn_h = -0.5f;
             mx_u = mx_v = mx_h = 0.5f;
         }
-        slot.mMinU = mn_u - 0.15f; slot.mMaxU = mx_u + 0.15f;
-        slot.mMinV = mn_v - 0.15f; slot.mMaxV = mx_v + 0.15f;
-        slot.mMinH = mn_h;         slot.mMaxH = mx_h;
-        slot.mInvSpanU = 1.f / llmax(slot.mMaxU - slot.mMinU, 0.25f);
-        slot.mInvSpanV = 1.f / llmax(slot.mMaxV - slot.mMinV, 0.25f);
-        slot.mNeedsTile = any_vol && ((slot.mMaxH - slot.mMinH) > 1.15f);
+        slot.mBakeMinU = mn_u - 0.15f; slot.mBakeMaxU = mx_u + 0.15f;
+        slot.mBakeMinV = mn_v - 0.15f; slot.mBakeMaxV = mx_v + 0.15f;
+        slot.mBakeMinH = mn_h;         slot.mBakeMaxH = mx_h;
+        slot.mBakeInvSpanU = 1.f / llmax(slot.mBakeMaxU - slot.mBakeMinU, 0.25f);
+        slot.mBakeInvSpanV = 1.f / llmax(slot.mBakeMaxV - slot.mBakeMinV, 0.25f);
+        slot.mBakeNeedsTile = any_vol && ((slot.mBakeMaxH - slot.mBakeMinH) > 1.15f);
+        if (!same_root || !slot.mHasTileData || !slot.mBakeNeedsTile)
+        {
+            slot.mLocalU = slot.mBakeLocalU;
+            slot.mLocalV = slot.mBakeLocalV;
+            slot.mLocalUp = slot.mBakeLocalUp;
+            slot.mMinU = slot.mBakeMinU; slot.mMaxU = slot.mBakeMaxU;
+            slot.mMinV = slot.mBakeMinV; slot.mMaxV = slot.mBakeMaxV;
+            slot.mMinH = slot.mBakeMinH; slot.mMaxH = slot.mBakeMaxH;
+            slot.mInvSpanU = slot.mBakeInvSpanU;
+            slot.mInvSpanV = slot.mBakeInvSpanV;
+            slot.mNeedsTile = slot.mBakeNeedsTile;
+            slot.mHasTileData = false;
+        }
         slot.mBaked = false;
         slot.mNextRow = 0;
     }
@@ -2038,7 +2089,7 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
         up_out = rel_t * up_out;
     }
 
-    const F32 mode_val = (slot.mNeedsTile && slot.mBaked) ? 2.f : 1.f;
+    const F32 mode_val = (slot.mNeedsTile && (slot.mBaked || slot.mHasTileData)) ? 2.f : 1.f;
     const F32 tile_val = (F32)(slot_idx + 1);
     shader->uniform4f(s_u, u_out.x, u_out.y, u_out.z, off_u);
     shader->uniform4f(s_v, v_out.x, v_out.y, v_out.z, off_v);
@@ -2064,7 +2115,6 @@ bool WolfWeather::isDynamicSnowObject(const LLViewerObject* vobj, const LLDrawab
     const bool boat_rock = WolfBoatRock::instanceExists() && WolfBoatRock::instance().isRocking(root);
     const LLDrawable* root_draw = root->mDrawable;
     const bool root_active = root_draw && root_draw->isActive();
-    const bool root_active_child = root_draw && root_draw->isState(LLDrawable::ACTIVE_CHILD);
     F64 since_move = -1.0;
     if (root_draw && root_draw->wolfLastRootMove() >= 0.0)
     {
@@ -2073,7 +2123,7 @@ bool WolfWeather::isDynamicSnowObject(const LLViewerObject* vobj, const LLDrawab
     return wolfIsDynamicSnowPrim(
         is_att_or_av, anim_child, child_vel,
         root_phys, root_vel, boat_rock,
-        root_active, root_active_child, since_move);
+        root_active, since_move);
 }
 
 void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)

@@ -94,6 +94,8 @@ public:
     S32  cameraCell() const { return mCameraCell; }
     /** [SNOW #1336] Skip active/moving objects so moving vehicles bake into their own local shelter tiles. */
     void setIgnoreActiveObjects(bool ignore) { mIgnoreActiveObjects = ignore; }
+    /** [SNOW #1357] Wake from stillness sleep so static tile 0 re-probes newly settled geometry. */
+    void wake() { mStillValid = false; mStillRays = 0; mRestUntil = 0.0; }
 
 private:
     void rayCell(S32 k, F32 camera_z);
@@ -458,6 +460,16 @@ private:
         F32    mInvSpanV = 1.f;
         bool   mNeedsTile = false;
         bool   mBaked = false;
+        bool   mHasTileData = false;
+        LLVector3 mBakeLocalU = LLVector3(1.f, 0.f, 0.f);
+        LLVector3 mBakeLocalV = LLVector3(0.f, 1.f, 0.f);
+        LLVector3 mBakeLocalUp = LLVector3(0.f, 0.f, 1.f);
+        F32    mBakeMinU = -0.5f, mBakeMaxU = 0.5f;
+        F32    mBakeMinV = -0.5f, mBakeMaxV = 0.5f;
+        F32    mBakeMinH = -0.5f, mBakeMaxH = 0.5f;
+        F32    mBakeInvSpanU = 1.f;
+        F32    mBakeInvSpanV = 1.f;
+        bool   mBakeNeedsTile = false;
         S32    mNextRow = 0;
         std::vector<F32> mHeights;
     };

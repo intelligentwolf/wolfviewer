@@ -745,11 +745,11 @@ F32 LLDrawable::updateXform(bool undamped)
         movePartition();
     }
 
-    if (mXform.isRoot() && mGeneration >= 0 && !isAvatar() && mVObjp.notNull() && !mVObjp->isAttachment())
+    if (mXform.isRoot() && mGeneration >= 1 && !isAvatar() && mVObjp.notNull() && !mVObjp->isAttachment() && old_pos.lengthSquared() > 1.e-4f)
     {
         const F32 dp2 = dist_vec_squared(old_pos, target_pos);
         const F32 dr = 1.f - fabsf(dot(old_rot, target_rot));
-        if (dp2 > 1.e-6f || dr > 1.e-6f)
+        if (dp2 > 1.e-4f || dr > 1.e-5f)
         {
             mWolfLastRootMove = LLFrameTimer::getElapsedSeconds();
         }

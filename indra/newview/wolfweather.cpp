@@ -54,6 +54,8 @@
 #include "llimage.h"
 #include "llvoavatar.h"        // LLViewerPartSource holds an LLPointer<LLVOAvatar>: the destructor needs the complete type
 #include "wolfgrid.h"            // <WolfViewer 2026-09-26/> snow cover region settle
+#include "wolfboatrock.h"        // <WolfViewer 2026-12-14/> #1357 isDynamicSnowObject
+#include "lldrawable.h"
 #include "wolffloatertunnels.h"
 #include "wolfobjectprops.h"
 #include "wolfregionweather.h"
@@ -2046,6 +2048,32 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
     mLastObjSnowMode = 1;
     mLastObjSnowRootId = root_id;
     mLastObjSnowMatrix = model_matrix;
+}
+
+bool WolfWeather::isDynamicSnowObject(const LLViewerObject* vobj, const LLDrawable* drawable)
+{
+    if (!vobj || !drawable) return false;
+    const bool is_att_or_av = vobj->isAttachment() || vobj->isAvatar();
+    const bool anim_child = drawable->isState(LLDrawable::ANIMATED_CHILD);
+    const bool child_vel = !vobj->isRoot()
+                        && (!vobj->getVelocity().isExactlyZero() || !vobj->getAngularVelocity().isExactlyZero());
+    const LLViewerObject* root = vobj->getRootEdit();
+    if (!root) root = vobj;
+    const bool root_phys = root->flagUsePhysics();
+    const bool root_vel = !root->getVelocity().isExactlyZero() || !root->getAngularVelocity().isExactlyZero();
+    const bool boat_rock = WolfBoatRock::instanceExists() && WolfBoatRock::instance().isRocking(root);
+    const LLDrawable* root_draw = root->mDrawable;
+    const bool root_active = root_draw && root_draw->isActive();
+    const bool root_active_child = root_draw && root_draw->isState(LLDrawable::ACTIVE_CHILD);
+    F64 since_move = -1.0;
+    if (root_draw && root_draw->wolfLastRootMove() >= 0.0)
+    {
+        since_move = LLFrameTimer::getElapsedSeconds() - root_draw->wolfLastRootMove();
+    }
+    return wolfIsDynamicSnowPrim(
+        is_att_or_av, anim_child, child_vel,
+        root_phys, root_vel, boat_rock,
+        root_active, root_active_child, since_move);
 }
 
 void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)

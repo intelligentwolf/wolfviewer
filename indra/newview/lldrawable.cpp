@@ -55,6 +55,7 @@
 #include "llvocache.h"
 #include "llcontrolavatar.h"
 #include "lldrawpoolavatar.h"
+#include "llframetimer.h"
 #include "wolfboatrock.h" // <WolfViewer> boat rock offset in updateXform
 
 // <FS:ND> Tentatively ignoring mismatched new/delete from the MemTrackableNonVirtual. I think according to the docs
@@ -121,6 +122,7 @@ void LLDrawable::init(bool new_entry)
     mRadius = 0.f;
     mGeneration = -1;
     mSpatialBridge = NULL;
+    mWolfLastRootMove = -1.0;
 
     LLViewerOctreeEntry* entry = NULL;
     LLVOCacheEntry* vo_entry = NULL;
@@ -579,6 +581,7 @@ void LLDrawable::makeStatic(bool warning_enabled)
         !mVObjp->isAnimatedObject())
     {
         clearState(ACTIVE | ANIMATED_CHILD);
+        mWolfLastRootMove = -1.0;
 
         //drawable became static with active parent, not acceptable
         llassert(mParent.isNull() || !mParent->isActive() || !warning_enabled);
@@ -740,6 +743,16 @@ F32 LLDrawable::updateXform(bool undamped)
     else if (!getVOVolume() && !isAvatar())
     {
         movePartition();
+    }
+
+    if (mXform.isRoot() && mGeneration >= 0 && !isAvatar() && mVObjp.notNull() && !mVObjp->isAttachment())
+    {
+        const F32 dp2 = dist_vec_squared(old_pos, target_pos);
+        const F32 dr = 1.f - fabsf(dot(old_rot, target_rot));
+        if (dp2 > 1.e-6f || dr > 1.e-6f)
+        {
+            mWolfLastRootMove = LLFrameTimer::getElapsedSeconds();
+        }
     }
 
     // <WolfViewer> Boat rock: this frame's bob and tilt on top of the (damped) base.

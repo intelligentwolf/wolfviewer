@@ -151,6 +151,7 @@ public:
     bool isActive() const                           { return isState(ACTIVE); }
     bool isStatic() const                           { return !isActive(); }
     bool isAnimating() const;
+    F64  wolfLastRootMove() const                   { return mWolfLastRootMove; }
 
     virtual bool updateMove();
     virtual void movePartition();
@@ -311,6 +312,7 @@ private:
     S32             mGeneration;
 
     LLVector3       mCurrentScale;
+    F64             mWolfLastRootMove = -1.0;
 
     static U32 sNumZombieDrawables;
     static std::vector<LLPointer<LLDrawable> > sDeadList;

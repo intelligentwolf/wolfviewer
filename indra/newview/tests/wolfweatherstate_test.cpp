@@ -105,4 +105,17 @@ int main()
     assert(wolfEffectiveSnowLineRegionM(0.f, true, 0.5f, 20.f) == 0.f);
     assert(wolfEffectiveSnowLineRegionM(0.f, true, 28.0f, 20.f) == 0.f);
     assert(wolfEffectiveSnowLineRegionM(0.f, false, 5.0f, 20.f) == 0.f);
+
+    // Ticket #1357: stationary houses with scripted doors (ACTIVE | ACTIVE_CHILD) must shelter interiors
+    assert(!wolfIsDynamicSnowPrim(false, false, false, false, false, false, false, false, -1.0));
+    assert(!wolfIsDynamicSnowPrim(false, false, false, false, false, false, true, true, -1.0));
+    assert(!wolfIsDynamicSnowPrim(false, false, false, false, false, false, true, true, 15.0));
+    // Actively swinging door / spinning fan blade / moving or rocking vehicle remain dynamic
+    assert(wolfIsDynamicSnowPrim(false, true, false, false, false, false, true, true, -1.0));
+    assert(wolfIsDynamicSnowPrim(false, false, true, false, false, false, true, true, -1.0));
+    assert(wolfIsDynamicSnowPrim(false, false, false, false, false, true, true, true, -1.0));
+    assert(wolfIsDynamicSnowPrim(false, false, false, true, false, false, true, true, -1.0));
+    assert(wolfIsDynamicSnowPrim(false, false, false, false, true, false, true, true, -1.0));
+    assert(wolfIsDynamicSnowPrim(false, false, false, false, false, false, true, false, -1.0));
+    assert(wolfIsDynamicSnowPrim(false, false, false, false, false, false, true, true, 0.5));
 }

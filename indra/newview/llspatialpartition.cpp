@@ -37,6 +37,7 @@
 #include "llimageworker.h"
 #include "llviewerwindow.h"
 #include "llviewerobjectlist.h"
+#include "wolfweather.h"
 #include "llvovolume.h"
 #include "llvolume.h"
 #include "llvolumeoctree.h"
@@ -4087,8 +4088,7 @@ public:
                     return false;
                 }
 
-                if (LLVOVolume::sWolfRoofProbeStaticOnly &&
-                    (drawable->isActive() || drawable->isState(LLDrawable::ANIMATED_CHILD)))
+                if (LLVOVolume::sWolfRoofProbeStaticOnly && WolfWeather::isDynamicSnowObject(vobj, drawable))
                 {
                     return false;
                 }

@@ -62,6 +62,7 @@
 #include "llviewercamera.h"
 #include "llviewertexturelist.h"
 #include "llviewerobjectlist.h"
+#include "wolfweather.h"
 #include "llviewerregion.h"
 #include "llviewertextureanim.h"
 #include "llworld.h"
@@ -5718,7 +5719,7 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
         {
             wolf_snow_mode = 2;
         }
-        else if (drawable->isActive() || drawable->isState(LLDrawable::ANIMATED_CHILD))
+        else if (WolfWeather::isDynamicSnowObject(vobj, drawable))
         {
             wolf_snow_mode = 1;
             LLViewerObject* root_obj = vobj ? vobj->getRootEdit() : nullptr;

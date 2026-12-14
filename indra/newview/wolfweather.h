@@ -50,6 +50,7 @@
 // particle simulation (LLViewerPartSim) and its particle cap, so a heavy scene sheds weather
 // before anything else.
 class LLGLSLShader;   // <WolfViewer 2026-09-18/> bindSnowCover
+class LLDrawable;
 class LLImageRaw;
 class LLViewerTexture;
 class LLViewerRegion;
@@ -301,6 +302,8 @@ public:
     void unbindSnowCover(LLGLSLShader* shader);
     /** Per-batch local coordinates & local shelter tile for moving objects (mode 1) and non-rigged attachments (mode 2). */
     void applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& root_id, const LLMatrix4* model_matrix);
+    /** True only when a prim or its linkset root is actively moving/rocking/animated (excludes stationary scripted houses). */
+    static bool isDynamicSnowObject(const LLViewerObject* vobj, const LLDrawable* drawable);
     /** Avatar/attachment shaders: outdoor snowfall accumulation + active rain sheen. */
     void bindAvatarWeather(LLGLSLShader* shader);
     // </WolfViewer>

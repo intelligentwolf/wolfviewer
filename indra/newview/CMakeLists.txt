@@ -2228,6 +2228,7 @@ set(viewer_HEADER_FILES
     wolffloaterlifts.h
     wolffloatertrack.h
     wolfroadsmath.h
+    wolfroadsgen.h
     wolffloaterroads.h
     wolfsnowtracks.h
     wolffloaterfishing.h

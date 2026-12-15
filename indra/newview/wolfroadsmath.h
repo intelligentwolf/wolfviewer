@@ -85,7 +85,7 @@ namespace WolfRoadsMath
         float airAltitudeM = 0.f;    // 0 = terrain-following; > 0 = elevated/sky road at region altitude Z
         float bridgeWaterClearM = 2.0f;
         float bridgeValleyDropM = 2.6f;
-        float tunnelHillRiseM = 3.2f;
+        float tunnelHillRiseM = 11.5f;
         float tunnelHeightM = 4.6f;
         float lightSpacingM = 18.0f;
         float pierSpacingM = 14.0f;
@@ -793,7 +793,6 @@ namespace WolfRoadsMath
         {
             if (m == ownSegIdx) continue;
             const Segment& s = segments[m];
-            if (s.kind == SPAN_TUNNEL) continue;
             const float segZ = 0.5f * (s.a.z + s.b.z);
             if (std::fabs(lineZ - segZ) > 2.2f) continue;
             clipSeg({ s.a.x, s.a.y }, { s.b.x, s.b.y }, roadWidthM, s.padStartM, s.padEndM);
@@ -801,7 +800,6 @@ namespace WolfRoadsMath
         }
         for (const ExistingRoadSeg& e : existingRoads)
         {
-            if (e.kind == SPAN_TUNNEL) continue;
             const float segZ = 0.5f * (e.a.z + e.b.z);
             if (std::fabs(lineZ - segZ) > 2.2f) continue;
             clipSeg({ e.a.x, e.a.y }, { e.b.x, e.b.y }, e.widthM, 0.05f, 0.05f);
@@ -817,7 +815,6 @@ namespace WolfRoadsMath
     {
         for (const Segment& s : segments)
         {
-            if (s.kind == SPAN_TUNNEL) continue;
             if (std::fabs(ptZ - 0.5f * (s.a.z + s.b.z)) > 3.0f) continue;
             const Vec2 sa(s.a.x, s.a.y), sb(s.b.x, s.b.y);
             const Vec2 dv = sb - sa;
@@ -831,7 +828,6 @@ namespace WolfRoadsMath
         }
         for (const ExistingRoadSeg& e : existingRoads)
         {
-            if (e.kind == SPAN_TUNNEL) continue;
             if (std::fabs(ptZ - 0.5f * (e.a.z + e.b.z)) > 3.0f) continue;
             const Vec2 sa(e.a.x, e.a.y), sb(e.b.x, e.b.y);
             const Vec2 dv = sb - sa;
@@ -880,12 +876,12 @@ namespace WolfRoadsMath
             };
             for (const Segment& s : segments)
             {
-                if (s.kind == SPAN_TUNNEL || std::fabs(cornerZ - 0.5f * (s.a.z + s.b.z)) > 2.4f) continue;
+                if (std::fabs(cornerZ - 0.5f * (s.a.z + s.b.z)) > 2.4f) continue;
                 check({ s.a.x, s.a.y }, { s.b.x, s.b.y }, roadWidthM, s.padStartM, s.padEndM);
             }
             for (const ExistingRoadSeg& e : existingRoads)
             {
-                if (e.kind == SPAN_TUNNEL || std::fabs(cornerZ - 0.5f * (e.a.z + e.b.z)) > 2.4f) continue;
+                if (std::fabs(cornerZ - 0.5f * (e.a.z + e.b.z)) > 2.4f) continue;
                 check({ e.a.x, e.a.y }, { e.b.x, e.b.y }, e.widthM, 0.05f, 0.05f);
             }
             return worst;
@@ -1148,9 +1144,9 @@ namespace WolfRoadsMath
             if (p.mode == MODE_BRIDGE) return std::max(gz + 1.8f, wz + p.bridgeWaterClearM);
             return std::max(gz + 0.08f, wz + 0.25f);
         };
-        auto snapZCompatible = [&](float zEx, float gz, float wz, bool isStart) -> bool
+        auto snapZCompatible = [&](float zEx, float gz, float wz, bool isStart, ESpanKind eKind = SPAN_GROUND) -> bool
         {
-            if (!airborneMode && p.mode == MODE_BRIDGE) return true;
+            if (!airborneMode && (p.mode == MODE_BRIDGE || p.mode == MODE_TUNNEL)) return true;
             if (airborneMode && isStart)
             {
                 const float groundZ = (gz < wz + 0.25f) ? (wz + p.bridgeWaterClearM) : (gz + 0.08f);
@@ -1158,7 +1154,19 @@ namespace WolfRoadsMath
             }
             const float expZ = expectedSnapZ(gz, wz);
             const float tol = airborneMode ? 12.0f : 3.0f;
-            return std::fabs(zEx - expZ) <= tol;
+            if (std::fabs(zEx - expZ) <= tol) return true;
+            if (!airborneMode && eKind == SPAN_TUNNEL && zEx <= gz + 3.0f && zEx >= wz - 1.0f)
+            {
+                const Vec2 endPt = isStart ? waypoints.front() : waypoints.back();
+                const Vec2 oppPt = isStart ? waypoints[1] : waypoints[waypoints.size() - 2];
+                float oGz = gz, oWz = wz;
+                if (queryHeight && queryHeight(oppPt.x, oppPt.y, oGz, oWz))
+                {
+                    const float maxDrop = (oppPt - endPt).len() * std::max(0.06f, p.maxGrade) + 3.5f;
+                    return std::fabs(zEx - expectedSnapZ(oGz, oWz)) <= maxDrop;
+                }
+            }
+            return false;
         };
 
         auto findEndpointSnap = [&](bool isStart) -> EndSnap
@@ -1191,7 +1199,7 @@ namespace WolfRoadsMath
 
                     float cGz = end3.z - 0.08f, cWz = end3.z - 5.f;
                     if (queryHeight && !queryHeight(end2.x, end2.y, cGz, cWz)) continue;
-                    if (!snapZCompatible(end3.z, cGz, cWz, isStart)) continue;
+                    if (!snapZCompatible(end3.z, cGz, cWz, isStart, e.kind)) continue;
 
                     const Vec2 newOut = norm2D(neighbor - end2);
                     const bool collinear = (std::fabs(cross2(newOut, intoExistingDir)) < 0.13f
@@ -1225,7 +1233,7 @@ namespace WolfRoadsMath
                 const float zC = ea.z + t * (eb.z - ea.z);
                 float cGz = zC - 0.08f, cWz = zC - 5.f;
                 if (queryHeight && !queryHeight(c2.x, c2.y, cGz, cWz)) return;
-                if (!snapZCompatible(zC, cGz, cWz, isStart)) return;
+                if (!snapZCompatible(zC, cGz, cWz, isStart, eKind)) return;
 
                 const Vec2 eDir = norm2D(segV);
                 const Vec2 ePerp(eDir.y, -eDir.x);
@@ -1328,7 +1336,7 @@ namespace WolfRoadsMath
                         const float zEx = ea.z + t * (eb.z - ea.z);
                         float gz = zEx - 0.08f, wz = zEx - 5.f;
                         if (queryHeight && !queryHeight(ea.x + t * (eb.x - ea.x), ea.y + t * (eb.y - ea.y), gz, wz)) return;
-                        if (!snapZCompatible(zEx, gz, wz, true)) return;
+                        if (!snapZCompatible(zEx, gz, wz, true, ck)) return;
 
                         const Vec2 cXY = pts[k] + (pts[k + 1] - pts[k]) * u;
                         const Vec2 ePerp(eD.y, -eD.x);
@@ -1391,7 +1399,7 @@ namespace WolfRoadsMath
                         const float zEx = ea.z + t * (eb.z - ea.z);
                         float gz = zEx - 0.08f, wz = zEx - 5.f;
                         if (queryHeight && !queryHeight(ea.x + t * (eb.x - ea.x), ea.y + t * (eb.y - ea.y), gz, wz)) return;
-                        if (!snapZCompatible(zEx, gz, wz, false)) return;
+                        if (!snapZCompatible(zEx, gz, wz, false, ck)) return;
 
                         const Vec2 cXY = pts[k] + (pts[k + 1] - pts[k]) * u;
                         const Vec2 ePerp(eD.y, -eD.x);
@@ -1470,6 +1478,72 @@ namespace WolfRoadsMath
             const float l = std::max(1e-4f, d.len());
             plan.samples[i].dir = { d.x / l, d.y / l };
         }
+
+        // Tunnel envelope geometry (must match generatePrims in wolfroadsgen.h)
+        const float innerW = p.widthM + 1.2f;
+        const float wallThick = 0.55f;
+        const float outerW = innerW + wallThick * 2.f;
+        const float vaultTopH = 2.25f + outerW * 0.5f;
+        const float minPortalBurialM = vaultTopH + 0.80f;
+        const float sideCheckOff = outerW * 0.5f + 1.2f;
+
+        std::vector<float> gzMinCorridor(n, 0.f);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const Vec2 right(plan.samples[i].dir.y, -plan.samples[i].dir.x);
+            const float maxXY = std::max(1.f, p.regionSizeM - 0.5f);
+            const Vec2 pL(clampf(plan.samples[i].pos.x - right.x * sideCheckOff, 0.5f, maxXY),
+                          clampf(plan.samples[i].pos.y - right.y * sideCheckOff, 0.5f, maxXY));
+            const Vec2 pR(clampf(plan.samples[i].pos.x + right.x * sideCheckOff, 0.5f, maxXY),
+                          clampf(plan.samples[i].pos.y + right.y * sideCheckOff, 0.5f, maxXY));
+            float gzL = plan.samples[i].groundZ, wzL = plan.samples[i].waterZ;
+            float gzR = plan.samples[i].groundZ, wzR = plan.samples[i].waterZ;
+            if (queryHeight)
+            {
+                queryHeight(pL.x, pL.y, gzL, wzL);
+                queryHeight(pR.x, pR.y, gzR, wzR);
+            }
+            gzMinCorridor[i] = std::min(plan.samples[i].groundZ, std::min(gzL, gzR));
+        }
+
+        auto enforceGradeWithPins = [&](std::vector<float>& zVec,
+                                        const std::vector<bool>& pinned,
+                                        bool upwardOnly,
+                                        int passes)
+        {
+            const float effGrade = std::max(0.04f, p.maxGrade);
+            for (int pass = 0; pass < passes; ++pass)
+            {
+                for (size_t i = 1; i < n; ++i)
+                {
+                    if (pinned[i]) continue;
+                    const float ds = std::max(0.1f, plan.samples[i].s - plan.samples[i - 1].s);
+                    const float maxDz = ds * effGrade;
+                    if (upwardOnly)
+                    {
+                        zVec[i] = std::max(zVec[i], zVec[i - 1] - maxDz);
+                    }
+                    else
+                    {
+                        zVec[i] = clampf(zVec[i], zVec[i - 1] - maxDz, zVec[i - 1] + maxDz);
+                    }
+                }
+                for (size_t i = n - 1; i-- > 0;)
+                {
+                    if (pinned[i]) continue;
+                    const float ds = std::max(0.1f, plan.samples[i + 1].s - plan.samples[i].s);
+                    const float maxDz = ds * effGrade;
+                    if (upwardOnly)
+                    {
+                        zVec[i] = std::max(zVec[i], zVec[i + 1] - maxDz);
+                    }
+                    else
+                    {
+                        zVec[i] = clampf(zVec[i], zVec[i + 1] - maxDz, zVec[i + 1] + maxDz);
+                    }
+                }
+            }
+        };
 
         // Build baseline smooth longitudinal elevation profile (deck Z).
         std::vector<float> deckZ(n, 0.f);
@@ -1656,21 +1730,43 @@ namespace WolfRoadsMath
                 deckZ = tmp;
             }
         }
-        else // MODE_AUTO: pairwise chord span detection for water bridges, canyon bridges, and mountain tunnels
+        else // MODE_AUTO: terrain-flattened ground road, unified water-bridge transitions, & deep-buried mountain tunnels
         {
+            std::vector<bool> inWater(n, false);
             for (size_t i = 0; i < n; ++i)
             {
                 plan.samples[i].kind = SPAN_GROUND;
-                deckZ[i] = std::max(plan.samples[i].groundZ + 0.08f, plan.samples[i].waterZ + p.bridgeWaterClearM * ((plan.samples[i].groundZ < plan.samples[i].waterZ + 0.25f) ? 1.f : 0.f));
+                inWater[i] = (plan.samples[i].groundZ < plan.samples[i].waterZ + 0.25f);
             }
 
-            // 1. Water crossings -> bridge spans with smooth approach grades & gentle arch camber
+            // 1. Unified C1/grade-limited baseline profile across land & water crossings
+            const float smoothSigma = std::max(10.0f, p.widthM * 2.2f);
+            for (size_t i = 0; i < n; ++i)
             {
-                std::vector<bool> inWater(n, false);
-                for (size_t i = 0; i < n; ++i)
+                float sumW = 0.f, sumZ = 0.f;
+                for (size_t k = 0; k < n; ++k)
                 {
-                    inWater[i] = (plan.samples[i].groundZ < plan.samples[i].waterZ + 0.25f);
+                    const float ds = plan.samples[k].s - plan.samples[i].s;
+                    if (std::fabs(ds) > smoothSigma * 2.5f) continue;
+                    if (inWater[k] && !inWater[i]) continue;
+                    const float refZ = std::max(plan.samples[k].groundZ + 0.08f, plan.samples[k].waterZ + 0.35f);
+                    const float w = std::exp(-(ds * ds) / (2.f * smoothSigma * smoothSigma));
+                    sumW += w;
+                    sumZ += w * refZ;
                 }
+                const float fallbackZ = std::max(plan.samples[i].groundZ + 0.08f, plan.samples[i].waterZ + 0.35f);
+                deckZ[i] = (sumW > 1e-5f) ? (sumZ / sumW) : fallbackZ;
+                if (!p.terraformGround)
+                {
+                    deckZ[i] = std::max(deckZ[i], fallbackZ);
+                }
+            }
+
+            // Pin water bridge spans with minimum clearance + gentle camber, and grade approaches seamlessly
+            std::vector<bool> bridgePinned(n, false);
+            std::vector<bool> waterOnlyPinned(n, false);
+            std::vector<float> minBridgeDeckZ(n, -1e9f);
+            {
                 size_t i = 0;
                 while (i < n)
                 {
@@ -1683,48 +1779,61 @@ namespace WolfRoadsMath
                     const float zL = std::max(plan.samples[lAnchor].groundZ + 0.08f, zMinDeck);
                     const float zR = std::max(plan.samples[rAnchor].groundZ + 0.08f, zMinDeck);
                     const float spanS = std::max(1.f, plan.samples[rAnchor].s - plan.samples[lAnchor].s);
-                    const float camber = (spanS > 16.f) ? std::min(1.4f, spanS * 0.015f) : 0.f;
+                    const float camber = (spanS > 20.f) ? std::min(0.65f, spanS * 0.008f) : 0.f;
                     for (size_t k = lAnchor; k <= rAnchor; ++k)
                     {
                         const float u = clampf((plan.samples[k].s - plan.samples[lAnchor].s) / spanS, 0.f, 1.f);
                         const float archLift = camber * 4.f * u * (1.f - u);
-                        deckZ[k] = std::max(zMinDeck + archLift, zL + (zR - zL) * u + archLift);
+                        const float bMin = zMinDeck + archLift;
+                        minBridgeDeckZ[k] = std::max(minBridgeDeckZ[k], bMin);
+                        deckZ[k] = std::max(bMin, zL + (zR - zL) * u + archLift);
                         if (inWater[k] || (k > lAnchor && k < rAnchor))
                         {
                             plan.samples[k].kind = SPAN_BRIDGE;
+                            bridgePinned[k] = true;
+                            waterOnlyPinned[k] = true;
                         }
                     }
-                    // Ease approach ramps before lAnchor and after rAnchor at <= maxGrade
-                    const float rampGrade = std::max(0.05f, p.maxGrade * 0.85f);
-                    for (size_t k = lAnchor; k > 0; --k)
+                    // Shoreline anchors pinned for initial coastal grade cut, then relaxed in smoothing for C1 alignment
+                    if (p.terraformGround)
                     {
-                        const float ds = std::max(0.1f, plan.samples[k].s - plan.samples[k - 1].s);
-                        const float target = deckZ[k] - ds * rampGrade;
-                        if (plan.samples[k - 1].groundZ + 0.08f < target && plan.samples[k - 1].kind == SPAN_GROUND)
-                        {
-                            deckZ[k - 1] = target;
-                            if (target - plan.samples[k - 1].groundZ >= 0.75f)
-                            {
-                                plan.samples[k - 1].kind = SPAN_BRIDGE;
-                            }
-                        }
-                        else break;
-                    }
-                    for (size_t k = rAnchor; k + 1 < n; ++k)
-                    {
-                        const float ds = std::max(0.1f, plan.samples[k + 1].s - plan.samples[k].s);
-                        const float target = deckZ[k] - ds * rampGrade;
-                        if (plan.samples[k + 1].groundZ + 0.08f < target && plan.samples[k + 1].kind == SPAN_GROUND)
-                        {
-                            deckZ[k + 1] = target;
-                            if (target - plan.samples[k + 1].groundZ >= 0.75f)
-                            {
-                                plan.samples[k + 1].kind = SPAN_BRIDGE;
-                            }
-                        }
-                        else break;
+                        bridgePinned[lAnchor] = true;
+                        bridgePinned[rAnchor] = true;
                     }
                     i = rAnchor + 1;
+                }
+            }
+
+            if (p.terraformGround)
+            {
+                enforceGradeWithPins(deckZ, bridgePinned, false, 6);
+                std::vector<float> tmp = deckZ;
+                for (int pass = 0; pass < 6; ++pass)
+                {
+                    for (size_t i = 1; i + 1 < n; ++i)
+                    {
+                        const float floorZ = std::max(plan.samples[i].waterZ + 0.35f, minBridgeDeckZ[i]);
+                        tmp[i] = std::max(floorZ,
+                                          0.25f * deckZ[i - 1] + 0.50f * deckZ[i] + 0.25f * deckZ[i + 1]);
+                    }
+                    deckZ = tmp;
+                }
+                enforceGradeWithPins(deckZ, waterOnlyPinned, false, 4);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    deckZ[i] = std::max(deckZ[i], std::max(plan.samples[i].waterZ + 0.35f, minBridgeDeckZ[i]));
+                }
+            }
+            else
+            {
+                enforceGradeWithPins(deckZ, bridgePinned, true, 4);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    if (plan.samples[i].kind == SPAN_GROUND && (deckZ[i] - plan.samples[i].groundZ >= 0.75f))
+                    {
+                        plan.samples[i].kind = SPAN_BRIDGE;
+                        bridgePinned[i] = true;
+                    }
                 }
             }
 
@@ -1735,121 +1844,168 @@ namespace WolfRoadsMath
                                       - (m > 0 ? plan.samples[m - 1].s : plan.samples[m].s));
             }
 
-            // 2. Mountain tunnels (before dry valley bridges so high alpine saddles don't block full mountain bores):
-            // maximal non-overlapping portal pairs [L, R] on remaining ground samples, O(n^2) incremental slope sweep.
+            // 2. Deep mountain / cliff tunnels: bore ONLY where open-cut roadbed is blocked by steep high rock
+            // and ALL cross-corridor ground (center, left & right) covers deckZ + vaultTopH + 0.80 m for >= 14 m.
             {
-                struct SpanCand { size_t l = 0, r = 0; float score = 0.f; };
-                std::vector<SpanCand> cands;
+                struct TunnelCand
+                {
+                    size_t l = 0, r = 0;
+                    size_t bL = 0, bR = 0;
+                    float zL = 0.f, zR = 0.f;
+                    float score = 0.f;
+                };
+                std::vector<TunnelCand> cands;
+                constexpr float MAX_CHORD_M = 320.0f;
+                constexpr float MIN_BURIED_CORE_M = 14.0f;
+                constexpr float MIN_OPENCUT_SAVED_M = 6.5f;
+                const float reqPeakCover = std::max(p.tunnelHillRiseM, minPortalBurialM + 3.0f);
+
                 for (size_t l = 0; l + 2 < n; ++l)
                 {
                     if (plan.samples[l].kind != SPAN_GROUND) continue;
-                    const float zL = std::max(plan.samples[l].groundZ + 0.08f, deckZ[l]);
+                    const float zL = p.terraformGround ? deckZ[l] : std::max(plan.samples[l].groundZ + 0.08f, deckZ[l]);
                     if (zL < plan.samples[l].waterZ + 0.5f) continue;
 
-                    float maxSlope = p.maxGrade;
-                    float minSlope = -p.maxGrade;
-                    float maxGroundInterior = -1e9f;
-                    size_t peakM = l + 1;
-                    float sumGroundRelDs = 0.f;
-                    float sumRelSDs = 0.f;
-                    bool abortL = false;
-
-                    for (size_t r = l + 1; r < n; ++r)
+                    for (size_t r = l + 2; r < n; ++r)
                     {
                         if (plan.samples[r].kind != SPAN_GROUND) break;
-                        if (r >= l + 2)
+                        const float spanS = plan.samples[r].s - plan.samples[l].s;
+                        if (spanS > MAX_CHORD_M) break;
+                        if (spanS < MIN_BURIED_CORE_M + 4.0f) continue;
+
+                        const float zR = p.terraformGround ? deckZ[r] : std::max(plan.samples[r].groundZ + 0.08f, deckZ[r]);
+                        if (zR < plan.samples[r].waterZ + 0.5f) continue;
+
+                        const float slope = (zR - zL) / spanS;
+                        if (std::fabs(slope) > p.maxGrade + 1e-4f) continue;
+
+                        bool chordValid = true;
+                        float maxCover = -1e9f;
+                        float maxCutInGraded = -1e9f;
+
+                        // Find longest contiguous deeply-buried core [curBL..curBR] where gzMinCorridor - zChord >= minPortalBurialM
+                        size_t bestBL = 0, bestBR = 0;
+                        float bestCoreLen = 0.f;
+                        float bestCoreScore = 0.f;
+                        bool inCore = false;
+                        size_t curBL = 0;
+                        float curCoreIntegral = 0.f;
+
+                        for (size_t m = l + 1; m < r; ++m)
                         {
-                            const size_t m = r - 1;
-                            const float relS = plan.samples[m].s - plan.samples[l].s;
-                            if (relS > 1e-4f)
+                            const float zChord = zL + slope * (plan.samples[m].s - plan.samples[l].s);
+                            if (zChord < plan.samples[m].waterZ + 0.5f
+                                || zChord > plan.samples[m].groundZ + (p.terraformGround ? 3.50f : 0.75f))
                             {
-                                maxSlope = std::min(maxSlope, (plan.samples[m].groundZ + 0.15f - zL) / relS);
-                                minSlope = std::max(minSlope, (plan.samples[m].waterZ + 0.5f - zL) / relS);
-                                if (minSlope > maxSlope) { abortL = true; break; }
-                                if (plan.samples[m].groundZ > maxGroundInterior)
-                                {
-                                    maxGroundInterior = plan.samples[m].groundZ;
-                                    peakM = m;
-                                }
-                                sumGroundRelDs += (plan.samples[m].groundZ - zL) * dsSample[m];
-                                sumRelSDs += relS * dsSample[m];
+                                chordValid = false;
+                                break;
                             }
-                            const float spanS = plan.samples[r].s - plan.samples[l].s;
-                            if (spanS >= 10.0f)
+                            const float cover = gzMinCorridor[m] - zChord;
+                            maxCover = std::max(maxCover, cover);
+                            maxCutInGraded = std::max(maxCutInGraded, gzMinCorridor[m] - deckZ[m]);
+
+                            if (cover >= minPortalBurialM)
                             {
-                                const float zR = std::max(plan.samples[r].groundZ + 0.08f, deckZ[r]);
-                                if (zR >= plan.samples[r].waterZ + 0.5f)
+                                if (!inCore)
                                 {
-                                    const float slope = (zR - zL) / spanS;
-                                    if (slope >= minSlope - 1e-5f && slope <= maxSlope + 1e-5f
-                                        && (maxGroundInterior - std::max(zL, zR) >= 1.5f))
-                                    {
-                                        const float coverIntegral = sumGroundRelDs - slope * sumRelSDs;
-                                        const float coverAtPeak = plan.samples[peakM].groundZ
-                                                                  - (zL + slope * (plan.samples[peakM].s - plan.samples[l].s));
-                                        bool enoughCover = (coverAtPeak >= p.tunnelHillRiseM)
-                                                           || (coverIntegral >= p.tunnelHillRiseM * spanS);
-                                        if (!enoughCover && (coverIntegral > 0.f))
-                                        {
-                                            float exactMaxCover = coverAtPeak;
-                                            for (size_t m = l + 1; m < r; ++m)
-                                            {
-                                                const float zChord = zL + slope * (plan.samples[m].s - plan.samples[l].s);
-                                                exactMaxCover = std::max(exactMaxCover, plan.samples[m].groundZ - zChord);
-                                                if (exactMaxCover >= p.tunnelHillRiseM) { enoughCover = true; break; }
-                                            }
-                                        }
-                                        if (enoughCover)
-                                        {
-                                            cands.push_back({ l, r, coverIntegral - 0.25f * spanS });
-                                        }
-                                    }
+                                    inCore = true;
+                                    curBL = m;
+                                    curCoreIntegral = 0.f;
                                 }
+                                curCoreIntegral += cover * dsSample[m];
+                                const float coreLen = plan.samples[m].s - plan.samples[curBL].s;
+                                if (coreLen > bestCoreLen)
+                                {
+                                    bestCoreLen = coreLen;
+                                    bestBL = curBL;
+                                    bestBR = m;
+                                    bestCoreScore = curCoreIntegral - 0.25f * spanS;
+                                }
+                            }
+                            else
+                            {
+                                inCore = false;
                             }
                         }
-                        if (abortL) break;
+
+                        if (!chordValid) continue;
+                        if (maxCover < reqPeakCover) continue;
+                        if (p.terraformGround && maxCutInGraded < MIN_OPENCUT_SAVED_M) continue;
+                        if (bestCoreLen < MIN_BURIED_CORE_M || bestBR <= bestBL) continue;
+
+                        cands.push_back({ l, r, bestBL, bestBR, zL, zR, bestCoreScore });
                     }
                 }
-                std::sort(cands.begin(), cands.end(), [](const SpanCand& a, const SpanCand& b) { return a.score > b.score; });
+
+                std::sort(cands.begin(), cands.end(), [](const TunnelCand& a, const TunnelCand& b) { return a.score > b.score; });
                 std::vector<bool> used(n, false);
-                for (const SpanCand& c : cands)
+                bool anyTunnel = false;
+                for (const TunnelCand& c : cands)
                 {
                     bool overlap = false;
-                    for (size_t k = c.l; k <= c.r; ++k)
+                    for (size_t k = c.bL; k <= c.bR; ++k)
                     {
                         if (used[k] || plan.samples[k].kind != SPAN_GROUND) { overlap = true; break; }
                     }
                     if (overlap) continue;
-                    const float zL = std::max(plan.samples[c.l].groundZ + 0.08f, deckZ[c.l]);
-                    const float zR = std::max(plan.samples[c.r].groundZ + 0.08f, deckZ[c.r]);
-                    const float spanS = plan.samples[c.r].s - plan.samples[c.l].s;
-                    deckZ[c.l] = zL;
-                    deckZ[c.r] = zR;
-                    for (size_t k = c.l; k <= c.r; ++k) used[k] = true;
-                    for (size_t m = c.l + 1; m < c.r; ++m)
+                    // Enforce at least 18 m between distinct tunnel bores so portals don't collide
+                    for (size_t k = c.bL; k > 0 && (plan.samples[c.bL].s - plan.samples[k].s) < 18.0f; --k)
                     {
+                        if (used[k]) { overlap = true; break; }
+                    }
+                    for (size_t k = c.bR; k < n && (plan.samples[k].s - plan.samples[c.bR].s) < 18.0f; ++k)
+                    {
+                        if (used[k]) { overlap = true; break; }
+                    }
+                    if (overlap) continue;
+
+                    const float spanS = std::max(1.f, plan.samples[c.r].s - plan.samples[c.l].s);
+                    for (size_t m = c.bL; m <= c.bR; ++m)
+                    {
+                        used[m] = true;
                         const float u = (plan.samples[m].s - plan.samples[c.l].s) / spanS;
-                        const float zChord = zL + (zR - zL) * u;
-                        deckZ[m] = zChord;
-                        if (plan.samples[m].groundZ - zChord >= 0.25f)
+                        deckZ[m] = c.zL + (c.zR - c.zL) * u;
+                        plan.samples[m].kind = SPAN_TUNNEL;
+                        bridgePinned[m] = true;
+                    }
+                    // Smoothly seat open-cut approach samples toward portal chord elevations
+                    if (p.terraformGround)
+                    {
+                        for (size_t m = c.l + 1; m < c.bL; ++m)
                         {
-                            plan.samples[m].kind = SPAN_TUNNEL;
+                            const float u = (plan.samples[m].s - plan.samples[c.l].s) / spanS;
+                            const float zChord = c.zL + (c.zR - c.zL) * u;
+                            deckZ[m] = std::min(deckZ[m], std::max(zChord, plan.samples[m].waterZ + 0.35f));
+                        }
+                        for (size_t m = c.bR + 1; m < c.r; ++m)
+                        {
+                            const float u = (plan.samples[m].s - plan.samples[c.l].s) / spanS;
+                            const float zChord = c.zL + (c.zR - c.zL) * u;
+                            deckZ[m] = std::min(deckZ[m], std::max(zChord, plan.samples[m].waterZ + 0.35f));
                         }
                     }
+                    anyTunnel = true;
+                }
+                if (anyTunnel && p.terraformGround)
+                {
+                    enforceGradeWithPins(deckZ, bridgePinned, false, 6);
                 }
             }
 
-            // 3. Dry valley / canyon bridges: maximal non-overlapping rim pairs [L, R] on remaining ground samples
+            // 3. Dry valley / canyon bridges on remaining ground samples
             {
+                const float effValleyDropM = p.terraformGround ? std::max(p.bridgeValleyDropM, 4.5f) : p.bridgeValleyDropM;
+                const float minClearToBridge = p.terraformGround ? 1.50f : 0.75f;
                 struct SpanCand { size_t l = 0, r = 0; float score = 0.f; };
                 std::vector<SpanCand> cands;
                 for (size_t l = 0; l + 2 < n; ++l)
                 {
                     if (plan.samples[l].kind != SPAN_GROUND) continue;
-                    const float zL = std::max(plan.samples[l].groundZ + 0.08f, deckZ[l]);
+                    const float zL = p.terraformGround ? deckZ[l] : std::max(plan.samples[l].groundZ + 0.08f, deckZ[l]);
 
                     float minBridgeSlope = -p.maxGrade;
                     float minGroundInterior = 1e9f;
+                    float maxGradedFill = -1e9f;
                     size_t valleyM = l + 1;
                     float sumGroundRelDs = 0.f;
                     float sumRelSDs = 0.f;
@@ -1858,6 +2014,8 @@ namespace WolfRoadsMath
                     for (size_t r = l + 1; r < n; ++r)
                     {
                         if (plan.samples[r].kind != SPAN_GROUND) break;
+                        const float spanS = plan.samples[r].s - plan.samples[l].s;
+                        if (spanS > (p.terraformGround ? 120.0f : 280.0f)) break;
                         if (r >= l + 2)
                         {
                             const size_t m = r - 1;
@@ -1871,22 +2029,23 @@ namespace WolfRoadsMath
                                     minGroundInterior = plan.samples[m].groundZ;
                                     valleyM = m;
                                 }
+                                maxGradedFill = std::max(maxGradedFill, deckZ[m] - plan.samples[m].groundZ);
                                 sumGroundRelDs += (plan.samples[m].groundZ - zL) * dsSample[m];
                                 sumRelSDs += relS * dsSample[m];
                             }
-                            const float spanS = plan.samples[r].s - plan.samples[l].s;
-                            if (spanS >= 8.0f)
+                            if (spanS >= 10.0f)
                             {
-                                const float zR = std::max(plan.samples[r].groundZ + 0.08f, deckZ[r]);
+                                const float zR = p.terraformGround ? deckZ[r] : std::max(plan.samples[r].groundZ + 0.08f, deckZ[r]);
                                 const float slope = (zR - zL) / spanS;
                                 if (slope >= minBridgeSlope - 1e-5f && slope <= p.maxGrade + 1e-5f
-                                    && (std::min(zL, zR) - minGroundInterior >= 1.0f))
+                                    && (std::min(zL, zR) - minGroundInterior >= effValleyDropM * 0.75f)
+                                    && (!p.terraformGround || maxGradedFill >= 3.0f))
                                 {
                                     const float dropIntegral = slope * sumRelSDs - sumGroundRelDs;
                                     const float dropAtValley = (zL + slope * (plan.samples[valleyM].s - plan.samples[l].s))
                                                                - plan.samples[valleyM].groundZ;
-                                    bool enoughDrop = (dropAtValley >= p.bridgeValleyDropM)
-                                                      || (dropIntegral >= p.bridgeValleyDropM * spanS);
+                                    bool enoughDrop = (dropAtValley >= effValleyDropM)
+                                                      || (dropIntegral >= effValleyDropM * spanS);
                                     if (!enoughDrop && (dropIntegral > 0.f))
                                     {
                                         float exactMaxDrop = dropAtValley;
@@ -1894,7 +2053,7 @@ namespace WolfRoadsMath
                                         {
                                             const float zChord = zL + slope * (plan.samples[m].s - plan.samples[l].s);
                                             exactMaxDrop = std::max(exactMaxDrop, zChord - plan.samples[m].groundZ);
-                                            if (exactMaxDrop >= p.bridgeValleyDropM) { enoughDrop = true; break; }
+                                            if (exactMaxDrop >= effValleyDropM) { enoughDrop = true; break; }
                                         }
                                     }
                                     if (enoughDrop)
@@ -1917,10 +2076,10 @@ namespace WolfRoadsMath
                         if (used[k] || plan.samples[k].kind != SPAN_GROUND) { overlap = true; break; }
                     }
                     if (overlap) continue;
-                    const float zL = std::max(plan.samples[c.l].groundZ + 0.08f, deckZ[c.l]);
-                    const float zR = std::max(plan.samples[c.r].groundZ + 0.08f, deckZ[c.r]);
+                    const float zL = p.terraformGround ? deckZ[c.l] : std::max(plan.samples[c.l].groundZ + 0.08f, deckZ[c.l]);
+                    const float zR = p.terraformGround ? deckZ[c.r] : std::max(plan.samples[c.r].groundZ + 0.08f, deckZ[c.r]);
                     const float spanS = plan.samples[c.r].s - plan.samples[c.l].s;
-                    const float camber = (spanS > 16.f) ? std::min(1.2f, spanS * 0.012f) : 0.f;
+                    const float camber = (spanS > 16.f) ? std::min(1.0f, spanS * 0.010f) : 0.f;
                     deckZ[c.l] = zL;
                     deckZ[c.r] = zR;
                     for (size_t k = c.l; k <= c.r; ++k) used[k] = true;
@@ -1929,36 +2088,26 @@ namespace WolfRoadsMath
                         const float u = (plan.samples[m].s - plan.samples[c.l].s) / spanS;
                         const float zChord = zL + (zR - zL) * u + camber * 4.f * u * (1.f - u);
                         deckZ[m] = std::max(deckZ[m], zChord);
-                        if (zChord - plan.samples[m].groundZ >= 0.75f)
+                        if (zChord - plan.samples[m].groundZ >= minClearToBridge)
                         {
                             plan.samples[m].kind = SPAN_BRIDGE;
+                            bridgePinned[m] = true;
                         }
                     }
                 }
             }
 
-            // 4. Smooth ground-only hills & ensure hysteresis against 1-sample flicker
-            std::vector<float> tmp = deckZ;
-            for (int pass = 0; pass < 4; ++pass)
-            {
-                for (size_t i = 1; i + 1 < n; ++i)
-                {
-                    if (plan.samples[i].kind == SPAN_GROUND
-                        && plan.samples[i - 1].kind == SPAN_GROUND
-                        && plan.samples[i + 1].kind == SPAN_GROUND)
-                    {
-                        tmp[i] = std::max(plan.samples[i].waterZ + 0.25f,
-                                          0.25f * deckZ[i - 1] + 0.50f * deckZ[i] + 0.25f * deckZ[i + 1]);
-                    }
-                }
-                deckZ = tmp;
-            }
+            // 4. Final hysteresis against 1-sample span flicker & smooth ground-only transitions
             for (size_t i = 1; i + 1 < n; ++i)
             {
                 if (plan.samples[i - 1].kind == plan.samples[i + 1].kind && plan.samples[i].kind != plan.samples[i - 1].kind)
                 {
                     plan.samples[i].kind = plan.samples[i - 1].kind;
                 }
+            }
+            if (p.terraformGround)
+            {
+                enforceGradeWithPins(deckZ, bridgePinned, false, 4);
             }
         }
 
@@ -2059,14 +2208,16 @@ namespace WolfRoadsMath
             {
                 // Match current interior deckZ at centerPos if self-T
                 float bestD = 1e9f, targetZ = deckZ[0];
+                size_t bestK = 0;
                 for (size_t k = 2; k < n; ++k)
                 {
                     const float d = std::hypot(plan.samples[k].pos.x - teeStart.centerPos.x,
                                                plan.samples[k].pos.y - teeStart.centerPos.y);
-                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; }
+                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; bestK = k; }
                 }
                 teeStart.centerPos.z = targetZ;
                 teeStart.edgePos.z = targetZ;
+                if (plan.samples[bestK].kind == SPAN_BRIDGE) teeStart.hasBridge = true;
             }
             const float sinAng = std::max(0.28f, std::fabs(cross2(plan.samples[0].dir, teeStart.crossDir)));
             const float cosAng = std::sqrt(std::max(0.f, 1.f - sinAng * sinAng));
@@ -2100,14 +2251,16 @@ namespace WolfRoadsMath
             if (teeEnd.fromSelf)
             {
                 float bestD = 1e9f, targetZ = deckZ[n - 1];
+                size_t bestK = n - 1;
                 for (size_t k = 0; k + 2 < n; ++k)
                 {
                     const float d = std::hypot(plan.samples[k].pos.x - teeEnd.centerPos.x,
                                                plan.samples[k].pos.y - teeEnd.centerPos.y);
-                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; }
+                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; bestK = k; }
                 }
                 teeEnd.centerPos.z = targetZ;
                 teeEnd.edgePos.z = targetZ;
+                if (plan.samples[bestK].kind == SPAN_BRIDGE) teeEnd.hasBridge = true;
             }
             const float sinAng = std::max(0.28f, std::fabs(cross2(plan.samples[n - 1].dir, teeEnd.crossDir)));
             const float cosAng = std::sqrt(std::max(0.f, 1.f - sinAng * sinAng));
@@ -2136,10 +2289,9 @@ namespace WolfRoadsMath
             }
         }
 
-        // Detect 4-way crossroads against existing roads
+        // Detect 4-way crossroads against existing roads (same-elevation intersections only)
         for (size_t k = 0; k + 1 < n; ++k)
         {
-            if (plan.samples[k].kind == SPAN_TUNNEL && plan.samples[k + 1].kind == SPAN_TUNNEL) continue;
             const Vec2 P0(plan.samples[k].pos.x, plan.samples[k].pos.y);
             const Vec2 P1(plan.samples[k + 1].pos.x, plan.samples[k + 1].pos.y);
             const Vec2 newD = norm2D(P1 - P0);
@@ -2193,14 +2345,12 @@ namespace WolfRoadsMath
         const float minSelfLoopS = std::max(14.0f, p.widthM * 2.5f);
         for (size_t i = 0; i + 1 < n; ++i)
         {
-            if (plan.samples[i].kind == SPAN_TUNNEL) continue;
             const Vec2 A0(plan.samples[i].pos.x, plan.samples[i].pos.y);
             const Vec2 A1(plan.samples[i + 1].pos.x, plan.samples[i + 1].pos.y);
             const Vec2 dirA = norm2D(A1 - A0);
             for (size_t j = i + 4; j + 1 < n; ++j)
             {
                 if (plan.samples[j].s - plan.samples[i].s < minSelfLoopS) continue;
-                if (plan.samples[j].kind == SPAN_TUNNEL) continue;
                 const Vec2 B0(plan.samples[j].pos.x, plan.samples[j].pos.y);
                 const Vec2 B1(plan.samples[j + 1].pos.x, plan.samples[j + 1].pos.y);
                 float u = 0.f, t = 0.f;
@@ -2247,6 +2397,62 @@ namespace WolfRoadsMath
                 {
                     flatZones.push_back({ sA, flatHalf, rampLen, zMid });
                     flatZones.push_back({ sB, flatHalf, rampLen, zMid - 0.002f });
+                }
+            }
+        }
+
+        // Daylight any shallow hillside junctions inside MODE_AUTO tunnels and prune sub-minimum fragments
+        if (p.mode == MODE_AUTO && !plan.junctions.empty())
+        {
+            bool anyDaylighted = false;
+            for (const Junction& j : plan.junctions)
+            {
+                const float jZone = std::max(8.0f, j.plateauHalfM + 6.0f);
+                bool touchesTunnel = false;
+                float maxCover = 0.f;
+                for (size_t k = 0; k < n; ++k)
+                {
+                    if (plan.samples[k].kind != SPAN_TUNNEL) continue;
+                    const float dXY = std::hypot(plan.samples[k].pos.x - j.pos.x, plan.samples[k].pos.y - j.pos.y);
+                    if (dXY <= jZone && std::fabs(deckZ[k] - j.pos.z) <= 4.5f)
+                    {
+                        touchesTunnel = true;
+                        maxCover = std::max(maxCover, gzMinCorridor[k] - deckZ[k]);
+                    }
+                }
+                if (touchesTunnel && (!p.terraformGround || maxCover < vaultTopH + 5.5f))
+                {
+                    for (size_t k = 0; k < n; ++k)
+                    {
+                        if (plan.samples[k].kind != SPAN_TUNNEL) continue;
+                        const float dXY = std::hypot(plan.samples[k].pos.x - j.pos.x, plan.samples[k].pos.y - j.pos.y);
+                        if (dXY <= jZone && std::fabs(deckZ[k] - j.pos.z) <= 4.5f)
+                        {
+                            plan.samples[k].kind = SPAN_GROUND;
+                            anyDaylighted = true;
+                        }
+                    }
+                }
+            }
+            if (anyDaylighted)
+            {
+                size_t k = 0;
+                while (k < n)
+                {
+                    if (plan.samples[k].kind != SPAN_TUNNEL) { ++k; continue; }
+                    size_t endK = k;
+                    while (endK + 1 < n && plan.samples[endK + 1].kind == SPAN_TUNNEL) ++endK;
+                    const float len = plan.samples[endK].s - plan.samples[k].s;
+                    bool buriedOk = (len >= 14.0f);
+                    for (size_t m = k; m <= endK && buriedOk; ++m)
+                    {
+                        if (gzMinCorridor[m] - deckZ[m] < minPortalBurialM) buriedOk = false;
+                    }
+                    if (!buriedOk)
+                    {
+                        for (size_t m = k; m <= endK; ++m) plan.samples[m].kind = SPAN_GROUND;
+                    }
+                    k = endK + 1;
                 }
             }
         }
@@ -2309,6 +2515,40 @@ namespace WolfRoadsMath
                     }
                     j.pos.z = deckZ[bestK];
                     j.edgePos.z = deckZ[bestK];
+                }
+            }
+        }
+
+        // Convert high (> 1.8 m above terrain) approach samples connected to bridge junctions into bridge ramps
+        if (p.mode == MODE_AUTO)
+        {
+            bool changedBridge = true;
+            while (changedBridge)
+            {
+                changedBridge = false;
+                for (size_t k = 0; k < n; ++k)
+                {
+                    if (plan.samples[k].kind != SPAN_GROUND) continue;
+                    if (deckZ[k] - plan.samples[k].groundZ < 1.80f) continue;
+                    bool touchesBridge = (k > 0 && plan.samples[k - 1].kind == SPAN_BRIDGE)
+                                      || (k + 1 < n && plan.samples[k + 1].kind == SPAN_BRIDGE);
+                    if (!touchesBridge)
+                    {
+                        for (const Junction& j : plan.junctions)
+                        {
+                            if (!j.hasBridge) continue;
+                            if (std::hypot(plan.samples[k].pos.x - j.pos.x, plan.samples[k].pos.y - j.pos.y) <= j.plateauHalfM + 10.0f)
+                            {
+                                touchesBridge = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (touchesBridge)
+                    {
+                        plan.samples[k].kind = SPAN_BRIDGE;
+                        changedBridge = true;
+                    }
                 }
             }
         }

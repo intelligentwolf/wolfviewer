@@ -24,6 +24,7 @@
 #include "llsingleton.h"
 #include "lluuid.h"
 #include "v2math.h"
+#include "v3math.h"
 #include "wolfterraformmath.h"
 
 class LLViewerRegion;
@@ -117,6 +118,8 @@ namespace WolfTerraform
 
     /** Work out what `tool` does with these clicks (region metres, the agent's region) and settings. */
     Plan makePlan(ETool tool, const std::vector<LLVector2>& clicks, const Params& p);
+    /** Grade ground directly to exact 3D roadbed deckPoints (x, y, targetGroundZ) using roadWidth & roadShoulder. */
+    Plan makeRoadDeckPlan(const std::vector<LLVector3>& deckPoints, F32 roadWidth, F32 roadShoulder = 3.2f);
     /** "about 40 s" from this viewer's measured writer speed, or a plain note that no time can be given yet. */
     std::string timeText(size_t floods);
 

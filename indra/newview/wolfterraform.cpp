@@ -127,6 +127,106 @@ namespace WolfTerraform
             if (!round) return llformat("%d x %d m", w, h);
             return w == h ? llformat("a %d m circle", w) : llformat("a %d x %d m oval", w, h);
         }
+
+        /** Populate `ground` across `area`+`margin` on `rgn` (or `sky_level`), validating grid bounds & known heights. */
+        bool prepareAreaGround(LLViewerRegion* rgn,
+                               const Box& area,
+                               S32 margin,
+                               const WolfTerrainLevels* sky,
+                               const WolfTerrainLevels::Level* sky_level,
+                               Plan& plan,
+                               Grid& ground,
+                               Grid& level_has)
+        {
+            const S32 W = plan.mRegionW;
+            const Box clip{ llmax(0, area.x0), llmax(0, area.y0), llmin(W - 1, area.x1), llmin(W - 1, area.y1) };
+            if (clip.x1 < clip.x0 || clip.y1 < clip.y0) { plan.mError = "That is outside this region."; return false; }
+            const S32 side_w = clip.x1 - clip.x0 + 1, side_h = clip.y1 - clip.y0 + 1;
+            if (side_w > MAX_SIDE_M || side_h > MAX_SIDE_M)
+            {
+                plan.mError = llformat("That covers %d x %d m; one job shapes at most %d m a side. Make it smaller, or do it in parts.",
+                                       side_w, side_h, MAX_SIDE_M);
+                return false;
+            }
+            ground = areaGrid(clip, margin, W);
+            S32 unknown = 0;
+            level_has = sky_level ? Grid(ground.x0, ground.y0, ground.w, ground.h) : Grid();
+            for (S32 y = ground.y0; y < ground.y0 + ground.h; ++y)
+                for (S32 x = ground.x0; x < ground.x0 + ground.w; ++x)
+                {
+                    F32 z;
+                    if (sky_level)
+                    {
+                        if (sky->sample(*sky_level, x, y, z)) { ground.ref(x, y) = z; level_has.ref(x, y) = 1.f; }
+                        else ground.ref(x, y) = sky_level->mBase;
+                    }
+                    else if (knownHeight(rgn, x, y, z)) ground.ref(x, y) = z;
+                    else if (x >= clip.x0 && x <= clip.x1 && y >= clip.y0 && y <= clip.y1) ++unknown;
+                }
+            if (unknown > 0)
+            {
+                plan.mError = llformat("%d m² of that ground has not reached this viewer yet, so its heights could not be kept for Undo. "
+                                       "Go nearer to it, wait a moment, then try again.", unknown);
+                return false;
+            }
+            return true;
+        }
+
+        /** Clamp `plan.mTarget` against region bounds, record `mBefore`/`mNotYours`, and build flood runs. */
+        void finalizeTargetPlan(LLViewerRegion* rgn,
+                                const Grid& ground,
+                                const WolfTerrainLevels* sky,
+                                const WolfTerrainLevels::Level* sky_level,
+                                const Grid& level_has,
+                                Plan& plan)
+        {
+            Grid& t = plan.mTarget;
+            plan.mBefore = Grid(t.x0, t.y0, t.w, t.h);
+            LLViewerParcelOverlay* overlay = rgn->getParcelOverlay();
+            const bool manager = rgn->canManageEstate();
+            const F32 lo = sky_level ? sky_level->mBase : MIN_TERRAIN_M, hi = sky_level ? sky->maxHeight() : MAX_TERRAIN_M;
+            for (S32 y = t.y0; y < t.y0 + t.h; ++y)
+                for (S32 x = t.x0; x < t.x0 + t.w; ++x)
+                {
+                    F32& v = t.ref(x, y);
+                    if (!has(v)) continue;
+                    if (sky_level && !has(level_has.at(x, y))) { v = nan(); continue; }
+                    v = llclamp(v, lo, hi);
+                    const F32 g = ground.at(x, y);
+                    plan.mBefore.ref(x, y) = g;
+                    const F32 d = v - g;
+                    if (fabsf(d) <= WRITE_SKIP_M) continue;
+                    ++plan.mCells;
+                    plan.mMaxCut = llmax(plan.mMaxCut, -d);
+                    plan.mMaxFill = llmax(plan.mMaxFill, d);
+                    if (!manager && (!overlay || overlay->ownership(LLVector3((F32)x + 0.5f, (F32)y + 0.5f, 0.f)) != PARCEL_SELF)) ++plan.mNotYours;
+                }
+            plan.mRuns = planRuns(t, plan.mBefore, WRITE_BAND_M, WRITE_SKIP_M);
+            if (plan.mRuns.empty())
+            {
+                plan.mError = sky_level ? "Nothing to change: the sky land there is already like that (or there is no sky land there)."
+                                        : "Nothing to change: the ground there is already like that.";
+                return;
+            }
+            if (sky_level)
+            {
+                plan.mLabel += " on " + sky_level->mName;
+                return;
+            }
+            if ((S32)plan.mRuns.size() > MAX_FLOODS)
+            {
+                plan.mError = llformat("That needs %d floods (the ground is set a strip at a time); one job sends at most %d. "
+                                       "Make the area smaller or do it in parts.", (S32)plan.mRuns.size(), MAX_FLOODS);
+                return;
+            }
+            const size_t undo_floods = planRuns(plan.mBefore, t, WRITE_BAND_M, WRITE_SKIP_M).size();
+            if ((S32)undo_floods > MAX_FLOODS)
+            {
+                plan.mError = llformat("That could not be undone in one job (Undo would need %d floods, the most is %d). Make the area smaller "
+                                       "or do it in parts.", (S32)undo_floods, MAX_FLOODS);
+                plan.mRuns.clear();
+            }
+        }
     }
 
     Plan makePlan(ETool tool, const std::vector<LLVector2>& clicks, const Params& p)
@@ -197,38 +297,9 @@ namespace WolfTerraform
             area = Box{ b.x0 - grow, b.y0 - grow, b.x1 + grow, b.y1 + grow };
             if (tool == TOOL_SMOOTH) margin = llclamp(p.smoothRadius, 1, SMOOTH_RADIUS_MAX) + 1;
         }
-        const Box clip{ llmax(0, area.x0), llmax(0, area.y0), llmin(W - 1, area.x1), llmin(W - 1, area.y1) };
-        if (clip.x1 < clip.x0 || clip.y1 < clip.y0) { plan.mError = "That is outside this region."; return plan; }
-        const S32 side_w = clip.x1 - clip.x0 + 1, side_h = clip.y1 - clip.y0 + 1;
-        if (side_w > MAX_SIDE_M || side_h > MAX_SIDE_M)
+        Grid ground, level_has;
+        if (!prepareAreaGround(rgn, area, margin, sky, sky_level, plan, ground, level_has))
         {
-            plan.mError = llformat("That covers %d x %d m; one job shapes at most %d m a side. Make it smaller, or do it in parts.",
-                                   side_w, side_h, MAX_SIDE_M);
-            return plan;
-        }
-        // The ground this viewer holds (never changed here). A cell it has not been sent is unknown: its heights could not be
-        // kept for Undo, so the job is refused rather than guessed.
-        Grid ground = areaGrid(clip, margin, W);
-        S32 unknown = 0;
-        // [SKY LAND TOOLS 2026-11-10] on a sky level: its heights, and where it has no ground the level's base stands in for the
-        // tools' maths only (`level_has` marks the real cells; the others are left alone below, so a tool never makes sky land)
-        Grid level_has = sky_level ? Grid(ground.x0, ground.y0, ground.w, ground.h) : Grid();
-        for (S32 y = ground.y0; y < ground.y0 + ground.h; ++y)
-            for (S32 x = ground.x0; x < ground.x0 + ground.w; ++x)
-            {
-                F32 z;
-                if (sky_level)
-                {
-                    if (sky->sample(*sky_level, x, y, z)) { ground.ref(x, y) = z; level_has.ref(x, y) = 1.f; }
-                    else ground.ref(x, y) = sky_level->mBase;
-                }
-                else if (knownHeight(rgn, x, y, z)) ground.ref(x, y) = z;
-                else if (x >= clip.x0 && x <= clip.x1 && y >= clip.y0 && y <= clip.y1) ++unknown;
-            }
-        if (unknown > 0)
-        {
-            plan.mError = llformat("%d m² of that ground has not reached this viewer yet, so its heights could not be kept for Undo. "
-                                   "Go nearer to it, wait a moment, then try again.", unknown);
             return plan;
         }
 
@@ -337,62 +408,81 @@ namespace WolfTerraform
             return plan;
         }
 
-        // the region clamps a flood's height to its limits (FlattenArea.cs:47-52): the target says so too, so the read-back agrees
-        Grid& t = plan.mTarget;
-        plan.mBefore = Grid(t.x0, t.y0, t.w, t.h);
-        LLViewerParcelOverlay* overlay = rgn->getParcelOverlay();
-        const bool manager = rgn->canManageEstate();
-        // [SKY LAND TOOLS 2026-11-10] a level's ground stays between its base and the region's highest (WolfSkyLevelsModule.Edit.cs
-        // Apply refuses a whole request with one height outside), and only its own cells change
-        const F32 lo = sky_level ? sky_level->mBase : MIN_TERRAIN_M, hi = sky_level ? sky->maxHeight() : MAX_TERRAIN_M;
-        for (S32 y = t.y0; y < t.y0 + t.h; ++y)
-            for (S32 x = t.x0; x < t.x0 + t.w; ++x)
+        finalizeTargetPlan(rgn, ground, sky, sky_level, level_has, plan);
+        return plan;
+    }
+
+    Plan makeRoadDeckPlan(const std::vector<LLVector3>& deckPoints, F32 roadWidth, F32 roadShoulder)
+    {
+        Plan plan;
+        plan.mTool = TOOL_ROAD;
+        LLViewerRegion* rgn = gAgent.getRegion();
+        if (!rgn) { plan.mError = "You are not in a region yet."; return plan; }
+        plan.mRegion = rgn->getRegionID();
+        const S32 W = (S32)rgn->getWidth();
+        plan.mRegionW = W;
+        if (rgn->getLand().getMetersPerGrid() != 1.f)
+        {
+            plan.mError = "This region's ground is not one height a metre, so the Terraform tools cannot shape it.";
+            return plan;
+        }
+        if (!LLToolBrushLand::getInstance()->canTerraformRegion(rgn))
+        {
+            plan.mError = "This region does not allow terraforming (Block Terraform is on): only its estate owner and managers can change the ground.";
+            return plan;
+        }
+        if (deckPoints.size() < 2) return plan;
+
+        // Filter duplicate XY points consistently with RouteLine so vertex Zs align 1:1 with cumulative arc length
+        std::vector<F32> xy;
+        std::vector<F32> keptZ;
+        xy.reserve(deckPoints.size() * 2);
+        keptZ.reserve(deckPoints.size());
+        for (const LLVector3& pt : deckPoints)
+        {
+            if (!xy.empty())
             {
-                F32& v = t.ref(x, y);
-                if (!has(v)) continue;
-                if (sky_level && !has(level_has.at(x, y))) { v = nan(); continue; }
-                v = llclamp(v, lo, hi);
-                const F32 g = ground.at(x, y);
-                plan.mBefore.ref(x, y) = g;
-                const F32 d = v - g;
-                if (fabsf(d) <= WRITE_SKIP_M) continue;
-                ++plan.mCells;
-                plan.mMaxCut = llmax(plan.mMaxCut, -d);
-                plan.mMaxFill = llmax(plan.mMaxFill, d);
-                // Who may change a cell is the region's call (PermissionsModule.cs:2028-2067 CanTerraformLand: estate owner or
-                // manager, a parcel with Edit Terrain for everyone, its owner, its group with the power). This viewer knows only
-                // its own land for sure (the parcel overlay, llviewerparceloverlay.h ownership: PARCEL_SELF).
-                if (!manager && (!overlay || overlay->ownership(LLVector3((F32)x + 0.5f, (F32)y + 0.5f, 0.f)) != PARCEL_SELF)) ++plan.mNotYours;
+                const F32 dx = pt.mV[0] - xy[xy.size() - 2];
+                const F32 dy = pt.mV[1] - xy[xy.size() - 1];
+                if (dx * dx + dy * dy < 1e-6f) continue;
             }
-        plan.mRuns = planRuns(t, plan.mBefore, WRITE_BAND_M, WRITE_SKIP_M);
-        if (plan.mRuns.empty())
+            xy.push_back(pt.mV[0]);
+            xy.push_back(pt.mV[1]);
+            keptZ.push_back(pt.mV[2]);
+        }
+        RouteLine line(xy);
+        if (!line.usable() || keptZ.size() != line.cum.size())
         {
-            plan.mError = sky_level ? "Nothing to change: the sky land there is already like that (or there is no sky land there)."
-                                    : "Nothing to change: the ground there is already like that.";
+            plan.mError = "The points are all on one spot - click further along.";
             return plan;
         }
-        if (sky_level)
+
+        const F32 width = llmax(1.f, roadWidth);
+        const F32 shoulder = llmax(0.f, roadShoulder);
+        const Box area = line.bounds(width * 0.5f + shoulder);
+        Grid ground, level_has;
+        if (!prepareAreaGround(rgn, area, 1, nullptr, nullptr, plan, ground, level_has))
         {
-            // the region takes the heights themselves (no floods), so the flood limits below are not for it
-            plan.mLabel += " on " + sky_level->mName;
             return plan;
         }
-        if ((S32)plan.mRuns.size() > MAX_FLOODS)
+
+        const int n = llmax(1, (int)std::ceil(line.len));
+        Profile prof;
+        prof.len = line.len;
+        prof.z.resize((size_t)n + 1, keptZ[0]);
+        size_t seg = 1;
+        for (int i = 0; i <= n; ++i)
         {
-            plan.mError = llformat("That needs %d floods (the ground is set a strip at a time); one job sends at most %d. "
-                                   "Make the area smaller or do it in parts.", (S32)plan.mRuns.size(), MAX_FLOODS);
-            return plan;
+            const F32 s = line.len * (F32)i / (F32)n;
+            while (seg + 1 < line.cum.size() && line.cum[seg] < s) ++seg;
+            const F32 span = line.cum[seg] - line.cum[seg - 1];
+            const F32 u = (span > 1e-5f) ? llclamp((s - line.cum[seg - 1]) / span, 0.f, 1.f) : 0.f;
+            prof.z[(size_t)i] = keptZ[seg - 1] + (keptZ[seg] - keptZ[seg - 1]) * u;
         }
-        // Undo writes the old ground back, which can take far more floods than the change did (a smooth over rough ground):
-        // a job is only allowed when its Undo fits in one job too (MAX_FLOODS is a hard limit for every write)
-        const size_t undo_floods = planRuns(plan.mBefore, t, WRITE_BAND_M, WRITE_SKIP_M).size();
-        if ((S32)undo_floods > MAX_FLOODS)
-        {
-            plan.mError = llformat("That could not be undone in one job (Undo would need %d floods, the most is %d). Make the area smaller "
-                                   "or do it in parts.", (S32)undo_floods, MAX_FLOODS);
-            plan.mRuns.clear();
-            return plan;
-        }
+
+        plan.mTarget = road(ground, line, prof, width, shoulder, W);
+        plan.mLabel = llformat("Road %.0f m", line.len);
+        finalizeTargetPlan(rgn, ground, nullptr, nullptr, level_has, plan);
         return plan;
     }
 

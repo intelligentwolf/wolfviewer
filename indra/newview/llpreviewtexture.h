@@ -53,21 +53,21 @@ public:
     LLPreviewTexture(const LLSD& key);
     ~LLPreviewTexture();
 
-    virtual void        draw();
+    virtual void        draw() override;
 
-    virtual bool        canSaveAs() const;
-    virtual void        saveAs();
+    virtual bool        canSaveAs() const override;
+    virtual void        saveAs() override;
     // <FS:Ansariel> FIRE-22851: Show texture "Save as" file picker subsequently instead all at once
     //void              saveAs(EFileformatType format);
     void                saveAs(uuid_vec_t remaining_ids);
     void                saveAs(EFileformatType format, uuid_vec_t remaining_ids = uuid_vec_t());
     // </FS:Ansariel<
 
-    virtual void        loadAsset();
-    virtual EAssetStatus    getAssetStatus();
+    virtual void        loadAsset() override;
+    virtual EAssetStatus    getAssetStatus() override;
 
-    virtual void        reshape(S32 width, S32 height, bool called_from_parent = true);
-    virtual void        onFocusReceived();
+    virtual void        reshape(S32 width, S32 height, bool called_from_parent = true) override;
+    virtual void        onFocusReceived() override;
 
     static void         onFileLoadedForSaveTGA(
                             bool success,
@@ -98,7 +98,7 @@ public:
     // <FS:Ansariel> Texture preview mode
     //void              hideCtrlButtons();
 
-    /*virtual*/ void setObjectID(const LLUUID& object_id);
+    /*virtual*/ void setObjectID(const LLUUID& object_id) override;
     /*virtual*/ void setAuxItem(const LLInventoryItem* item) override;
 
     // <FS:Techwolf Lupindo> texture comment metadata reader
@@ -120,7 +120,7 @@ public:
 protected:
     void                init();
     void                populateRatioList();
-    /* virtual */ bool  postBuild();
+    /* virtual */ bool  postBuild() override;
     bool                setAspectRatio(const F32 width, const F32 height);
     static void         onAspectRatioCommit(LLUICtrl*,void* userdata);
     void                adjustAspectRatio();

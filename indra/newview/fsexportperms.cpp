@@ -49,17 +49,6 @@ bool FSExportPermsCheck::canExportNode(LLSelectNode* node, bool dae)
     {
         LLUUID creator(node->mPermissions->getCreator());
         exportable = (object->permYouOwner() && gAgentID == creator);
-        if (!exportable)
-        {
-            // Megaprim check
-            F32 max_object_size = LLWorld::getInstance()->getRegionMaxPrimScale();
-            LLVector3 vec = object->getScale();
-            if (vec.mV[VX] > max_object_size || vec.mV[VY] > max_object_size || vec.mV[VZ] > max_object_size)
-            {
-                exportable = (creator == LLUUID("7ffd02d0-12f4-48b4-9640-695708fd4ae4") // Zwagoth Klaar
-                    || creator == gAgentID);
-            }
-        }
     }
 #ifdef OPENSIM
     else if (LLGridManager::getInstance()->isInOpenSim())

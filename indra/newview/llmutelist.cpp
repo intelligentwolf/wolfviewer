@@ -61,6 +61,7 @@
 #include "llimview.h"
 #include "llnotifications.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 #include "llviewerobjectlist.h"
 #include "lltrans.h"
 
@@ -1122,7 +1123,7 @@ void LLMuteList::setLoaded(EMuteListSource source)
 // counts only those whose text, voice and particle bits are clear (flagTextChat | flagVoiceChat | flagParticles).
 void LLMuteList::wolfBlockListMessage(const std::vector<std::string>& strings)
 {
-    if (strings.empty())
+    if ((LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()) || strings.empty())
     {
         return;
     }

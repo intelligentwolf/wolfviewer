@@ -41,7 +41,9 @@
 #include <discord-rpc/discord_rpc.h>
 #include <boost/algorithm/string/case_conv.hpp>
 
+#include "fscommon.h"
 #include "fsdiscordkey.h"
+#include "wolfslcompliance.h"
 
 #include "llviewernetwork.h"
 
@@ -110,6 +112,14 @@ static void handleDiscordDisconnected(int errorCode, const char* message)
 //
 void FSDiscordConnect::discordConnectCoro()
 {
+    const std::string app_id = wolfEffectiveDiscordAppId(DISCORD_API_KEY);
+    if (app_id.empty())
+    {
+        FSCommon::report_to_nearby_chat("Discord Rich Presence is not configured in WolfViewer (no Discord Application ID set).");
+        setConnectionState(FSDiscordConnect::DISCORD_CONNECTION_FAILED);
+        return;
+    }
+
     DiscordEventHandlers handlers;
     memset(&handlers, 0, sizeof(handlers));
     handlers.ready = handleDiscordReady;
@@ -120,7 +130,7 @@ void FSDiscordConnect::discordConnectCoro()
     handlers.spectateGame = handleDiscordSpectateGame;
     handlers.joinRequest = handleDiscordJoinRequest;*/
 
-    Discord_Initialize(DISCORD_API_KEY, &handlers, 1, "");
+    Discord_Initialize(app_id.c_str(), &handlers, 1, "");
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -233,7 +243,7 @@ void FSDiscordConnect::updateRichPresence() const
 
     auto gridLabel = LLGridManager::getInstance()->getGridLabel();
     discordPresence.largeImageText = gridLabel.c_str();
-    discordPresence.smallImageKey = "firestorm_512";
+    discordPresence.smallImageKey = "";
     std::string appName = std::string("via " + APP_NAME);
     discordPresence.smallImageText = appName.c_str();
 

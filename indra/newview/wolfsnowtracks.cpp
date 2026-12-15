@@ -32,6 +32,7 @@
 #include "llsurface.h"
 #include "llviewercamera.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 #include "llviewerobject.h"
 #include "llviewerregion.h"
 #include "llviewershadermgr.h"
@@ -329,6 +330,11 @@ void WolfSnowTracks::stampSegment(S32 kind, const LLVector2& a, const LLVector2&
 
 void WolfSnowTracks::update(F32 dt)
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        if (mAllocated) release();
+        return;
+    }
     if (gCubeSnapshot || LLPipeline::sShadowRender || !(dt > 0.f) || mFailed || !supported()) return;
     const U32 frame = LLFrameTimer::getFrameCount();
     if (frame == mLastUpdateFrame) return;

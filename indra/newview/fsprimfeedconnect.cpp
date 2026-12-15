@@ -25,11 +25,13 @@
  * http://www.firestormviewer.org
  * $/LicenseInfo$
 */
+#include "fscommon.h"
 #include "fsprimfeedconnect.h"
 #include "fsprimfeedauth.h"
 #include "llviewercontrol.h"
 #include "llcoros.h"
 #include "llsdjson.h"
+#include "wolfslcompliance.h"
 
 // The connector workflow for Primfeed is realtively simple and mostly just builds on top of the established Auth workflow
 // and the posting endpoint documented at https://docs.primfeed.com/api/third-party-viewers#creating-a-post
@@ -39,6 +41,16 @@ FSPrimfeedConnect::FSPrimfeedConnect() = default;
 void FSPrimfeedConnect::uploadPhoto(const LLSD& params, LLImageFormatted* image, post_callback_t callback)
 {
     LL_DEBUGS("primfeed") << "uploadPhoto() called" << LL_ENDL;
+    if (wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey")).empty())
+    {
+        FSCommon::report_to_nearby_chat("Primfeed is not configured in WolfViewer (no WolfViewer Primfeed API key set).");
+        setConnectionState(PRIMFEED_POST_FAILED);
+        if (callback)
+        {
+            callback(false, LLSD());
+        }
+        return;
+    }
     if (!FSPrimfeedAuth::isAuthorized())
     {
         LL_WARNS("primfeed") << "Authorization failed, aborting.\n" << LL_ENDL;
@@ -119,7 +131,16 @@ void FSPrimfeedConnect::uploadPhotoCoro(const LLSD& params, LLImageFormatted* im
     LL_DEBUGS("primfeed") << "Setting HTTP headers" << LL_ENDL;
     LLCore::HttpHeaders::ptr_t headers = std::make_shared<LLCore::HttpHeaders>();
     std::string token  = gSavedPerAccountSettings.getString("FSPrimfeedOAuthToken");
-    std::string apiKey = gSavedSettings.getString("FSPrimfeedViewerApiKey");
+    std::string apiKey = wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey"));
+    if (apiKey.empty())
+    {
+        setConnectionState(PRIMFEED_POST_FAILED);
+        if (mPostCallback)
+        {
+            mPostCallback(false, LLSD());
+        }
+        return;
+    }
     headers->append(HTTP_OUT_HEADER_USER_AGENT, FS_PF_USER_AGENT);
     headers->append("Authorization",    "Bearer " + token);
     headers->append("pf-viewer-api-key", apiKey);

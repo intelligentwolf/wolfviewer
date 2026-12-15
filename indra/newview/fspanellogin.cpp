@@ -65,6 +65,7 @@
 #include "lluictrlfactory.h"
 #include "llweb.h"
 #include "wolfgrid.h" // <FS:Wolf/> PATREON_URL
+#include "wolfslcompliance.h"
 #include "wolfsteam.h"
 #include "wolfupdate.h" // <WolfViewer 2026-11-05/> WolfUpdate::loginScreenShown (ticket 532)
 #include "llmediactrl.h"
@@ -543,6 +544,10 @@ void FSPanelLogin::giveFocus()
 // below. ForceLoginURL in loadLoginPage() still wins.
 static std::string wolfLoginPageForGrid()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return wolfEffectiveSecondLifeLoginPage(LLGridManager::getInstance()->getLoginPage());
+    }
     if (!WolfGrid::isWolfTerritories())
     {
         return "https://www.wolf-grid.com/what-you-are-missing";
@@ -988,6 +993,21 @@ void FSPanelLogin::loadLoginPage()
         login_page = LLURI(force_login_url);
     }
 
+    if (force_login_url.empty() &&
+        LLGridManager::instanceExists() &&
+        LLGridManager::getInstance()->isInSecondLife() &&
+        (login_page.authority() == "secondlife.com" || login_page.authority() == "www.secondlife.com"))
+    {
+        const std::string target_url = login_page.asString();
+        LLMediaCtrl* web_browser = sInstance->getChild<LLMediaCtrl>("login_html");
+        if (web_browser->getCurrentNavUrl() != target_url)
+        {
+            LL_DEBUGS("AppInit") << "loading SL home page: " << target_url << LL_ENDL;
+            web_browser->navigateTo(target_url, HTTP_CONTENT_TEXT_HTML);
+        }
+        return;
+    }
+
     // Language
     params["lang"] = LLUI::getLanguage();
 
@@ -1160,6 +1180,11 @@ void FSPanelLogin::onClickNewAccount(void*)
             LLWeb::loadURLExternal("https://www.wolf-grid.com/join");
             return;
         }
+        if (LLGridManager::getInstance()->isInSecondLife())
+        {
+            LLWeb::loadURLExternal("https://join.secondlife.com/");
+            return;
+        }
 #ifdef OPENSIM
         LLSD grid_info;
         LLGridManager::getInstance()->getGridData(grid_info);
@@ -1207,6 +1232,11 @@ void FSPanelLogin::onClickForgotPassword(void*)
         if (WolfGrid::isWolfTerritories())
         {
             LLWeb::loadURLExternal("https://www.wolf-grid.com/forgot-password");
+            return;
+        }
+        if (LLGridManager::getInstance()->isInSecondLife())
+        {
+            LLWeb::loadURLExternal("https://accounts.secondlife.com/forgot_password/");
             return;
         }
 #ifdef OPENSIM

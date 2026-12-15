@@ -39,6 +39,7 @@
 #include "llcallbacklist.h"
 #include "llframetimer.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 #include "llfloatertools.h"
 #include "llregionposition.h"
 #include "llstatusbar.h"
@@ -96,6 +97,10 @@ const LLColor4 OVERLAY_COLOR(1.0f, 1.0f, 1.0f, 1.0f);
 // ground (renderOverlay) - so both grow together.
 static F32 wolf_land_brush_size()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return gSavedSettings.getF32("LandBrushSize");
+    }
     return gSavedSettings.getF32("LandBrushSize") * llclamp(gSavedSettings.getF32("WolfLandBrushScale"), 1.f, 10.f);
 }
 

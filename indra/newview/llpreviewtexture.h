@@ -99,6 +99,7 @@ public:
     //void              hideCtrlButtons();
 
     /*virtual*/ void setObjectID(const LLUUID& object_id);
+    /*virtual*/ void setAuxItem(const LLInventoryItem* item) override;
 
     // <FS:Techwolf Lupindo> texture comment metadata reader
     void callbackLoadName(const LLUUID& agent_id, const LLAvatarName& av_name);

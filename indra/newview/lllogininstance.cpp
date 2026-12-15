@@ -244,7 +244,9 @@ void LLLoginInstance::constructAuthParams(LLPointer<LLCredential> user_credentia
     // still sees WolfViewer, and every Wolf check that looks for "wolf" / "WolfViewer" /
     // "WolfViewer-Release" in the channel still finds it. Only the login request changes: getChannel()
     // (settings folders, maturity, user agent, updater, crash reports) stays "WolfViewer-Release".
-    request_params["channel"] = LLVersionInfo::instance().getChannel() + " (Firestorm based)";
+    request_params["channel"] = (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+        ? LLVersionInfo::instance().getChannel()
+        : (LLVersionInfo::instance().getChannel() + " (Firestorm based)");
     // </WolfViewer 2026-11-02>
     request_params["platform"] = mPlatform;
     request_params["address_size"] = ADDRESS_SIZE;

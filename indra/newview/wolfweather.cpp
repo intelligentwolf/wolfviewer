@@ -39,6 +39,7 @@
 #include "llglslshader.h"
 #include "llshadermgr.h"     // <WolfViewer 2026-09-18/> WOLF_SHELTER_MAP
 #include "llrender.h"
+#include "llviewernetwork.h"
 #include "llviewerregion.h"
 #include "llvector4a.h"
 #include "llworld.h"
@@ -898,6 +899,10 @@ void WolfWeather::clear()
 // static
 bool WolfWeather::enabled()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return false;
+    }
     static LLCachedControl<bool> on(gSavedSettings, "WolfWeatherEnabled", true);
     return on;
 }
@@ -1107,6 +1112,19 @@ void WolfWeather::setPreview(preview_owner_t owner, const WolfWeatherProfile* p)
 void WolfWeather::idle()
 {
     WolfFrameGovernor::update();   // [HURRICANE 2026-10-30/] once a frame: the measured frame time and the budget
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        WolfObjectSweep::instance().cancel(this);
+        mIndoors = 0.f;
+        mSnowCover = 0.f;
+        mRainWetness = 0.f;
+        mAvatarSnow = 0.f;
+        if (mSource.notNull() || mActiveSource != "off")
+        {
+            apply();
+        }
+        return;
+    }
     const F64 now = LLFrameTimer::getElapsedSeconds();
     // [FAR DRAW PERF 2026-11-14] the parcel sweep is a shared object pass now (wolfobjectsweep.h): asked for when the interval
     // has run and the last one has finished; endPass() does what the old sweep() did after its loop and counts it
@@ -1160,6 +1178,11 @@ bool WolfWeather::usingSharedEnvironment()
 // outdoors; the camera's cell is rayed every frame, so it is answered on the first frame anyway.
 void WolfWeather::updateIndoors(F64 now)
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        mIndoors = 0.f;
+        return;
+    }
     const F32 dt = (mIndoorLast > 0.0) ? (F32)llclamp(now - mIndoorLast, 0.0, 0.5) : 0.f;
     mIndoorLast = now;
     if (!gAgent.getRegion())

@@ -246,6 +246,11 @@ namespace
 
     void onEnabledChanged(const LLSD& value)
     {
+        if (value.asBoolean() && LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+        {
+            gSavedSettings.setBOOL("WolfVRStreamEnabled", false);
+            return;
+        }
         {
             std::lock_guard<std::mutex> lk(gMutex);
             if (value.asBoolean())

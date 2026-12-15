@@ -18,6 +18,7 @@
 #include "llbase64.h"
 #include "llcallbacklist.h"
 #include "llrand.h"
+#include "llviewernetwork.h"
 #include "llwebrtc.h"
 
 #include "vorbis/codec.h"
@@ -934,10 +935,15 @@ private:
 
 namespace
 {
+    std::atomic<bool> sAllowVoiceTap{ true };
     struct VoiceTap : public llwebrtc::LLWebRTCPlayoutTap
     {
         void onPlayoutAudio(const int16_t* samples, size_t frames, size_t channels, uint32_t sample_rate) override
         {
+            if (!sAllowVoiceTap.load(std::memory_order_relaxed))
+            {
+                return;
+            }
             WolfDJMixer::instance().channel(CH_VOICE).pushS16(samples, frames, channels, sample_rate);
         }
     };
@@ -1034,6 +1040,12 @@ void WolfDJMixer::stopEngineIfIdle()
 
 void WolfDJMixer::attachVoiceTap(bool attach)
 {
+    const bool allow = !(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife());
+    sAllowVoiceTap.store(allow, std::memory_order_relaxed);
+    if (!allow)
+    {
+        attach = false;
+    }
     if (llwebrtc::LLWebRTCDeviceInterface* dev = llwebrtc::getDeviceInterface())
     {
         dev->setPlayoutTap(attach ? &sVoiceTap : nullptr);

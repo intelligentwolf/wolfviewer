@@ -355,6 +355,7 @@
            label_ref="Command_WolfWeather_Label"
            tooltip_ref="Command_WolfWeather_Tooltip"
            execute_function="WolfWeather.ToggleEnabled"
+           is_enabled_function="WolfGrid.IsNotSecondLife"
            is_running_function="WolfWeather.IsEnabled"
            />
   <command name="wolf_dictate"

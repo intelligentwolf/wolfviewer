@@ -48,6 +48,7 @@
 #include "llviewercamera.h"
 #include "llviewercontrol.h"
 #include "llviewermenu.h"
+#include "llviewernetwork.h"
 #include "llviewerobjectlist.h"
 #include "llviewerstats.h"
 #include "llviewerregion.h"
@@ -3362,19 +3363,22 @@ bool LLVOAvatarSelf::sendAppearanceMessage(LLMessageSystem *mesgsys) const
 
 
     // <ClientTag> hack -- Zwagoth
-    LL_INFOS() << "Setting clientTag" << LL_ENDL;
-    LLTextureEntry* entry = getTE(0);
-    //You edit this to change the tag in your client. Yes.
-    // [2026-09-19] The name other viewers read from this tag; client_list_v2.xml carries the
-    // matching entry (the UUID is these bytes, zero padded).
-    const char* tag_client = "WolfViewer";
-    LLUUID client_name;
-    strncpy((char*)&client_name.mData[0], tag_client, UUID_BYTES);
-    static LLCachedControl<LLColor4> tag_color(gSavedPerAccountSettings, "FirestormTagColor", LLColor4(1,0,1,1));
-    entry->setColor(tag_color);
-    //This glow is used to tell if the tag color is set or not.
-    entry->setGlow(0.1f);
-    entry->setID(client_name);
+    if (!(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+    {
+        LL_INFOS() << "Setting clientTag" << LL_ENDL;
+        LLTextureEntry* entry = getTE(0);
+        //You edit this to change the tag in your client. Yes.
+        // [2026-09-19] The name other viewers read from this tag; client_list_v2.xml carries the
+        // matching entry (the UUID is these bytes, zero padded).
+        const char* tag_client = "WolfViewer";
+        LLUUID client_name;
+        strncpy((char*)&client_name.mData[0], tag_client, UUID_BYTES);
+        static LLCachedControl<LLColor4> tag_color(gSavedPerAccountSettings, "FirestormTagColor", LLColor4(1,0,1,1));
+        entry->setColor(tag_color);
+        //This glow is used to tell if the tag color is set or not.
+        entry->setGlow(0.1f);
+        entry->setID(client_name);
+    }
 
     // Need to reset these if you turn off the tag system without relogging, they persist otherwise.
     //

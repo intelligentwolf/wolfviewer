@@ -2123,8 +2123,8 @@
 	  height="14"
 	  right="-10"
 	  name="FSCmdLineDoc_txt"
+	  visible="false"
 	  width="150">
-	  [https://wiki.firestormviewer.org/preferences_chat_tab#cmdline_tab Documentation]
 	</text>
 	<check_box
 	  top="10"

@@ -994,12 +994,9 @@ void LLPreviewTexture::updateDimensions()
         mAspectRatioText->setVisible( dim_rect.mRight < aspect_label_rect.mLeft);
 
         // <FS:Ansariel> Asset UUID
-        if (mIsFullPerm)
-        {
-            LLView* copy_uuid_btn = getChildView("copyuuid");
-            copy_uuid_btn->setVisible(true);
-            copy_uuid_btn->setEnabled(true);
-        }
+        LLView* copy_uuid_btn = getChildView("copyuuid");
+        copy_uuid_btn->setVisible(mIsFullPerm);
+        copy_uuid_btn->setEnabled(mIsFullPerm);
         // </FS:Ansariel>
     }
 }
@@ -1207,6 +1204,29 @@ void LLPreviewTexture::updateImageID()
         mIsCopyable = perm.allowCopyBy(gAgent.getID(), gAgent.getGroupID()) && perm.allowTransferTo(gAgent.getID());
         mIsFullPerm = item->checkPermissionsSet(PERM_ITEM_UNRESTRICTED);
     }
+    else if (const LLInventoryItem* aux_item = mAuxItem.get(); aux_item && aux_item->getUUID().notNull())
+    {
+        // Embedded texture (e.g. from a notecard): enforce actual embedded item permissions instead of defaulting full-perm.
+        mImageID = aux_item->getAssetUUID();
+        mShowKeepDiscard = false;
+        mCopyToInv = true;
+        const LLPermissions& perm = aux_item->getPermissions();
+        mIsCopyable = perm.allowCopyBy(gAgent.getID(), gAgent.getGroupID()) && perm.allowTransferTo(gAgent.getID());
+        PermissionMask curr_mask = PERM_NONE;
+        if (perm.getOwner() == gAgent.getID())
+        {
+            curr_mask = perm.getMaskBase();
+        }
+        else if (gAgent.isInGroup(perm.getGroup()))
+        {
+            curr_mask = perm.getMaskGroup();
+        }
+        else
+        {
+            curr_mask = perm.getMaskEveryone();
+        }
+        mIsFullPerm = ((curr_mask & PERM_ITEM_UNRESTRICTED) == PERM_ITEM_UNRESTRICTED);
+    }
     else // not an item, assume it's an asset id
     {
         mImageID = mItemUUID;
@@ -1216,6 +1236,13 @@ void LLPreviewTexture::updateImageID()
         mIsFullPerm = true;
     }
 
+}
+
+void LLPreviewTexture::setAuxItem(const LLInventoryItem* item)
+{
+    LLPreview::setAuxItem(item);
+    updateImageID();
+    mUpdateDimensions = true;
 }
 
 /* virtual */

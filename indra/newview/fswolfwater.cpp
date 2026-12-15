@@ -34,6 +34,7 @@
 #include "llviewercontrol.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
+#include "llviewernetwork.h"
 #include "llviewerregion.h"
 #include "llvowater.h"
 #include "pipeline.h"
@@ -168,7 +169,8 @@ void FSWolfWater::reset()
 void FSWolfWater::idle()
 {
     static LLCachedControl<bool> enabled(gSavedSettings, "WolfViewerWolfWaterPrims", true);
-    if (!enabled)
+    const bool sl = LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife();
+    if (!enabled || sl)
     {
         if (!mSurfaces.empty())
         {

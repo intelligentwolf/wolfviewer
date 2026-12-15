@@ -38,6 +38,8 @@
 #include "llui.h"
 #include "llversioninfo.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
+#include "wolfslcompliance.h"
 #include "llcoros.h"
 #include "llcorehttputil.h"
 #include "llurlregistry.h"
@@ -1174,6 +1176,12 @@ std::string LLLibreTranslationHandler::getBaseURL()
     while (!url.empty() && url.back() == '/')
     {
         url.pop_back();
+    }
+    if (LLGridManager::instanceExists()
+        && LLGridManager::getInstance()->isInSecondLife()
+        && wolfIsWolfManagedHost(url))
+    {
+        return std::string();
     }
     return url;
 }

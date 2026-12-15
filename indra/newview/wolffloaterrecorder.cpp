@@ -42,6 +42,7 @@
 #include "lluicolortable.h"
 #include "lluictrlfactory.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 #include "llviewertexture.h"
 #include "llviewerwindow.h"
 #include "llwindow.h"
@@ -359,11 +360,19 @@ const char* WolfRecorderAudioDesk::levelSetting(int strip)
 
 bool WolfRecorderAudioDesk::channelOn(int strip) const
 {
+    if (strip == WolfRecorder::SOURCE_VOICE && LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return false;
+    }
     return gSavedSettings.getBOOL(enableSetting(strip));
 }
 
 void WolfRecorderAudioDesk::setChannelOn(int strip, bool on)
 {
+    if (strip == WolfRecorder::SOURCE_VOICE && LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return;
+    }
     gSavedSettings.setBOOL(enableSetting(strip), on);
     onCommit();
 }
@@ -523,11 +532,17 @@ void WolfRecorderAudioDesk::drawInputStrip(int strip, S32 L, S32 R, S32 H, float
     deskText(LLFontGL::getFontSansSerifSmall(), SUBS[strip], (L + R) * 0.5f, H - 30.f, C_DIM, LLFontGL::HCENTER, LLFontGL::VCENTER, R - L - 6);
 
     // ON / MUTE button (24 px tall tactile broadcast lamp key)
+    const bool sl_voice_disabled = (strip == WolfRecorder::SOURCE_VOICE)
+                                && LLGridManager::instanceExists()
+                                && LLGridManager::getInstance()->isInSecondLife();
     const bool on = channelOn(strip);
     const S32 btn_b = H - 62, btn_t = H - 40;
-    drawLampBtn(L + 6, btn_b, R - 6, btn_t, on ? "ON" : "MUTE", true, on ? C_GREEN : C_RED);
-    addHit(L + 4, btn_b - 2, R - 4, btn_t + 2, K_MUTE, strip,
-           std::string(TIPS[strip]) + (on ? " Currently ON in the video — click to MUTE." : " Currently MUTED — click to turn ON."));
+    const std::string btn_label = sl_voice_disabled ? "OFF (SL)" : (on ? "ON" : "MUTE");
+    const std::string tip_text = sl_voice_disabled
+        ? std::string("Recording other residents' voice chat is disabled on Second Life.")
+        : (std::string(TIPS[strip]) + (on ? " Currently ON in the video — click to MUTE." : " Currently MUTED — click to turn ON."));
+    drawLampBtn(L + 6, btn_b, R - 6, btn_t, btn_label, true, on ? C_GREEN : C_RED);
+    addHit(L + 4, btn_b - 2, R - 4, btn_t + 2, K_MUTE, strip, tip_text);
 
     // Long-throw WolfDJ fader + 17-segment LED meter
     const S32 trav_b = 30, trav_t = H - 74;
@@ -543,7 +558,8 @@ void WolfRecorderAudioDesk::drawInputStrip(int strip, S32 L, S32 R, S32 H, float
 
     // Readout LCD at bottom
     insetRect((F32)L + 4.f, 5.f, (F32)R - 4.f, 21.f, C_LCD);
-    std::string read = on ? (dbText(wolfdj_fader_db(pos)) + " dB") : std::string("MUTED");
+    std::string read = sl_voice_disabled ? std::string("OFF (SL)")
+                                         : (on ? (dbText(wolfdj_fader_db(pos)) + " dB") : std::string("MUTED"));
     LLColor4 rc = on ? (flash ? (blink(0.6f) ? C_RED : C_WHITE) : C_LCD_TEXT) : C_RED;
     deskText(LLFontGL::getFontMonospace(), read, (L + R) * 0.5f, 13.f, rc);
 

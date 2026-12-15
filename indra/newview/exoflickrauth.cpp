@@ -20,6 +20,8 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "fscorehttputil.h"
+#include "fscommon.h"
+#include "wolfslcompliance.h"
 #include "llwindow.h"
 #include "llviewerwindow.h"
 #include "llbufferstream.h"
@@ -49,6 +51,16 @@ void exoFlickrAuthResponse(const LLSD& aData, exoFlickrAuth::authorized_callback
 
 exoFlickrAuth::exoFlickrAuth(authorized_callback_t callback) : mCallback(callback)
 {
+    if (wolfEffectiveFlickrConsumerKey(EXO_FLICKR_API_KEY).empty())
+    {
+        FSCommon::report_to_nearby_chat("Flickr upload is not configured in WolfViewer (no Flickr OAuth API key set).");
+        if (mCallback)
+        {
+            mCallback(false, LLSD());
+        }
+        delete this;
+        return;
+    }
     // Avoid doubled authentication attempts.
     if (sAuthorisationInProgress)
     {

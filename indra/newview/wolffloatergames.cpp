@@ -63,6 +63,7 @@
 #include "llviewercamera.h"
 #include "llviewercontrol.h"
 #include "llviewergenericmessage.h"
+#include "llviewernetwork.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
 #include "llviewerregion.h"
@@ -753,6 +754,10 @@ WolfGames::EGame WolfGames::parseGameKey(const std::string& key)
 
 bool WolfGames::onObjectChat(const LLUUID&, S32, const std::string& message)
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return false;
+    }
     static const std::string PREFIX("WolfGames1|");
     if (message.compare(0, PREFIX.size(), PREFIX) != 0) return false;
 
@@ -779,6 +784,10 @@ bool WolfGames::onObjectChat(const LLUUID&, S32, const std::string& message)
 
 void WolfGames::onGenericMessage(const LLUUID&, const std::vector<std::string>& strings)
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return;
+    }
     auto kv = parseKvList(strings);
     std::string kind = kv["k"];
     WolfFloaterGames* f = dynamic_cast<WolfFloaterGames*>(LLFloaterReg::findInstance("wolf_games"));

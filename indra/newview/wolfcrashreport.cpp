@@ -16,6 +16,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "wolfcrashreport.h"
+#include "wolfslcompliance.h"
 #include "wolfvkbridge.h"   // [VULKAN BACKEND 2026-11-08/]
 
 #include <algorithm>
@@ -1480,12 +1481,21 @@ namespace
             }
 
             std::string raw;
+            std::string sl_grid_name;
+            std::string sl_sim_host;
             if (read_file(c.mDir + sep + "static_debug_info.log", 1024 * 1024, raw))
             {
                 LLSD info;
                 std::istringstream in(raw);
                 if (LLSDSerialize::fromXML(info, in, false) > 0 && info.isMap())
                 {
+                    if (info.has("GridName")) sl_grid_name = info["GridName"].asString();
+                    if (info.has("CurrentSimHost")) sl_sim_host = info["CurrentSimHost"].asString();
+                    if (wolfIsSecondLifeCrash(sl_grid_name, sl_sim_host, std::string()))
+                    {
+                        write_done(c.mDir, "not sent: Second Life session crash");
+                        continue;
+                    }
                     const std::string info_text = debug_info_text(info, secrets, p.mFields);
                     if (WolfLogScrub::gzip_string(info_text, gz)) p.mParts.push_back({ "info", "crash-info.txt.gz", "application/gzip", gz });
                 }
@@ -1498,10 +1508,17 @@ namespace
 
             // The log as the crash left it (copied by the handler). WolfViewer.old is not used: after more than one
             // run it may be a different session's.
-            if (WolfLogScrub::read_tail(c.mDir + sep + APP_NAME + ".log", text, MAX_LOG_BYTES)
-                && WolfLogScrub::gzip_string(WolfLogScrub::wolf_scrub_log(text, secrets), gz))
+            if (WolfLogScrub::read_tail(c.mDir + sep + APP_NAME + ".log", text, MAX_LOG_BYTES))
             {
-                p.mParts.push_back({ "log", "crash-" + APP_NAME + ".log.gz", "application/gzip", gz });
+                if (wolfIsSecondLifeCrash(sl_grid_name, sl_sim_host, text))
+                {
+                    write_done(c.mDir, "not sent: Second Life session crash");
+                    continue;
+                }
+                if (WolfLogScrub::gzip_string(WolfLogScrub::wolf_scrub_log(text, secrets), gz))
+                {
+                    p.mParts.push_back({ "log", "crash-" + APP_NAME + ".log.gz", "application/gzip", gz });
+                }
             }
 
             // The minidump, only if it really is one ("MDMP", minidumpapiset.h MINIDUMP_SIGNATURE) and fits.

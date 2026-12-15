@@ -27,6 +27,7 @@
 #include "llrender.h"
 #include "lltooltip.h"
 #include "llui.h"
+#include "llviewernetwork.h"
 #include "llwindow.h"
 #include "wolfdjplayer.h"
 
@@ -584,7 +585,14 @@ void WolfDJDesk::drawStrip(int strip)
         inset((F32)L + 4.f, (F32)(H - SRC_B), (F32)R - 4.f, (F32)(H - SRC_T), C_LCD);
         std::string src = strip == CH_VOICE ? "voice chat" : (strip == CH_MIC ? "microphone" : "pads below");
         LLColor4 c = C_DIM;
-        if (strip == CH_VOICE && ch->mPrePeak.load() <= 0.f) src = "no voice yet";
+        if (strip == CH_VOICE && LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+        {
+            src = "off on SL";
+        }
+        else if (strip == CH_VOICE && ch->mPrePeak.load() <= 0.f)
+        {
+            src = "no voice yet";
+        }
         if (strip == STRIP_JINGLE && WolfDJJingles::instance().playing() >= 0)
         {
             src = llformat("PAD %d", WolfDJJingles::instance().playing() + 1);

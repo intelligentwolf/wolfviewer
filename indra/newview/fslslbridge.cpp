@@ -1697,8 +1697,10 @@ void FSLSLBridge::cleanUpOldVersions()
         {
             mProcessingName = llformat("%s%d.%d", FS_BRIDGE_NAME.c_str(), i, j);
             cleanUpBridgeFolder(mProcessingName);
+            cleanUpBridgeFolder(llformat("#Firestorm LSL Bridge v%d.%d", i, j));
         }
     }
+    cleanUpBridgeFolder(llformat("#Firestorm LSL Bridge v%d.%d", FS_BRIDGE_MAJOR_VERSION, FS_BRIDGE_MINOR_VERSION));
 }
 
 void FSLSLBridge::detachOtherBridges()

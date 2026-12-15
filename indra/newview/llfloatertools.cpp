@@ -1210,8 +1210,9 @@ void LLFloaterTools::updatePopup(LLCoordGL center, MASK mask)
         mSliderDozerForce->setVisible( land_visible );
         mTextDozerStrength->setVisible( land_visible);
     }
-    // [WolfViewer 2026-10-20] the brush multiplier row shows with the other land controls
-    if (mWolfBrushScaleText) mWolfBrushScaleText->setVisible(land_visible);
+    // [WolfViewer 2026-10-20] the brush multiplier row shows with the other land controls (hidden on Second Life)
+    const bool show_scale = land_visible && !(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife());
+    if (mWolfBrushScaleText) mWolfBrushScaleText->setVisible(show_scale);
     // [WOLF TUNNELS 2026-10-21] the Tunnel tool beside the land tools, Wolf Territories only
     if (LLView* tunnels = findChild<LLView>("wolf_tunnels_btn")) tunnels->setVisible(land_visible && WolfGrid::isOnWolfTerritories());
     if (LLView* roads = findChild<LLView>("wolf_roads_btn")) roads->setVisible(land_visible && WolfGrid::isOnWolfTerritories());
@@ -1219,8 +1220,8 @@ void LLFloaterTools::updatePopup(LLCoordGL center, MASK mask)
     // Level to row on any grid (it is the region's own ModifyLand)
     if (LLView* terraform = findChild<LLView>("wolf_terraform_btn")) terraform->setVisible(land_visible && WolfGrid::isOnWolfTerritories());
     for (LLView* v : { mWolfLevelUse, mWolfLevelHeight, (LLView*)mWolfLevelPick }) if (v) v->setVisible(land_visible);
-    for (auto& entry : mWolfBrushScaleBtns) entry.second->setVisible(land_visible);
-    if (land_visible) wolfSyncBrushScale();
+    for (auto& entry : mWolfBrushScaleBtns) entry.second->setVisible(show_scale);
+    if (show_scale) wolfSyncBrushScale();
     // [WolfViewer 2026-10-20] the Builders Mode row clears the brush multiplier row while the land tool is up (postBuild)
     if (mWolfBuildersRowLandShift > 0 && land_visible != mWolfBuildersRowShifted)
     {

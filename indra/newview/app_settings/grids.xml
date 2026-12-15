@@ -15,5 +15,40 @@
       <key>slurl_base</key><string>hop://grid.wolfterritories.org:8002/</string>
       <key>web_profile_url</key><string>https://www.wolf-grid.com/</string>
     </map>
+    <key>util.aditi.lindenlab.com</key>
+    <map>
+      <key>LastModified</key><date>2026-12-15T07:45:00Z</date>
+      <key>app_slurl_base</key><string>secondlife:///app</string>
+      <key>gridname</key><string>Second Life Beta</string>
+      <key>gridnick</key><string>aditi</string>
+      <key>helperuri</key><string>https://secondlife.aditi.lindenlab.com/helpers/</string>
+      <key>login_identifier_types</key><array><string>agent</string></array>
+      <key>loginpage</key><string>https://secondlife.com/</string>
+      <key>loginuri</key><array><string>https://login.aditi.lindenlab.com/cgi-bin/login.cgi</string></array>
+      <key>name</key><string>util.aditi.lindenlab.com</string>
+      <key>password</key><string>https://accounts.secondlife.com/forgot_password/</string>
+      <key>register</key><string>https://join.secondlife.com/</string>
+      <key>slurl_base</key><string>secondlife://util.aditi.lindenlab.com/secondlife/</string>
+      <key>system_grid</key><integer>1</integer>
+      <key>web_profile_url</key><string>https://my.aditi.lindenlab.com/</string>
+    </map>
+    <key>util.agni.lindenlab.com</key>
+    <map>
+      <key>LastModified</key><date>2026-12-15T07:45:00Z</date>
+      <key>app_slurl_base</key><string>secondlife:///app</string>
+      <key>favorite</key><integer>1</integer>
+      <key>gridname</key><string>Second Life</string>
+      <key>gridnick</key><string>agni</string>
+      <key>helperuri</key><string>https://secondlife.com/helpers/</string>
+      <key>login_identifier_types</key><array><string>agent</string></array>
+      <key>loginpage</key><string>https://secondlife.com/</string>
+      <key>loginuri</key><array><string>https://login.agni.lindenlab.com/cgi-bin/login.cgi</string></array>
+      <key>name</key><string>util.agni.lindenlab.com</string>
+      <key>password</key><string>https://accounts.secondlife.com/forgot_password/</string>
+      <key>register</key><string>https://join.secondlife.com/</string>
+      <key>slurl_base</key><string>https://maps.secondlife.com/secondlife/</string>
+      <key>system_grid</key><integer>1</integer>
+      <key>web_profile_url</key><string>https://my.secondlife.com/</string>
+    </map>
     </map>
 </llsd>

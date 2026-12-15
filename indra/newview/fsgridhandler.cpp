@@ -1290,14 +1290,12 @@ void LLGridManager::updateIsInProductionGrid()
         return;
     }
 
-    // TPVP compliance: a SL login screen must connect to SL.
-    // NOTE: This is more TPVP compliant than LLs own viewer, where
-    // setting the command line login page can be used for spoofing.
+    // TPVP compliance: a non-SL login URI must not present a lindenlab.com login page (phishing guard).
     LLURI login_page = LLURI(getLoginPage());
     if (login_page.authority().find("lindenlab.com") != std::string::npos)
     {
-        setGridChoice(MAINGRID);
-        return;
+        LL_WARNS("GridManager") << "Clearing Second Life login page on non-SL grid " << mGrid << LL_ENDL;
+        mGridList[mGrid][GRID_LOGIN_PAGE_VALUE] = "";
     }
 
     LL_DEBUGS("GridManager") << "uri: " << login_uri.authority() << " setting grid platform to OPENSIM" << LL_ENDL;

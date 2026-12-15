@@ -63,8 +63,10 @@
  *      Response: { "plan": "free" } (or "pro")
  */
 #include "llviewerprecompiledheaders.h"
+#include "fscommon.h"
 #include "fsprimfeedauth.h"
 #include "fsprimfeedconnect.h"
+#include "wolfslcompliance.h"
 #include "llimview.h"
 #include "llnotificationsutil.h"
 #include "llfloaterimnearbychathandler.h"
@@ -180,6 +182,16 @@ FSPrimfeedAuth::~FSPrimfeedAuth()
 // Factory method to create a shared pointer to FSPrimfeedAuth.
 std::shared_ptr<FSPrimfeedAuth> FSPrimfeedAuth::create(authorized_callback_t callback)
 {
+    if (wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey")).empty())
+    {
+        FSCommon::report_to_nearby_chat("Primfeed is not configured in WolfViewer (no WolfViewer Primfeed API key set).");
+        FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+        if (callback)
+        {
+            callback(false, LLSD());
+        }
+        return nullptr;
+    }
     // Ensure only one authentication attempt is in progress.
     if (sPrimfeedAuth)
     {
@@ -210,7 +222,16 @@ std::shared_ptr<FSPrimfeedAuth> FSPrimfeedAuth::create(authorized_callback_t cal
 void FSPrimfeedAuth::beginLoginRequest()
 {
     // Get our API key and user UUID.
-    std::string viewer_api_key = gSavedSettings.getString("FSPrimfeedViewerApiKey");
+    std::string viewer_api_key = wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey"));
+    if (viewer_api_key.empty())
+    {
+        FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+        if (mCallback)
+        {
+            mCallback(false, LLSD());
+        }
+        return;
+    }
     std::string user_uuid = gAgent.getID().asString();
 
     std::string url = "https://api.primfeed.com/pf/viewer/create-login-request";
@@ -279,7 +300,16 @@ void FSPrimfeedAuth::gotRequestId(bool success, const LLSD &response)
         return;
     }
     // Open the browser for user approval.
-    std::string viewer_api_key = gSavedSettings.getString("FSPrimfeedViewerApiKey");
+    std::string viewer_api_key = wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey"));
+    if (viewer_api_key.empty())
+    {
+        FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+        if (mCallback)
+        {
+            mCallback(false, LLSD());
+        }
+        return;
+    }
     std::string auth_url = "https://www.primfeed.com/oauth/viewer?r=" + mRequestId + "&v=" + viewer_api_key;
     gViewerWindow->getWindow()->spawnWebBrowser(auth_url, true);
     
@@ -318,7 +348,16 @@ void FSPrimfeedAuth::validateRequest()
     std::string url = "https://api.primfeed.com/pf/viewer/validate-request";
 
     // Retrieve the viewer API key.
-    std::string viewer_api_key = gSavedSettings.getString("FSPrimfeedViewerApiKey");
+    std::string viewer_api_key = wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey"));
+    if (viewer_api_key.empty())
+    {
+        FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+        if (mCallback)
+        {
+            mCallback(false, LLSD());
+        }
+        return;
+    }
 
     // Create and populate the headers.
     LLCore::HttpHeaders::ptr_t pHeader = std::make_shared<LLCore::HttpHeaders>();
@@ -387,7 +426,16 @@ void FSPrimfeedAuth::gotValidateResponse(bool success, const LLSD &response)
 
 void FSPrimfeedAuth::checkUserStatus()
 {
-    std::string viewer_api_key = gSavedSettings.getString("FSPrimfeedViewerApiKey");
+    std::string viewer_api_key = wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey"));
+    if (viewer_api_key.empty())
+    {
+        FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+        if (mCallback)
+        {
+            mCallback(false, LLSD());
+        }
+        return;
+    }
 
     // Build the base URL without query parameters.
     std::string url = "https://api.primfeed.com/pf/viewer/user";

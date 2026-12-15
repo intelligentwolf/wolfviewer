@@ -13165,6 +13165,7 @@ void initialize_menus()
     // share (wolfspeech.cpp, wolfscreenshare.cpp). Their menu items are hidden and their
     // toolbar buttons greyed on any other grid (WolfGrid.IsWolfTerritories, wolfgrid.h).
     enable.add("WolfGrid.IsWolfTerritories", boost::bind(&WolfGrid::isWolfTerritories));
+    enable.add("WolfGrid.IsNotSecondLife", [](LLUICtrl*, const LLSD&) -> bool { return !(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()); });
     // [VR 3D 2026-11-03] Wolf World > VR in Your Headset: VR Big Screen Mode / VR 3D Mode - choose what the headset
     // shows (WolfVRStreamMode, switches a running stream at once) and open its floater (wolffloatervrstream.cpp).
     // [VR MENU 2026-11-03] A mode item switches streaming on in that mode and shows the floater (the address to type);
@@ -13175,6 +13176,11 @@ void initialize_menus()
     // Headset Settings. A mode item while a headset is connected only switches what it shows: no floater popping up in
     // front of the resident in the headset.
     commit.add("WolfVR.Open", [](LLUICtrl*, const LLSD& mode) {
+        if (!WolfGrid::isWolfTerritories()
+            || (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+        {
+            return;
+        }
         const std::string m = mode.asString() == "world" ? "world" : "screen";
         const bool active = gSavedSettings.getBOOL("WolfVRStreamEnabled") && WolfVRStream::headsetActive();
         if (active && gSavedSettings.getString("WolfVRStreamMode") == m)

@@ -25,6 +25,7 @@
 #include "llframetimer.h"
 #include "llselectmgr.h"
 #include "llviewercamera.h"
+#include "llviewernetwork.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
 #include "llviewerregion.h"
@@ -63,7 +64,8 @@ const WolfObjectProps::Props* WolfObjectProps::get(const LLUUID& object_id) cons
 // Source: object_props_harvester.js want()
 void WolfObjectProps::want(LLViewerObject* objectp, bool keep_fresh)
 {
-    if (!objectp || objectp->isDead())
+    if ((LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+        || !objectp || objectp->isDead())
     {
         return;
     }
@@ -217,6 +219,14 @@ void WolfObjectProps::pruneWants()
 
 void WolfObjectProps::idle()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        if (!mWants.empty() || !mAsked.empty())
+        {
+            reset();
+        }
+        return;
+    }
     LLViewerRegion* agent_region = gAgent.getRegion();
     if (!agent_region)
     {

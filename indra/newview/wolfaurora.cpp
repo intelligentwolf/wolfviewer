@@ -35,6 +35,7 @@
 #include "llrender.h"
 #include "llrendertarget.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 #include "llviewershadermgr.h"
 #include "llstartup.h"
 #include "pipeline.h"
@@ -528,6 +529,12 @@ namespace
 // static
 void WolfAurora::frameUpdate()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        sState.gate = 0.f;
+        sState.tableFresh = false;
+        return;
+    }
     if (gCubeSnapshot) return;
     const U32 frame = LLFrameTimer::getFrameCount();
     if (frame == sState.frame) return;
@@ -660,6 +667,10 @@ void WolfAurora::bindUniforms(LLGLSLShader* shader)
 // static
 bool WolfAurora::forced()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return false;
+    }
     static LLCachedControl<bool> force(gSavedSettings, "WolfForceAurora", false);
     return force;
 }
@@ -667,6 +678,10 @@ bool WolfAurora::forced()
 // static
 void WolfAurora::idle()
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return;
+    }
     // Paul 2026-10-15: "if force aurora is on force the viewer to night so we can see it". The same calls as the World >
     // Environment menu (llviewermenu.cpp:12358-12374, "midnight" and "region"), made once each time the switch changes
     // (and once after login when it was left on), never every frame - so the person can still pick another sky meanwhile.

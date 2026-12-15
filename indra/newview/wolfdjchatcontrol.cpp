@@ -19,6 +19,7 @@
 #include "llfloaterreg.h"
 #include "llsdutil.h"
 #include "llviewercontrol.h"
+#include "llviewernetwork.h"
 
 #include <cstdlib>
 
@@ -60,6 +61,8 @@ bool WolfDJChatControl::sTyped = false;
 
 void WolfDJChatControl::onOwnChat(const std::string& text, S32 channel)
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+        return;
     // only what the DJ typed - never a clicked app/chat link, a gesture, RLV or a script (wolfdjchatcontrol.h)
     if (!sTyped || !gSavedSettings.getBOOL("WolfDJChatControl") || channel != gSavedSettings.getS32("WolfDJChatChannel"))
         return;
@@ -70,6 +73,8 @@ void WolfDJChatControl::onOwnChat(const std::string& text, S32 channel)
 
 bool WolfDJChatControl::onObjectChat(const std::string& text, U8 chat_type, const LLUUID& owner_id)
 {
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+        return false;
     if (!gSavedSettings.getBOOL("WolfDJChatControl"))
         return false;
     // llOwnerSay (CHAT_TYPE_OWNER) or llRegionSayTo(owner, 0, ...) (CHAT_TYPE_DIRECT), llchat.h:55-56

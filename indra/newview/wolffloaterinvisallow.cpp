@@ -61,6 +61,12 @@ namespace
      *  redirects, the session in the headers), with a JSON body as wolfautoenvironment.cpp sends. Runs in a coroutine. */
     LLSD post_allow(const LLSD& body, LLCore::HttpStatus& status)
     {
+        if (!WolfGrid::isWolfTerritories()
+            || (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+        {
+            status = LLCore::HttpStatus(LLCore::HttpStatus::LLCORE, LLCore::HE_INVALID_ARG);
+            return LLSD();
+        }
         LLCoreHttpUtil::HttpCoroutineAdapter::ptr_t adapter =
             std::make_shared<LLCoreHttpUtil::HttpCoroutineAdapter>("WolfInvisAllow", LLCore::HttpRequest::DEFAULT_POLICY_ID);
         LLCore::HttpRequest::ptr_t request = std::make_shared<LLCore::HttpRequest>();
@@ -120,11 +126,15 @@ void WolfFloaterInvisAllow::onOpen(const LLSD& key)
     {
         mList->deleteAllItems();
         setStatus("This list is for Wolf Territories residents. Log in to Wolf Territories to use it.", EStatus::ERR);
-        mAddName->setEnabled(false);   // nothing to send to: every control stays off
+        mName->setEnabled(false);      // nothing to send to: every control stays off
+        mFriends->setEnabled(false);
+        mAddName->setEnabled(false);
         mAddFriend->setEnabled(false);
         mRemove->setEnabled(false);
         return;
     }
+    mName->setEnabled(true);
+    mFriends->setEnabled(true);
     LLSD body = LLSD::emptyMap();
     body["action"] = "list";
     send(body, "Loading your list...");
@@ -180,6 +190,11 @@ void WolfFloaterInvisAllow::setStatus(const std::string& text, EStatus kind)
 
 void WolfFloaterInvisAllow::onAddName()
 {
+    if (!WolfGrid::isWolfTerritories()
+        || (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+    {
+        return;
+    }
     if (mBusy) return;
     std::string name = mName->getText();
     LLStringUtil::trim(name);
@@ -196,6 +211,11 @@ void WolfFloaterInvisAllow::onAddName()
 
 void WolfFloaterInvisAllow::onAddFriend()
 {
+    if (!WolfGrid::isWolfTerritories()
+        || (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+    {
+        return;
+    }
     if (mBusy) return;
     const std::string id = mFriends->getValue().asString();
     if (id.empty())
@@ -211,6 +231,11 @@ void WolfFloaterInvisAllow::onAddFriend()
 
 void WolfFloaterInvisAllow::onRemove()
 {
+    if (!WolfGrid::isWolfTerritories()
+        || (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+    {
+        return;
+    }
     if (mBusy) return;
     LLScrollListItem* item = mList->getFirstSelected();
     if (!item) return;
@@ -223,6 +248,11 @@ void WolfFloaterInvisAllow::onRemove()
 
 void WolfFloaterInvisAllow::send(const LLSD& body, const std::string& doing)
 {
+    if (!WolfGrid::isWolfTerritories()
+        || (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()))
+    {
+        return;
+    }
     setBusy(true);
     setStatus(doing, EStatus::INFO);
     LLSD wire = body;

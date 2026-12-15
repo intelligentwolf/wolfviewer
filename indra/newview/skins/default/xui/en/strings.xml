@@ -1586,7 +1586,7 @@ If this message persists, restart your computer.
 Would you like to send a crash report?
 	</string>
     <string name="MBFreezeDetected">
-        [APP_NAME] appears to have frozen. If this issue occurs regularly, please contact support at https://www.firestormviewer.org/support.
+        [APP_NAME] appears to have frozen. If this issue occurs regularly, please contact support at https://www.wolf-grid.com.
     </string>
 	<string name="MBAlert">Notification</string>
 	<string name="MBNoDirectX">

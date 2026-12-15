@@ -43,6 +43,7 @@
 #include "llglslshader.h"
 #include "llrender.h"
 #include "llrender2dutils.h"
+#include "llviewernetwork.h"
 #include "llviewercontrol.h"
 #include "llviewerdisplay.h"
 #include "llviewershadermgr.h"
@@ -334,7 +335,8 @@ namespace
         const bool avail = WolfRecorder::worldSoundAvailable();
         gOnMusic.store(gSavedSettings.getBOOL("WolfRecorderSoundMusic") && avail, std::memory_order_relaxed);
         gOnWorld.store(gSavedSettings.getBOOL("WolfRecorderSoundAmbient") && avail, std::memory_order_relaxed);
-        gOnVoice.store(gSavedSettings.getBOOL("WolfRecorderSoundVoice"), std::memory_order_relaxed);
+        const bool allow_voice = !(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife());
+        gOnVoice.store(allow_voice && gSavedSettings.getBOOL("WolfRecorderSoundVoice"), std::memory_order_relaxed);
 #if LL_OPENAL
         gOnMic.store(gSavedSettings.getBOOL("WolfRecorderSoundMic"), std::memory_order_relaxed);
 #else
@@ -1407,7 +1409,8 @@ namespace
 #endif
         if (llwebrtc::LLWebRTCDeviceInterface* dev = llwebrtc::getDeviceInterface())
         {
-            dev->setRecorderPlayoutTap(on ? &sVoiceTap : nullptr);
+            const bool allow_voice = !(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife());
+            dev->setRecorderPlayoutTap((on && allow_voice) ? &sVoiceTap : nullptr);
         }
     }
 

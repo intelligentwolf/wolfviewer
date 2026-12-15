@@ -1911,6 +1911,7 @@
             <menu_item_check label="Move Suitcase Arrivals Home" name="WolfSuitcaseBringHome">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfSuitcaseBringHome" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfSuitcaseBringHome" />
+                <menu_item_check.on_visible function="WolfGrid.IsNotSecondLife" />
             </menu_item_check>
         </menu>
         <menu create_jump_keys="true" label="Build, Land &amp; Roads" name="WolfGroupBuild" tear_off="true">
@@ -2119,6 +2120,7 @@
             <menu_item_call label="Teleport Across the Border Ahead" name="WolfBorderTeleport">
                 <menu_item_call.on_click function="WolfBorder.TeleportAcross" />
                 <menu_item_call.on_enable function="WolfBorder.CanTeleportAcross" />
+                <menu_item_call.on_visible function="WolfGrid.IsNotSecondLife" />
             </menu_item_call>
         </menu>
         <menu create_jump_keys="true" label="Games &amp; Roleplay" name="WolfGroupGames" tear_off="true">
@@ -2175,6 +2177,7 @@
                 <menu_item_check label="Weather" name="WolfWeatherEnabled">
                     <on_check function="WolfWeather.IsEnabled" />
                     <on_click function="WolfWeather.ToggleEnabled" />
+                    <on_visible function="WolfGrid.IsNotSecondLife" />
                 </menu_item_check>
                 <menu_item_separator>
                     <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
@@ -2294,6 +2297,7 @@
                 <menu_item_check label="Northern Lights Like a Photo" name="WolfAuroraPhotographic">
                     <menu_item_check.on_check function="CheckControl" parameter="WolfAuroraPhotographic" />
                     <menu_item_check.on_click function="ToggleControl" parameter="WolfAuroraPhotographic" />
+                    <menu_item_check.on_visible function="WolfGrid.IsNotSecondLife" />
                 </menu_item_check>
             </menu>
             <menu_item_call label="Weather Props..." name="WolfWeatherProps">
@@ -2402,10 +2406,12 @@
             <menu_item_check label="Show Script Effects (explosions, fire...)" name="WolfFXEnabled">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfFXEnabled" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfFXEnabled" />
+                <menu_item_check.on_visible function="WolfGrid.IsNotSecondLife" />
             </menu_item_check>
             <menu_item_check label="Allow Camera Shake" name="WolfFXCameraShake">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfFXCameraShake" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfFXCameraShake" />
+                <menu_item_check.on_visible function="WolfGrid.IsNotSecondLife" />
             </menu_item_check>
         </menu>
         <menu create_jump_keys="true" label="Tools &amp; Diagnostics" name="WolfGroupTools" tear_off="true">

@@ -128,13 +128,25 @@ namespace WolfTerraform
         F32 halfWidth = 4.5f;
     };
 
+    /** Tunnel portal guard plane stopping open road grading from cutting into the mountain roof behind the portal. */
+    struct PortalGuard
+    {
+        F32 px = 0.f;
+        F32 py = 0.f;
+        F32 ux = 1.f;
+        F32 uy = 0.f;
+        F32 halfSpan = 6.0f;
+    };
+
     /** Work out what `tool` does with these clicks (region metres, the agent's region) and settings. */
     Plan makePlan(ETool tool, const std::vector<LLVector2>& clicks, const Params& p);
     /** Grade ground directly to exact 3D roadbed deckPoints (x, y, targetGroundZ) using roadWidth & roadShoulder. */
     Plan makeRoadDeckPlan(const std::vector<LLVector3>& deckPoints,
                           F32 roadWidth,
                           F32 roadShoulder = 3.2f,
-                          const std::vector<DeckCeilingSeg>& ceilingSegs = {});
+                          const std::vector<DeckCeilingSeg>& ceilingSegs = {},
+                          bool cutOnly = false,
+                          const std::vector<PortalGuard>& portalGuards = {});
     /** "about 40 s" from this viewer's measured writer speed, or a plain note that no time can be given yet. */
     std::string timeText(size_t floods);
 

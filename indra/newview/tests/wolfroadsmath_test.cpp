@@ -374,6 +374,240 @@ namespace
         assert(cornerPosts == 2);
         std::printf("[PASS] testWtAtlantic015RealTerrain! maxTeeDz=%.4f m, cornerPosts=%d\n", maxTeeDz, cornerPosts);
     }
+
+    void testPortalRocksAndEntranceClearance()
+    {
+        for (EStyle style : { STYLE_ASPHALT, STYLE_SPACE_ROAD })
+        {
+            Params p;
+            p.mode = MODE_AUTO;
+            p.style = style;
+            p.widthM = 6.5f;
+            p.maxGrade = 0.16f;
+            p.airAltitudeM = (style == STYLE_SPACE_ROAD) ? 32.5f : 0.f;
+            p.terraformGround = true;
+            p.regionSizeM = 512.f;
+
+            auto q = [&](float x, float /*y*/, float& gz, float& wz) -> bool
+            {
+                wz = 20.f;
+                if (x < 90.f || x > 210.f) gz = (style == STYLE_SPACE_ROAD) ? 21.f : 17.5f;
+                else
+                {
+                    const float u = (x - 90.f) / 120.f;
+                    const float s = std::sin(u * 3.14159265f);
+                    gz = 22.f + 26.f * std::pow(s, 0.45f);
+                }
+                return true;
+            };
+
+            std::vector<Vec2> wps = { { 40.f, 200.f }, { 260.f, 200.f } };
+            Plan plan = buildPlan(wps, p, q, {});
+            assert(plan.valid);
+            assert(plan.tunnelSpanCount == 1);
+
+            const Segment* startPortalSeg = nullptr;
+            const Segment* endPortalSeg = nullptr;
+            for (const Segment& s : plan.segments)
+            {
+                if (s.tunnelStartPortal) { startPortalSeg = &s; assert(s.portalExtStartM >= 2.0f); }
+                if (s.tunnelEndPortal) { endPortalSeg = &s; assert(s.portalExtEndM >= 2.0f); }
+            }
+            assert(startPortalSeg && endPortalSeg);
+
+            const auto cutouts = WolfRoadsGen::collectTunnelCutouts(plan, p.widthM, p.tunnelHeightM);
+            assert(!cutouts.empty());
+            const F32 innerW = p.widthM + 1.2f;
+            const F32 wallThick = 0.55f;
+            const F32 outerW = innerW + wallThick * 2.f;
+            const F32 innerR = outerW * 0.5f - wallThick;
+            const F32 springZ = 2.4f - 0.15f;
+
+            const auto prims = WolfRoadsGen::generatePrims(plan, p, {});
+            int rockCount = 0;
+            int apronCount = 0;
+            for (const auto& pr : prims)
+            {
+                if ((pr.mName == "Wolf Tunnel Roadbed" || pr.mName == "Wolf Space Deck") && pr.mScale.mV[1] >= outerW - 0.05f)
+                {
+                    const F32 dStart = std::hypot(pr.mCentre.mV[0] - startPortalSeg->a.x, pr.mCentre.mV[1] - startPortalSeg->a.y);
+                    const F32 dEnd = std::hypot(pr.mCentre.mV[0] - endPortalSeg->b.x, pr.mCentre.mV[1] - endPortalSeg->b.y);
+                    if ((dStart < 3.0f || dEnd < 3.0f) && pr.mScale.mV[0] >= 2.0f) ++apronCount;
+                }
+                if (pr.mName != "Wolf Tunnel Rock" && pr.mName != "Wolf Tunnel Portal") continue;
+                if (pr.mName == "Wolf Tunnel Rock") ++rockCount;
+
+                const bool nearStart = (std::hypot(pr.mCentre.mV[0] - startPortalSeg->a.x, pr.mCentre.mV[1] - startPortalSeg->a.y) <
+                                        std::hypot(pr.mCentre.mV[0] - endPortalSeg->b.x, pr.mCentre.mV[1] - endPortalSeg->b.y));
+                const Segment* refS = nearStart ? startPortalSeg : endPortalSeg;
+                const LLVector3 anchor = nearStart
+                                             ? LLVector3(refS->a.x, refS->a.y, refS->a.z)
+                                             : LLVector3(refS->b.x, refS->b.y, refS->b.z);
+                const LLVector3 uYaw(std::cos(refS->yawRad), std::sin(refS->yawRad), 0.f);
+                const LLVector3 rYaw(std::sin(refS->yawRad), -std::cos(refS->yawRad), 0.f);
+
+                const LLVector3 ax = LLVector3::x_axis * pr.mRot;
+                const LLVector3 ay = LLVector3::y_axis * pr.mRot;
+                const LLVector3 az = LLVector3::z_axis * pr.mRot;
+                for (int sx : { -1, 1 })
+                for (int sy : { -1, 1 })
+                for (int sz : { -1, 1 })
+                {
+                    const LLVector3 corner = pr.mCentre
+                                           + ax * (0.5f * sx * pr.mScale.mV[0])
+                                           + ay * (0.5f * sy * pr.mScale.mV[1])
+                                           + az * (0.5f * sz * pr.mScale.mV[2]);
+                    const LLVector3 rel = corner - anchor;
+                    const F32 locX = rel * uYaw;
+                    const F32 locY = rel * rYaw;
+                    const F32 locZ = rel.mV[2];
+                    if (std::fabs(locX) <= 3.0f && locZ > 0.02f)
+                    {
+                        if (locZ <= springZ)
+                        {
+                            const F32 reqY = (pr.mName == "Wolf Tunnel Rock") ? (innerW * 0.5f + 0.18f) : (innerW * 0.5f - 0.06f);
+                            assert(std::fabs(locY) >= reqY);
+                        }
+                        else if (std::fabs(locY) < innerW * 0.5f - 0.06f)
+                        {
+                            assert(std::hypot(locY, locZ - springZ) >= innerR + 0.10f);
+                        }
+                    }
+                }
+            }
+            assert(rockCount == 22);
+            assert(apronCount >= 2);
+            std::printf("[PASS] testPortalRocksAndEntranceClearance (style=%d): rocks=%d aprons=%d\n", (int)style, rockCount, apronCount);
+        }
+    }
+
+    void testCurvedSpaceTunnelAndNotchMerge()
+    {
+        Params p;
+        p.mode = MODE_AUTO;
+        p.style = STYLE_SPACE_ROAD;
+        p.widthM = 6.5f;
+        p.maxGrade = 0.16f;
+        p.airAltitudeM = 32.5f;
+        p.sidewalks = true;
+        p.streetLights = true;
+        p.terraformGround = true;
+        p.regionSizeM = 1024.f;
+
+        // Mountain across x in [145..320] with a 6.5 m centerline gully at [218..224] plus a crisp curve inside the bore
+        auto q = [](float x, float y, float& gz, float& wz) -> bool
+        {
+            wz = 20.f;
+            gz = 21.0f;
+            if (x >= 145.f && x <= 290.f)
+            {
+                const float u = (x - 145.f) / 145.f;
+                const float s = std::sin(u * 3.14159265f);
+                gz = 24.f + 24.f * std::pow(s, 0.45f);
+                if (x >= 218.f && x <= 224.f && std::fabs(y - 315.f) < 3.0f)
+                {
+                    gz = 29.4f;
+                }
+            }
+            // Exit cliff flank encroaching from the right just past tunnel exit around x in [296..340]
+            if (x >= 296.f && x <= 340.f)
+            {
+                const float yRoad = 285.f - 0.55f * (x - 296.f);
+                const float yEdge = yRoad - 2.5f;
+                if (y <= yEdge + 6.f)
+                {
+                    gz = std::max(gz, 36.3f - 1.2f * std::max(0.f, y - yEdge));
+                }
+            }
+            return true;
+        };
+
+        std::vector<Vec2> wps = {
+            {  95.f, 255.f },
+            { 140.f, 290.f },
+            { 185.f, 315.f },
+            { 222.f, 315.f },
+            { 255.f, 310.f },
+            { 295.f, 286.f },
+            { 338.f, 262.f }
+        };
+
+        Plan plan = buildPlan(wps, p, q, {});
+        assert(plan.valid);
+        assert(plan.tunnelSpanCount == 1); // Continuous single tunnel across narrow centerline notch
+
+        bool anyCliffCut = false;
+        for (const Segment& s : plan.segments)
+        {
+            if (s.kind == SPAN_BRIDGE && s.needsCliffCut) anyCliffCut = true;
+        }
+        assert(anyCliffCut);
+
+        const auto prims = WolfRoadsGen::generatePrims(plan, p, {});
+        const F32 outerW = p.widthM + 2.30f;
+        int tunnelFloorPies = 0;
+        for (const auto& pr : prims)
+        {
+            if (pr.mName == "Wolf Space Junction" && pr.mShape == WolfRoadsGen::PrimSpec::SHAPE_DISC_SECTOR && pr.mScale.mV[0] >= outerW - 0.05f)
+            {
+                ++tunnelFloorPies;
+            }
+            if (pr.mName == "Wolf Space Edge")
+            {
+                // Ensure every interior-tunnel Space Edge cylinder sits at halfW + 0.04 (clear of Wolf Tunnel Wall at [3.85, 4.40])
+                for (const Segment& s : plan.segments)
+                {
+                    if (s.kind != SPAN_TUNNEL) continue;
+                    const Vec2 ab(s.b.x - s.a.x, s.b.y - s.a.y);
+                    const float l2 = ab.lenSq();
+                    if (l2 < 1e-4f) continue;
+                    const float tRaw = ((pr.mCentre.mV[0] - s.a.x) * ab.x + (pr.mCentre.mV[1] - s.a.y) * ab.y) / l2;
+                    if (tRaw > 0.05f && tRaw < 0.95f)
+                    {
+                        const Vec2 cp(s.a.x + tRaw * ab.x, s.a.y + tRaw * ab.y);
+                        const float latD = std::hypot(pr.mCentre.mV[0] - cp.x, pr.mCentre.mV[1] - cp.y);
+                        if (latD < outerW * 0.5f)
+                        {
+                            assert(latD <= p.widthM * 0.5f + 0.18f);
+                        }
+                    }
+                }
+            }
+        }
+        assert(tunnelFloorPies >= 1);
+
+        // Verify every curved tunnel carriageway sample [-(widthM*0.5 - 0.05), +(widthM*0.5 - 0.05)] lies inside at least one cutout box
+        const auto cutouts = WolfRoadsGen::collectTunnelCutouts(plan, p.widthM, p.tunnelHeightM);
+        assert(!cutouts.empty());
+        const float testLat = p.widthM * 0.5f - 0.05f;
+        for (const Sample& sp : plan.samples)
+        {
+            if (sp.kind != SPAN_TUNNEL) continue;
+            const Vec2 rXY(sp.dir.y, -sp.dir.x);
+            for (float sgn : { -1.f, 0.f, 1.f })
+            {
+                const float px = sp.pos.x + rXY.x * (sgn * testLat);
+                const float py = sp.pos.y + rXY.y * (sgn * testLat);
+                bool insideAny = false;
+                for (const auto& box : cutouts)
+                {
+                    const float yr = box.mYawDeg * 0.0174532925f;
+                    const float c = std::cos(yr), sn = std::sin(yr);
+                    const float dx = px - box.mCentre.mV[0];
+                    const float dy = py - box.mCentre.mV[1];
+                    const float lx = dx * c + dy * sn;
+                    const float ly = -dx * sn + dy * c;
+                    if (std::fabs(lx) <= box.mSize.mV[0] * 0.5f + 0.02f && std::fabs(ly) <= box.mSize.mV[1] * 0.5f + 0.02f)
+                    {
+                        insideAny = true;
+                        break;
+                    }
+                }
+                assert(insideAny);
+            }
+        }
+        std::printf("[PASS] testCurvedSpaceTunnelAndNotchMerge: floorPies=%d, cutouts=%zu\n", tunnelFloorPies, cutouts.size());
+    }
 }
 
 int main()
@@ -383,6 +617,8 @@ int main()
     testSheerCliffTunnelAndSealedPortal();
     testTunnelTJunctionWallTrimmed();
     testWtAtlantic015RealTerrain();
+    testPortalRocksAndEntranceClearance();
+    testCurvedSpaceTunnelAndNotchMerge();
     std::printf("ALL TESTS PASSED\n");
     return 0;
 }

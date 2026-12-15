@@ -1707,19 +1707,12 @@ namespace
         return hits;
     }
 
-    std::vector<std::vector<LLVector3>> collectDeckRuns(const WolfRoadsMath::Plan& plan,
-                                                      const WolfRoadsMath::Params& params,
-                                                      bool includeTunnelsForOpenCut)
+    std::vector<std::vector<LLVector3>> chunkRoutePoints(const std::function<void(const std::function<void(const WolfRoadsMath::Vec3&, F32)>&, const std::function<void()>&)>& emit)
     {
-        const F32 deckOffZ = (params.style == WolfRoadsMath::STYLE_FARM_TRACK) ? -0.12f : -0.18f;
         std::vector<std::vector<LLVector3>> runs;
         std::vector<LLVector3> cur;
         F32 minX = 0.f, maxX = 0.f, minY = 0.f, maxY = 0.f;
         F32 runLen = 0.f;
-        auto wantKind = [&](WolfRoadsMath::ESpanKind k) -> bool
-        {
-            return (k == WolfRoadsMath::SPAN_GROUND) || (includeTunnelsForOpenCut && k == WolfRoadsMath::SPAN_TUNNEL);
-        };
         auto flush = [&]()
         {
             if (cur.size() >= 2) runs.push_back(std::move(cur));
@@ -1763,39 +1756,86 @@ namespace
             runLen += stepD;
             cur.push_back(targetPt);
         };
-
-        const size_t segN = plan.segments.size();
-        for (size_t i = 0; i < segN; ++i)
-        {
-            const WolfRoadsMath::Segment& s = plan.segments[i];
-            const bool want = wantKind(s.kind);
-            if (want)
-            {
-                // Include up to 6 m under an adjacent shallow bridge abutment so descending bridge decks never intersect shore terrain
-                if (cur.empty() && i > 0 && plan.segments[i - 1].kind == WolfRoadsMath::SPAN_BRIDGE)
-                {
-                    const WolfRoadsMath::Segment& prev = plan.segments[i - 1];
-                    const F32 frac = llmin(0.8f, 6.0f / llmax(0.5f, prev.lengthM));
-                    const WolfRoadsMath::Vec3 abut = prev.b + (prev.a - prev.b) * frac;
-                    pushPt(abut, deckOffZ);
-                }
-                pushPt(s.a, deckOffZ);
-                pushPt(s.b, deckOffZ);
-                if (i + 1 < segN && plan.segments[i + 1].kind == WolfRoadsMath::SPAN_BRIDGE)
-                {
-                    const WolfRoadsMath::Segment& next = plan.segments[i + 1];
-                    const F32 frac = llmin(0.8f, 6.0f / llmax(0.5f, next.lengthM));
-                    const WolfRoadsMath::Vec3 abut = next.a + (next.b - next.a) * frac;
-                    pushPt(abut, deckOffZ);
-                }
-            }
-            else
-            {
-                flush();
-            }
-        }
+        emit(pushPt, flush);
         flush();
         return runs;
+    }
+
+    std::vector<std::vector<LLVector3>> collectDeckRuns(const WolfRoadsMath::Plan& plan,
+                                                      const WolfRoadsMath::Params& params,
+                                                      bool includeTunnelsForOpenCut)
+    {
+        const F32 deckOffZ = (params.style == WolfRoadsMath::STYLE_FARM_TRACK) ? -0.12f : -0.18f;
+        auto wantKind = [&](WolfRoadsMath::ESpanKind k) -> bool
+        {
+            return (k == WolfRoadsMath::SPAN_GROUND) || (includeTunnelsForOpenCut && k == WolfRoadsMath::SPAN_TUNNEL);
+        };
+        return chunkRoutePoints([&](const auto& pushPt, const auto& flush)
+        {
+            const size_t segN = plan.segments.size();
+            for (size_t i = 0; i < segN; ++i)
+            {
+                const WolfRoadsMath::Segment& s = plan.segments[i];
+                if (wantKind(s.kind))
+                {
+                    // Include up to 6 m under an adjacent shallow bridge abutment so descending bridge decks never intersect shore terrain
+                    if (i > 0 && plan.segments[i - 1].kind == WolfRoadsMath::SPAN_BRIDGE)
+                    {
+                        const WolfRoadsMath::Segment& prev = plan.segments[i - 1];
+                        const F32 frac = llmin(0.8f, 6.0f / llmax(0.5f, prev.lengthM));
+                        const WolfRoadsMath::Vec3 abut = prev.b + (prev.a - prev.b) * frac;
+                        pushPt(abut, deckOffZ);
+                    }
+                    pushPt(s.a, deckOffZ);
+                    pushPt(s.b, deckOffZ);
+                    if (i + 1 < segN && plan.segments[i + 1].kind == WolfRoadsMath::SPAN_BRIDGE)
+                    {
+                        const WolfRoadsMath::Segment& next = plan.segments[i + 1];
+                        const F32 frac = llmin(0.8f, 6.0f / llmax(0.5f, next.lengthM));
+                        const WolfRoadsMath::Vec3 abut = next.a + (next.b - next.a) * frac;
+                        pushPt(abut, deckOffZ);
+                    }
+                }
+                else
+                {
+                    flush();
+                }
+            }
+        });
+    }
+
+    std::vector<std::vector<LLVector3>> collectCliffCutRuns(const WolfRoadsMath::Plan& plan,
+                                                          const WolfRoadsMath::Params& params)
+    {
+        const F32 deckOffZ = (params.style == WolfRoadsMath::STYLE_FARM_TRACK) ? -0.12f : -0.18f;
+        return chunkRoutePoints([&](const auto& pushPt, const auto& flush)
+        {
+            const size_t segN = plan.segments.size();
+            for (size_t i = 0; i < segN; ++i)
+            {
+                const WolfRoadsMath::Segment& s = plan.segments[i];
+                if (s.kind == WolfRoadsMath::SPAN_BRIDGE && s.needsCliffCut)
+                {
+                    WolfRoadsMath::Vec3 ptA = s.a;
+                    WolfRoadsMath::Vec3 ptB = s.b;
+                    const WolfRoadsMath::Vec3 d = (s.b - s.a) * (1.f / llmax(0.1f, s.lengthM));
+                    if (i > 0 && plan.segments[i - 1].kind == WolfRoadsMath::SPAN_TUNNEL && s.lengthM > 1.2f)
+                    {
+                        ptA = s.a + d * 0.40f;
+                    }
+                    if (i + 1 < segN && plan.segments[i + 1].kind == WolfRoadsMath::SPAN_TUNNEL && s.lengthM > 1.2f)
+                    {
+                        ptB = s.b - d * 0.40f;
+                    }
+                    pushPt(ptA, deckOffZ);
+                    pushPt(ptB, deckOffZ);
+                }
+                else
+                {
+                    flush();
+                }
+            }
+        });
     }
 }
 
@@ -2935,7 +2975,6 @@ void WolfFloaterRoads::onSettingChanged()
     }
     else if (newStyle == (S32)WolfRoadsMath::STYLE_SPACE_ROAD && mLastStyle != newStyle)
     {
-        mTerraformCheck->set(false);
         mLightsCheck->set(true);
         if (mWidthSpin->getValueF32() <= 3.8f)
         {
@@ -2997,7 +3036,6 @@ void WolfFloaterRoads::onUseMyHeight()
     const F32 footZ = avatarFootRegionZ();
     mAirZSpin->setValue(footZ);
     mAirZAutoSet = false;
-    if (footZ > 0.5f && mTerraformCheck) mTerraformCheck->set(false);
     mPlanDirty = true;
     replan();
     if (mCamSaved && !gAgentCamera.getFocusOnAvatar()
@@ -3179,15 +3217,30 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
     if (params.terraformGround || needOpenGorgeCut)
     {
         const auto runs = collectDeckRuns(plan, params, needOpenGorgeCut);
-        if (!runs.empty())
+        const auto cliffRuns = (params.terraformGround && !needOpenGorgeCut)
+                                   ? collectCliffCutRuns(plan, params)
+                                   : std::vector<std::vector<LLVector3>>{};
+        if (!runs.empty() || !cliffRuns.empty())
         {
             const F32 roadFlatW = params.widthM + (params.sidewalks ? 3.6f : (isFarm ? 1.2f : 1.6f));
             const F32 roadShoulder = isFarm ? 3.2f : llclamp(roadFlatW * 0.75f, 4.5f, 9.0f);
             std::vector<WolfTerraform::DeckCeilingSeg> ceilingSegs;
+            std::vector<WolfTerraform::PortalGuard> portalGuards;
             ceilingSegs.reserve(plan.segments.size() + plan.junctions.size());
             for (const WolfRoadsMath::Segment& s : plan.segments)
             {
-                if (s.kind == WolfRoadsMath::SPAN_TUNNEL && !needOpenGorgeCut) continue;
+                if (s.kind == WolfRoadsMath::SPAN_TUNNEL && !needOpenGorgeCut)
+                {
+                    if (s.tunnelStartPortal)
+                    {
+                        portalGuards.push_back({ s.a.x, s.a.y, cosf(s.yawRad), sinf(s.yawRad), params.widthM * 0.5f + 2.5f });
+                    }
+                    if (s.tunnelEndPortal)
+                    {
+                        portalGuards.push_back({ s.b.x, s.b.y, -cosf(s.yawRad), -sinf(s.yawRad), params.widthM * 0.5f + 2.5f });
+                    }
+                    continue;
+                }
                 ceilingSegs.push_back({ s.a.x, s.a.y, s.a.z + deckOffZ, s.b.x, s.b.y, s.b.z + deckOffZ, roadFlatW * 0.5f });
             }
             for (const WolfRoadsMath::Junction& j : plan.junctions)
@@ -3197,42 +3250,53 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
                                         j.plateauHalfM });
             }
 
-            for (size_t r = 0; r < runs.size(); ++r)
+            const size_t totalSteps = runs.size() + cliffRuns.size();
+            size_t stepIdx = 0;
+            auto applyTerraformRunList = [&](const std::vector<std::vector<LLVector3>>& runList, bool cutOnly, const char* label) -> bool
             {
-                if (!sameRegion(regionId))
+                for (size_t r = 0; r < runList.size(); ++r)
                 {
-                    finishFail("You left the region while grading the roadbed.");
-                    return;
-                }
-                while (WolfTerraform::Jobs::instance().busy())
-                {
-                    llcoro::suspendUntilTimeout(0.12f);
-                }
+                    ++stepIdx;
+                    if (!sameRegion(regionId))
+                    {
+                        finishFail("You left the region while grading the roadbed.");
+                        return false;
+                    }
+                    while (WolfTerraform::Jobs::instance().busy())
+                    {
+                        llcoro::suspendUntilTimeout(0.12f);
+                    }
 
-                WolfTerraform::Plan tplan = WolfTerraform::makeRoadDeckPlan(runs[r], roadFlatW, roadShoulder, ceilingSegs);
-                if (!tplan.mError.empty() || tplan.mRuns.empty()) continue;
+                    WolfTerraform::Plan tplan = WolfTerraform::makeRoadDeckPlan(
+                        runList[r], roadFlatW, roadShoulder, ceilingSegs, cutOnly, portalGuards);
+                    if (!tplan.mError.empty() || tplan.mRuns.empty()) continue;
 
-                showWork(llformat("Step 1 of 3: grading roadbed (%d of %d)...", (S32)r + 1, (S32)runs.size()),
-                         0.08f + 0.14f * (F32)r / (F32)llmax((size_t)1, runs.size()));
-                std::string why;
-                if (!WolfTerraform::Jobs::instance().apply(tplan, why))
-                {
-                    finishFail("Terrain grading stopped: " + why);
-                    return;
+                    showWork(llformat("Step 1 of 3: %s (%d of %d)...", label, (S32)stepIdx, (S32)totalSteps),
+                             0.08f + 0.14f * (F32)(stepIdx - 1) / (F32)llmax((size_t)1, totalSteps));
+                    std::string why;
+                    if (!WolfTerraform::Jobs::instance().apply(tplan, why))
+                    {
+                        finishFail("Terrain grading stopped: " + why);
+                        return false;
+                    }
+                    while (WolfTerraform::Jobs::instance().busy())
+                    {
+                        llcoro::suspendUntilTimeout(0.15f);
+                    }
+                    if (WolfTerraform::Jobs::instance().lastOk())
+                    {
+                        ++rec.mTerraformSteps;
+                    }
+                    else
+                    {
+                        anyTerraformBlocked = true;
+                    }
                 }
-                while (WolfTerraform::Jobs::instance().busy())
-                {
-                    llcoro::suspendUntilTimeout(0.15f);
-                }
-                if (WolfTerraform::Jobs::instance().lastOk())
-                {
-                    ++rec.mTerraformSteps;
-                }
-                else
-                {
-                    anyTerraformBlocked = true;
-                }
-            }
+                return true;
+            };
+
+            if (!applyTerraformRunList(runs, false, "grading roadbed")) return;
+            if (!applyTerraformRunList(cliffRuns, true, "clearing cliff edges")) return;
         }
 
         // Level terrain slightly below flattened ground junctions so terrain humps never poke through crossroads

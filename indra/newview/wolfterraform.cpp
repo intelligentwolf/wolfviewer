@@ -415,7 +415,9 @@ namespace WolfTerraform
     Plan makeRoadDeckPlan(const std::vector<LLVector3>& deckPoints,
                           F32 roadWidth,
                           F32 roadShoulder,
-                          const std::vector<DeckCeilingSeg>& ceilingSegs)
+                          const std::vector<DeckCeilingSeg>& ceilingSegs,
+                          bool cutOnly,
+                          const std::vector<PortalGuard>& portalGuards)
     {
         Plan plan;
         plan.mTool = TOOL_ROAD;
@@ -484,7 +486,7 @@ namespace WolfTerraform
         }
 
         plan.mTarget = road(ground, line, prof, width, shoulder, W);
-        if (!ceilingSegs.empty() && plan.mTarget.w > 0 && plan.mTarget.h > 0)
+        if (plan.mTarget.w > 0 && plan.mTarget.h > 0)
         {
             const F32 featherW = 2.5f;
             for (S32 y = plan.mTarget.y0; y < plan.mTarget.y0 + plan.mTarget.h; ++y)
@@ -493,53 +495,95 @@ namespace WolfTerraform
                 {
                     const F32 g0 = ground.at(x, y);
                     if (!has(g0)) continue;
-                    const F32 tCur = plan.mTarget.at(x, y);
-                    F32 zVal = has(tCur) ? tCur : g0;
-                    const F32 zOrig = zVal;
-                    bool clamped = false;
 
-                    for (const DeckCeilingSeg& seg : ceilingSegs)
+                    bool skipCeilingForTunnel = false;
+                    if (!portalGuards.empty())
                     {
-                        const F32 dx = seg.bx - seg.ax;
-                        const F32 dy = seg.by - seg.ay;
-                        const F32 l2 = dx * dx + dy * dy;
-                        if (l2 < 1e-6f) continue;
-                        const F32 reach = seg.halfWidth + featherW;
-                        if (x < std::min(seg.ax, seg.bx) - reach || x > std::max(seg.ax, seg.bx) + reach ||
-                            y < std::min(seg.ay, seg.by) - reach || y > std::max(seg.ay, seg.by) + reach)
+                        const F32 tCur = plan.mTarget.at(x, y);
+                        for (const PortalGuard& pg : portalGuards)
                         {
-                            continue;
-                        }
-                        const F32 t = llclamp(((F32)x - seg.ax) * dx + ((F32)y - seg.ay) * dy, 0.f, l2) / l2;
-                        const F32 px = seg.ax + t * dx;
-                        const F32 py = seg.ay + t * dy;
-                        const F32 gz = seg.az + t * (seg.bz - seg.az);
-                        if (gz - g0 > 3.5f && gz - zOrig > 3.5f) continue;
-                        const F32 d = hypotf((F32)x - px, (F32)y - py);
-                        if (d <= seg.halfWidth)
-                        {
-                            if (zVal > gz)
+                            const F32 dx = (F32)x - pg.px;
+                            const F32 dy = (F32)y - pg.py;
+                            const F32 alongIn = dx * pg.ux + dy * pg.uy;
+                            const F32 lat = fabsf(-dx * pg.uy + dy * pg.ux);
+                            if (alongIn > 0.45f && alongIn < shoulder + width + 4.0f && lat <= pg.halfSpan + shoulder)
                             {
-                                zVal = gz;
-                                clamped = true;
-                            }
-                        }
-                        else if (d < seg.halfWidth + featherW && zVal > gz)
-                        {
-                            const F32 u = (d - seg.halfWidth) / featherW;
-                            const F32 w = u * u * (3.f - 2.f * u);
-                            const F32 maxZ = gz + (zVal - gz) * w;
-                            if (zVal > maxZ)
-                            {
-                                zVal = maxZ;
-                                clamped = true;
+                                if (alongIn >= 0.75f) skipCeilingForTunnel = true;
+                                if (has(tCur))
+                                {
+                                    if (alongIn >= 1.45f)
+                                    {
+                                        plan.mTarget.ref(x, y) = nan();
+                                    }
+                                    else
+                                    {
+                                        const F32 blend = WolfTerraformMath::fall((alongIn - 0.45f) / 1.0f);
+                                        plan.mTarget.ref(x, y) = g0 + (tCur - g0) * blend;
+                                    }
+                                }
                             }
                         }
                     }
 
-                    if (clamped)
+                    if (!skipCeilingForTunnel && !ceilingSegs.empty())
                     {
-                        plan.mTarget.ref(x, y) = zVal;
+                        const F32 tCur = plan.mTarget.at(x, y);
+                        F32 zVal = has(tCur) ? tCur : g0;
+                        const F32 zOrig = zVal;
+                        bool clamped = false;
+
+                        for (const DeckCeilingSeg& seg : ceilingSegs)
+                        {
+                            const F32 dx = seg.bx - seg.ax;
+                            const F32 dy = seg.by - seg.ay;
+                            const F32 l2 = dx * dx + dy * dy;
+                            if (l2 < 1e-6f) continue;
+                            const F32 reach = seg.halfWidth + featherW;
+                            if (x < std::min(seg.ax, seg.bx) - reach || x > std::max(seg.ax, seg.bx) + reach ||
+                                y < std::min(seg.ay, seg.by) - reach || y > std::max(seg.ay, seg.by) + reach)
+                            {
+                                continue;
+                            }
+                            const F32 t = llclamp(((F32)x - seg.ax) * dx + ((F32)y - seg.ay) * dy, 0.f, l2) / l2;
+                            const F32 px = seg.ax + t * dx;
+                            const F32 py = seg.ay + t * dy;
+                            const F32 gz = seg.az + t * (seg.bz - seg.az);
+                            if (gz - g0 > 3.5f && gz - zOrig > 3.5f) continue;
+                            const F32 d = hypotf((F32)x - px, (F32)y - py);
+                            if (d <= seg.halfWidth)
+                            {
+                                if (zVal > gz)
+                                {
+                                    zVal = gz;
+                                    clamped = true;
+                                }
+                            }
+                            else if (d < seg.halfWidth + featherW && zVal > gz)
+                            {
+                                const F32 u = (d - seg.halfWidth) / featherW;
+                                const F32 w = u * u * (3.f - 2.f * u);
+                                const F32 maxZ = gz + (zVal - gz) * w;
+                                if (zVal > maxZ)
+                                {
+                                    zVal = maxZ;
+                                    clamped = true;
+                                }
+                            }
+                        }
+
+                        if (clamped)
+                        {
+                            plan.mTarget.ref(x, y) = zVal;
+                        }
+                    }
+
+                    if (cutOnly)
+                    {
+                        const F32 tNow = plan.mTarget.at(x, y);
+                        if (has(tNow) && tNow >= g0 - WRITE_SKIP_M)
+                        {
+                            plan.mTarget.ref(x, y) = nan();
+                        }
                     }
                 }
             }

@@ -558,10 +558,11 @@ namespace WolfRoadsGen
         {
             const WolfRoadsMath::Segment& s0 = plan.segments[i - 1];
             const WolfRoadsMath::Segment& s1 = plan.segments[i];
-            if (s0.kind == WolfRoadsMath::SPAN_TUNNEL || s1.kind == WolfRoadsMath::SPAN_TUNNEL) continue;
+            const bool anyTunnel = (s0.kind == WolfRoadsMath::SPAN_TUNNEL || s1.kind == WolfRoadsMath::SPAN_TUNNEL);
+            const bool bothTunnel = (s0.kind == WolfRoadsMath::SPAN_TUNNEL && s1.kind == WolfRoadsMath::SPAN_TUNNEL);
             const F32 dYaw = wrapAng(s1.yawRad - s0.yawRad);
             const F32 theta = fabsf(dYaw);
-            if (theta < 0.13f || theta > F_PI - 0.20f) continue;
+            if (theta < (bothTunnel ? 0.08f : 0.13f) || theta > F_PI - 0.20f) continue;
 
             const LLVector3 u0(cosf(s0.yawRad) * cosf(s0.pitchRad), sinf(s0.yawRad) * cosf(s0.pitchRad), sinf(s0.pitchRad));
             const LLVector3 u1(cosf(s1.yawRad) * cosf(s1.pitchRad), sinf(s1.yawRad) * cosf(s1.pitchRad), sinf(s1.pitchRad));
@@ -585,20 +586,37 @@ namespace WolfRoadsGen
                                                    -outStartDir.x * snPad + outStartDir.y * csPad);
             const bool farmBridge = (isFarm && s0.kind == WolfRoadsMath::SPAN_BRIDGE);
             const bool farmGround = (isFarm && s0.kind == WolfRoadsMath::SPAN_GROUND);
+            const F32 pieHalfW = bothTunnel ? ((params.widthM + 2.30f) * 0.5f) : halfW;
             PrimSpec deckPie;
             deckPie.mShape = PrimSpec::SHAPE_DISC_SECTOR;
             deckPie.mCentre = vPt - upAvg * ((farmGround ? farmRutDrop : 0.f) + deckThick * 0.5f + 0.001f);
-            deckPie.mScale = LLVector3(halfW * 2.f, halfW * 2.f, deckThick);
+            deckPie.mScale = LLVector3(pieHalfW * 2.f, pieHalfW * 2.f, deckThick);
             deckPie.mRot = makeTiltedDiscRot(deckStartDir, upAvg);
             deckPie.mBeginS = 0.f;
             deckPie.mEndS = llclamp((theta + 2.f * DECK_PAD_ANG) / F_TWO_PI, 0.02f, 0.98f);
             deckPie.mMaterial = farmBridge ? LL_MCODE_WOOD : pal.mDeckMaterial;
             deckPie.mColor = farmBridge ? LLColor4(0.50f, 0.39f, 0.27f, 1.f) : pal.mDeck;
             deckPie.mTexture = farmBridge ? texFarmWood() : (isFarm ? texFarmGravel() : imgWhite());
-            if (isFarm) deckPie.mRepeat = LLVector2(llmax(1.f, halfW * 0.9f), llmax(1.f, halfW * 0.9f));
+            if (isFarm) deckPie.mRepeat = LLVector2(llmax(1.f, pieHalfW * 0.9f), llmax(1.f, pieHalfW * 0.9f));
             deckPie.mShiny = pal.mDeckShiny;
             deckPie.mName = isSpace ? "Wolf Space Junction" : "Wolf Road Junction";
             specs.push_back(deckPie);
+
+            if (anyTunnel)
+            {
+                if (isSpace && bothTunnel && !nearJunctionVertex(s1.a))
+                {
+                    addSpaceEdgeArcChords(specs,
+                                          vPt + upAvg * spaceEdgeTopZ,
+                                          upAvg,
+                                          outStartDir,
+                                          theta,
+                                          halfW + 0.04f,
+                                          SPACE_EDGE_DIAM,
+                                          SPACE_CYAN);
+                }
+                continue;
+            }
 
             if (farmGround)
             {
@@ -832,6 +850,7 @@ namespace WolfRoadsGen
 
                 const LLQuaternion edgeRot = rotFromZAndRight(u, right);
                 const F32 trimSwM = params.sidewalks ? swWidth : (0.75f + 0.09f);
+                const F32 segSpaceEdgeOff = (s.kind == WolfRoadsMath::SPAN_TUNNEL) ? (halfW + 0.04f) : spaceEdgeOffset;
                 for (F32 side : { -1.f, 1.f })
                 {
                     const F32 trimA = (side < 0.f) ? innerLeftTrimStart[i] : innerRightTrimStart[i];
@@ -840,7 +859,7 @@ namespace WolfRoadsGen
                     const LLVector3 eS = gStart + u * trimA;
                     const LLVector3 eE = gEnd   - u * trimB;
                     const F32 eLen = gLen - trimA - trimB;
-                    const LLVector3 sideOff = right * (side * spaceEdgeOffset);
+                    const LLVector3 sideOff = right * (side * segSpaceEdgeOff);
                     auto edgeSpans = WolfRoadsMath::trimKerbOuterEdgeAgainstJunctions(
                         eLen,
                         { eS.mV[VX] + sideOff.mV[VX], eS.mV[VY] + sideOff.mV[VY] },
@@ -1257,10 +1276,48 @@ namespace WolfRoadsGen
                 vault.mName = "Wolf Tunnel Arch";
                 specs.push_back(vault);
 
-                // Full rectangular stone portal headwall + piers + diagonal spandrel haunches
-                // sealing every cutout corner outside the semicircular arch bore.
-                auto addPortal = [&](const LLVector3& anchor)
+                // Full rectangular stone portal headwall + piers + diagonal spandrel haunches + portal threshold apron
+                // + natural rocky boulder collar framing every tunnel entrance without intruding into the clear bore.
+                const LLVector3 outHorizStart(-cosf(s.yawRad), -sinf(s.yawRad), 0.f);
+                const LLVector3 outHorizEnd(cosf(s.yawRad), sinf(s.yawRad), 0.f);
+                auto addPortal = [&](const LLVector3& anchor, const LLVector3& outHoriz, F32 outSignX, F32 portalExtM, const WolfRoadsMath::Segment* adjSeg)
                 {
+                    // 1. Threshold floor apron sealing under the extended portal cutout box across full outerW
+                    {
+                        LLVector3 apOut = outHoriz;
+                        LLVector3 apUp = upSlope;
+                        LLQuaternion apRot = boxRot;
+                        F32 dropTop = 0.004f;
+                        if (adjSeg)
+                        {
+                            const LLVector3 adjU(cosf(adjSeg->yawRad) * cosf(adjSeg->pitchRad),
+                                                 sinf(adjSeg->yawRad) * cosf(adjSeg->pitchRad),
+                                                 sinf(adjSeg->pitchRad));
+                            const LLVector3 adjRight(sinf(adjSeg->yawRad), -cosf(adjSeg->yawRad), 0.f);
+                            apOut = adjU * outSignX;
+                            apUp = adjRight % adjU;
+                            apRot = LLQuaternion(-adjSeg->pitchRad, LLVector3::y_axis) * LLQuaternion(adjSeg->yawRad, LLVector3::z_axis);
+                            dropTop = 0.025f;
+                        }
+                        const F32 apronLen = llclamp(portalExtM + 0.45f, 1.80f, 8.60f);
+                        PrimSpec apron;
+                        apron.mShape = PrimSpec::SHAPE_BOX;
+                        apron.mCentre = anchor + apOut * (0.5f * portalExtM - 0.12f) - apUp * (deckThick * 0.5f + dropTop);
+                        apron.mScale = LLVector3(apronLen, outerW, deckThick);
+                        apron.mRot = apRot;
+                        apron.mMaterial = pal.mDeckMaterial;
+                        apron.mColor = isFarm ? LLColor4(0.45f, 0.40f, 0.33f, 1.f) : pal.mDeck;
+                        apron.mShiny = pal.mDeckShiny;
+                        if (isFarm)
+                        {
+                            apron.mTexture = texFarmGravel();
+                            apron.mRepeat = LLVector2(llmax(0.5f, apronLen / 2.2f), llmax(0.5f, outerW / 2.2f));
+                        }
+                        apron.mName = isSpace ? "Wolf Space Deck" : "Wolf Tunnel Roadbed";
+                        specs.push_back(apron);
+                    }
+
+                    // 2. Masonry / metal portal headwall piers, diagonal spandrels & lintel
                     const F32 wingHalfOut = outerW * 0.5f + 1.25f;
                     const F32 spandrelTopZ = vaultTopH + 0.55f;
                     const F32 jambInnerEdge = innerW * 0.5f - 0.05f;
@@ -1310,9 +1367,115 @@ namespace WolfRoadsGen
                     if (isFarm) lintel.mTexture = texFarmStone();
                     lintel.mName = "Wolf Tunnel Portal";
                     specs.push_back(lintel);
+
+                    // 3. Natural rock boulder collar flanking sides, shoulders & brow of the portal mouth
+                    auto makeRockSpec = [&](const LLVector3& centre,
+                                            const LLVector3& sc,
+                                            const LLQuaternion& r,
+                                            F32 shade,
+                                            F32 taperX,
+                                            F32 taperY)
+                    {
+                        PrimSpec rk;
+                        rk.mShape = PrimSpec::SHAPE_BOX;
+                        rk.mCentre = centre;
+                        rk.mScale = sc;
+                        rk.mRot = r;
+                        rk.mRatioX = taperX;
+                        rk.mRatioY = taperY;
+                        rk.mMaterial = LL_MCODE_STONE;
+                        rk.mTexture = texFarmStone();
+                        rk.mColor = isSpace
+                                        ? LLColor4(0.32f * shade, 0.34f * shade, 0.38f * shade, 1.f)
+                                        : LLColor4(0.46f * shade, 0.41f * shade, 0.36f * shade, 1.f);
+                        const F32 avgS = 0.5f * (sc.mV[VX] + sc.mV[VY]);
+                        rk.mRepeat = LLVector2(llclamp(avgS * 0.42f, 0.8f, 2.5f), llclamp(sc.mV[VZ] * 0.42f, 0.8f, 2.5f));
+                        rk.mName = "Wolf Tunnel Rock";
+                        specs.push_back(rk);
+                    };
+
+                    auto rockHalfExtInFrame = [&](const LLQuaternion& rockRot, const LLVector3& sc,
+                                                  F32& outHy, F32& outHz, const LLVector3& axisOut) -> F32
+                    {
+                        const LLVector3 ax = LLVector3::x_axis * rockRot;
+                        const LLVector3 ay = LLVector3::y_axis * rockRot;
+                        const LLVector3 az = LLVector3::z_axis * rockRot;
+                        outHy = 0.5f * (fabsf(ax * right) * sc.mV[VX] + fabsf(ay * right) * sc.mV[VY] + fabsf(az * right) * sc.mV[VZ]);
+                        outHz = 0.5f * (fabsf(ax.mV[VZ]) * sc.mV[VX] + fabsf(ay.mV[VZ]) * sc.mV[VY] + fabsf(az.mV[VZ]) * sc.mV[VZ]);
+                        return 0.5f * (fabsf(ax * axisOut) * sc.mV[VX] + fabsf(ay * axisOut) * sc.mV[VY] + fabsf(az * axisOut) * sc.mV[VZ]);
+                    };
+
+                    const LLVector3 dirAlong = outHoriz * (-1.f);
+                    for (F32 side : { -1.f, 1.f })
+                    {
+                        struct SideRockCfg { F32 sx, sy, sz, alongOut, extraY, zOff, roll, pitch, yaw, shade, tX, tY; };
+                        const SideRockCfg sideCfgs[3] = {
+                            { 2.65f, 2.30f, 2.75f,  0.18f, 0.25f, 0.30f,          side * 0.14f, -0.10f * outSignX, side * 0.22f, 0.94f, 0.62f, 0.66f },
+                            { 2.40f, 2.55f, 2.95f, -0.35f, 0.42f, springZ + 0.55f, -side * 0.18f, 0.12f * outSignX, -side * 0.16f, 1.04f, 0.56f, 0.64f },
+                            { 2.95f, 2.85f, 3.55f, -0.20f, 1.55f, springZ + 0.15f,  side * 0.22f, -0.08f * outSignX, side * 0.28f, 0.88f, 0.52f, 0.58f }
+                        };
+                        for (const SideRockCfg& c : sideCfgs)
+                        {
+                            const LLVector3 sc(c.sx, c.sy, c.sz);
+                            const LLQuaternion r = LLQuaternion(c.yaw, LLVector3::z_axis)
+                                                 * LLQuaternion(c.pitch, LLVector3::y_axis)
+                                                 * LLQuaternion(c.roll, LLVector3::x_axis)
+                                                 * yawRot;
+                            F32 hy = 0.f, hz = 0.f;
+                            rockHalfExtInFrame(r, sc, hy, hz, dirAlong);
+                            const F32 yPos = innerW * 0.5f + 0.24f + hy + c.extraY;
+                            const LLVector3 pos = anchor + outHoriz * c.alongOut + right * (side * yPos) + LLVector3(0.f, 0.f, c.zOff);
+                            makeRockSpec(pos, sc, r, c.shade, c.tX, c.tY);
+                        }
+
+                        // 45-deg shoulder crag strictly outside radial archR + 0.16 m
+                        const LLVector3 shScale(2.35f, 2.50f, 2.05f);
+                        const LLQuaternion shRot = LLQuaternion(side * 0.12f, LLVector3::z_axis)
+                                                 * LLQuaternion(0.10f * outSignX, LLVector3::y_axis)
+                                                 * LLQuaternion(side * 0.72f, LLVector3::x_axis)
+                                                 * yawRot;
+                        const LLVector3 radDir = right * (side * 0.70710678f) + LLVector3(0.f, 0.f, 0.70710678f);
+                        F32 hySh = 0.f, hzSh = 0.f;
+                        const F32 hrSh = rockHalfExtInFrame(shRot, shScale, hySh, hzSh, radDir);
+                        const F32 rCtr = archR + 0.18f + hrSh;
+                        const LLVector3 shPos = anchor + outHoriz * (-0.30f) + LLVector3(0.f, 0.f, springZ) + radDir * rCtr;
+                        makeRockSpec(shPos, shScale, shRot, 0.98f, 0.60f, 0.64f);
+                    }
+
+                    // 3 brow boulders crowning the top lintel without hanging inside the tunnel arch
+                    struct BrowRockCfg { F32 sx, sy, sz, alongOut, yFrac, zGap, roll, pitch, yaw, shade, tX, tY; };
+                    const BrowRockCfg browCfgs[3] = {
+                        { 2.55f, 3.60f, 2.10f, -0.35f, -0.28f, 0.08f, -0.14f,  0.09f * outSignX,  0.18f, 0.92f, 0.58f, 0.64f },
+                        { 2.85f, 4.10f, 2.35f, -0.18f,  0.00f, 0.16f,  0.06f, -0.10f * outSignX, -0.08f, 1.05f, 0.54f, 0.60f },
+                        { 2.55f, 3.60f, 2.10f, -0.35f,  0.28f, 0.08f,  0.16f,  0.09f * outSignX, -0.19f, 0.90f, 0.58f, 0.64f }
+                    };
+                    for (const BrowRockCfg& b : browCfgs)
+                    {
+                        const LLVector3 sc(b.sx, b.sy, b.sz);
+                        const LLQuaternion r = LLQuaternion(b.yaw, LLVector3::z_axis)
+                                             * LLQuaternion(b.pitch, LLVector3::y_axis)
+                                             * LLQuaternion(b.roll, LLVector3::x_axis)
+                                             * yawRot;
+                        F32 hy = 0.f, hz = 0.f;
+                        rockHalfExtInFrame(r, sc, hy, hz, dirAlong);
+                        const LLVector3 pos = anchor + outHoriz * b.alongOut + right * (b.yFrac * outerW) + LLVector3(0.f, 0.f, vaultTopH + b.zGap + hz);
+                        makeRockSpec(pos, sc, r, b.shade, b.tX, b.tY);
+                    }
                 };
-                if (s.tunnelStartPortal) addPortal(aPt);
-                if (s.tunnelEndPortal) addPortal(bPt);
+                if (s.tunnelStartPortal)
+                {
+                    const WolfRoadsMath::Segment* prevAdj = (i > 0 && plan.segments[i - 1].kind != WolfRoadsMath::SPAN_TUNNEL)
+                                                                ? &plan.segments[i - 1]
+                                                                : nullptr;
+                    addPortal(aPt, outHorizStart, -1.f, s.portalExtStartM, prevAdj);
+                }
+                if (s.tunnelEndPortal)
+                {
+                    const WolfRoadsMath::Segment* nextAdj = (i + 1 < segN && plan.segments[i + 1].kind != WolfRoadsMath::SPAN_TUNNEL)
+                                                                ? &plan.segments[i + 1]
+                                                                : nullptr;
+                    addPortal(bPt, outHorizEnd, 1.f, s.portalExtEndM, nextAdj);
+                }
 
                 if (s.needsLight)
                 {
@@ -1723,8 +1886,8 @@ namespace WolfRoadsGen
         const F32 outerW = innerW + wallThick * 2.f;
         const F32 vaultTopH = (2.4f - 0.15f) + outerW * 0.5f;
         const F32 cutH = llmax(tunnelH, vaultTopH);
-        // Box width strictly inside outer stone walls so terrain clip never exposes gaps beside walls or roof
-        const F32 boxW = innerW + 0.30f;
+        // Box width strictly inside outer stone walls while enclosing innerW + bend chord deviation
+        const F32 boxW = innerW + 0.44f;
         const size_t n = plan.segments.size();
         auto angDiff = [](F32 a, F32 b) -> F32
         {
@@ -1759,13 +1922,13 @@ namespace WolfRoadsGen
                 bool straight = true;
                 for (size_t k = i; k <= j + 1; ++k)
                 {
-                    if (angDiff(plan.segments[k].yawRad, chordYaw) > 0.06f) { straight = false; break; }
+                    if (angDiff(plan.segments[k].yawRad, chordYaw) > 0.04f) { straight = false; break; }
                     if (k > i && horizLen > 1e-3f)
                     {
                         const F32 vx = plan.segments[k].a.x - startPt.x;
                         const F32 vy = plan.segments[k].a.y - startPt.y;
                         const F32 lat = fabsf(vx * dy - vy * dx) / horizLen;
-                        if (lat > 0.30f) { straight = false; break; }
+                        if (lat > 0.14f) { straight = false; break; }
                     }
                 }
                 if (!straight) break;
@@ -1783,14 +1946,14 @@ namespace WolfRoadsGen
             const F32 zBot = minZ - 0.35f;
             const F32 zTop = maxZ + llmin(cutH, vaultTopH) - 0.15f;
             const F32 extStart = firstS.tunnelStartPortal
-                                 ? 0.15f
+                                 ? llclamp(firstS.portalExtStartM, 1.60f, 8.50f)
                                  : (i > 0
-                                    ? llclamp((boxW * 0.5f) * tanf(0.5f * llmin(1.2f, angDiff(firstS.yawRad, plan.segments[i - 1].yawRad))) + 0.15f, 0.20f, 1.80f)
+                                    ? llclamp((boxW * 0.5f) * tanf(0.5f * llmin(1.2f, angDiff(firstS.yawRad, plan.segments[i - 1].yawRad))) + 0.18f, 0.22f, 1.80f)
                                     : llmin(0.25f, firstS.padStartM));
             const F32 extEnd   = lastS.tunnelEndPortal
-                                 ? 0.15f
+                                 ? llclamp(lastS.portalExtEndM, 1.60f, 8.50f)
                                  : (j + 1 < n
-                                    ? llclamp((boxW * 0.5f) * tanf(0.5f * llmin(1.2f, angDiff(lastS.yawRad, plan.segments[j + 1].yawRad))) + 0.15f, 0.20f, 1.80f)
+                                    ? llclamp((boxW * 0.5f) * tanf(0.5f * llmin(1.2f, angDiff(lastS.yawRad, plan.segments[j + 1].yawRad))) + 0.18f, 0.22f, 1.80f)
                                     : llmin(0.25f, lastS.padEndM));
             const F32 ux = (horizLen > 1e-4f) ? (dx / horizLen) : cosf(firstS.yawRad);
             const F32 uy = (horizLen > 1e-4f) ? (dy / horizLen) : sinf(firstS.yawRad);

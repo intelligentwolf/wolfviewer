@@ -1011,14 +1011,12 @@ namespace
 
         for (const WolfRoadsMath::Junction& j : extJunctions)
         {
-            if (j.kind != WolfRoadsMath::JUNCTION_CROSS) continue;
-            const F32 sinAng = llmax(0.28f, fabsf(j.newDir.x * j.crossDir.y - j.newDir.y * j.crossDir.x));
-            const F32 cosAng = sqrtf(llmax(0.f, 1.f - sinAng * sinAng));
-            const F32 platHalf = (j.newWidthM * 0.5f + j.crossWidthM * 0.5f * cosAng + 1.20f) / sinAng + 0.8f;
+            if (j.kind == WolfRoadsMath::JUNCTION_NONE) continue;
+            const F32 platHalf = llmax(4.0f, j.plateauHalfM);
             candidateZones.push_back({ j, platHalf, platHalf + 12.0f });
         }
 
-        // First check whether any existing owned "Wolf Road Deck" inside a crossroad plateau deviates from j.pos.z
+        // First check whether any existing owned road/bridge deck inside a junction plateau deviates from j.pos.z
         if (!candidateZones.empty())
         {
             std::vector<bool> zoneNeedsLevel(candidateZones.size(), false);
@@ -1028,7 +1026,7 @@ namespace
                 if (!o || o->isDead() || o->getRegion() != rgn || o->getPCode() != LL_PCODE_VOLUME) continue;
                 if (!o->permYouOwner()) continue;
                 const WolfObjectProps::Props* props = propsMgr.get(o->getID());
-                if (!props || props->mName != "Wolf Road Deck") continue;
+                if (!props || (props->mName != "Wolf Road Deck" && props->mName != "Wolf Bridge Deck")) continue;
 
                 const LLVector3 centre = o->getPositionRegion();
                 const LLQuaternion rot = o->getRotationRegion();
@@ -1122,7 +1120,9 @@ namespace
             const WolfObjectProps::Props* props = propsMgr.get(o->getID());
             if (!props) continue;
 
-            const bool isDeck = (props->mName == "Wolf Road Deck" || props->mName == "Wolf Space Deck");
+            const bool isDeck = (props->mName == "Wolf Road Deck"
+                                 || props->mName == "Wolf Bridge Deck"
+                                 || props->mName == "Wolf Space Deck");
             const bool isJunctionPiece = (props->mName == "Wolf Road Junction"
                                           || props->mName == "Wolf Track Junction"
                                           || props->mName == "Wolf Space Junction");
@@ -1215,8 +1215,8 @@ namespace
                 continue;
             }
 
-            // Angularly trim existing curved DISC_SECTOR kerbs around new junction openings while keeping unaffected bend arcs
-            if (isCircleVol && props->mName == "Wolf Sidewalk Kerb")
+            // Angularly trim existing curved DISC_SECTOR kerbs/parapets around new junction openings while keeping unaffected bend arcs
+            if (isCircleVol && (props->mName == "Wolf Sidewalk Kerb" || props->mName == "Wolf Bridge Parapet"))
             {
                 std::vector<WolfRoadsMath::Junction> nearJunctions;
                 for (const WolfRoadsMath::Junction& j : extJunctions)
@@ -1348,9 +1348,9 @@ namespace
             const F32 clearanceM = (props->mName == "Wolf Road Marking" || props->mName == "Wolf Track Rut"
                                     || props->mName == "Wolf Track Crown" || props->mName == "Wolf Track Verge") ? 0.08f : 0.14f;
             std::vector<WolfRoadsMath::SubSpan> spans;
-            if (props->mName == "Wolf Sidewalk Kerb")
+            if (props->mName == "Wolf Sidewalk Kerb" || (props->mName == "Wolf Bridge Parapet" && params.sidewalks))
             {
-                // Determine outward lateral direction of this sidewalk away from its host road centerline
+                // Determine outward lateral direction of this sidewalk/parapet away from its host road centerline
                 const LLVector3 axisY = LLVector3::y_axis * rot;
                 WolfRoadsMath::Vec2 outN = WolfRoadsMath::norm2D({ axisY.mV[VX], axisY.mV[VY] });
                 const WolfRoadsMath::Vec2 cXY(centre.mV[VX], centre.mV[VY]);
@@ -1371,17 +1371,19 @@ namespace
                         if (WolfRoadsMath::dot2(away, outN) < 0.f) outN = outN * -1.f;
                     }
                 }
-                const WolfRoadsMath::Vec2 outShift = outN * (scale.mV[VY] * 0.5f);
+                const bool isPara = (props->mName == "Wolf Bridge Parapet");
+                const WolfRoadsMath::Vec2 outShift = isPara ? WolfRoadsMath::Vec2(0.f, 0.f) : (outN * (scale.mV[VY] * 0.5f));
+                const F32 trimSw = isPara ? 1.17f : scale.mV[VY];
                 spans = WolfRoadsMath::trimKerbOuterEdgeAgainstJunctions(
                     scale.mV[VX],
                     { kA.mV[VX] + outShift.x, kA.mV[VY] + outShift.y },
                     { kB.mV[VX] + outShift.x, kB.mV[VY] + outShift.y },
                     { kA.mV[VX], kA.mV[VY] },
                     { kB.mV[VX], kB.mV[VY] },
-                    scale.mV[VY],
+                    trimSw,
                     nearJunctions,
                     params.sidewalks,
-                    0.18f);
+                    isPara ? 0.22f : 0.18f);
             }
             else
             {
@@ -1409,6 +1411,7 @@ namespace
             if (levelCz)
             {
                 if (props->mName == "Wolf Sidewalk Kerb") topRelDeck = 0.18f;
+                else if (props->mName == "Wolf Bridge Parapet") topRelDeck = scale.mV[VZ] - ((params.style == WolfRoadsMath::STYLE_FARM_TRACK) ? 0.08f : 0.12f);
                 else if (props->mName == "Wolf Track Crown") topRelDeck = 0.036f;
                 else if (props->mName == "Wolf Track Verge") topRelDeck = 0.028f;
                 else if (props->mName == "Wolf Track Rut") topRelDeck = 0.006f;
@@ -1704,8 +1707,11 @@ namespace
         return hits;
     }
 
-    std::vector<std::vector<LLVector3>> collectDeckRuns(const WolfRoadsMath::Plan& plan, bool includeTunnelsForOpenCut)
+    std::vector<std::vector<LLVector3>> collectDeckRuns(const WolfRoadsMath::Plan& plan,
+                                                      const WolfRoadsMath::Params& params,
+                                                      bool includeTunnelsForOpenCut)
     {
+        const F32 deckOffZ = (params.style == WolfRoadsMath::STYLE_FARM_TRACK) ? -0.12f : -0.18f;
         std::vector<std::vector<LLVector3>> runs;
         std::vector<LLVector3> cur;
         F32 minX = 0.f, maxX = 0.f, minY = 0.f, maxY = 0.f;
@@ -1720,9 +1726,9 @@ namespace
             cur.clear();
             runLen = 0.f;
         };
-        auto pushPt = [&](const WolfRoadsMath::Vec3& p, F32 deckOffZ)
+        auto pushPt = [&](const WolfRoadsMath::Vec3& p, F32 offZ)
         {
-            const LLVector3 targetPt(p.x, p.y, p.z + deckOffZ);
+            const LLVector3 targetPt(p.x, p.y, p.z + offZ);
             if (cur.empty())
             {
                 minX = maxX = p.x;
@@ -1738,16 +1744,19 @@ namespace
             if ((runLen + stepD > 260.f || (nextMaxX - nextMinX) > 280.f || (nextMaxY - nextMinY) > 280.f)
                 && cur.size() >= 2)
             {
-                const LLVector3 overlapA = cur[cur.size() - 2];
-                const LLVector3 overlapB = cur.back();
+                const size_t keep = llmin(cur.size(), (size_t)8);
+                std::vector<LLVector3> tail(cur.end() - keep, cur.end());
                 flush();
-                cur.push_back(overlapA);
-                cur.push_back(overlapB);
-                minX = llmin(overlapA.mV[VX], overlapB.mV[VX]);
-                maxX = llmax(overlapA.mV[VX], overlapB.mV[VX]);
-                minY = llmin(overlapA.mV[VY], overlapB.mV[VY]);
-                maxY = llmax(overlapA.mV[VY], overlapB.mV[VY]);
-                runLen = hypotf(overlapB.mV[VX] - overlapA.mV[VX], overlapB.mV[VY] - overlapA.mV[VY]);
+                cur = std::move(tail);
+                minX = maxX = cur[0].mV[VX];
+                minY = maxY = cur[0].mV[VY];
+                runLen = 0.f;
+                for (size_t k = 1; k < cur.size(); ++k)
+                {
+                    minX = llmin(minX, cur[k].mV[VX]); maxX = llmax(maxX, cur[k].mV[VX]);
+                    minY = llmin(minY, cur[k].mV[VY]); maxY = llmax(maxY, cur[k].mV[VY]);
+                    runLen += hypotf(cur[k].mV[VX] - cur[k - 1].mV[VX], cur[k].mV[VY] - cur[k - 1].mV[VY]);
+                }
             }
             minX = llmin(minX, p.x); maxX = llmax(maxX, p.x);
             minY = llmin(minY, p.y); maxY = llmax(maxY, p.y);
@@ -1762,22 +1771,22 @@ namespace
             const bool want = wantKind(s.kind);
             if (want)
             {
-                // Include 2 m of ground under adjacent bridge abutment on run start so shore meets bridge cleanly
+                // Include up to 6 m under an adjacent shallow bridge abutment so descending bridge decks never intersect shore terrain
                 if (cur.empty() && i > 0 && plan.segments[i - 1].kind == WolfRoadsMath::SPAN_BRIDGE)
                 {
                     const WolfRoadsMath::Segment& prev = plan.segments[i - 1];
-                    const F32 frac = llmin(0.5f, 2.0f / llmax(0.5f, prev.lengthM));
+                    const F32 frac = llmin(0.8f, 6.0f / llmax(0.5f, prev.lengthM));
                     const WolfRoadsMath::Vec3 abut = prev.b + (prev.a - prev.b) * frac;
-                    pushPt(abut, -0.06f);
+                    pushPt(abut, deckOffZ);
                 }
-                pushPt(s.a, -0.06f);
-                pushPt(s.b, -0.06f);
+                pushPt(s.a, deckOffZ);
+                pushPt(s.b, deckOffZ);
                 if (i + 1 < segN && plan.segments[i + 1].kind == WolfRoadsMath::SPAN_BRIDGE)
                 {
                     const WolfRoadsMath::Segment& next = plan.segments[i + 1];
-                    const F32 frac = llmin(0.5f, 2.0f / llmax(0.5f, next.lengthM));
+                    const F32 frac = llmin(0.8f, 6.0f / llmax(0.5f, next.lengthM));
                     const WolfRoadsMath::Vec3 abut = next.a + (next.b - next.a) * frac;
-                    pushPt(abut, -0.06f);
+                    pushPt(abut, deckOffZ);
                 }
             }
             else
@@ -3165,14 +3174,28 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
 
     // 1. Optional terrain grading (and open-gorge fallback for simulators without WolfTunnels cutout capability)
     bool anyTerraformBlocked = false;
+    const bool isFarm = (params.style == WolfRoadsMath::STYLE_FARM_TRACK);
+    const F32 deckOffZ = isFarm ? -0.12f : -0.18f;
     if (params.terraformGround || needOpenGorgeCut)
     {
-        const auto runs = collectDeckRuns(plan, needOpenGorgeCut);
+        const auto runs = collectDeckRuns(plan, params, needOpenGorgeCut);
         if (!runs.empty())
         {
-            const bool isFarm = (params.style == WolfRoadsMath::STYLE_FARM_TRACK);
-            const F32 roadFlatW = params.widthM + (params.sidewalks ? 2.6f : (isFarm ? 0.3f : 0.6f));
-            const F32 roadShoulder = isFarm ? 2.8f : llclamp(roadFlatW * 0.75f, 4.0f, 9.0f);
+            const F32 roadFlatW = params.widthM + (params.sidewalks ? 3.6f : (isFarm ? 1.2f : 1.6f));
+            const F32 roadShoulder = isFarm ? 3.2f : llclamp(roadFlatW * 0.75f, 4.5f, 9.0f);
+            std::vector<WolfTerraform::DeckCeilingSeg> ceilingSegs;
+            ceilingSegs.reserve(plan.segments.size() + plan.junctions.size());
+            for (const WolfRoadsMath::Segment& s : plan.segments)
+            {
+                if (s.kind == WolfRoadsMath::SPAN_TUNNEL && !needOpenGorgeCut) continue;
+                ceilingSegs.push_back({ s.a.x, s.a.y, s.a.z + deckOffZ, s.b.x, s.b.y, s.b.z + deckOffZ, roadFlatW * 0.5f });
+            }
+            for (const WolfRoadsMath::Junction& j : plan.junctions)
+            {
+                ceilingSegs.push_back({ j.pos.x - j.crossDir.x * 2.f, j.pos.y - j.crossDir.y * 2.f, j.pos.z + deckOffZ,
+                                        j.pos.x + j.crossDir.x * 2.f, j.pos.y + j.crossDir.y * 2.f, j.pos.z + deckOffZ,
+                                        j.plateauHalfM });
+            }
 
             for (size_t r = 0; r < runs.size(); ++r)
             {
@@ -3186,7 +3209,7 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
                     llcoro::suspendUntilTimeout(0.12f);
                 }
 
-                WolfTerraform::Plan tplan = WolfTerraform::makeRoadDeckPlan(runs[r], roadFlatW, roadShoulder);
+                WolfTerraform::Plan tplan = WolfTerraform::makeRoadDeckPlan(runs[r], roadFlatW, roadShoulder, ceilingSegs);
                 if (!tplan.mError.empty() || tplan.mRuns.empty()) continue;
 
                 showWork(llformat("Step 1 of 3: grading roadbed (%d of %d)...", (S32)r + 1, (S32)runs.size()),
@@ -3257,7 +3280,7 @@ void WolfFloaterRoads::buildCoro(LLHandle<LLFloater> handle,
                     llcoro::suspendUntilTimeout(0.12f);
                 }
                 WolfTerraform::Params tpLvl;
-                tpLvl.levelHeight = j.pos.z - 0.09f;
+                tpLvl.levelHeight = j.pos.z + deckOffZ;
                 tpLvl.levelEdge = 4.0f;
                 tpLvl.round = true;
                 tpLvl.roundSoft = 0.0f;

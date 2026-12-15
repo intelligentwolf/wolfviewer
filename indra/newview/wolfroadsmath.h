@@ -371,18 +371,21 @@ namespace WolfRoadsMath
 
             auto testCorridor = [&](const Vec2& origin,
                                     const Vec2& cAxis,
+                                    const Vec2& otherAxis,
                                     float cHalfW,
                                     float oHalfW,
                                     bool isStemCorridor)
             {
                 if (spans.empty()) return;
-                // Only clip lines that actually cross this corridor (skip parallel lines running along cAxis itself)
-                if (std::fabs(cross2(lineDir, cAxis)) < 0.20f) return;
+                // Only clip lines that actually cross this corridor (skip parallel/near-parallel segments on the same road)
+                const float sinToThis = std::fabs(cross2(lineDir, cAxis));
+                const float sinToOther = std::fabs(cross2(lineDir, otherAxis));
+                if (sinToThis < 0.22f || (sinToThis < sinToOther && sinToThis < std::max(0.24f, 0.60f * sinAng))) return;
 
                 const Vec2 cPerp(cAxis.y, -cAxis.x);
                 const float capAllow = primHalfWidthM * std::fabs(dot2(linePerp, cPerp));
                 const float cutHalf = cHalfW + capAllow + clearanceM;
-                const float maxAlongC = (oHalfW + 1.85f + cutHalf * cosAng) / sinAng + 2.5f;
+                const float maxAlongC = (oHalfW + 1.85f + cutHalf * cosAng) / sinAng + 0.65f;
 
                 float uLo = 0.f, uHi = 1.f;
                 const float dPerp0 = dot2(lineStart - origin, cPerp);
@@ -429,7 +432,7 @@ namespace WolfRoadsMath
                     const Vec2 p2(a2.y, -a2.x);
                     const float capA = primHalfWidthM * std::fabs(dot2(linePerp, p2));
                     const float cH = h2 + capA + clearanceM;
-                    const float maxA = (h1 + 1.85f + cH * cosAng) / sinAng + 2.5f;
+                    const float maxA = (h1 + 1.85f + cH * cosAng) / sinAng + 0.65f;
                     float uLo = 0.f, uHi = 1.f;
                     const float dp0 = dot2(lineStart - cOrig, p2), dp1 = dot2(lineEnd - cOrig, p2);
                     const float da0 = dot2(lineStart - cOrig, a2), da1 = dot2(lineEnd - cOrig, a2);
@@ -446,7 +449,7 @@ namespace WolfRoadsMath
                     const Vec2 p1(a1.y, -a1.x);
                     const float capA = primHalfWidthM * std::fabs(dot2(linePerp, p1));
                     const float cH = h1 + capA + clearanceM;
-                    const float maxA = (h2 + 1.85f + cH * cosAng) / sinAng + 2.5f;
+                    const float maxA = (h2 + 1.85f + cH * cosAng) / sinAng + 0.65f;
                     float uLo = 0.f, uHi = 1.f;
                     const float dp0 = dot2(lineStart - cOrig, p1), dp1 = dot2(lineEnd - cOrig, p1);
                     const float da0 = dot2(lineStart - cOrig, a1), da1 = dot2(lineEnd - cOrig, a1);
@@ -461,8 +464,8 @@ namespace WolfRoadsMath
             }
             else
             {
-                testCorridor(jPos, cAxis0, j.crossWidthM * 0.5f, j.newWidthM * 0.5f, false);
-                testCorridor(jEdge, nAxis0, j.newWidthM * 0.5f, j.crossWidthM * 0.5f, true);
+                testCorridor(jPos, cAxis0, nAxis0, j.crossWidthM * 0.5f, j.newWidthM * 0.5f, false);
+                testCorridor(jEdge, nAxis0, cAxis0, j.newWidthM * 0.5f, j.crossWidthM * 0.5f, true);
             }
             if (spans.empty()) break;
         }
@@ -547,7 +550,7 @@ namespace WolfRoadsMath
                 {
                     const Vec2 p2(a2.y, -a2.x);
                     const float cH = h2 + swWidthM - 0.05f;
-                    const float maxA = (h1 + swWidthM + cH * cosAng) / sinAng + 3.0f;
+                    const float maxA = (h1 + swWidthM + cH * cosAng) / sinAng + 0.45f;
                     float uLo = 0.f, uHi = 1.f;
                     if (clipInterval(dot2(outerStart - cOrig, p2), dot2(outerEnd - outerStart, p2), -cH, cH, uLo, uHi)
                         && clipInterval(dot2(outerStart - cOrig, a2), dot2(outerEnd - outerStart, a2), -0.25f, maxA, uLo, uHi)
@@ -560,7 +563,7 @@ namespace WolfRoadsMath
                 {
                     const Vec2 p1(a1.y, -a1.x);
                     const float cH = h1 + swWidthM - 0.05f;
-                    const float maxA = (h2 + swWidthM + cH * cosAng) / sinAng + 3.0f;
+                    const float maxA = (h2 + swWidthM + cH * cosAng) / sinAng + 0.45f;
                     float uLo = 0.f, uHi = 1.f;
                     if (clipInterval(dot2(outerStart - cOrig, p1), dot2(outerEnd - outerStart, p1), -cH, cH, uLo, uHi)
                         && clipInterval(dot2(outerStart - cOrig, a1), dot2(outerEnd - outerStart, a1), -0.25f, maxA, uLo, uHi)
@@ -581,12 +584,15 @@ namespace WolfRoadsMath
                                   : (nAxis0 * (j.atEnd ? -1.f : 1.f));
             }
 
-            auto clipAgainstArm = [&](const Vec2& origin, const Vec2& cAxis, float cHalfW, float oHalfW, bool isStem)
+            auto clipAgainstArm = [&](const Vec2& origin, const Vec2& cAxis, const Vec2& otherAxis, float cHalfW, float oHalfW, bool isStem)
             {
-                if (spans.empty() || std::fabs(cross2(lineDir, cAxis)) < 0.20f) return;
+                if (spans.empty()) return;
+                const float sinToThis = std::fabs(cross2(lineDir, cAxis));
+                const float sinToOther = std::fabs(cross2(lineDir, otherAxis));
+                if (sinToThis < 0.22f || (sinToThis < sinToOther && sinToThis < std::max(0.24f, 0.60f * sinAng))) return;
                 const Vec2 cPerp(cAxis.y, -cAxis.x);
                 const float cH = cHalfW + swWidthM - 0.05f;
-                const float maxA = (oHalfW + swWidthM + cH * cosAng) / sinAng + 3.0f;
+                const float maxA = (oHalfW + swWidthM + cH * cosAng) / sinAng + 0.45f;
 
                 float uLo = 0.f, uHi = 1.f;
                 const float dp0 = dot2(outerStart - origin, cPerp);
@@ -605,8 +611,8 @@ namespace WolfRoadsMath
                 subtractRange(uLo * totalLenM, uHi * totalLenM);
             };
 
-            clipAgainstArm(jPos, cAxis0, j.crossWidthM * 0.5f, j.newWidthM * 0.5f, false);
-            clipAgainstArm(jEdge, nAxis0, j.newWidthM * 0.5f, j.crossWidthM * 0.5f, true);
+            clipAgainstArm(jPos, cAxis0, nAxis0, j.crossWidthM * 0.5f, j.newWidthM * 0.5f, false);
+            clipAgainstArm(jEdge, nAxis0, cAxis0, j.newWidthM * 0.5f, j.crossWidthM * 0.5f, true);
             if (spans.empty()) break;
         }
         return spans;
@@ -1129,6 +1135,8 @@ namespace WolfRoadsMath
             Vec3 edgePos;
             Vec2 crossDir; // For TEE: along through road; for CORNER: pointing AWAY from corner into other arm
             float crossWidthM = 6.5f;
+            float crossSlope = 0.f;
+            float selfS = -1.f;
             bool hasBridge = false;
             bool fromSelf = false;
         };
@@ -1212,6 +1220,9 @@ namespace WolfRoadsMath
                     best.edgePos = end3;
                     best.crossDir = intoExistingDir;
                     best.crossWidthM = e.widthM;
+                    const float eHoriz = std::max(0.1f, segV.len());
+                    const float eZAlong = (endIdx == 0) ? (e.b.z - e.a.z) : (e.a.z - e.b.z);
+                    best.crossSlope = eZAlong / eHoriz;
                     best.hasBridge = (e.kind == SPAN_BRIDGE);
                     best.fromSelf = false;
                 }
@@ -1254,6 +1265,7 @@ namespace WolfRoadsMath
                 best.edgePos = { snappedXY.x, snappedXY.y, zC };
                 best.crossDir = eDir;
                 best.crossWidthM = eWidth;
+                best.crossSlope = (eb.z - ea.z) / std::max(0.1f, segV.len());
                 best.hasBridge = (eKind == SPAN_BRIDGE);
                 best.fromSelf = selfSeg;
             };
@@ -1359,6 +1371,7 @@ namespace WolfRoadsMath
                         teeStart.edgePos = { edgeXY.x, edgeXY.y, zEx };
                         teeStart.crossDir = eD;
                         teeStart.crossWidthM = cw;
+                        teeStart.crossSlope = (eb.z - ea.z) / std::max(0.1f, (B2 - A2).len());
                         teeStart.hasBridge = (ck == SPAN_BRIDGE);
                         teeStart.fromSelf = fromSelf;
                         done = true;
@@ -1422,6 +1435,7 @@ namespace WolfRoadsMath
                         teeEnd.edgePos = { edgeXY.x, edgeXY.y, zEx };
                         teeEnd.crossDir = eD;
                         teeEnd.crossWidthM = cw;
+                        teeEnd.crossSlope = (eb.z - ea.z) / std::max(0.1f, (B2 - A2).len());
                         teeEnd.hasBridge = (ck == SPAN_BRIDGE);
                         teeEnd.fromSelf = fromSelf;
                         done = true;
@@ -2202,30 +2216,54 @@ namespace WolfRoadsMath
             }
         }
 
+        const float minSelfLoopS = std::max(14.0f, p.widthM * 2.5f);
+
         if (teeStart.active)
         {
             if (teeStart.fromSelf)
             {
-                // Match current interior deckZ at centerPos if self-T
                 float bestD = 1e9f, targetZ = deckZ[0];
                 size_t bestK = 0;
-                for (size_t k = 2; k < n; ++k)
+                bool foundSelf = false;
+                for (size_t k = 0; k < n; ++k)
                 {
+                    if (plan.samples[k].s < minSelfLoopS) continue;
                     const float d = std::hypot(plan.samples[k].pos.x - teeStart.centerPos.x,
                                                plan.samples[k].pos.y - teeStart.centerPos.y);
-                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; bestK = k; }
+                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; bestK = k; foundSelf = true; }
                 }
-                teeStart.centerPos.z = targetZ;
-                teeStart.edgePos.z = targetZ;
-                if (plan.samples[bestK].kind == SPAN_BRIDGE) teeStart.hasBridge = true;
+                if (foundSelf)
+                {
+                    teeStart.centerPos.z = targetZ;
+                    teeStart.edgePos.z = targetZ;
+                    teeStart.selfS = plan.samples[bestK].s;
+                    teeStart.crossDir = plan.samples[bestK].dir;
+                    teeStart.crossSlope = 0.f;
+                    if (plan.samples[bestK].kind == SPAN_BRIDGE) teeStart.hasBridge = true;
+                }
             }
             const float sinAng = std::max(0.28f, std::fabs(cross2(plan.samples[0].dir, teeStart.crossDir)));
             const float cosAng = std::sqrt(std::max(0.f, 1.f - sinAng * sinAng));
-            const float flatHalf = teeStart.isCorner ? (std::max(p.widthM, teeStart.crossWidthM) * 0.5f + 2.5f)
-                                                     : ((p.widthM * 0.5f) * (cosAng / sinAng) + 3.5f);
+            const float sideAllow = p.sidewalks ? 1.30f : 0.75f;
+            const float flatHalf = teeStart.isCorner
+                                     ? (std::max(p.widthM, teeStart.crossWidthM) * 0.5f + sideAllow + 2.2f)
+                                     : (((std::max(p.widthM, teeStart.crossWidthM) * 0.5f + sideAllow) * (1.f + cosAng)) / sinAng + 1.8f);
             const float dzStart = std::fabs(deckZ[0] - teeStart.centerPos.z);
-            const float rampLen = std::max(14.0f, dzStart / std::max(0.06f, p.maxGrade * 0.85f));
+            float dzThru = 0.f;
+            if (teeStart.fromSelf && teeStart.selfS >= 0.f)
+            {
+                for (size_t k = 0; k < n; ++k)
+                {
+                    if (std::fabs(plan.samples[k].s - teeStart.selfS) <= flatHalf)
+                        dzThru = std::max(dzThru, std::fabs(deckZ[k] - teeStart.centerPos.z));
+                }
+            }
+            const float rampLen = std::max(16.0f, std::max(dzStart, dzThru) / std::max(0.06f, p.maxGrade * 0.85f));
             flatZones.push_back({ 0.f, flatHalf, rampLen, teeStart.centerPos.z - 0.002f });
+            if (teeStart.fromSelf && teeStart.selfS >= 0.f)
+            {
+                flatZones.push_back({ teeStart.selfS, flatHalf, rampLen, teeStart.centerPos.z });
+            }
 
             if (!teeStart.collinearJoin)
             {
@@ -2238,7 +2276,9 @@ namespace WolfRoadsMath
                 j.newWidthM = p.widthM;
                 j.crossWidthM = teeStart.crossWidthM;
                 j.sAlongNew = 0.f;
+                j.sAlongSelfB = teeStart.selfS;
                 j.plateauHalfM = flatHalf;
+                j.crossSlope = teeStart.crossSlope;
                 j.atStart = true;
                 j.fromSelf = teeStart.fromSelf;
                 j.hasBridge = teeStart.hasBridge || (plan.samples[0].kind == SPAN_BRIDGE);
@@ -2252,23 +2292,46 @@ namespace WolfRoadsMath
             {
                 float bestD = 1e9f, targetZ = deckZ[n - 1];
                 size_t bestK = n - 1;
-                for (size_t k = 0; k + 2 < n; ++k)
+                bool foundSelf = false;
+                for (size_t k = 0; k < n; ++k)
                 {
+                    if ((plan.totalLengthM - plan.samples[k].s) < minSelfLoopS) continue;
                     const float d = std::hypot(plan.samples[k].pos.x - teeEnd.centerPos.x,
                                                plan.samples[k].pos.y - teeEnd.centerPos.y);
-                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; bestK = k; }
+                    if (d < bestD) { bestD = d; targetZ = deckZ[k]; bestK = k; foundSelf = true; }
                 }
-                teeEnd.centerPos.z = targetZ;
-                teeEnd.edgePos.z = targetZ;
-                if (plan.samples[bestK].kind == SPAN_BRIDGE) teeEnd.hasBridge = true;
+                if (foundSelf)
+                {
+                    teeEnd.centerPos.z = targetZ;
+                    teeEnd.edgePos.z = targetZ;
+                    teeEnd.selfS = plan.samples[bestK].s;
+                    teeEnd.crossDir = plan.samples[bestK].dir;
+                    teeEnd.crossSlope = 0.f;
+                    if (plan.samples[bestK].kind == SPAN_BRIDGE) teeEnd.hasBridge = true;
+                }
             }
             const float sinAng = std::max(0.28f, std::fabs(cross2(plan.samples[n - 1].dir, teeEnd.crossDir)));
             const float cosAng = std::sqrt(std::max(0.f, 1.f - sinAng * sinAng));
-            const float flatHalf = teeEnd.isCorner ? (std::max(p.widthM, teeEnd.crossWidthM) * 0.5f + 2.5f)
-                                                   : ((p.widthM * 0.5f) * (cosAng / sinAng) + 3.5f);
+            const float sideAllow = p.sidewalks ? 1.30f : 0.75f;
+            const float flatHalf = teeEnd.isCorner
+                                   ? (std::max(p.widthM, teeEnd.crossWidthM) * 0.5f + sideAllow + 2.2f)
+                                   : (((std::max(p.widthM, teeEnd.crossWidthM) * 0.5f + sideAllow) * (1.f + cosAng)) / sinAng + 1.8f);
             const float dzEnd = std::fabs(deckZ[n - 1] - teeEnd.centerPos.z);
-            const float rampLen = std::max(14.0f, dzEnd / std::max(0.06f, p.maxGrade * 0.85f));
+            float dzThru = 0.f;
+            if (teeEnd.fromSelf && teeEnd.selfS >= 0.f)
+            {
+                for (size_t k = 0; k < n; ++k)
+                {
+                    if (std::fabs(plan.samples[k].s - teeEnd.selfS) <= flatHalf)
+                        dzThru = std::max(dzThru, std::fabs(deckZ[k] - teeEnd.centerPos.z));
+                }
+            }
+            const float rampLen = std::max(16.0f, std::max(dzEnd, dzThru) / std::max(0.06f, p.maxGrade * 0.85f));
             flatZones.push_back({ plan.totalLengthM, flatHalf, rampLen, teeEnd.centerPos.z - 0.002f });
+            if (teeEnd.fromSelf && teeEnd.selfS >= 0.f)
+            {
+                flatZones.push_back({ teeEnd.selfS, flatHalf, rampLen, teeEnd.centerPos.z });
+            }
 
             if (!teeEnd.collinearJoin)
             {
@@ -2281,7 +2344,9 @@ namespace WolfRoadsMath
                 j.newWidthM = p.widthM;
                 j.crossWidthM = teeEnd.crossWidthM;
                 j.sAlongNew = plan.totalLengthM;
+                j.sAlongSelfB = teeEnd.selfS;
                 j.plateauHalfM = flatHalf;
+                j.crossSlope = teeEnd.crossSlope;
                 j.atEnd = true;
                 j.fromSelf = teeEnd.fromSelf;
                 j.hasBridge = teeEnd.hasBridge || (plan.samples[n - 1].kind == SPAN_BRIDGE);
@@ -2342,7 +2407,6 @@ namespace WolfRoadsMath
         }
 
         // Detect self-crossings along non-adjacent loops of the same road
-        const float minSelfLoopS = std::max(14.0f, p.widthM * 2.5f);
         for (size_t i = 0; i + 1 < n; ++i)
         {
             const Vec2 A0(plan.samples[i].pos.x, plan.samples[i].pos.y);
@@ -2504,18 +2568,21 @@ namespace WolfRoadsMath
             // Re-sync junction stored pos.z with final resolved plateau height
             for (Junction& j : plan.junctions)
             {
-                if (j.kind == JUNCTION_CROSS)
+                const float refS = (j.fromSelf && j.sAlongSelfB >= 0.f) ? j.sAlongSelfB : j.sAlongNew;
+                size_t bestK = 0;
+                float bestD = 1e9f;
+                for (size_t k = 0; k < n; ++k)
                 {
-                    size_t bestK = 0;
-                    float bestD = 1e9f;
-                    for (size_t k = 0; k < n; ++k)
-                    {
-                        const float d = std::fabs(plan.samples[k].s - j.sAlongNew);
-                        if (d < bestD) { bestD = d; bestK = k; }
-                    }
-                    j.pos.z = deckZ[bestK];
-                    j.edgePos.z = deckZ[bestK];
+                    const float d = std::fabs(plan.samples[k].s - refS);
+                    if (d < bestD) { bestD = d; bestK = k; }
                 }
+                float zSync = deckZ[bestK];
+                if (!(j.fromSelf && j.sAlongSelfB >= 0.f) && (j.kind == JUNCTION_TEE || j.kind == JUNCTION_CORNER))
+                {
+                    zSync += 0.002f;
+                }
+                j.pos.z = zSync;
+                j.edgePos.z = zSync;
             }
         }
 
@@ -2664,16 +2731,35 @@ namespace WolfRoadsMath
         for (size_t i = 0; i < plan.segments.size(); ++i)
         {
             Segment& s = plan.segments[i];
+            auto jointPadFor = [&](const Segment& prevSeg, const Segment& nextSeg, float dYaw) -> float
+            {
+                if (prevSeg.kind == SPAN_TUNNEL && nextSeg.kind == SPAN_TUNNEL)
+                {
+                    const float outerHalf = (p.widthM + 2.35f) * 0.5f;
+                    return clampf(0.08f + outerHalf * std::tan(std::min(1.25f, dYaw * 0.5f)), 0.08f, outerHalf * 0.55f);
+                }
+                if (prevSeg.kind == SPAN_TUNNEL || nextSeg.kind == SPAN_TUNNEL)
+                {
+                    const float openHalf = p.widthM * 0.5f + (p.sidewalks ? 1.15f : 0.25f);
+                    return clampf(0.10f + openHalf * std::tan(std::min(1.25f, dYaw * 0.5f)), 0.10f, openHalf * 0.50f);
+                }
+                return clampf(0.06f + p.widthM * 0.5f * std::tan(std::min(1.25f, dYaw * 0.5f)), 0.06f, p.widthM * 0.45f);
+            };
             if (i > 0)
             {
-                const float dYaw = std::fabs(wrapAngle(s.yawRad - plan.segments[i - 1].yawRad));
-                if (dYaw >= 0.13f && s.kind != SPAN_TUNNEL && plan.segments[i - 1].kind != SPAN_TUNNEL)
+                const Segment& prevS = plan.segments[i - 1];
+                const float dYaw = std::fabs(wrapAngle(s.yawRad - prevS.yawRad));
+                if (dYaw >= 0.13f && s.kind != SPAN_TUNNEL && prevS.kind != SPAN_TUNNEL)
                 {
                     s.padStartM = 0.0f;
                 }
+                else if (s.kind == SPAN_TUNNEL && prevS.kind != SPAN_TUNNEL)
+                {
+                    s.padStartM = 0.06f;
+                }
                 else
                 {
-                    s.padStartM = clampf(0.06f + p.widthM * 0.5f * std::tan(std::min(1.25f, dYaw * 0.5f)), 0.06f, p.widthM * 0.45f);
+                    s.padStartM = jointPadFor(prevS, s, dYaw);
                 }
             }
             else if (teeStart.active)
@@ -2698,14 +2784,19 @@ namespace WolfRoadsMath
 
             if (i + 1 < plan.segments.size())
             {
-                const float dYaw = std::fabs(wrapAngle(plan.segments[i + 1].yawRad - s.yawRad));
-                if (dYaw >= 0.13f && s.kind != SPAN_TUNNEL && plan.segments[i + 1].kind != SPAN_TUNNEL)
+                const Segment& nextS = plan.segments[i + 1];
+                const float dYaw = std::fabs(wrapAngle(nextS.yawRad - s.yawRad));
+                if (dYaw >= 0.13f && s.kind != SPAN_TUNNEL && nextS.kind != SPAN_TUNNEL)
                 {
                     s.padEndM = 0.0f;
                 }
+                else if (s.kind == SPAN_TUNNEL && nextS.kind != SPAN_TUNNEL)
+                {
+                    s.padEndM = 0.06f;
+                }
                 else
                 {
-                    s.padEndM = clampf(0.06f + p.widthM * 0.5f * std::tan(std::min(1.25f, dYaw * 0.5f)), 0.06f, p.widthM * 0.45f);
+                    s.padEndM = jointPadFor(s, nextS, dYaw);
                 }
             }
             else if (teeEnd.active)

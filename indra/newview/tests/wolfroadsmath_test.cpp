@@ -156,14 +156,30 @@ namespace
 
         const auto prims = WolfRoadsGen::generatePrims(plan, p, {});
         int portalCount = 0;
+        int tunnelRoadbeds = 0;
+        int tunnelKerbs = 0;
+        const F32 cutoutBoxW = cutouts[0].mSize.mV[1];
         for (const auto& pr : prims)
         {
             if (pr.mName == "Wolf Tunnel Portal") ++portalCount;
+            if (pr.mName == "Wolf Tunnel Roadbed")
+            {
+                ++tunnelRoadbeds;
+                assert(pr.mScale.mV[1] >= p.widthM + 2.25f);
+                assert(pr.mScale.mV[1] >= cutoutBoxW + 0.5f);
+            }
+            if (pr.mName == "Wolf Sidewalk Kerb")
+            {
+                const float dx = pr.mCentre.mV[0] - 140.f;
+                if (std::fabs(dx) < 25.f) ++tunnelKerbs;
+            }
         }
         // Two portals, each built from 2 side piers + 2 diagonal spandrels + 1 lintel = 10 portal pieces
         assert(portalCount >= 10);
-        std::printf("[PASS] testSheerCliffTunnelAndSealedPortal: tunnels=%d (len=%.1f m), cutouts=%zu, portalPrims=%d\n",
-                    plan.tunnelSpanCount, plan.tunnelLengthM, cutouts.size(), portalCount);
+        assert(tunnelRoadbeds >= 1);
+        assert(tunnelKerbs >= 2);
+        std::printf("[PASS] testSheerCliffTunnelAndSealedPortal: tunnels=%d (len=%.1f m), cutouts=%zu, portalPrims=%d, roadbeds=%d, kerbs=%d\n",
+                    plan.tunnelSpanCount, plan.tunnelLengthM, cutouts.size(), portalCount, tunnelRoadbeds, tunnelKerbs);
     }
 
     void testTunnelTJunctionWallTrimmed()
@@ -309,7 +325,54 @@ namespace
                 assert(dp < 0.14f);
             }
         }
-        std::printf("[PASS] testWtAtlantic015RealTerrain!\n");
+        // Verify coplanarity across the fromSelf T-junction plateau around (335.5, 521.0)
+        assert(!plan.junctions.empty());
+        const Junction& teeJ = plan.junctions.front();
+        const auto allPrims = WolfRoadsGen::generatePrims(plan, p, {});
+        float maxTeeDz = 0.f;
+        for (const auto& pr : allPrims)
+        {
+            if (pr.mName != "Wolf Road Deck" && pr.mName != "Wolf Bridge Deck" && pr.mName != "Wolf Road Junction") continue;
+            const float dJ = std::hypot(pr.mCentre.mV[0] - teeJ.pos.x, pr.mCentre.mV[1] - teeJ.pos.y);
+            if (dJ <= 7.5f)
+            {
+                const float topZ = pr.mCentre.mV[2] + pr.mScale.mV[2] * 0.5f;
+                const float dz = std::fabs(topZ - teeJ.pos.z);
+                maxTeeDz = std::max(maxTeeDz, dz);
+            }
+        }
+        assert(maxTeeDz <= 0.015f);
+
+        // Verify no bridge parapet/kerb uphill hole from self-clipping (parapets >= 10.5 m from T must match host deck length)
+        // and verify cylinder corner posts are emitted cleanly at the two T-junction corners
+        int cornerPosts = 0;
+        for (const auto& pr : allPrims)
+        {
+            const float dJ = std::hypot(pr.mCentre.mV[0] - teeJ.pos.x, pr.mCentre.mV[1] - teeJ.pos.y);
+            if (pr.mName == "Wolf Bridge Parapet" && pr.mShape == WolfRoadsGen::PrimSpec::SHAPE_CYLINDER && dJ <= 12.0f)
+            {
+                ++cornerPosts;
+            }
+            if (pr.mShape != WolfRoadsGen::PrimSpec::SHAPE_BOX || pr.mName != "Wolf Bridge Parapet") continue;
+            if (dJ >= 10.5f && dJ <= 22.0f)
+            {
+                // Must not be broken/shortened by self-clipping against any sibling parapet/deck
+                bool hasHostDeck = false;
+                for (const auto& dk : allPrims)
+                {
+                    if (dk.mName != "Wolf Bridge Deck") continue;
+                    const float distDk = std::hypot(dk.mCentre.mV[0] - pr.mCentre.mV[0], dk.mCentre.mV[1] - pr.mCentre.mV[1]);
+                    if (distDk < 6.0f && std::fabs(pr.mScale.mV[0] - (dk.mScale.mV[0] + 0.08f)) < 0.25f)
+                    {
+                        hasHostDeck = true;
+                        break;
+                    }
+                }
+                assert(hasHostDeck);
+            }
+        }
+        assert(cornerPosts == 2);
+        std::printf("[PASS] testWtAtlantic015RealTerrain! maxTeeDz=%.4f m, cornerPosts=%d\n", maxTeeDz, cornerPosts);
     }
 }
 

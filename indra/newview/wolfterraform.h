@@ -116,10 +116,25 @@ namespace WolfTerraform
     constexpr S32 MAX_FLOODS = 6000;
     constexpr S32 SMOOTH_RADIUS_MAX = 32;   // DESIGN.md 3.2 #7 "a chosen radius (up to 32 m)"
 
+    /** Road/bridge deck centerline segment whose graded underside must never sit below surrounding terrain. */
+    struct DeckCeilingSeg
+    {
+        F32 ax = 0.f;
+        F32 ay = 0.f;
+        F32 az = 0.f;
+        F32 bx = 0.f;
+        F32 by = 0.f;
+        F32 bz = 0.f;
+        F32 halfWidth = 4.5f;
+    };
+
     /** Work out what `tool` does with these clicks (region metres, the agent's region) and settings. */
     Plan makePlan(ETool tool, const std::vector<LLVector2>& clicks, const Params& p);
     /** Grade ground directly to exact 3D roadbed deckPoints (x, y, targetGroundZ) using roadWidth & roadShoulder. */
-    Plan makeRoadDeckPlan(const std::vector<LLVector3>& deckPoints, F32 roadWidth, F32 roadShoulder = 3.2f);
+    Plan makeRoadDeckPlan(const std::vector<LLVector3>& deckPoints,
+                          F32 roadWidth,
+                          F32 roadShoulder = 3.2f,
+                          const std::vector<DeckCeilingSeg>& ceilingSegs = {});
     /** "about 40 s" from this viewer's measured writer speed, or a plain note that no time can be given yet. */
     std::string timeText(size_t floods);
 

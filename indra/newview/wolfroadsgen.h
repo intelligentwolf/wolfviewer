@@ -762,7 +762,8 @@ namespace WolfRoadsGen
                 PrimSpec deck;
                 deck.mShape = PrimSpec::SHAPE_BOX;
                 deck.mCentre = midPt - upSlope * ((farmGround ? farmRutDrop : 0.f) + deckThick * 0.5f);
-                deck.mScale = LLVector3(segLen, params.widthM, deckThick);
+                const F32 deckW = (s.kind == WolfRoadsMath::SPAN_TUNNEL) ? (params.widthM + 2.30f) : params.widthM;
+                deck.mScale = LLVector3(segLen, deckW, deckThick);
                 deck.mRot = boxRot;
                 deck.mMaterial = pal.mDeckMaterial;
                 deck.mColor = pal.mDeck;
@@ -1078,14 +1079,25 @@ namespace WolfRoadsGen
                     for (F32 side : { -1.f, 1.f })
                     {
                         const LLVector3 sideOff = right * (side * paraOffset);
-                        auto spans = WolfRoadsMath::trimIntervalAgainstJunctions(
-                            pLen,
-                            { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
-                            { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
-                            plan.junctions,
-                            0.14f,
-                            0.25f,
-                            paraThick * 0.5f);
+                        auto spans = params.sidewalks
+                            ? WolfRoadsMath::trimKerbOuterEdgeAgainstJunctions(
+                                pLen,
+                                { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
+                                { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
+                                { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
+                                { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
+                                swWidth + 0.02f,
+                                plan.junctions,
+                                true,
+                                0.22f)
+                            : WolfRoadsMath::trimIntervalAgainstJunctions(
+                                pLen,
+                                { pStart.mV[VX] + sideOff.mV[VX], pStart.mV[VY] + sideOff.mV[VY] },
+                                { pEnd.mV[VX]   + sideOff.mV[VX], pEnd.mV[VY]   + sideOff.mV[VY] },
+                                plan.junctions,
+                                0.14f,
+                                0.25f,
+                                paraThick * 0.5f);
                         WolfRoadsMath::trimLineAgainstSegmentsCarriageway(
                             spans,
                             pLen,
@@ -1212,6 +1224,24 @@ namespace WolfRoadsGen
                         };
                         if (sp.startM > 0.10f) addJamb(sp.startM);
                         if (sp.endM < wLen - 0.10f) addJamb(sp.endM);
+
+                        if (params.sidewalks || !isFarm)
+                        {
+                            const F32 tKerbInner = halfW - 0.03f;
+                            const F32 tKerbOuter = innerW * 0.5f + 0.05f;
+                            const F32 tKerbW = llmax(0.25f, tKerbOuter - tKerbInner);
+                            const LLVector3 tKerbOff = right * (side * (tKerbInner + tKerbW * 0.5f));
+                            PrimSpec tKerb;
+                            tKerb.mShape = PrimSpec::SHAPE_BOX;
+                            tKerb.mCentre = wStart * (1.f - tMid) + wEnd * tMid + tKerbOff + upSlope * (0.18f - swThick * 0.5f);
+                            tKerb.mScale = LLVector3(spLen, tKerbW, swThick);
+                            tKerb.mRot = boxRot;
+                            tKerb.mMaterial = pal.mWallMaterial;
+                            tKerb.mColor = isSpace ? SPACE_SIDEWALK : pal.mKerb;
+                            tKerb.mShiny = isSpace ? pal.mDeckShiny : 0;
+                            tKerb.mName = "Wolf Sidewalk Kerb";
+                            specs.push_back(tKerb);
+                        }
                     }
                 }
 
@@ -1392,6 +1422,20 @@ namespace WolfRoadsGen
             const LLUUID jDeckTex = timberBridge ? texFarmWood() : (isFarm ? texFarmGravel() : imgWhite());
             const F32 jDeckDrop = (!timberBridge && isFarm) ? farmRutDrop : 0.f;
 
+            const bool useCrossSlope = (!j.fromSelf && fabsf(j.crossSlope) > 0.005f);
+            auto zAtCorner = [&](const WolfRoadsMath::Vec2& p) -> F32
+            {
+                if (!useCrossSlope) return j.pos.z;
+                const F32 alongC = (p.x - j.pos.x) * jCrossD.mV[VX] + (p.y - j.pos.y) * jCrossD.mV[VY];
+                return j.pos.z + alongC * j.crossSlope;
+            };
+            LLVector3 cornerUp = LLVector3::z_axis;
+            if (useCrossSlope)
+            {
+                cornerUp.set(-j.crossSlope * jCrossD.mV[VX], -j.crossSlope * jCrossD.mV[VY], 1.f);
+                cornerUp.normVec();
+            }
+
             auto arms = WolfRoadsMath::collectJunctionArms(j);
             if (arms.size() >= 2)
             {
@@ -1414,7 +1458,9 @@ namespace WolfRoadsGen
                         const F32 sinPhi = llmax(0.20f, sinf(phi));
                         const F32 sweep = F_PI - phi;
                         const F32 alphaStart = atan2f(-r2.y, -r2.x);
-                        const LLQuaternion arcRot(alphaStart, LLVector3::z_axis);
+                        const LLQuaternion arcRot = useCrossSlope
+                                                        ? makeTiltedDiscRot({ -r2.x, -r2.y }, cornerUp)
+                                                        : LLQuaternion(alphaStart, LLVector3::z_axis);
 
                         if (params.sidewalks)
                         {
@@ -1423,12 +1469,13 @@ namespace WolfRoadsGen
                             WolfRoadsMath::Vec2 cPt = cOrig + (a2.dir * o1 + a1.dir * o2) * (1.f / sinPhi);
                             cPt = WolfRoadsMath::nudgeCornerCenterOutOfCarriageways(
                                 cPt, WolfRoadsMath::norm2D(a1.dir + a2.dir), j.pos.z, swWidth, params.widthM, plan.segments, existingRoads);
+                            const F32 zC = zAtCorner(cPt);
 
                             const F32 maxRFill = 2.0f * llmin(a1.halfW, a2.halfW) + swWidth - 0.25f;
                             const F32 rFill = llmin(swWidth / llmax(0.20f, sinf(phi * 0.5f)) + 0.12f, llmax(swWidth + 0.15f, maxRFill));
                             PrimSpec flare;
                             flare.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                            flare.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z - 0.002f - jDeckDrop - deckThick * 0.5f);
+                            flare.mCentre = LLVector3(cPt.x, cPt.y, zC - 0.002f - jDeckDrop) - cornerUp * (deckThick * 0.5f);
                             flare.mScale = LLVector3(rFill * 2.f, rFill * 2.f, deckThick);
                             flare.mRot = arcRot;
                             flare.mBeginS = 0.f;
@@ -1443,7 +1490,7 @@ namespace WolfRoadsGen
 
                             PrimSpec cKerb;
                             cKerb.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                            cKerb.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z + 0.18f - swThick * 0.5f);
+                            cKerb.mCentre = LLVector3(cPt.x, cPt.y, zC + 0.18f) - cornerUp * (swThick * 0.5f);
                             cKerb.mScale = LLVector3(swWidth * 2.f, swWidth * 2.f, swThick);
                             cKerb.mRot = arcRot;
                             cKerb.mBeginS = 0.f;
@@ -1454,11 +1501,46 @@ namespace WolfRoadsGen
                             cKerb.mName = "Wolf Sidewalk Kerb";
                             specs.push_back(cKerb);
 
+                            if (!isSpace && j.hasBridge)
+                            {
+                                const F32 po1 = a1.halfW + swWidth;
+                                const F32 po2 = a2.halfW + swWidth;
+                                const WolfRoadsMath::Vec2 pCorner = cOrig + (a2.dir * po1 + a1.dir * po2) * (1.f / sinPhi);
+                                bool nearBridgeSeg = false;
+                                const F32 bridgeCheckR = swWidth + 3.5f;
+                                for (const WolfRoadsMath::Segment& bs : plan.segments)
+                                {
+                                    if (bs.kind != WolfRoadsMath::SPAN_BRIDGE) continue;
+                                    float tTmp = 0.f;
+                                    const WolfRoadsMath::Vec2 cp = WolfRoadsMath::closestPointSeg2D(
+                                        pCorner, { bs.a.x, bs.a.y }, { bs.b.x, bs.b.y }, tTmp);
+                                    if ((pCorner - cp).len() <= halfW + bridgeCheckR)
+                                    {
+                                        nearBridgeSeg = true;
+                                        break;
+                                    }
+                                }
+                                if (nearBridgeSeg)
+                                {
+                                    const F32 paraH = isFarm ? 0.34f : 1.12f;
+                                    const F32 paraThick = isFarm ? 0.24f : 0.34f;
+                                    PrimSpec pPost;
+                                    pPost.mShape = PrimSpec::SHAPE_CYLINDER;
+                                    pPost.mCentre = LLVector3(pCorner.x, pCorner.y, zAtCorner(pCorner) + paraH * 0.5f - (isFarm ? 0.08f : 0.12f));
+                                    pPost.mScale = LLVector3(paraThick + 0.04f, paraThick + 0.04f, paraH);
+                                    pPost.mMaterial = isFarm ? LL_MCODE_WOOD : pal.mWallMaterial;
+                                    pPost.mColor = pal.mBridgeWall;
+                                    if (isFarm) pPost.mTexture = texFarmWood();
+                                    pPost.mName = "Wolf Bridge Parapet";
+                                    specs.push_back(pPost);
+                                }
+                            }
+
                             if (isSpace)
                             {
                                 addSpaceEdgeArcChords(specs,
-                                                      LLVector3(cPt.x, cPt.y, j.pos.z + 0.18f),
-                                                      LLVector3::z_axis,
+                                                      LLVector3(cPt.x, cPt.y, zC + 0.18f),
+                                                      cornerUp,
                                                       { -r2.x, -r2.y },
                                                       sweep,
                                                       swWidth - 0.02f,
@@ -1472,11 +1554,12 @@ namespace WolfRoadsGen
                             const F32 o1 = a1.halfW + rSmall + (isSpace ? 0.04f : 0.f);
                             const F32 o2 = a2.halfW + rSmall + (isSpace ? 0.04f : 0.f);
                             const WolfRoadsMath::Vec2 cPt = cOrig + (a2.dir * o1 + a1.dir * o2) * (1.f / sinPhi);
+                            const F32 zC = zAtCorner(cPt);
                             const F32 maxRFill = 2.0f * llmin(a1.halfW, a2.halfW) - 0.20f;
                             const F32 rFill = llmin(rSmall / llmax(0.20f, sinf(phi * 0.5f)) + 0.10f, llmax(rSmall + 0.10f, maxRFill));
                             PrimSpec flare;
                             flare.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                            flare.mCentre = LLVector3(cPt.x, cPt.y, j.pos.z - 0.002f - jDeckDrop - deckThick * 0.5f);
+                            flare.mCentre = LLVector3(cPt.x, cPt.y, zC - 0.002f - jDeckDrop) - cornerUp * (deckThick * 0.5f);
                             flare.mScale = LLVector3(rFill * 2.f, rFill * 2.f, deckThick);
                             flare.mRot = arcRot;
                             flare.mBeginS = 0.f;
@@ -1492,8 +1575,8 @@ namespace WolfRoadsGen
                             if (isSpace)
                             {
                                 addSpaceEdgeArcChords(specs,
-                                                      LLVector3(cPt.x, cPt.y, j.pos.z),
-                                                      LLVector3::z_axis,
+                                                      LLVector3(cPt.x, cPt.y, zC),
+                                                      cornerUp,
                                                       { -r2.x, -r2.y },
                                                       sweep,
                                                       rSmall,
@@ -1506,13 +1589,21 @@ namespace WolfRoadsGen
                     {
                         const F32 maxH = llmax(a1.halfW, a2.halfW);
                         const WolfRoadsMath::Vec2 l1(-a1.dir.y, a1.dir.x);
-                        const LLQuaternion elbowRot(atan2f(l1.y, l1.x), LLVector3::z_axis);
-                        const LLQuaternion elbowDeckRot(atan2f(l1.y, l1.x) - 0.08f, LLVector3::z_axis);
+                        const LLQuaternion elbowRot = useCrossSlope
+                                                          ? makeTiltedDiscRot(l1, cornerUp)
+                                                          : LLQuaternion(atan2f(l1.y, l1.x), LLVector3::z_axis);
+                        const F32 deckPadAng = 0.08f;
+                        const WolfRoadsMath::Vec2 elbowDeckDir(l1.x * cosf(deckPadAng) + l1.y * sinf(deckPadAng),
+                                                               -l1.x * sinf(deckPadAng) + l1.y * cosf(deckPadAng));
+                        const LLQuaternion elbowDeckRot = useCrossSlope
+                                                              ? makeTiltedDiscRot(elbowDeckDir, cornerUp)
+                                                              : LLQuaternion(atan2f(l1.y, l1.x) - deckPadAng, LLVector3::z_axis);
                         const F32 sweep = phi - F_PI;
+                        const F32 zOrig = zAtCorner(cOrig);
 
                         PrimSpec deckPie;
                         deckPie.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                        deckPie.mCentre = LLVector3(cOrig.x, cOrig.y, j.pos.z - 0.002f - jDeckDrop - deckThick * 0.5f);
+                        deckPie.mCentre = LLVector3(cOrig.x, cOrig.y, zOrig - 0.002f - jDeckDrop) - cornerUp * (deckThick * 0.5f);
                         deckPie.mScale = LLVector3(maxH * 2.f, maxH * 2.f, deckThick);
                         deckPie.mRot = elbowDeckRot;
                         deckPie.mBeginS = 0.f;
@@ -1531,7 +1622,7 @@ namespace WolfRoadsGen
                             const F32 rOut = rIn + swWidth;
                             PrimSpec swArc;
                             swArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
-                            swArc.mCentre = LLVector3(cOrig.x, cOrig.y, j.pos.z + 0.18f - swThick * 0.5f);
+                            swArc.mCentre = LLVector3(cOrig.x, cOrig.y, zOrig + 0.18f) - cornerUp * (swThick * 0.5f);
                             swArc.mScale = LLVector3(rOut * 2.f, rOut * 2.f, swThick);
                             swArc.mRot = elbowRot;
                             swArc.mBeginS = 0.f;
@@ -1543,11 +1634,32 @@ namespace WolfRoadsGen
                             swArc.mName = "Wolf Sidewalk Kerb";
                             specs.push_back(swArc);
                         }
+                        if (!isSpace && j.hasBridge)
+                        {
+                            const F32 paraH = isFarm ? 0.34f : 1.12f;
+                            const F32 paraThick = isFarm ? 0.24f : 0.34f;
+                            const F32 pOff = maxH + (params.sidewalks ? swWidth : (isFarm ? 0.14f : 0.20f));
+                            const F32 rInP = llmax(0.1f, pOff - paraThick * 0.5f);
+                            const F32 rOutP = rInP + paraThick;
+                            PrimSpec pArc;
+                            pArc.mShape = PrimSpec::SHAPE_DISC_SECTOR;
+                            pArc.mCentre = LLVector3(cOrig.x, cOrig.y, zOrig + paraH * 0.5f - (isFarm ? 0.08f : 0.12f));
+                            pArc.mScale = LLVector3(rOutP * 2.f, rOutP * 2.f, paraH);
+                            pArc.mRot = elbowRot;
+                            pArc.mBeginS = 0.f;
+                            pArc.mEndS = llclamp(sweep / F_TWO_PI, 0.02f, 0.98f);
+                            pArc.mHollow = llclamp(rInP / rOutP, 0.05f, 0.95f);
+                            pArc.mMaterial = isFarm ? LL_MCODE_WOOD : pal.mWallMaterial;
+                            pArc.mColor = pal.mBridgeWall;
+                            if (isFarm) pArc.mTexture = texFarmWood();
+                            pArc.mName = "Wolf Bridge Parapet";
+                            specs.push_back(pArc);
+                        }
                         if (isSpace)
                         {
                             addSpaceEdgeArcChords(specs,
-                                                  LLVector3(cOrig.x, cOrig.y, j.pos.z + spaceEdgeTopZ),
-                                                  LLVector3::z_axis,
+                                                  LLVector3(cOrig.x, cOrig.y, zOrig + spaceEdgeTopZ),
+                                                  cornerUp,
                                                   l1,
                                                   sweep,
                                                   maxH + (params.sidewalks ? (swWidth - 0.02f) : 0.04f),
@@ -1670,8 +1782,16 @@ namespace WolfRoadsGen
             const F32 horizLen = hypotf(dx, dy);
             const F32 zBot = minZ - 0.35f;
             const F32 zTop = maxZ + llmin(cutH, vaultTopH) - 0.15f;
-            const F32 extStart = firstS.tunnelStartPortal ? 0.15f : llmin(0.25f, firstS.padStartM);
-            const F32 extEnd   = lastS.tunnelEndPortal    ? 0.15f : llmin(0.25f, lastS.padEndM);
+            const F32 extStart = firstS.tunnelStartPortal
+                                 ? 0.15f
+                                 : (i > 0
+                                    ? llclamp((boxW * 0.5f) * tanf(0.5f * llmin(1.2f, angDiff(firstS.yawRad, plan.segments[i - 1].yawRad))) + 0.15f, 0.20f, 1.80f)
+                                    : llmin(0.25f, firstS.padStartM));
+            const F32 extEnd   = lastS.tunnelEndPortal
+                                 ? 0.15f
+                                 : (j + 1 < n
+                                    ? llclamp((boxW * 0.5f) * tanf(0.5f * llmin(1.2f, angDiff(lastS.yawRad, plan.segments[j + 1].yawRad))) + 0.15f, 0.20f, 1.80f)
+                                    : llmin(0.25f, lastS.padEndM));
             const F32 ux = (horizLen > 1e-4f) ? (dx / horizLen) : cosf(firstS.yawRad);
             const F32 uy = (horizLen > 1e-4f) ? (dy / horizLen) : sinf(firstS.yawRad);
             const F32 shift = 0.5f * (extEnd - extStart);

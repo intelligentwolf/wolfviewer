@@ -2833,6 +2833,9 @@ name="Command_360_Capture_Label">360° Snapshot</string>
   <!-- [WolfViewer 2026-10-14] Experiences welcome chooser -->
   <string name="Command_WolfExperiences_Label">Wolf Experiences</string>
   <string name="Command_WolfExperiences_Tooltip">Experiences: pick something to do on Wolf Territories and be taken straight there</string>
+  <!-- [REGION GROUPS 2026-12-16] Ticket #1384 -->
+  <string name="Command_WolfRegionGroups_Label">Region Groups</string>
+  <string name="Command_WolfRegionGroups_Tooltip">Remember and automatically switch your active group per region</string>
   <string name="Command_WolfGameMode_Label">Game Mode</string>
   <string name="Command_WolfGameMode_Tooltip">Game Mode: play the region's roleplay game wherever you go (off by default)</string>
   <string name="Command_WolfRoleplay_Tooltip">Wolf Roleplay: your stats, money and level, and the region's game</string>

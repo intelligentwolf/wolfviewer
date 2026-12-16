@@ -1151,6 +1151,16 @@ void WolfFloaterExperiences::fillEventsCarousel()
         x.mWhenLong = (live ? "Started " : "") + localWhen(starts, now) + " your time" + (slt.empty() ? std::string() : " (" + slt + ")");
         x.mWhenMore = (!live && starts - now < COUNTDOWN_WINDOW_SECONDS ? countdownText(starts - now) + "  \xC2\xB7  " : std::string())
                     + "Lasts " + durationText(starts, ends);
+        if (e["recurrence"].isString() && !e["recurrence"].asString().empty())
+        {
+            x.mWhenMore += "  \xC2\xB7  " + e["recurrence"].asString();
+        }
+        std::string share_url = e["url"].isString() ? e["url"].asString() : std::string();
+        LLStringUtil::trim(share_url);
+        if (share_url.compare(0, 8, "https://") == 0 && share_url.size() <= 512)
+        {
+            x.mShareUrl = share_url;
+        }
 
         std::string cat = e["category"].asString();
         if (catTitle(cat).empty()) cat = "other";   // not among the feed's categories (or an older feed)

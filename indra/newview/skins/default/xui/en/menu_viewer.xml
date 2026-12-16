@@ -2439,6 +2439,39 @@
                 <menu_item_check.on_check function="Floater.Visible" parameter="wolf_photo_effects" />
                 <menu_item_check.on_click function="Floater.Toggle" parameter="wolf_photo_effects" />
             </menu_item_check>
+            <menu_item_separator>
+                <menu_item_separator.on_visible function="WolfGrid.IsNotSecondLife" />
+            </menu_item_separator>
+            <menu create_jump_keys="true" label="Region Groups" name="WolfGroupRegionGroups" tear_off="true">
+                <menu_item_check label="Auto-Switch Region Groups" name="WolfRegionGroupsAuto">
+                    <menu_item_check.on_check function="WolfRegionGroups.IsEnabled" />
+                    <menu_item_check.on_click function="WolfRegionGroups.Toggle" />
+                    <menu_item_check.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_check>
+                <menu_item_separator>
+                    <menu_item_separator.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_separator>
+                <menu_item_call label="Remember Active Group Here" name="WolfRegionGroupsRememberHere">
+                    <menu_item_call.on_click function="WolfRegionGroups.RememberHere" />
+                    <menu_item_call.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_call>
+                <menu_item_call label="Set Active Group as Grid Default" name="WolfRegionGroupsSetDefault">
+                    <menu_item_call.on_click function="WolfRegionGroups.SetDefault" />
+                    <menu_item_call.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_call>
+                <menu_item_call label="Forget This Region" name="WolfRegionGroupsForgetHere">
+                    <menu_item_call.on_click function="WolfRegionGroups.ForgetHere" />
+                    <menu_item_call.on_enable function="WolfRegionGroups.HasHere" />
+                    <menu_item_call.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_call>
+                <menu_item_separator>
+                    <menu_item_separator.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_separator>
+                <menu_item_call label="Manage Region Groups..." name="WolfRegionGroupsManage">
+                    <menu_item_call.on_click function="Floater.ToggleOrBringToFront" parameter="wolf_region_groups" />
+                    <menu_item_call.on_visible function="WolfGrid.IsNotSecondLife" />
+                </menu_item_call>
+            </menu>
         </menu>
         <menu create_jump_keys="true" label="VR" name="WolfGroupVR" tear_off="true">
             <menu_item_check label="VR Big Screen Mode" name="WolfVRStream">

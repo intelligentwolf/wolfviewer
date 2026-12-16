@@ -68,6 +68,7 @@
 #include "wolfterrainlayers.h"   // [WOLF TERRAIN SCREEN 2026-11-04/] Wolf World > Wolf Terrain Textures... opens Region / Estate > Terrain
 #include "wolfmiddaysky.h"   // [WolfViewer 2026-10-30/] World > Environment > Midday: the Midday sky with fill light
 #include "wolfvrstream.h"   // [VR MENU 2026-11-04/] WolfVRStream::headsetActive: the VR menu ticks show what is happening now
+#include "wolfregiongroups.h" // [REGION GROUPS 2026-12-16/] ticket 1384: per-region active group switcher
 // </WolfViewer>
 
 // linden library includes
@@ -13166,6 +13167,41 @@ void initialize_menus()
     // toolbar buttons greyed on any other grid (WolfGrid.IsWolfTerritories, wolfgrid.h).
     enable.add("WolfGrid.IsWolfTerritories", boost::bind(&WolfGrid::isWolfTerritories));
     enable.add("WolfGrid.IsNotSecondLife", [](LLUICtrl*, const LLSD&) -> bool { return !(LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife()); });
+    // [REGION GROUPS 2026-12-16] Ticket #1384: per-region and per-grid active group switching (non-SL grids)
+    commit.add("WolfRegionGroups.Toggle", [](LLUICtrl*, const LLSD&)
+    {
+        if (WolfRegionGroups::allowedOnCurrentGrid()) WolfRegionGroups::toggleEnabled();
+    });
+    commit.add("WolfRegionGroups.RememberHere", [](LLUICtrl*, const LLSD&)
+    {
+        if (WolfRegionGroups::allowedOnCurrentGrid()) WolfRegionGroups::instance().rememberActiveForCurrentRegion();
+    });
+    commit.add("WolfRegionGroups.SetDefault", [](LLUICtrl*, const LLSD&)
+    {
+        if (WolfRegionGroups::allowedOnCurrentGrid()) WolfRegionGroups::instance().setActiveAsCurrentGridDefault();
+    });
+    commit.add("WolfRegionGroups.ForgetHere", [](LLUICtrl*, const LLSD&)
+    {
+        if (WolfRegionGroups::allowedOnCurrentGrid()) WolfRegionGroups::instance().forgetCurrentRegion();
+    });
+    commit.add("WolfRegionGroups.ApplyNow", [](LLUICtrl*, const LLSD&)
+    {
+        if (WolfRegionGroups::allowedOnCurrentGrid()) WolfRegionGroups::instance().applyNow();
+    });
+    enable.add("WolfRegionGroups.IsEnabled", [](LLUICtrl*, const LLSD&) -> bool
+    {
+        return WolfRegionGroups::allowedOnCurrentGrid() && WolfRegionGroups::enabled();
+    });
+    enable.add("WolfRegionGroups.HasHere", [](LLUICtrl*, const LLSD&) -> bool
+    {
+        if (!WolfRegionGroups::allowedOnCurrentGrid()) return false;
+        WolfRegionGroups::instance().ensureReady();
+        return WolfRegionGroups::instance().hasRuleForCurrentRegion();
+    });
+    enable.add("WolfRegionGroups.IsActiveMatch", [](LLUICtrl*, const LLSD&) -> bool
+    {
+        return WolfRegionGroups::allowedOnCurrentGrid() && WolfRegionGroups::instance().isActiveMatch();
+    });
     // [VR 3D 2026-11-03] Wolf World > VR in Your Headset: VR Big Screen Mode / VR 3D Mode - choose what the headset
     // shows (WolfVRStreamMode, switches a running stream at once) and open its floater (wolffloatervrstream.cpp).
     // [VR MENU 2026-11-03] A mode item switches streaming on in that mode and shows the floater (the address to type);

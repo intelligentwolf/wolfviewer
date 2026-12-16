@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -189,6 +190,64 @@ namespace
         if (d.find("wolfvehicle:snowdisc") != std::string::npos)  return 4;
         return -1;
     }
+
+    bool isExcludedSnowVehicle(LLViewerObject* seat)
+    {
+        if (!seat) return true;
+        WolfObjectProps& props_mgr = WolfObjectProps::instance();
+        props_mgr.want(seat);
+        const WolfObjectProps::Props* props = props_mgr.get(seat->getID());
+        if (!props) return false;
+        const std::string& d = props->mDescriptionLower;
+        return d.find("wolfvehicle:warship") != std::string::npos
+            || d.find("wolfvehicle:speedboat") != std::string::npos
+            || d.find("wolfvehicle:sailboat") != std::string::npos;
+    }
+
+    // Same 8-corner linkset transform as WolfBoatRock::hullZBounds (wolfboatrock.cpp:1475-1503).
+    void vehicleBoundsAndWidth(const LLViewerObject* root, const LLVector2& right_dir, F32& out_zlo, F32& out_width)
+    {
+        const LLVector3 rp = root->getPositionRegion();
+        const LLQuaternion rr = root->getRotation();
+        out_zlo = rp.mV[VZ];
+        F32 min_proj = rp.mV[VX] * right_dir.mV[VX] + rp.mV[VY] * right_dir.mV[VY];
+        F32 max_proj = min_proj;
+        bool first = true;
+        auto add_box = [&](const LLVector3& scale, const LLQuaternion& rot, const LLVector3& off)
+        {
+            const LLVector3 half = scale * 0.5f;
+            for (S32 c = 0; c < 8; ++c)
+            {
+                const LLVector3 corner((c & 1) ? half.mV[VX] : -half.mV[VX],
+                                       (c & 2) ? half.mV[VY] : -half.mV[VY],
+                                       (c & 4) ? half.mV[VZ] : -half.mV[VZ]);
+                const LLVector3 world_pt = (corner * rot + off) * rr + rp;
+                const F32 proj = world_pt.mV[VX] * right_dir.mV[VX] + world_pt.mV[VY] * right_dir.mV[VY];
+                if (first)
+                {
+                    out_zlo = world_pt.mV[VZ];
+                    min_proj = proj;
+                    max_proj = proj;
+                    first = false;
+                }
+                else
+                {
+                    out_zlo = llmin(out_zlo, world_pt.mV[VZ]);
+                    min_proj = llmin(min_proj, proj);
+                    max_proj = llmax(max_proj, proj);
+                }
+            }
+        };
+        add_box(root->getScale(), LLQuaternion(), LLVector3::zero);
+        const LLViewerObject::const_child_list_t& kids = root->getChildren();
+        for (LLViewerObject::child_list_t::const_iterator ki = kids.begin(); ki != kids.end(); ++ki)
+        {
+            const LLViewerObject* kid = *ki;
+            if (!kid || kid->isAvatar()) continue;
+            add_box(kid->getScale(), kid->getRotation(), kid->getPosition());
+        }
+        out_width = llmax(0.f, max_proj - min_proj);
+    }
 }
 
 WolfSnowTracks::WolfSnowTracks() = default;
@@ -213,6 +272,7 @@ void WolfSnowTracks::release()
     mReady = false;
     mAnyStampsEver = false;
     mAvatars.clear();
+    mVehicles.clear();
 }
 
 bool WolfSnowTracks::allocate()
@@ -357,6 +417,7 @@ void WolfSnowTracks::update(F32 dt)
     {
         mRegionHandle = regionp->getHandle();
         mAvatars.clear();
+        mVehicles.clear();
         mFieldOX = mFieldOY = 0.f;
         mShiftU = mShiftV = 0.f;
         clear();
@@ -394,6 +455,7 @@ void WolfSnowTracks::update(F32 dt)
     const F32 water_z = regionp->getWaterHeight();
     const LLVector3 origin_agent = regionp->getOriginAgent();
     const F32 cover_str = llclamp(cover * 1.4f, 0.25f, 1.0f);
+    std::set<LLUUID> stamped_vehicles;
 
     for (LLCharacter* ch : LLCharacter::sInstances)
     {
@@ -458,7 +520,71 @@ void WolfSnowTracks::update(F32 dt)
         }
         st.mRider.mHasPrev = false;
 
-        if (!av->isSitting())
+        if (av->isSitting())
+        {
+            st.mLeft.mHasPrev = false;
+            st.mRight.mHasPrev = false;
+
+            LLViewerObject* seat = static_cast<LLViewerObject*>(av->getParent());
+            while (seat && seat->getParent())
+            {
+                seat = static_cast<LLViewerObject*>(seat->getParent());
+            }
+            if (!seat || seat->isDead() || seat->isAvatar() || isExcludedSnowVehicle(seat)) continue;
+            if (!stamped_vehicles.insert(seat->getID()).second) continue;
+
+            VehicleTrackState& vs = mVehicles[seat->getID()];
+            vs.mSeenAt = now;
+            const LLVector3 veh_pos = seat->getPositionRegion();
+            if (vs.mHasPrev)
+            {
+                const LLVector2 a(vs.mPrevPos.mV[VX], vs.mPrevPos.mV[VY]);
+                const LLVector2 b(veh_pos.mV[VX], veh_pos.mV[VY]);
+                const LLVector2 delta = b - a;
+                const F32 moved = delta.length();
+                if (moved > 12.f)
+                {
+                    vs.mPrevPos = veh_pos;
+                    vs.mWasAir = false;
+                    continue;
+                }
+                const LLVector2 move_dir = (moved > 0.08f) ? (delta / moved) : LLVector2(0.f, 1.f);
+                const LLVector2 right_dir(move_dir.mV[VY], -move_dir.mV[VX]);
+                F32 veh_zlo = veh_pos.mV[VZ];
+                F32 veh_w = 1.5f;
+                vehicleBoundsAndWidth(seat, right_dir, veh_zlo, veh_w);
+                const F32 ground_z = resolveSurfaceHeightRegion(regionp, av, veh_pos, veh_zlo, true,
+                                                                vs.mPrimSupportZ, vs.mLastRayXY, vs.mLastRayAt, now);
+                const bool on_ground = (ground_z > water_z + 0.05f)
+                                    && (veh_zlo <= ground_z + 0.75f)
+                                    && (veh_zlo >= ground_z - 1.5f);
+                const LLVector3 open_probe(origin_agent.mV[VX] + veh_pos.mV[VX],
+                                           origin_agent.mV[VY] + veh_pos.mV[VY],
+                                           origin_agent.mV[VZ] + ground_z);
+                const bool open_sky = on_ground && WolfWeather::instance().isSnowOpenAtAgent(open_probe);
+                if (open_sky && moved > 0.08f)
+                {
+                    veh_w = llclamp(veh_w, 0.45f, 4.5f);
+                    if (veh_w < 1.05f)
+                    {
+                        pending.push_back({ true, 2, a, b, llclamp(veh_w * 0.75f, 0.45f, 0.85f), 0.24f, 0.94f * cover_str, 0.32f });
+                    }
+                    else
+                    {
+                        pending.push_back({ true, 1, a, b, llclamp(veh_w * 1.55f, 1.4f, 5.2f), 0.24f, 0.95f * cover_str, 0.48f });
+                    }
+                }
+                vs.mPrevPos = veh_pos;
+                vs.mWasAir = !on_ground;
+            }
+            else
+            {
+                vs.mPrevPos = veh_pos;
+                vs.mHasPrev = true;
+            }
+            continue;
+        }
+
         {
             const LLVector3 body_fwd = LLVector3::x_axis * av->getRotationRegion();
             LLVector2 body_dir(body_fwd.mV[VX], body_fwd.mV[VY]);
@@ -537,6 +663,11 @@ void WolfSnowTracks::update(F32 dt)
     for (auto it = mAvatars.begin(); it != mAvatars.end();)
     {
         if (now - it->second.mSeenAt > 15.0) it = mAvatars.erase(it);
+        else ++it;
+    }
+    for (auto it = mVehicles.begin(); it != mVehicles.end();)
+    {
+        if (now - it->second.mSeenAt > 15.0) it = mVehicles.erase(it);
         else ++it;
     }
 

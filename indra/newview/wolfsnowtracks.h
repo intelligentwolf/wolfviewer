@@ -41,6 +41,7 @@ class LLViewerRegion;
  * Stamps:
  *   - All visible non-muted avatars' left/right feet while walking/running/landing on snowy ground
  *   - Skis (twin parallel tracks with berm + runner glaze), snowboards, sledges & snow discs
+ *   - Ground vehicles driven/ridden by sitting avatars (single-track bikes and twin-track cars/trucks/carts)
  */
 class WolfSnowTracks : public LLSingleton<WolfSnowTracks>
 {
@@ -91,6 +92,17 @@ private:
         F64 mLastRayAt = -100.0;
     };
 
+    struct VehicleTrackState
+    {
+        bool mHasPrev = false;
+        LLVector3 mPrevPos;
+        bool mWasAir = false;
+        F64 mSeenAt = 0.0;
+        F32 mPrimSupportZ = -1.e9f;
+        LLVector2 mLastRayXY;
+        F64 mLastRayAt = -100.0;
+    };
+
     bool allocate();
     void stampQuad(S32 kind, const LLVector2& center_region, const LLVector2& dir,
                    F32 width_m, F32 length_m, F32 strength, F32 width_ratio);
@@ -114,6 +126,7 @@ private:
     bool mAnyStampsEver = false;
 
     std::map<LLUUID, AvatarTrackState> mAvatars;
+    std::map<LLUUID, VehicleTrackState> mVehicles;
 };
 
 #endif // WOLF_SNOWTRACKS_H

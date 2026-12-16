@@ -54,6 +54,7 @@
 #include "llviewertexturelist.h"
 #include "llimage.h"
 #include "llvoavatar.h"        // LLViewerPartSource holds an LLPointer<LLVOAvatar>: the destructor needs the complete type
+#include "llvoavatarself.h"    // <WolfViewer> #1378 isAvatarUnderRoof()
 #include "wolfgrid.h"            // <WolfViewer 2026-09-26/> snow cover region settle
 #include "wolfboatrock.h"        // <WolfViewer 2026-12-14/> #1357 isDynamicSnowObject
 #include "lldrawable.h"
@@ -1203,6 +1204,32 @@ void WolfWeather::updateIndoors(F64 now)
 F32 WolfWeather::indoors()
 {
     return instanceExists() ? instance().mIndoors : 0.f;
+}
+
+bool WolfWeather::isAvatarUnderRoof()
+{
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return false;
+    }
+    if (!gAgent.getRegion() || !isAgentAvatarValid())
+    {
+        return false;
+    }
+    const LLVector3 av = gAgentAvatarp->getPositionAgent();
+    const F32 head_z = gAgentAvatarp->mHeadp
+                     ? gAgentAvatarp->mHeadp->getWorldPosition().mV[VZ]
+                     : (av.mV[VZ] + 0.6f);
+    const LLVector3 s3(av.mV[VX], av.mV[VY], head_z + ROOF_PROBE_ABOVE_M);
+    const LLVector3 e3(av.mV[VX], av.mV[VY], head_z);
+    LLVector4a start, end, hit;
+    start.load3(s3.mV);
+    end.load3(e3.mV);
+    LLVOVolume::sWolfRoofProbe = true;
+    const bool roof_hit = gPipeline.lineSegmentIntersectInWorld(start, end, true, false, true, false,
+                                                                nullptr, nullptr, nullptr, &hit, nullptr, nullptr, nullptr);
+    LLVOVolume::sWolfRoofProbe = false;
+    return roof_hit && hit.getF32ptr()[2] > head_z;
 }
 
 LLColor3 WolfWeather::indoorAmbient(const LLColor3& ambient)

@@ -192,6 +192,9 @@
 		<action description="Moderate Group Chat"
 		     longdescription="Members in a Role with this Ability can control access and participation in group voice and text chat sessions."
 		     name="moderate group chat" value="37" />
+		<action description="Post links in chat"
+		     longdescription="Members in a Role with this Ability can post clickable web links (http:// and https://) in group chat. Links posted by Members without this Ability are replaced with the text &apos;(Link removed by group moderators)&apos; for all recipients."
+		     name="chat post links" value="52" />
 	</action_set>
   <action_set
     description="These Abilities include power to modify experiences owned by this group."

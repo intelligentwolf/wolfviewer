@@ -1987,6 +1987,17 @@
         <key>Value</key>
             <integer>1</integer>
         </map>
+    <key>WolfRegionGroupsEnabled</key>
+    <map>
+      <key>Comment</key>
+      <string>[REGION GROUPS 2026-12-16] Ticket #1384: per-account toggle to automatically activate your saved group when entering a region.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
     <key>FSCurrentAOState</key>
         <map>
             <key>Comment</key>

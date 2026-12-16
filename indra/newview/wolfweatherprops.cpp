@@ -202,8 +202,8 @@ WolfWeatherProps::EKind WolfWeatherProps::season()
     return mSeasonKind == (S32)WolfLeavesSeason::AUTUMN ? RAKE : NONE;
 }
 
-/** The prop the weather and season call for here (ticked or not: the caller says why nothing is worn), NONE when sitting. */
-WolfWeatherProps::EKind WolfWeatherProps::wantedKind(bool& sitting, EKind& weather_kind)
+/** The prop the weather and season call for here (ticked or not: the caller says why nothing is worn), NONE when sitting or sheltered. */
+WolfWeatherProps::EKind WolfWeatherProps::wantedKind(bool& sitting, bool& sheltered, EKind& weather_kind)
 {
     weather_kind = NONE;
     if (WolfWeather::instanceExists())
@@ -222,7 +222,9 @@ WolfWeatherProps::EKind WolfWeatherProps::wantedKind(bool& sitting, EKind& weath
     }
     if (weather_kind == NONE) weather_kind = season();
     sitting = isAgentAvatarValid() && gAgentAvatarp->isSitting();
-    if (sitting) return NONE;
+    // [Ticket #1378] Never equip or keep weather props while sheltered indoors under a roof.
+    sheltered = !sitting && (weather_kind != NONE) && WolfWeather::isAvatarUnderRoof();
+    if (sitting || sheltered) return NONE;
     return weather_kind;
 }
 
@@ -404,8 +406,9 @@ void WolfWeatherProps::idle()
     if (mRemoving.notNull() && !get_is_item_worn(mRemoving)) mRemoving.setNull();
 
     bool sitting = false;
+    bool sheltered = false;
     EKind weather = NONE;
-    const EKind called = wantedKind(sitting, weather);
+    const EKind called = wantedKind(sitting, sheltered, weather);
     EKind want = kindAllowed(called) ? called : NONE;
     if (want != mPending)
     {
@@ -445,6 +448,7 @@ void WolfWeatherProps::idle()
     if (target == NONE)
     {
         if (sitting) setStatus("You are sitting down, so no props just now.");
+        else if (sheltered) setStatus("You are under shelter, so no props just now.");
         else if (called != NONE && !kindAllowed(called)) setStatus(std::string(weatherWords(called)) + ", but the " + wordOf(called) + " is switched off below.");
         else if (want != NONE && want == mDeclined) setStatus(std::string("You took your ") + what + " off; it comes back with the next change of weather.");
         else if (want != NONE && want == mWearFailed)

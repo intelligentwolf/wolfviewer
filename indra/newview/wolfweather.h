@@ -264,6 +264,8 @@ public:
     static constexpr F32 INDOOR_AMBIENT_FLOOR = 0.25f;
     /** 0 outdoors .. 1 under a roof, eased. Safe before login and after shutdown. */
     static F32 indoors();
+    /** True when the agent avatar's head has a roof/cover overhead, independent of camera zoom. */
+    static bool isAvatarUnderRoof();
     /** The sky's ambient with the indoor floor applied (unchanged outdoors). */
     static LLColor3 indoorAmbient(const LLColor3& ambient);
     // <WolfViewer 2026-09-18> the northern lights. Source: wolfweather.js setUserAurora /

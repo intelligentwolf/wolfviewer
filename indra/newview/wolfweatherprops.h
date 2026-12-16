@@ -73,7 +73,7 @@ public:
 private:
     enum EGive { GIVE_IDLE = 0, GIVE_ASKING, GIVE_WAITING, GIVE_FAILED };
 
-    EKind wantedKind(bool& sitting, EKind& weather_kind);
+    EKind wantedKind(bool& sitting, bool& sheltered, EKind& weather_kind);
     EKind season();
     LLViewerInventoryItem* findProp(EKind k);
     void askGrid();

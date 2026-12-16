@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "llclipboard.h"
 #include "llfocusmgr.h"
 #include "llfontgl.h"
 #include "llframetimer.h"
@@ -354,13 +355,24 @@ void WolfExperienceCarousel::openDetail(S32 index)
 {
     if (index < 0 || index >= count()) return;
     mDetail = index;
-    mDetailVisitFocus = !mEntries[mShown[index]].mVisitLabel.empty();   // [2026-11-22] Back when there is no Go
+    mDetailFocus = !mEntries[mShown[index]].mVisitLabel.empty() ? DF_VISIT : DF_BACK;
+    mCopiedUntil = 0.0;
 }
 
 void WolfExperienceCarousel::closeDetail()
 {
     mDetail = -1;
     mZone = Z_RING;
+}
+
+void WolfExperienceCarousel::copyDetailLink(S32 index)
+{
+    if (index < 0 || index >= count()) return;
+    const std::string& url = mEntries[mShown[index]].mShareUrl;
+    if (url.empty()) return;
+    const LLWString w = utf8str_to_wstring(url);
+    LLClipboard::instance().copyToClipboard(w, 0, static_cast<S32>(w.size()));
+    mCopiedUntil = LLFrameTimer::getTotalSeconds() + 2.5;
 }
 
 void WolfExperienceCarousel::visit(S32 index)
@@ -856,7 +868,7 @@ void WolfExperienceCarousel::drawDetail()
     rect(0.f, mCapB, W, mStageT, alpha(SPACE, 0.72f));
     addHit(0.f, mCapB, W, mStageT, H_D_SCRIM);
     const F32 avail_h = mStageT - mCapB - 16.f;
-    const F32 pw = llmin(760.f, W - 2.f * MARGIN), ph = llmin(avail_h, 420.f);
+    const F32 pw = llmin(860.f, W - 2.f * MARGIN), ph = llmin(avail_h, 520.f);
     const F32 l = (W - pw) * 0.5f, r = l + pw, b = mCapB + (mStageT - mCapB - ph) * 0.5f, t = b + ph;
     // The panel: dark gradient, amber edge with a glow (WolfStorm .wx-dbox).
     chamferEdge(l - 4.f, b - 4.f, r + 4.f, t + 4.f, 14.f, 8.f, alpha(AMBER, 0.12f));
@@ -906,7 +918,7 @@ void WolfExperienceCarousel::drawDetail()
     }
     y -= 6.f;
     const LLFontGL* body = fontBody();
-    for (const std::string& line : wrapLines(body, e.mBlurb, tw, 4))
+    for (const std::string& line : wrapLines(body, e.mBlurb, tw, 8))
     {
         textL(body, line, tl, y, LLColor4(230.f / 255.f, 235.f / 255.f, 245.f / 255.f, 1.f), LLFontGL::LEFT, LLFontGL::TOP, tw);
         y -= (F32)body->getLineHeight();
@@ -933,14 +945,26 @@ void WolfExperienceCarousel::drawDetail()
         y -= box_h + 8.f;
     }
     textL(body, (e.mEvent ? "At " : "In ") + e.mRegion, tl, y, TEXT_DIM, LLFontGL::LEFT, LLFontGL::TOP, tw);
-    // Back and Visit, bottom right.
+    // Copy link (events), Back and Visit, bottom right.
     const Palette& pal = wolvesPalette();
-    const F32 bh = 48.f, vw = 160.f, bkw = 120.f;
-    const F32 vl = r - pad - vw, bl = vl - 12.f - bkw, bb = b + pad;
-    button(bl, bb, bl + bkw, bb + bh, "Back", pal, (mHoverHit == H_D_BACK ? BTN_HOVER : 0) | (hasFocus() && !mDetailVisitFocus ? BTN_FOCUS : 0), fontBig());
+    const F32 bh = 48.f, vw = 160.f, bkw = 112.f, cw = 132.f;
+    const F32 bb = b + pad;
+    const bool has_visit = !e.mVisitLabel.empty();
+    const bool has_copy = !e.mShareUrl.empty();
+    const F32 vl = r - pad - vw;
+    const F32 bl = has_visit ? (vl - 12.f - bkw) : (r - pad - bkw);
+    if (has_copy)
+    {
+        const F32 cl = bl - 12.f - cw;
+        const bool copied = LLFrameTimer::getTotalSeconds() < mCopiedUntil;
+        const U32 fc = (mHoverHit == H_D_COPY ? BTN_HOVER : 0) | (hasFocus() && mDetailFocus == DF_COPY ? BTN_FOCUS : 0);
+        button(cl, bb, cl + cw, bb + bh, copied ? "Copied!" : "Copy link", pal, fc, fontBig());
+        addHit(cl, bb, cl + cw, bb + bh, H_D_COPY, mDetail, "Copy shareable event link: " + e.mShareUrl);
+    }
+    button(bl, bb, bl + bkw, bb + bh, "Back", pal, (mHoverHit == H_D_BACK ? BTN_HOVER : 0) | (hasFocus() && mDetailFocus == DF_BACK ? BTN_FOCUS : 0), fontBig());
     addHit(bl, bb, bl + bkw, bb + bh, H_D_BACK, mDetail, "Back to the carousel (Escape)");
-    if (e.mVisitLabel.empty()) return;   // [2026-11-22] an event with nowhere this viewer can go: Back only
-    button(vl, bb, vl + vw, bb + bh, e.mVisitLabel, pal, BTN_PRIMARY | (mHoverHit == H_D_VISIT ? BTN_HOVER : 0) | (hasFocus() && mDetailVisitFocus ? BTN_FOCUS : 0),
+    if (!has_visit) return;   // [2026-11-22] an event with nowhere this viewer can go: Back only
+    button(vl, bb, vl + vw, bb + bh, e.mVisitLabel, pal, BTN_PRIMARY | (mHoverHit == H_D_VISIT ? BTN_HOVER : 0) | (hasFocus() && mDetailFocus == DF_VISIT ? BTN_FOCUS : 0),
            fontHuge());
     addHit(vl, bb, vl + vw, bb + bh, H_D_VISIT, mDetail, e.mVisitTip.empty() ? "Teleport to " + e.mRegion : e.mVisitTip);
 }
@@ -983,7 +1007,7 @@ const WolfExperienceCarousel::Hit* WolfExperienceCarousel::hitAt(S32 x, S32 y) c
         if ((F32)x >= it->mL && (F32)x <= it->mR && (F32)y >= it->mB && (F32)y <= it->mT)
         {
             // With the details open only the panel's own hits (and the scrim) count.
-            if (detail && it->mId != H_D_BACK && it->mId != H_D_VISIT && it->mId != H_D_PANEL && it->mId != H_D_SCRIM) continue;
+            if (detail && it->mId != H_D_BACK && it->mId != H_D_COPY && it->mId != H_D_VISIT && it->mId != H_D_PANEL && it->mId != H_D_SCRIM) continue;
             return &*it;
         }
     }
@@ -1063,6 +1087,7 @@ bool WolfExperienceCarousel::handleMouseUp(S32 x, S32 y, MASK mask)
     case H_DETAILS: openDetail(h->mIndex); break;
     case H_VISIT: visit(h->mIndex); return true;     // may close the window
     case H_D_BACK: closeDetail(); break;
+    case H_D_COPY: copyDetailLink(h->mIndex); break;
     case H_D_VISIT: visit(h->mIndex); return true;
     case H_D_SCRIM: closeDetail(); break;
     default: break;
@@ -1113,18 +1138,29 @@ void WolfExperienceCarousel::onFocusReceived()
 bool WolfExperienceCarousel::handleKeyHere(KEY key, MASK mask)
 {
     if (!mHaveData) return false;
-    // The details panel: Back / Visit, Escape goes back.
+    // The details panel: Copy link / Back / Visit, Escape goes back.
     if (mDetail >= 0)
     {
         if (key == KEY_ESCAPE && mask == MASK_NONE) { closeDetail(); return true; }
         if (key == KEY_TAB || key == KEY_LEFT || key == KEY_RIGHT)
         {
-            mDetailVisitFocus = !mDetailVisitFocus && !mEntries[mShown[mDetail]].mVisitLabel.empty();   // [2026-11-22]
+            const Entry& cur = mEntries[mShown[mDetail]];
+            std::vector<EDetailFocus> order;
+            if (!cur.mShareUrl.empty()) order.push_back(DF_COPY);
+            order.push_back(DF_BACK);
+            if (!cur.mVisitLabel.empty()) order.push_back(DF_VISIT);
+            auto it = std::find(order.begin(), order.end(), mDetailFocus);
+            const S32 idx = (it == order.end()) ? 0 : (S32)(it - order.begin());
+            const S32 step_dir = (key == KEY_LEFT || (key == KEY_TAB && (mask & MASK_SHIFT))) ? -1 : 1;
+            const S32 next_idx = (idx + step_dir + (S32)order.size()) % (S32)order.size();
+            mDetailFocus = order[(size_t)next_idx];
             return true;
         }
         if ((key == KEY_RETURN || key == ' ') && mask == MASK_NONE)
         {
-            if (mDetailVisitFocus) visit(mDetail); else closeDetail();
+            if (mDetailFocus == DF_VISIT) visit(mDetail);
+            else if (mDetailFocus == DF_COPY) copyDetailLink(mDetail);
+            else closeDetail();
             return true;
         }
         return key != KEY_ESCAPE;   // keys stay in the panel; Escape with a modifier goes on

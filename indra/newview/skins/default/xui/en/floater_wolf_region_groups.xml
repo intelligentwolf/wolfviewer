@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!-- [REGION GROUPS 2026-12-16] Ticket #1384 (Elisa Porter): native per-region and per-grid
+     active group memory and auto-switching (wolfregiongroups.cpp / wolffloaterregiongroups.cpp). -->
+<floater
+ can_close="true"
+ can_minimize="true"
+ can_resize="true"
+ height="560"
+ layout="topleft"
+ min_height="480"
+ min_width="500"
+ name="wolf_region_groups"
+ save_rect="true"
+ single_instance="true"
+ title="Region Groups"
+ width="560">
+    <text follows="left|top|right" height="32" layout="topleft" left="14" name="intro" top="26" width="532" word_wrap="true">Remember your active group per region and switch automatically when you enter or teleport between regions, including across Hypergrid.</text>
+    <check_box follows="left|top|right" height="22" layout="topleft" left="14" name="auto_switch_check" top="62" width="532" control_name="WolfRegionGroupsEnabled"
+     font="SansSerifBold" label="Automatically switch active group when entering a region"
+     tool_tip="On: activates your saved group for each region (or grid default) on arrival. Off: keeps your saved list without switching automatically." />
+
+    <text follows="left|top|right" font="SansSerifBold" height="18" layout="topleft" left="14" name="current_hdr" top="92" width="532" text_color="EmphasisColor">Current Region</text>
+    <text follows="left|top|right" height="18" layout="topleft" left="14" name="region_label" top="112" width="532">Region: --</text>
+    <text follows="left|top|right" height="18" layout="topleft" left="14" name="active_group_label" top="132" width="532">Active group: --</text>
+    <text follows="left|top|right" height="18" layout="topleft" left="14" name="saved_rule_label" top="152" width="532">Saved for this region: --</text>
+    <text follows="left|top|right" height="32" layout="topleft" left="14" name="status_text" top="174" width="416" word_wrap="true">Auto-switching is off.</text>
+    <button follows="right|top" height="24" label="Switch Now" layout="topleft" left="438" name="switch_now_btn" top="174" width="108"
+     tool_tip="Activate the saved group (or grid default) for this region right now." />
+
+    <combo_box follows="left|top|right" height="24" layout="topleft" left="14" name="region_group_combo" top="212" width="266"
+     tool_tip="Choose which group to activate whenever you enter this region." />
+    <button follows="right|top" height="24" label="Save for Region" layout="topleft" left="286" name="save_region_btn" top="212" width="104"
+     tool_tip="Remember the chosen group for this region and activate it." />
+    <button follows="right|top" height="24" label="Use Active" layout="topleft" left="396" name="use_active_btn" top="212" width="78"
+     tool_tip="Remember whichever group is currently active for this region." />
+    <button follows="right|top" height="24" label="Forget" layout="topleft" left="480" name="forget_region_btn" top="212" width="66"
+     tool_tip="Remove the saved group override for this region." />
+
+    <text follows="left|top|right" font="SansSerifBold" height="18" layout="topleft" left="14" name="default_hdr" top="248" width="532" text_color="EmphasisColor">Grid Default (Optional)</text>
+    <text follows="left|top|right" height="18" layout="topleft" left="14" name="grid_default_label" top="268" width="532">Default for current grid: Not set</text>
+    <combo_box follows="left|top|right" height="24" layout="topleft" left="14" name="default_group_combo" top="290" width="368"
+     tool_tip="Optional fallback group to activate on this grid when a region has no specific saved group." />
+    <button follows="right|top" height="24" label="Set Default" layout="topleft" left="388" name="save_default_btn" top="290" width="84"
+     tool_tip="Save the selected group as the default for this grid." />
+    <button follows="right|top" height="24" label="Clear" layout="topleft" left="478" name="clear_default_btn" top="290" width="68"
+     tool_tip="Remove the default group for this grid." />
+
+    <text follows="left|top|right" font="SansSerifBold" height="18" layout="topleft" left="14" name="saved_hdr" top="326" width="532" text_color="EmphasisColor">Saved Regions</text>
+    <scroll_list
+     draw_heading="true"
+     follows="all"
+     height="156"
+     layout="topleft"
+     left="14"
+     multi_select="false"
+     name="saved_regions_list"
+     sort_column="0"
+     top="348"
+     tool_tip="All saved region group preferences across grids."
+     width="532">
+        <scroll_list.columns label="Region" name="region" relative_width="0.34" />
+        <scroll_list.columns label="Group" name="group" relative_width="0.36" />
+        <scroll_list.columns label="Grid" name="grid" relative_width="0.30" />
+    </scroll_list>
+
+    <button follows="left|bottom" height="24" label="Remove Selected" layout="topleft" left="14" name="remove_selected_btn" top="514" width="126"
+     tool_tip="Remove the selected saved region preference." />
+    <text follows="left|right|bottom" height="22" layout="topleft" left="148" name="feedback_text" top="517" width="398" />
+</floater>

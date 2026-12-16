@@ -95,6 +95,7 @@ public:
         std::string mDateTop, mDateDay, mDateMonth;   // the calendar page: "SAT", "28", "Nov"
         std::string mVisitLabel = "Visit";   // the button's word ("Go", "Open page"); empty = no button
         std::string mVisitTip;          // its tooltip ("" = "Teleport to <region>")
+        std::string mShareUrl;          // [Ticket #1381] direct shareable event page URL
     };
 
     WolfExperienceCarousel(const Params& p);
@@ -132,8 +133,9 @@ public:
 
 private:
     enum EHit { H_NONE = 0, H_STAGE, H_PILL, H_PILL_LEFT, H_PILL_RIGHT, H_PREV, H_NEXT, H_CARD, H_DETAILS, H_VISIT,
-                H_D_BACK, H_D_VISIT, H_D_PANEL, H_D_SCRIM };
+                H_D_BACK, H_D_COPY, H_D_VISIT, H_D_PANEL, H_D_SCRIM };
     enum EZone { Z_PILLS = 0, Z_RING, Z_DETAILS, Z_VISIT };
+    enum EDetailFocus { DF_BACK = 0, DF_COPY, DF_VISIT };
     struct Hit { F32 mL, mB, mR, mT; EHit mId; S32 mIndex; std::string mTip; };
 
     void choose(S32 pill);
@@ -143,6 +145,7 @@ private:
     S32 frontIndex() const;     // the card the ring is at or easing to
     void openDetail(S32 index);
     void closeDetail();
+    void copyDetailLink(S32 index);
     void visit(S32 index);
     bool reduceMotion() const;
     void animate();
@@ -182,7 +185,8 @@ private:
     EZone mZone = Z_RING;
     S32 mPillFocus = 0;
     S32 mDetail = -1;                   // the card whose details are open
-    bool mDetailVisitFocus = true;      // Visit (else Back) has the details' focus
+    EDetailFocus mDetailFocus = DF_VISIT;
+    F64 mCopiedUntil = 0.0;
 
     F32 mPillScroll = 0.f, mPillScrollMax = 0.f;
     bool mPillFollow = false;           // the keyboard moved to a pill: scroll it into view at the next draw

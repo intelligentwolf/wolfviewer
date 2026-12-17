@@ -39,6 +39,7 @@
 #include "llversioninfo.h"
 #include "llviewercontrol.h"
 #include "llviewernetwork.h"
+#include "wolfsecretstore.h"
 #include "wolfslcompliance.h"
 #include "llcoros.h"
 #include "llcorehttputil.h"
@@ -488,8 +489,7 @@ bool LLGoogleTranslationHandler::parseTranslation(
 // static
 std::string LLGoogleTranslationHandler::getAPIKey()
 {
-    static LLCachedControl<std::string> google_key(gSavedSettings, "GoogleTranslateAPIKey");
-    return google_key;
+    return WolfSecretStore::getGoogleTranslateKey();
 }
 
 /*virtual*/
@@ -756,8 +756,7 @@ std::string LLAzureTranslationHandler::parseErrorResponse(
 // static
 LLSD LLAzureTranslationHandler::getAPIKey()
 {
-    static LLCachedControl<LLSD> azure_key(gSavedSettings, "AzureTranslateAPIKey");
-    return azure_key;
+    return WolfSecretStore::getAzureTranslateKey();
 }
 
 // static
@@ -1033,8 +1032,7 @@ std::string LLDeepLTranslationHandler::parseErrorResponse(
 // static
 LLSD LLDeepLTranslationHandler::getAPIKey()
 {
-    static LLCachedControl<LLSD> deepl_key(gSavedSettings, "DeepLTranslateAPIKey");
-    return deepl_key;
+    return WolfSecretStore::getDeepLTranslateKey();
 }
 
 // static

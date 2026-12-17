@@ -1096,6 +1096,7 @@ set(viewer_SOURCE_FILES
     wolfrecorder.cpp   # [W111 VIDEO 2026-11-24] Video Recorder: capture, sound mix, encoding thread
     wolfrecordprivacy.cpp   # [RECORDING PRIVACY 2026-11-25] ticket 1060: "Don't include me in other people's recordings"
     wolfimsync.cpp          # [WOLF IM SYNC 2026-12-14] V26.5 encrypted 14-day IM history sync & privacy controls
+    wolfsecretstore.cpp     # Encrypted secret storage (gSecAPIHandler) for API keys & OAuth tokens
     wolfskis.cpp   # [SKIS 2026-11-06]
     wolfskihud.cpp   # [SKIS 2026-11-06]
     wolffloaterskis.cpp   # [SKIS 2026-11-06]
@@ -2202,6 +2203,7 @@ set(viewer_HEADER_FILES
     wolfrecorder.h   # [W111 VIDEO 2026-11-24]
     wolfrecordprivacy.h   # [RECORDING PRIVACY 2026-11-25]
     wolfimsync.h          # [WOLF IM SYNC 2026-12-14]
+    wolfsecretstore.h     # Encrypted secret storage (gSecAPIHandler) for API keys & OAuth tokens
     wolfskis.h   # [SKIS 2026-11-06]
     wolfskihud.h   # [SKIS 2026-11-06]
     wolffloaterskis.h   # [SKIS 2026-11-06]

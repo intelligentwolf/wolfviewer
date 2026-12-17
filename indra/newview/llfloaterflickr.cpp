@@ -48,6 +48,7 @@
 #include "lltabcontainer.h"
 #include "lltrans.h"
 #include "llviewercontrol.h"
+#include "wolfsecretstore.h"
 #include "llviewernetwork.h"
 #include "llviewerparcelmgr.h"
 #include "llviewerregion.h"
@@ -606,8 +607,8 @@ LLUICtrl* LLFlickrPhotoPanel::getRefreshBtn()
 void LLFlickrPhotoPanel::onOpen(const LLSD& key)
 {
     // Reauthorise only if tokens already exist; wait for explicit Connect otherwise.
-    if (!gSavedPerAccountSettings.getString("ExodusFlickrToken").empty() &&
-        !gSavedPerAccountSettings.getString("ExodusFlickrTokenSecret").empty())
+    if (!WolfSecretStore::getFlickrToken().empty() &&
+        !WolfSecretStore::getFlickrTokenSecret().empty())
     {
         LLFlickrConnect::instance().setConnectionState(LLFlickrConnect::FLICKR_CONNECTION_IN_PROGRESS);
         new exoFlickrAuth(boost::bind(&LLFlickrPhotoPanel::flickrAuthResponse, this, _1, _2));

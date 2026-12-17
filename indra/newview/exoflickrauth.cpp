@@ -32,6 +32,7 @@
 #include "llcorehttputil.h"
 
 #include "exoflickrauth.h"
+#include "wolfsecretstore.h"
 
 bool exoFlickrAuth::sAuthorisationInProgress = false;
 
@@ -69,8 +70,8 @@ exoFlickrAuth::exoFlickrAuth(authorized_callback_t callback) : mCallback(callbac
     }
     mAuthenticating          = true;
     sAuthorisationInProgress = true;
-    if (gSavedPerAccountSettings.getString("ExodusFlickrToken").empty() ||
-        gSavedPerAccountSettings.getString("ExodusFlickrTokenSecret").empty())
+    if (WolfSecretStore::getFlickrToken().empty() ||
+        WolfSecretStore::getFlickrTokenSecret().empty())
     {
         beginAuthorisation();
     }
@@ -131,8 +132,7 @@ void exoFlickrAuth::explanationCallback(const LLSD& notification, const LLSD& re
     if (option == 0) // OK
     {
         // Clear out any old authentication tokens
-        gSavedPerAccountSettings.setString("ExodusFlickrToken", "");
-        gSavedPerAccountSettings.setString("ExodusFlickrTokenSecret", "");
+        WolfSecretStore::setFlickrTokens("", "");
 
         // Initiate authentication step one.
         LLSD params;
@@ -164,9 +164,8 @@ void exoFlickrAuth::gotRequestToken(bool success, const LLSD& params)
     }
     std::string token  = params["oauth_token"].asString();
     std::string secret = params["oauth_token_secret"].asString();
-    gSavedPerAccountSettings.setString("ExodusFlickrToken", token);
-    gSavedPerAccountSettings.setString("ExodusFlickrTokenSecret", secret);
-    LL_INFOS("Flickr") << "Token = '" << token << "', secret = '" << secret << "'" << LL_ENDL;
+    WolfSecretStore::setFlickrTokens(token, secret);
+    LL_INFOS("Flickr") << "Obtained Flickr request token." << LL_ENDL;
 
     // Proceed with stage two.
     // We spawn the browser using spawnWebBrowser instead of LLWeb to bypass the
@@ -202,8 +201,7 @@ void exoFlickrAuth::gotAccessToken(bool success, const LLSD& params)
     if (success)
     {
         // Save all the information we got back.
-        gSavedPerAccountSettings.setString("ExodusFlickrToken", params["oauth_token"].asString());
-        gSavedPerAccountSettings.setString("ExodusFlickrTokenSecret", params["oauth_token_secret"].asString());
+        WolfSecretStore::setFlickrTokens(params["oauth_token"].asString(), params["oauth_token_secret"].asString());
         gSavedPerAccountSettings.setString("ExodusFlickrFullName", params["fullname"].asString());
         gSavedPerAccountSettings.setString("ExodusFlickrNSID", params["user_nsid"].asString());
         gSavedPerAccountSettings.setString("ExodusFlickrUsername", params["username"].asString());

@@ -31,6 +31,7 @@
 #include "llviewercontrol.h"
 #include "llcoros.h"
 #include "llsdjson.h"
+#include "wolfsecretstore.h"
 #include "wolfslcompliance.h"
 
 // The connector workflow for Primfeed is realtively simple and mostly just builds on top of the established Auth workflow
@@ -130,7 +131,7 @@ void FSPrimfeedConnect::uploadPhotoCoro(const LLSD& params, LLImageFormatted* im
 
     LL_DEBUGS("primfeed") << "Setting HTTP headers" << LL_ENDL;
     LLCore::HttpHeaders::ptr_t headers = std::make_shared<LLCore::HttpHeaders>();
-    std::string token  = gSavedPerAccountSettings.getString("FSPrimfeedOAuthToken");
+    std::string token  = WolfSecretStore::getPrimfeedOAuthToken();
     std::string apiKey = wolfEffectivePrimfeedApiKey(gSavedSettings.getString("FSPrimfeedViewerApiKey"));
     if (apiKey.empty())
     {

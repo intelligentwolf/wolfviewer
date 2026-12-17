@@ -35,6 +35,7 @@
 // </FS:Ansariel> [FS communication UI]
 #include "lltranslate.h"
 #include "llviewercontrol.h" // for gSavedSettings
+#include "wolfsecretstore.h"
 
 // Linden library includes
 #include "llbutton.h"
@@ -139,7 +140,7 @@ void LLFloaterTranslationSettings::onOpen(const LLSD& key)
     mShowOriginalCB->setValue(gSavedSettings.getBOOL("WolfTranslateShowOriginal"));
     // </FS:WolfViewer>
 
-    LLSD azure_key = gSavedSettings.getLLSD("AzureTranslateAPIKey");
+    LLSD azure_key = WolfSecretStore::getAzureTranslateKey();
     if (azure_key.isMap() && !azure_key["id"].asString().empty())
     {
         mAzureAPIKeyEditor->setText(azure_key["id"].asString());
@@ -163,7 +164,7 @@ void LLFloaterTranslationSettings::onOpen(const LLSD& key)
         mAzureKeyVerified = false;
     }
 
-    std::string google_key = gSavedSettings.getString("GoogleTranslateAPIKey");
+    std::string google_key = WolfSecretStore::getGoogleTranslateKey();
     if (!google_key.empty())
     {
         mGoogleAPIKeyEditor->setText(google_key);
@@ -176,7 +177,7 @@ void LLFloaterTranslationSettings::onOpen(const LLSD& key)
         mGoogleKeyVerified = false;
     }
 
-    LLSD deepl_key = gSavedSettings.getLLSD("DeepLTranslateAPIKey");
+    LLSD deepl_key = WolfSecretStore::getDeepLTranslateKey();
     if (deepl_key.isMap() && !deepl_key["id"].asString().empty())
     {
         mDeepLAPIKeyEditor->setText(deepl_key["id"].asString());
@@ -455,9 +456,9 @@ void LLFloaterTranslationSettings::onBtnOK()
     gSavedSettings.setBOOL("WolfTranslateOutgoing", mOutgoingCB->getValue().asBoolean());
     gSavedSettings.setBOOL("WolfTranslateShowOriginal", mShowOriginalCB->getValue().asBoolean());
     // </FS:WolfViewer>
-    gSavedSettings.setLLSD("AzureTranslateAPIKey", getEnteredAzureKey());
-    gSavedSettings.setString("GoogleTranslateAPIKey", getEnteredGoogleKey());
-    gSavedSettings.setLLSD("DeepLTranslateAPIKey", getEnteredDeepLKey());
+    WolfSecretStore::setAzureTranslateKey(getEnteredAzureKey());
+    WolfSecretStore::setGoogleTranslateKey(getEnteredGoogleKey());
+    WolfSecretStore::setDeepLTranslateKey(getEnteredDeepLKey());
 
     closeFloater(false);
 }

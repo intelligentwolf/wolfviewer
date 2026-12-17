@@ -135,8 +135,10 @@
 #include "llcontrol.h"
 #include "llfilepicker.h"   // <FS:CR> FIRE-8893 - Dump archetype xml to user defined location
 #include "llhudeffectresetskeleton.h"
+#include "llinventorymodel.h"
 #include "llnetmap.h"
 #include "llsidepanelappearance.h"
+#include "llviewerinventory.h"
 #include "llviewermenufile.h"
 #include "llviewernetwork.h"    // [FS:CR] isInSecondlife()
 
@@ -11703,8 +11705,75 @@ void LLVOAvatar::getSortedJointNames(S32 joint_type, std::vector<std::string>& r
     std::sort(result.begin(), result.end());
 }
 
+bool LLVOAvatar::canDumpArchetypeXML() const
+{
+    if (gAgent.isGodlikeWithoutAdminMenuFakery())
+    {
+        return true;
+    }
+
+    // Strict SL TPV Policy 2.b/2.c compliance: forbid Appearance To XML exports on Second Life.
+    if (LLGridManager::getInstance()->isInSecondLife())
+    {
+        return false;
+    }
+
+    if (!isSelf() || LFSimFeatureHandler::instance().exportPolicy() != EXPORT_ALLOWED)
+    {
+        return false;
+    }
+
+    // Require creator & owner rights on all currently worn wearables and attachments.
+    uuid_vec_t wearable_ids;
+    gAgentWearables.getWearableItemIDs(wearable_ids);
+    for (const LLUUID& item_id : wearable_ids)
+    {
+        const LLInventoryItem* item = item_id.notNull() ? gInventory.getItem(item_id) : nullptr;
+        if (!item
+            || item->getPermissions().getCreator() != gAgentID
+            || item->getPermissions().getOwner() != gAgentID)
+        {
+            return false;
+        }
+    }
+
+    for (const auto& [attachment_point_id, attachment] : mAttachmentPoints)
+    {
+        if (!attachment)
+        {
+            continue;
+        }
+        for (const auto& attached_object : attachment->mAttachedObjects)
+        {
+            if (attached_object.isNull() || attached_object->isDead())
+            {
+                continue;
+            }
+            if (!attached_object->permYouOwner())
+            {
+                return false;
+            }
+            const LLUUID& att_item_id = attached_object->getAttachmentItemID();
+            const LLInventoryItem* att_item = att_item_id.notNull() ? gInventory.getItem(att_item_id) : nullptr;
+            if (!att_item
+                || att_item->getPermissions().getCreator() != gAgentID
+                || att_item->getPermissions().getOwner() != gAgentID)
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 void LLVOAvatar::dumpArchetypeXML(const std::string& prefix, bool group_by_wearables )
 {
+    if (!canDumpArchetypeXML())
+    {
+        LLNotificationsUtil::add("ExportFailed");
+        return;
+    }
     std::string outprefix(prefix);
     if (outprefix.empty())
     {
@@ -11719,6 +11788,11 @@ void LLVOAvatar::dumpArchetypeXML(const std::string& prefix, bool group_by_weara
 
 void LLVOAvatar::dumpArchetypeXMLCallback(const std::vector<std::string>& filenames, bool group_by_wearables)
 {
+    if (filenames.empty() || !canDumpArchetypeXML())
+    {
+        LLNotificationsUtil::add("ExportFailed");
+        return;
+    }
 // </FS:CR>
     LLAPRFile outfile;
     LLWearableType *wr_inst = LLWearableType::getInstance();
@@ -11860,8 +11934,9 @@ void LLVOAvatar::dumpArchetypeXMLCallback(const std::vector<std::string>& filena
                 S32 num_pos_overrides;
                 std::set<LLVector3> distinct_pos_overrides;
                 pJoint->getAllAttachmentPosOverrides(num_pos_overrides, distinct_pos_overrides);
+                const std::string safe_mesh_id = agent_is_godlike ? mesh_id.asString() : LLUUID::null.asString();
                 apr_file_printf( file, "\t\t<joint_offset name=\"%s\" position=\"%f %f %f\" mesh_id=\"%s\" count=\"%d\" distinct=\"%d\"/>\n",
-                                 pJoint->getName().c_str(), pos[0], pos[1], pos[2], mesh_id.asString().c_str(),
+                                 pJoint->getName().c_str(), pos[0], pos[1], pos[2], safe_mesh_id.c_str(),
                                  num_pos_overrides, (S32) distinct_pos_overrides.size());
             }
         }
@@ -11879,8 +11954,9 @@ void LLVOAvatar::dumpArchetypeXMLCallback(const std::vector<std::string>& filena
                 S32 num_scale_overrides;
                 std::set<LLVector3> distinct_scale_overrides;
                 pJoint->getAllAttachmentPosOverrides(num_scale_overrides, distinct_scale_overrides);
+                const std::string safe_mesh_id = agent_is_godlike ? mesh_id.asString() : LLUUID::null.asString();
                 apr_file_printf( file, "\t\t<joint_scale name=\"%s\" scale=\"%f %f %f\" mesh_id=\"%s\" count=\"%d\" distinct=\"%d\"/>\n",
-                                 pJoint->getName().c_str(), scale[0], scale[1], scale[2], mesh_id.asString().c_str(),
+                                 pJoint->getName().c_str(), scale[0], scale[1], scale[2], safe_mesh_id.c_str(),
                                  num_scale_overrides, (S32) distinct_scale_overrides.size());
             }
         }
@@ -11888,8 +11964,9 @@ void LLVOAvatar::dumpArchetypeXMLCallback(const std::vector<std::string>& filena
         LLUUID mesh_id;
         if (hasPelvisFixup(pelvis_fixup, mesh_id))
         {
+            const std::string safe_mesh_id = agent_is_godlike ? mesh_id.asString() : LLUUID::null.asString();
             apr_file_printf( file, "\t\t<pelvis_fixup z=\"%f\" mesh_id=\"%s\"/>\n",
-                             pelvis_fixup, mesh_id.asString().c_str());
+                             pelvis_fixup, safe_mesh_id.c_str());
         }
 
         LLVector3 rp = getRootJoint()->getWorldPosition();

@@ -1342,6 +1342,7 @@ private:
     //--------------------------------------------------------------------
 public:
     void                getSortedJointNames(S32 joint_type, std::vector<std::string>& result) const;
+    bool                canDumpArchetypeXML() const;
     void                dumpArchetypeXML(const std::string& prefix, bool group_by_wearables = false);
     void                dumpArchetypeXMLCallback(const std::vector<std::string>& filenames, bool group_by_wearables); // <FS:Ansariel> Threaded filepickers
     void                dumpAppearanceMsgParams( const std::string& dump_prefix,

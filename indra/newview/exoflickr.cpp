@@ -26,6 +26,7 @@
 #include "llxmltree.h"
 #include "llsdserialize.h"
 #include "llviewercontrol.h"
+#include "wolfsecretstore.h"
 #include "llbase64.h"
 #include "llcorehttputil.h"
 #include "llsdjson.h"
@@ -163,7 +164,7 @@ void exoFlickr::signRequest(LLSD& params, std::string method, std::string url)
 {
     // Oauth junk
     params["oauth_consumer_key"] = EXO_FLICKR_API_KEY;
-    std::string oauth_token = gSavedPerAccountSettings.getString("ExodusFlickrToken");
+    std::string oauth_token = WolfSecretStore::getFlickrToken();
     if(oauth_token.length())
     {
        params["oauth_token"] = oauth_token;
@@ -266,7 +267,7 @@ std::string exoFlickr::getSignatureForCall(const LLSD& parameters, std::string u
 
     unsigned char data[EVP_MAX_MD_SIZE];
     unsigned int length;
-    std::string key = std::string(EXO_FLICKR_API_SECRET) + "&" + gSavedPerAccountSettings.getString("ExodusFlickrTokenSecret");
+    std::string key = std::string(EXO_FLICKR_API_SECRET) + "&" + WolfSecretStore::getFlickrTokenSecret();
 
     std::string to_hash = q.str();
     HMAC(EVP_sha1(), (void*)key.c_str(), static_cast<int>(key.length()), (unsigned char*)to_hash.c_str(), to_hash.length(), data, &length);

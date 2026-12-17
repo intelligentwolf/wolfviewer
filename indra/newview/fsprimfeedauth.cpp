@@ -66,6 +66,7 @@
 #include "fscommon.h"
 #include "fsprimfeedauth.h"
 #include "fsprimfeedconnect.h"
+#include "wolfsecretstore.h"
 #include "wolfslcompliance.h"
 #include "llimview.h"
 #include "llnotificationsutil.h"
@@ -135,10 +136,15 @@ void FSPrimfeedAuth::initiateAuthRequest()
     FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_CONNECTING);
 }
 
+bool FSPrimfeedAuth::isAuthorized()
+{
+    return !WolfSecretStore::getPrimfeedOAuthToken().empty();
+}
+
 void FSPrimfeedAuth::resetAuthStatus()
 {
     sPrimfeedAuth.reset();
-    gSavedPerAccountSettings.setString("FSPrimfeedOAuthToken", "");
+    WolfSecretStore::setPrimfeedOAuthToken("");
     gSavedPerAccountSettings.setString("FSPrimfeedProfileLink", "");
     gSavedPerAccountSettings.setString("FSPrimfeedPlan", "");
     gSavedPerAccountSettings.setString("FSPrimfeedUsername", "");
@@ -207,7 +213,7 @@ std::shared_ptr<FSPrimfeedAuth> FSPrimfeedAuth::create(authorized_callback_t cal
     FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_CONNECTING);
 
     // If no token stored, begin the login request; otherwise check user status.
-    auth->mOauthToken = gSavedPerAccountSettings.getString("FSPrimfeedOAuthToken");
+    auth->mOauthToken = WolfSecretStore::getPrimfeedOAuthToken();
     if (auth->mOauthToken.empty())
     {
         auth->beginLoginRequest();
@@ -335,7 +341,7 @@ void FSPrimfeedAuth::onChatMessage(const LLSD& message)
     if (msg.find(std::string(oauth_msg_prefix)) == 0)
     {
         std::string_view oauth_token(msg.data() + oauth_msg_prefix.size(), msg.size() - oauth_msg_prefix.size());
-        LL_DEBUGS("Primfeed") << "Received OAuth token: " << msg << "extracted:<" << oauth_token << ">" << LL_ENDL;
+        LL_DEBUGS("Primfeed") << "Received Primfeed OAuth token." << LL_ENDL;
         onOauthTokenReceived(oauth_token);
     }
 }
@@ -370,15 +376,8 @@ void FSPrimfeedAuth::validateRequest()
     LLCore::HttpOptions::ptr_t options = std::make_shared<LLCore::HttpOptions>();
     options->setWantHeaders(true);
     options->setRetries(0);
-    options->setTimeout(PRIMFEED_CONNECT_TIMEOUT); 
+    options->setTimeout(PRIMFEED_CONNECT_TIMEOUT);
 
-    // print out pHeader for debuging using iterating over pHeader and using LL_DEBUGS
-    const auto end(pHeader->end());
-    for (auto it(pHeader->begin()); end != it; ++it)
-    {
-        LL_DEBUGS("Primfeed") << "Header: " << it->first << " = " << it->second << LL_ENDL;
-    }
-    
     auto self = shared_from_this();
     try
     {
@@ -480,7 +479,7 @@ void FSPrimfeedAuth::gotUserStatus(bool success, const LLSD &response) const
     LL_INFOS("Primfeed") << "User status: " << response << "(" << success << ")" << LL_ENDL;
     if (success && response.has("plan") && response.has("username") && response.has("link"))
     {
-        gSavedPerAccountSettings.setString("FSPrimfeedOAuthToken", mOauthToken);
+        WolfSecretStore::setPrimfeedOAuthToken(mOauthToken);
         gSavedPerAccountSettings.setString("FSPrimfeedPlan", response["plan"].asString());
         gSavedPerAccountSettings.setString("FSPrimfeedProfileLink", response["link"].asString());
         gSavedPerAccountSettings.setString("FSPrimfeedUsername", response["username"].asString());

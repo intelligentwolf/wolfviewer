@@ -96,6 +96,7 @@
 // [/SL:KB]
 #include "llcompilequeue.h"
 #include "llconsole.h"
+#include "llcontrolavatar.h"
 #include "lldebugview.h"
 #include "lldiskcache.h"
 #include "llenvironment.h"
@@ -2396,23 +2397,40 @@ class LLAdvancedEnableAppearanceToXML : public view_listener_t
     bool handleEvent(const LLSD& userdata)
     {
         LLViewerObject *obj = LLSelectMgr::getInstance()->getSelection()->getPrimaryObject();
+        LLVOAvatar* avatar = nullptr;
         if (obj && obj->isAnimatedObject() && obj->getControlAvatar())
         {
-            return gSavedSettings.getBOOL("DebugAnimatedObjects");
+            if (!gSavedSettings.getBOOL("DebugAnimatedObjects"))
+            {
+                return false;
+            }
+            avatar = obj->getControlAvatar();
         }
         else if (obj && obj->isAttachment() && obj->getAvatar())
         {
-            return gSavedSettings.getBOOL("DebugAvatarAppearanceMessage");
+            if (!gSavedSettings.getBOOL("DebugAvatarAppearanceMessage"))
+            {
+                return false;
+            }
+            avatar = obj->getAvatar();
         }
         else if (obj && obj->isAvatar())
         {
-            // This has to be a non-control avatar, because control avs are invisible and unclickable.
-            return gSavedSettings.getBOOL("DebugAvatarAppearanceMessage");
+            if (!gSavedSettings.getBOOL("DebugAvatarAppearanceMessage"))
+            {
+                return false;
+            }
+            avatar = obj->asAvatar();
         }
-        else
+        else if (!obj)
         {
-            return false;
+            if (!gSavedSettings.getBOOL("DebugAvatarAppearanceMessage"))
+            {
+                return false;
+            }
+            avatar = gAgentAvatarp;
         }
+        return avatar && avatar->canDumpArchetypeXML();
     }
 };
 
@@ -2430,12 +2448,6 @@ class LLAdvancedAppearanceToXML : public view_listener_t
             }
             else
             {
-                // If there is a selection, find the associated
-                // avatar. Normally there's only one obvious choice. But
-                // what should be returned if the object is in an attached
-                // animated object? getAvatar() will give the skeleton of
-                // the animated object. getAvatarAncestor() will give the
-                // actual human-driven avatar.
                 avatar = obj->getAvatar();
             }
         }
@@ -2444,9 +2456,13 @@ class LLAdvancedAppearanceToXML : public view_listener_t
             // If no selection, use the self avatar.
             avatar = gAgentAvatarp;
         }
-        if (avatar)
+        if (avatar && avatar->canDumpArchetypeXML())
         {
             avatar->dumpArchetypeXML(LLStringUtil::null);
+        }
+        else if (avatar)
+        {
+            LLNotificationsUtil::add("ExportFailed");
         }
         return true;
     }

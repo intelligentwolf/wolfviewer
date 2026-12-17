@@ -966,9 +966,16 @@ std::string ownStatusText()
                     ? llformat("Sync paused (%d message(s) still stored on server until expiry or wipe).", sOwnCount)
                     : "Sync disabled for this account.";
             }
-            return (sOwnCount >= 0)
+            const bool local_saving_on = gSavedPerAccountSettings.getS32("KeepConversationLogTranscripts") > 0
+                || gSavedPerAccountSettings.getBOOL("LogInstantMessages");
+            std::string status = (sOwnCount >= 0)
                 ? llformat("Active: 14-day encrypted backup (%d message(s) stored on server).", sOwnCount)
                 : "Active: 14-day encrypted backup enabled.";
+            if (!local_saving_on)
+            {
+                status += " (Enable local transcripts above to save synced history to disk.)";
+            }
+            return status;
     }
     return std::string();
 }

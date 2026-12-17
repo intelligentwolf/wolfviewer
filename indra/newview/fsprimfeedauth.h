@@ -60,7 +60,7 @@ public:
     // Check the user status.
     void checkUserStatus();
     static bool isPendingAuth(){ return (sPrimfeedAuth != nullptr); }
-    static bool isAuthorized(){ return (!gSavedPerAccountSettings.getString("FSPrimfeedOAuthToken").empty()); }
+    static bool isAuthorized();
     static void initiateAuthRequest();
     static void resetAuthStatus();
     

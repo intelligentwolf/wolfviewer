@@ -605,9 +605,17 @@ LLUICtrl* LLFlickrPhotoPanel::getRefreshBtn()
 // <FS:Ansariel> Exodus' flickr upload
 void LLFlickrPhotoPanel::onOpen(const LLSD& key)
 {
-    // Reauthorise if necessary.
-    LLFlickrConnect::instance().setConnectionState(LLFlickrConnect::FLICKR_CONNECTION_IN_PROGRESS);
-    new exoFlickrAuth(boost::bind(&LLFlickrPhotoPanel::flickrAuthResponse, this, _1, _2));
+    // Reauthorise only if tokens already exist; wait for explicit Connect otherwise.
+    if (!gSavedPerAccountSettings.getString("ExodusFlickrToken").empty() &&
+        !gSavedPerAccountSettings.getString("ExodusFlickrTokenSecret").empty())
+    {
+        LLFlickrConnect::instance().setConnectionState(LLFlickrConnect::FLICKR_CONNECTION_IN_PROGRESS);
+        new exoFlickrAuth(boost::bind(&LLFlickrPhotoPanel::flickrAuthResponse, this, _1, _2));
+    }
+    else
+    {
+        LLFlickrConnect::instance().setConnectionState(LLFlickrConnect::FLICKR_NOT_CONNECTED);
+    }
 }
 
 void LLFlickrPhotoPanel::uploadCallback(bool success, const LLSD& response)

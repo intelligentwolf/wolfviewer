@@ -50,6 +50,7 @@
 #include "llviewercontrol.h" // <FS:PP> For user-defined default save format for textures
 #include "llviewerinventory.h"
 #include "llviewermenufile.h" // LLFilePickerReplyThread
+#include "llviewernetwork.h"
 #include "llviewertexture.h"
 #include "llviewertexturelist.h"
 #include "lluictrlfactory.h"
@@ -413,6 +414,9 @@ void LLPreviewTexture::saveAs(uuid_vec_t remaining_ids)
 void LLPreviewTexture::saveAs(EFileformatType format, uuid_vec_t remaining_ids)
 // </FS:Ansariel>
 {
+    if (!canSaveAs())
+        return;
+
     if (mLoadingFullImage)
         return;
 
@@ -474,6 +478,9 @@ void LLPreviewTexture::saveTextureToFile(const std::vector<std::string>& filenam
 
 void LLPreviewTexture::saveMultipleToFile(const std::string& file_name)
 {
+    if (!canSaveAs())
+        return;
+
     std::string texture_location(gSavedSettings.getString("TextureSaveLocation"));
     std::string texture_name = LLDir::getScrubbedFileName(file_name.empty() ? getItem()->getName() : file_name);
 
@@ -822,6 +829,8 @@ void LLPreviewTexture::updateDimensions()
 
         // Move dimensions panel into correct position depending
         // if any of the buttons is shown
+        getChildView("save_tex_btn")->setEnabled(canSaveAs());
+        getChildView("save_tex_btn")->setVisible(canSaveAs());
         LLView* button_panel = getChildView("button_panel");
         LLView* dimensions_panel = getChildView("dimensions_panel");
         dimensions_panel->setVisible(true);
@@ -939,10 +948,7 @@ void LLPreviewTexture::updateDimensions()
                 childSetValue("upload_time", LLSD( date_time ) );
             }
 
-            if (mIsFullPerm)
-            {
-                childSetValue("uuid", LLSD( mImageID.asString() ));
-            }
+            childSetValue("uuid", LLSD(mIsFullPerm ? mImageID.asString() : std::string()));
 
             LLView* uploader_view = getChildView("uploader");
             LLView* uploadtime_view = getChildView("upload_time");
@@ -950,14 +956,16 @@ void LLPreviewTexture::updateDimensions()
 
             uploader_view->setVisible(true);
             uploadtime_view->setVisible(true);
-            uuid_view->setVisible(true);
+            uuid_view->setVisible(mIsFullPerm);
             getChildView("openprofile")->setVisible(true);
-            getChildView("copyuuid")->setVisible(true);
+            getChildView("copyuuid")->setVisible(mIsFullPerm);
+            getChildView("copyuuid")->setEnabled(mIsFullPerm);
             getChildView("uploader_label")->setVisible(true);
             getChildView("upload_time_label")->setVisible(true);
-            getChildView("uuid_label")->setVisible(true);
+            getChildView("uuid_label")->setVisible(mIsFullPerm);
 
-            additional_height = uploader_view->getRect().getHeight() + uploadtime_view->getRect().getHeight() + uuid_view->getRect().getHeight() + 3 * PREVIEW_VPAD;
+            additional_height = uploader_view->getRect().getHeight() + uploadtime_view->getRect().getHeight()
+                + (mIsFullPerm ? (uuid_view->getRect().getHeight() + PREVIEW_VPAD) : 0) + 2 * PREVIEW_VPAD;
         }
         // </FS:Techwolf Lupindo>
 
@@ -1034,6 +1042,9 @@ void LLPreviewTexture::onButtonClickProfile()
 
 void LLPreviewTexture::onButtonClickUUID()
 {
+    if (!mIsFullPerm)
+        return;
+
     std::string uuid = mImageID.asString();
     LLClipboard::instance().copyToClipboard(utf8str_to_wstring(uuid), 0, static_cast<S32>(uuid.size()));
 }
@@ -1229,19 +1240,55 @@ void LLPreviewTexture::updateImageID()
     }
     else // not an item, assume it's an asset id
     {
+        const bool on_sl = LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife();
         mImageID = mItemUUID;
         mShowKeepDiscard = false;
         mCopyToInv = true;
-        mIsCopyable = true;
-        mIsFullPerm = true;
+        mIsCopyable = !on_sl;
+        mIsFullPerm = !on_sl;
     }
 
+}
+
+void LLPreviewTexture::syncPermissionControls()
+{
+    const bool can_save = canSaveAs();
+    if (LLView* save_btn = findChildView("save_tex_btn"))
+    {
+        save_btn->setEnabled(can_save);
+        save_btn->setVisible(can_save);
+    }
+    if (LLView* copy_uuid_btn = findChildView("copyuuid"))
+    {
+        copy_uuid_btn->setEnabled(mIsFullPerm);
+        copy_uuid_btn->setVisible(mIsFullPerm);
+    }
+    if (findChild<LLLineEditor>("uuid"))
+    {
+        childSetValue("uuid", LLSD(mIsFullPerm ? mImageID.asString() : std::string()));
+        if (LLView* uuid_view = findChildView("uuid"))
+        {
+            uuid_view->setVisible(mIsFullPerm);
+        }
+        if (LLView* uuid_label = findChildView("uuid_label"))
+        {
+            uuid_label->setVisible(mIsFullPerm);
+        }
+    }
+    if (LLView* keep_btn = findChildView("Keep"))
+    {
+        if (mCopyToInv || mObjectUUID.notNull())
+        {
+            keep_btn->setEnabled(mIsCopyable);
+        }
+    }
 }
 
 void LLPreviewTexture::setAuxItem(const LLInventoryItem* item)
 {
     LLPreview::setAuxItem(item);
     updateImageID();
+    syncPermissionControls();
     mUpdateDimensions = true;
 }
 
@@ -1262,6 +1309,7 @@ void LLPreviewTexture::setObjectID(const LLUUID& object_id)
         mAssetStatus = PREVIEW_ASSET_UNLOADED;
         loadAsset();
     }
+    syncPermissionControls();
     refreshFromItem();
 }
 

@@ -63,6 +63,7 @@
 #include "fsexportperms.h"
 
 #include "llfloaterreg.h"
+#include "llgltfmaterial.h"
 #include "llappviewer.h"
 #include "fscommon.h"
 
@@ -502,34 +503,54 @@ void FSFloaterObjectExport::addPrim(LLViewerObject* object, bool root)
         for(U8 i = 0; i < texture_count; ++i)
         {
             LLTextureEntry *checkTE = object->getTE(i);
+            LLSD te_llsd = checkTE->asLLSD();
             LL_DEBUGS("export") << "Checking texture number " << (S32)i
                 << ", ID " << checkTE->getID() << LL_ENDL;
             if (FSCommon::isDefaultTexture(checkTE->getID()))   // <FS:CR> Check against default textures
             {
                 LL_DEBUGS("export") << "...is a default texture." << LL_ENDL;
-                prim["texture"].append(checkTE->asLLSD());
             }
             else if (exportTexture(checkTE->getID()))
             {
                 LL_DEBUGS("export") << "...export check passed." << LL_ENDL;
-                prim["texture"].append(checkTE->asLLSD());
             }
             else
             {
                 LL_DEBUGS("export") << "...export check failed." << LL_ENDL;
-                checkTE->setID(LL_DEFAULT_WOOD_UUID); // TODO: use user option of default texture.
-                prim["texture"].append(checkTE->asLLSD());
+                te_llsd["imageid"] = LL_DEFAULT_WOOD_UUID;
             }
+
+            if (const LLGLTFMaterial* gltf_mat = checkTE->getGLTFMaterialOverride())
+            {
+                bool gltf_exportable = true;
+                for (const LLUUID& gltf_tex_id : gltf_mat->mTextureId)
+                {
+                    if (gltf_tex_id.notNull()
+                        && gltf_tex_id != LLGLTFMaterial::GLTF_OVERRIDE_NULL_UUID
+                        && !FSCommon::isDefaultTexture(gltf_tex_id)
+                        && !exportTexture(gltf_tex_id))
+                    {
+                        gltf_exportable = false;
+                        break;
+                    }
+                }
+                if (!gltf_exportable)
+                {
+                    te_llsd.erase("gltf_override");
+                }
+            }
+            prim["texture"].append(te_llsd);
 
             // [FS:CR] Materials support
             if (checkTE->getMaterialParams().notNull())
             {
                 LL_DEBUGS("export") << "found materials. Checking permissions..." << LL_ENDL;
                 LLSD params = checkTE->getMaterialParams().get()->asLLSD();
-                /// *TODO: Feeling lazy so I made it check both. This is incorrect and needs to be expanded
-                /// to retain exportable textures not just failing both when one is non-exportable (or unset).
-                if (exportTexture(params["NormMap"].asUUID()) &&
-                    exportTexture(params["SpecMap"].asUUID()))
+                const LLUUID norm_id = params["NormMap"].asUUID();
+                const LLUUID spec_id = params["SpecMap"].asUUID();
+                const bool norm_ok = norm_id.isNull() || FSCommon::isDefaultTexture(norm_id) || exportTexture(norm_id);
+                const bool spec_ok = spec_id.isNull() || FSCommon::isDefaultTexture(spec_id) || exportTexture(spec_id);
+                if (norm_ok && spec_ok)
                 {
                     LL_DEBUGS("export") << "...passed check." << LL_ENDL;
                     prim["materials"].append(params);

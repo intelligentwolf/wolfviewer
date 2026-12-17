@@ -552,8 +552,15 @@ LLButton* FSPrimfeedPhotoPanel::getRefreshBtn()
 
 void FSPrimfeedPhotoPanel::onOpen(const LLSD& key)
 {
-    // Reauthorise if necessary.
-    FSPrimfeedAuth::initiateAuthRequest();
+    // Reauthorise if already connected; never initiate an unsolicited login request before user clicks Connect.
+    if (FSPrimfeedAuth::isAuthorized())
+    {
+        FSPrimfeedAuth::initiateAuthRequest();
+    }
+    else
+    {
+        FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+    }
     onPrimfeedConnectStateChange(LLSD());
 }
 

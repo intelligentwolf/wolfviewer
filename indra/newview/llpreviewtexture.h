@@ -128,6 +128,7 @@ protected:
 private:
     void                updateImageID(); // set what image is being uploaded.
     void                updateDimensions();
+    void                syncPermissionControls();
     LLUUID              mImageID;
     LLPointer<LLViewerFetchedTexture>       mImage;
     S32                 mImageOldBoostLevel;

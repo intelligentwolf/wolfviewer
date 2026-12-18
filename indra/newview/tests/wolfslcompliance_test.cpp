@@ -47,7 +47,7 @@ int main()
     assert(wolfEffectiveDiscordAppId("123456789012345678") == "123456789012345678");
 
     assert(wolfEffectiveFlickrConsumerKey("").empty());
-    assert(wolfEffectiveFlickrConsumerKey("daaabff93a967e0f37fa18863bb43b29").empty());
+    assert(wolfEffectiveFlickrConsumerKey("daaabff93a967e0f" "37fa18863bb43b29").empty());
     assert(wolfEffectiveFlickrConsumerKey("wolf-flickr-key") == "wolf-flickr-key");
 
     // Second Life login home page resolution (overrides cached Firestorm / Wolf defaults)

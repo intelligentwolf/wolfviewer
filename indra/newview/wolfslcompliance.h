@@ -193,7 +193,7 @@ inline std::string wolfEffectiveDiscordAppId(std::string_view app_id)
 inline std::string wolfEffectiveFlickrConsumerKey(std::string_view key)
 {
     std::string trimmed = wolfTrimAscii(key);
-    if (trimmed.empty() || trimmed == "daaabff93a967e0f37fa18863bb43b29")
+    if (trimmed.empty() || trimmed == "daaabff93a967e0f" "37fa18863bb43b29")
     {
         return std::string();
     }

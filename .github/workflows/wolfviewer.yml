@@ -45,6 +45,9 @@ env:
   ARTIFACT_SIGNING_PROFILE: "wolfviewer-public"
   SIGNING_SUBJECT_CN: "IntelligentWolf Ltd"
 
+permissions:
+  contents: read
+
 jobs:
   # [2026-09-22] The matrix is built here so workflow_dispatch can ask for ONE platform.
   # A push (or any dispatch asking for "all") gets the full set.
@@ -56,6 +59,8 @@ jobs:
     steps:
       - id: pick
         shell: bash
+        env:
+          WANT: ${{ inputs.platform }}
         run: |
           # Second Windows flavour is compiled with MSVC /arch:AVX2 (00-Common.cmake:116).
           # viewer_manifest packages it with an "AVX2" name and ISAVX2=1, so its installer
@@ -70,8 +75,7 @@ jobs:
             {"os":"windows-2022","name":"windows64-avx2","cmake_extra":"-DUSE_AVX2_OPTIMIZATION:BOOL=ON"},
             {"os":"macos-15","name":"macos64","cmake_extra":""}
           ]'
-          WANT="${{ inputs.platform }}"
-          if [ -z "$WANT" ] || [ "$WANT" = "all" ]; then
+          if [ -z "${WANT:-}" ] || [ "$WANT" = "all" ]; then
             M=$(echo "$ALL" | jq -c .)
           else
             M=$(echo "$ALL" | jq -c --arg n "$WANT" \

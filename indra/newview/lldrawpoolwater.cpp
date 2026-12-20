@@ -317,24 +317,41 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
 
     F32 blend_factor = (F32)pwater->getBlendFactor();
 
+    auto bind_fallback_2d = [](LLGLSLShader* sh, S32 param)
+    {
+        const S32 ch = sh->enableTexture(param);
+        if (ch > -1)
+        {
+            gGL.getTexUnit(ch)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+        }
+    };
+
     if (tex_a && (!tex_b || (tex_a == tex_b)))
     {
         tex_a->setFilteringOption(filter_mode);
         shader->bindTexture(LLViewerShaderMgr::BUMP_MAP, tex_a);
+        shader->bindTexture(LLViewerShaderMgr::BUMP_MAP2, tex_a);
         blend_factor = 0; // only one tex provided, no blending
     }
     else if (tex_b && !tex_a)
     {
         tex_b->setFilteringOption(filter_mode);
         shader->bindTexture(LLViewerShaderMgr::BUMP_MAP, tex_b);
+        shader->bindTexture(LLViewerShaderMgr::BUMP_MAP2, tex_b);
         blend_factor = 0; // only one tex provided, no blending
     }
-    else if (tex_b != tex_a)
+    else if (tex_a && tex_b && tex_b != tex_a)
     {
         tex_a->setFilteringOption(filter_mode);
         tex_b->setFilteringOption(filter_mode);
         shader->bindTexture(LLViewerShaderMgr::BUMP_MAP, tex_a);
         shader->bindTexture(LLViewerShaderMgr::BUMP_MAP2, tex_b);
+    }
+    else
+    {
+        bind_fallback_2d(shader, LLViewerShaderMgr::BUMP_MAP);
+        bind_fallback_2d(shader, LLViewerShaderMgr::BUMP_MAP2);
+        blend_factor = 0;
     }
 
     shader->bindTexture(LLShaderMgr::WATER_EXCLUSIONTEX, &gPipeline.mWaterExclusionMask);
@@ -543,6 +560,10 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
         }
         else
         {
+            bind_fallback_2d(shader, LLShaderMgr::WOLF_FFT_DISP0);
+            bind_fallback_2d(shader, LLShaderMgr::WOLF_FFT_DERIV0);
+            bind_fallback_2d(shader, LLShaderMgr::WOLF_FFT_DISP1);
+            bind_fallback_2d(shader, LLShaderMgr::WOLF_FFT_DERIV1);
             shader->uniform1f(s_fft_ready, 0.f);
         }
         WolfWakeField& wake = WolfWakeField::instance();
@@ -552,6 +573,10 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
             // <WolfViewer 2026-10-06> the field's window (at most 512 m, about the camera)
             shader->uniform2f(s_wake_region_size, wake.getFieldSize(), wake.getFieldSize());
             shader->uniform2f(s_wake_origin, wake.getFieldOriginX(), wake.getFieldOriginY());
+        }
+        else
+        {
+            bind_fallback_2d(shader, LLShaderMgr::WOLF_WAKE_SAMPLER);
         }
         shader->uniform1f(s_wake_strength, llclamp((F32)wake_strength, 0.f, WolfWakeField::MAX_STRENGTH));
     }
@@ -568,15 +593,18 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
         static LLStaticHashedString s_clear_misc("wolfClearMisc");
         const WolfWaterClearance& clear = WolfWaterClearance::instance();
         const S32 unit = shader->mActiveTextureChannels;
-        const bool ready = clear.isReady() && clear.texture() && unit < (S32)LL_NUM_TEXTURE_LAYERS
-                        && shader->getUniformLocation(s_clear_field) >= 0;
+        const bool has_slot = unit < (S32)LL_NUM_TEXTURE_LAYERS && shader->getUniformLocation(s_clear_field) >= 0;
+        const bool ready = has_slot && clear.isReady() && clear.texture();
         // The cap levels, then [OPEN SEA SHORES 2026-10-26] the terrain blocks waterF.glsl holds the land with.
         constexpr S32 BLOCKS = WolfWaterClearance::LEVELS + WolfWaterClearance::TBLOCKS;
         F32 levels[BLOCKS * 4] = {};
-        if (ready)
+        if (has_slot)
         {
             shader->uniform1i(s_clear_field, unit);
-            gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, clear.texture());
+            gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, ready ? clear.texture() : LLTexUnit::sWhiteTexture);
+        }
+        if (ready)
+        {
             for (S32 k = 0; k < WolfWaterClearance::LEVELS; ++k)
             {
                 const LLVector2 o = clear.levelOriginAgent(k);
@@ -608,13 +636,16 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
         static LLStaticHashedString s_sun_terrain_misc("wolfSunTerrainMisc");
         const WolfSunTerrain& st = WolfSunTerrain::instance();
         const S32 unit = shader->mActiveTextureChannels + 1;
-        const bool ready = st.isReady() && st.texture() && unit < (S32)LL_NUM_TEXTURE_LAYERS
-                        && shader->getUniformLocation(s_sun_terrain) >= 0;
+        const bool has_slot = unit < (S32)LL_NUM_TEXTURE_LAYERS && shader->getUniformLocation(s_sun_terrain) >= 0;
+        const bool ready = has_slot && st.isReady() && st.texture();
         F32 blocks[WolfSunTerrain::BLOCKS * 4] = {};
-        if (ready)
+        if (has_slot)
         {
             shader->uniform1i(s_sun_terrain, unit);
-            gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, st.texture());
+            gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, ready ? st.texture() : LLTexUnit::sWhiteTexture);
+        }
+        if (ready)
+        {
             for (S32 b = 0; b < WolfSunTerrain::BLOCKS; ++b)
             {
                 if (!st.blockReady(b))
@@ -888,13 +919,24 @@ void LLDrawPoolWater::pushWaterPlanes(int pass)
                 cur_shader->uniform1f(s_surf_path_k0, efld->mSurfK0);
                 // [WAVES 2026-09-07] zone energy, same span as the exposure field.
                 ch = cur_shader->enableTexture(LLShaderMgr::WOLF_ZONE_FIELD);
-                if (ch > -1 && efld->mZoneTex) gGL.getTexUnit(ch)->bindManual(LLTexUnit::TT_TEXTURE, efld->mZoneTex);
+                if (ch > -1) gGL.getTexUnit(ch)->bindManual(LLTexUnit::TT_TEXTURE, efld->mZoneTex ? efld->mZoneTex : LLTexUnit::sWhiteTexture);
                 cur_shader->uniform2f(s_zone_origin, efld->mZoneX0, efld->mZoneY0);
                 cur_shader->uniform2f(s_zone_size, efld->mZoneSX, efld->mZoneSY);
                 cur_shader->uniform1f(s_zone_ready, efld->mZoneTex ? 1.f : 0.f);
             }
             else
             {
+                auto bind_fallback_2d = [](LLGLSLShader* sh, S32 param)
+                {
+                    const S32 ch = sh->enableTexture(param);
+                    if (ch > -1)
+                    {
+                        gGL.getTexUnit(ch)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+                    }
+                };
+                bind_fallback_2d(cur_shader, LLShaderMgr::WOLF_DEPTH_FIELD);
+                bind_fallback_2d(cur_shader, LLShaderMgr::WOLF_EXPOSURE_FIELD);
+                bind_fallback_2d(cur_shader, LLShaderMgr::WOLF_ZONE_FIELD);
                 cur_shader->uniform1f(s_depth_ready, 0.f);
                 cur_shader->uniform1f(s_expo_ready, 0.f);
                 cur_shader->uniform1f(s_zone_ready, 0.f);

@@ -279,6 +279,17 @@ const F32 ALPHA_BLEND_CUTOFF = 0.598f;
 const F32 DEFERRED_LIGHT_FALLOFF = 0.5f;
 const U32 DEFERRED_VB_MASK = LLVertexBuffer::MAP_VERTEX | LLVertexBuffer::MAP_TEXCOORD0 | LLVertexBuffer::MAP_TEXCOORD1;
 
+static LLPointer<LLCubeMapArray> sDummyCubeMapArray;
+static LLCubeMapArray* get_dummy_cubemap_array()
+{
+    if (sDummyCubeMapArray.isNull())
+    {
+        sDummyCubeMapArray = new LLCubeMapArray();
+        sDummyCubeMapArray->allocate(1, 4, 1, false, false);
+    }
+    return sDummyCubeMapArray.get();
+}
+
 extern S32 gBoxFrame;
 extern bool gDisplaySwapBuffers;
 extern bool gDebugGL;
@@ -874,6 +885,7 @@ void LLPipeline::cleanup()
 
     mReflectionMapManager.cleanup();
     mHeroProbeManager.cleanup();
+    sDummyCubeMapArray = nullptr;
 }
 
 //============================================================================
@@ -1483,6 +1495,7 @@ void LLPipeline::releaseGLBuffers()
     }
 
     mHeroProbeManager.cleanup(); // release hero probes
+    sDummyCubeMapArray = nullptr;
 
     releaseScreenBuffers();
 
@@ -5412,6 +5425,7 @@ void LLPipeline::renderPhysicsDisplay()
         }
     }
     gGL.setLineWidth(1.f);
+    WolfVkState::polygonOffset(0.f, 0.f);
     gDebugProgram.unbind();
 
 }
@@ -8904,7 +8918,32 @@ void LLPipeline::copyScreenSpaceReflections(LLRenderTarget* src, LLRenderTarget*
 void LLPipeline::generateGlow(LLRenderTarget* src)
 {
     LL_PROFILE_GPU_ZONE("glow generate");
-    if (sRenderGlow)
+    const bool shaders_ok = gGlowExtractProgram.isComplete() && gGlowProgram.isComplete() && gGlowCombineProgram.isComplete();
+    const bool targets_ok = mGlow[0].isComplete() && mGlow[1].isComplete() && mGlow[2].isComplete();
+    const bool run_glow = sRenderGlow && RenderGlowIterations > 0 && shaders_ok && targets_ok && src && src->isComplete();
+
+    static bool sWarnedIncompleteGlow = false;
+    if (sRenderGlow && RenderGlowIterations > 0 && (!shaders_ok || !targets_ok))
+    {
+        if (!sWarnedIncompleteGlow)
+        {
+            sWarnedIncompleteGlow = true;
+            LL_WARNS("ShaderLoading") << "Skipping glow pass with RenderGlow enabled: shaders_ok=" << shaders_ok
+                                      << " (extract=" << gGlowExtractProgram.isComplete()
+                                      << " blur=" << gGlowProgram.isComplete()
+                                      << " combine=" << gGlowCombineProgram.isComplete()
+                                      << ") targets_ok=" << targets_ok
+                                      << " (mGlow=" << mGlow[0].isComplete()
+                                      << "," << mGlow[1].isComplete()
+                                      << "," << mGlow[2].isComplete() << ")" << LL_ENDL;
+        }
+    }
+    else if (shaders_ok && targets_ok)
+    {
+        sWarnedIncompleteGlow = false;
+    }
+
+    if (run_glow)
     {
         mGlow[2].bindTarget();
         mGlow[2].clear();
@@ -9003,11 +9042,14 @@ void LLPipeline::generateGlow(LLRenderTarget* src)
         gGlowProgram.unbind();
 
     }
-    else // !sRenderGlow, skip the glow ping-pong and just clear the result target
+    else // !run_glow, skip the glow ping-pong and just clear the result target
     {
-        mGlow[1].bindTarget();
-        mGlow[1].clear();
-        mGlow[1].flush();
+        if (mGlow[1].isComplete())
+        {
+            mGlow[1].bindTarget();
+            mGlow[1].clear();
+            mGlow[1].flush();
+        }
     }
 }
 
@@ -9381,6 +9423,7 @@ void LLPipeline::combineGlow(LLRenderTarget* src, LLRenderTarget* dst)
 
         mScreenTriangleVB->setBuffer();
         mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+        gGlowCombineProgram.unbind();
     }
 
     dst->flush();
@@ -11344,33 +11387,96 @@ void LLPipeline::setEnvMat(LLGLSLShader& shader)
 
 void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
 {
+    static LLStaticHashedString s_wolf_probe_ambient("wolf_probe_ambient");
     if (!sReflectionProbesEnabled)
     {
+        S32 channel = shader.enableTexture(LLShaderMgr::REFLECTION_PROBES, LLTexUnit::TT_CUBE_MAP_ARRAY);
+        if (channel > -1)
+        {
+            get_dummy_cubemap_array()->bind(channel);
+        }
+        channel = shader.enableTexture(LLShaderMgr::IRRADIANCE_PROBES, LLTexUnit::TT_CUBE_MAP_ARRAY);
+        if (channel > -1)
+        {
+            get_dummy_cubemap_array()->bind(channel);
+        }
+        channel = shader.enableTexture(LLShaderMgr::HERO_PROBE, LLTexUnit::TT_CUBE_MAP_ARRAY);
+        if (channel > -1)
+        {
+            get_dummy_cubemap_array()->bind(channel);
+        }
+        shader.uniform1f(s_wolf_probe_ambient, 0.f);
+        channel = shader.enableTexture(LLShaderMgr::SCENE_MAP);
+        if (channel > -1)
+        {
+            if (mSceneMap.isComplete())
+            {
+                gGL.getTexUnit(channel)->bind(&mSceneMap);
+            }
+            else
+            {
+                gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
+            }
+        }
+        channel = shader.enableTexture(LLShaderMgr::SCENE_DEPTH);
+        if (channel > -1)
+        {
+            if (mSceneMap.isComplete())
+            {
+                gGL.getTexUnit(channel)->bind(&mSceneMap, true);
+            }
+            else
+            {
+                gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
+            }
+        }
         return;
     }
 
     S32 channel = shader.enableTexture(LLShaderMgr::REFLECTION_PROBES, LLTexUnit::TT_CUBE_MAP_ARRAY);
     bool bound = false;
-    if (channel > -1 && mReflectionMapManager.mTexture.notNull())
+    if (channel > -1)
     {
-        mReflectionMapManager.mTexture->bind(channel);
-        bound = true;
+        if (mReflectionMapManager.mTexture.notNull())
+        {
+            mReflectionMapManager.mTexture->bind(channel);
+            bound = true;
+        }
+        else
+        {
+            get_dummy_cubemap_array()->bind(channel);
+        }
     }
 
     channel = shader.enableTexture(LLShaderMgr::IRRADIANCE_PROBES, LLTexUnit::TT_CUBE_MAP_ARRAY);
-    if (channel > -1 && mReflectionMapManager.mIrradianceMaps.notNull())
+    if (channel > -1)
     {
-        mReflectionMapManager.mIrradianceMaps->bind(channel);
-        bound = true;
+        if (mReflectionMapManager.mIrradianceMaps.notNull())
+        {
+            mReflectionMapManager.mIrradianceMaps->bind(channel);
+            bound = true;
+        }
+        else
+        {
+            get_dummy_cubemap_array()->bind(channel);
+        }
     }
 
-    if (RenderMirrors)
+    channel = shader.enableTexture(LLShaderMgr::HERO_PROBE, LLTexUnit::TT_CUBE_MAP_ARRAY);
+    if (channel > -1)
     {
-        channel = shader.enableTexture(LLShaderMgr::HERO_PROBE, LLTexUnit::TT_CUBE_MAP_ARRAY);
-        if (channel > -1 && mHeroProbeManager.mTexture.notNull())
+        if (RenderMirrors && mHeroProbeManager.mTexture.notNull())
         {
             mHeroProbeManager.mTexture->bind(channel);
             bound = true;
+        }
+        else if (mReflectionMapManager.mTexture.notNull())
+        {
+            mReflectionMapManager.mTexture->bind(channel);
+        }
+        else
+        {
+            get_dummy_cubemap_array()->bind(channel);
         }
     }
 
@@ -11389,7 +11495,6 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
         // is being rebuilt from (llreflectionmapmanager.cpp updateUniforms is_ambiance_pass, ambscale 0); LL's reset fade
         // after a teleport as its own weight has it (ambscale *= mResetFade). 0 with WE off: the stock weight, unchanged.
         static LLCachedControl<bool> wolf_pbr_probe_ambient(gSavedSettings, "WolfEnvironmentPbrProbeAmbient", true);
-        static LLStaticHashedString s_wolf_probe_ambient("wolf_probe_ambient");
         const bool ambiance_pass = gCubeSnapshot && !mReflectionMapManager.isRadiancePass();
         const bool on = bound && wolf_pbr_probe_ambient && mReflectionMapManager.mIrradianceMaps.notNull()
                         && WolfEnvironmentRender::skyActive() && !ambiance_pass;
@@ -11839,6 +11944,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
     WolfVkBridge::setShadowPhase(false);   // [W114-VULKAN S5 2026-11-26/] submitted and OpenGL's again before the caller's flush() or read-back
 
     // reset occlusion culling flag
+    WolfVkState::polygonOffset(0.f, 0.f);
     sUseOcclusion = saved_occlusion;
     LLPipeline::sShadowRender = false;
 }
@@ -13357,25 +13463,29 @@ void LLPipeline::generateImpostor(LLVOAvatar* avatar, bool preview_avatar, bool 
         {
             if (!avatar->mImpostor.isComplete())
             {
-                bool ok = avatar->mImpostor.allocate(resX, resY, GL_RGBA, true);
+                if (!WolfVkNative::isUnderDeviceMemoryPressure())
+                {
+                    bool ok = avatar->mImpostor.allocate(resX, resY, GL_RGBA, true);
 
-                if (ok && LLPipeline::sRenderDeferred)
-                {
-                    ok = addDeferredAttachments(avatar->mImpostor, true);
-                }
+                    if (ok && LLPipeline::sRenderDeferred)
+                    {
+                        ok = addDeferredAttachments(avatar->mImpostor, true);
+                    }
 
-                if (ok)
-                {
-                    gGL.getTexUnit(0)->bind(&avatar->mImpostor);
-                    gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
-                    gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
-                }
-                else
-                {
-                    avatar->mImpostor.release();
+                    if (ok)
+                    {
+                        gGL.getTexUnit(0)->bind(&avatar->mImpostor);
+                        gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
+                        gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+                    }
+                    else
+                    {
+                        avatar->mImpostor.release();
+                    }
                 }
             }
-            else if (resX != avatar->mImpostor.getWidth() || resY != avatar->mImpostor.getHeight())
+            else if ((resX != avatar->mImpostor.getWidth() || resY != avatar->mImpostor.getHeight()) &&
+                     !WolfVkNative::isUnderDeviceMemoryPressure())
             {
                 avatar->mImpostor.resize(resX, resY);
             }
@@ -13939,6 +14049,12 @@ public:
 // Called from LLViewHighlightTransparent when "Highlight Transparent" is toggled
 void LLPipeline::rebuildDrawInfo()
 {
+    LLWorld* world = LLWorld::getInstance();
+    if (!world)
+    {
+        return;
+    }
+
     const U32 types_to_traverse[] =
     {
         LLViewerRegion::PARTITION_VOLUME,
@@ -13950,12 +14066,16 @@ void LLPipeline::rebuildDrawInfo()
     };
 
     LLOctreeDirty dirty;
-    for (LLViewerRegion* region : LLWorld::getInstance()->getRegionList())
+    for (LLViewerRegion* region : world->getRegionList())
     {
+        if (!region) continue;
         for (U32 type : types_to_traverse)
         {
             LLSpatialPartition* part = region->getSpatialPartition(type);
-            dirty.traverse(part->mOctree);
+            if (part)
+            {
+                dirty.traverse(part->mOctree);
+            }
         }
     }
 }

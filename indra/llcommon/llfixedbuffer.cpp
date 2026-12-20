@@ -43,11 +43,12 @@ LLFixedBuffer::~LLFixedBuffer()
 
 void LLFixedBuffer::clear()
 {
-    mMutex.lock() ;
-    mLines.clear();
-    mAddTimes.clear();
-    mLineLengths.clear();
-    mMutex.unlock() ;
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mLines.clear();
+        mAddTimes.clear();
+        mLineLengths.clear();
+    }
 
     mTimer.reset();
 }
@@ -66,13 +67,17 @@ void LLFixedBuffer::addWLine(const LLWString& line)
         return;
     }
 
-    removeExtraLines();
-
-    mMutex.lock() ;
+    std::lock_guard<std::mutex> lock(mMutex);
+    const S32 limit = llmax((S32)0, (S32)(mMaxLines - 1));
+    while ((S32)mLines.size() > limit)
+    {
+        mLines.pop_front();
+        mAddTimes.pop_front();
+        mLineLengths.pop_front();
+    }
     mLines.push_back(line);
     mLineLengths.push_back((S32)line.length());
     mAddTimes.push_back(mTimer.getElapsedTimeF32());
-    mMutex.unlock() ;
 }
 
 
@@ -86,12 +91,11 @@ void LLFixedBuffer::setMaxLines(S32 max_lines)
 
 void LLFixedBuffer::removeExtraLines()
 {
-    mMutex.lock() ;
+    std::lock_guard<std::mutex> lock(mMutex);
     while ((S32)mLines.size() > llmax((S32)0, (S32)(mMaxLines - 1)))
     {
         mLines.pop_front();
         mAddTimes.pop_front();
         mLineLengths.pop_front();
     }
-    mMutex.unlock() ;
 }

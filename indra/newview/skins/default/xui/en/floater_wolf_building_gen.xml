@@ -1,34 +1,28 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
-<!-- [BUILDING GENERATOR 2026-11-01] Building Generator (wolffloaterbuildinggen.cpp): Build > Building Generator... and Wolf World >
-     Build & Land > Building Generator... Who and why: a Wolf Territories member who wants a building for their land and has never
-     built one. Story: say what you want in your own words, see what designing it costs (the AI cost plus 10%, at least
-     1 credit, never more than the quote), press Plan it, look at the turning picture and its land impact, then Build it (no
-     charge: no AI runs in it, and nothing is charged for land or size) puts it in your inventory.
-     Flow: on the right, top to bottom, 1. the request (2,500 characters, counter under it; then the resident's picture, if
-     they have one: Add a picture... / Remove picture) 2. the style (its description scrolls
-     in a fixed box, so a long one never runs into the options) 3. the options and the design cost (Plan it: in the footer, since ticket 529's rule) 4. the price to
-     build it (opaque box: the plan's price lines and the yard's price note) against the credits you have. On the left, once planned: the turntable, the
-     plan's words, the budget and the sources of a researched style. Build it bottom right (Buy credits... beside it when short;
-     Cancel bottom left while a job waits). The status line above the buttons: progress, or a failure in the caution colour,
-     kept until the next action. Endpoint contract: region-terrain-work/building-generator-2026-11-01/README.md. -->
-<floater
+<!-- [BUILDING GENERATOR 2026-11-01 / STUDIO V2 2026-12-19] House & Building Builder (wolffloaterbuildinggen.cpp):
+     Two-mode resizable studio:
+       Tab 1: Draw Floor Plan — full-width Room-Block Drag-and-Drop 2D + Live 3D Dollhouse Studio (Vulkan-safe native C++).
+       Tab 2: Describe with AI — original text + picture prompt workflow with 3D turntable on the left. -->
+ <floater
  can_close="true"
  can_minimize="true"
- can_resize="false"
- height="706"
+ can_resize="true"
+ height="750"
  layout="topleft"
- min_height="300"
+ min_height="560"
+ min_width="930"
  name="wolf_building_gen"
  help_topic="wolf_building_gen"
+ positioning="centered"
  save_rect="true"
  single_instance="true"
- title="Building Generator"
- width="720">
-    <string name="feature_name">Building Generator</string>
+ title="House &amp; Building Builder"
+ width="1120">
+    <string name="feature_name">House &amp; Building Builder</string>
     <string name="opening">Opening the yard...</string>
     <string name="closed">The yard is closed</string>
     <string name="reopen">Close this window and open it again to try again.</string>
-    <string name="start_hint">Say what you would like built (and add a picture if you have one), then press Plan it. You see the plan and its price before anything is built.</string>
+    <string name="start_hint">Drag rooms and items from the left toolbox, drag handles to resize or rotate, then press Build it (free).</string>
     <string name="plan_not_allowed">Planning is not open to you at the moment.</string>
     <string name="no_plan_yet">Your plan will appear here</string>
     <string name="no_plan_text">Once it is planned, its buildings and its land impact show here.</string>
@@ -54,7 +48,7 @@
     <string name="plan_next">Your plan is next...</string>
     <string name="plan_running">Planning: [PROGRESS]...</string>
     <string name="plan_ready">"[TITLE]" is planned. Designing it cost [AI]. Look it over, then press Build it to have it built for [PRICE].</string>
-    <string name="plan_ready_free">"[TITLE]" is planned. Designing it cost [AI]. Look it over, then press Build it - building it costs nothing.</string>
+    <string name="plan_ready_free">"[TITLE]" is ready. Press Build it to build it into your inventory at no charge.</string>
     <string name="plan_last_time">Your last plan, "[TITLE]", has not been built yet. Press Build it to have it built for [PRICE], or plan something new.</string>
     <string name="plan_last_time_free">Your last plan, "[TITLE]", has not been built yet. Press Build it to have it built at no charge, or plan something new.</string>
     <string name="plan_cancelled">Planning cancelled - you have not been charged.</string>
@@ -88,12 +82,11 @@
     <string name="build_next_free">Your building is next in the yard.</string>
     <string name="build_running">Building: [PROGRESS]...</string>
     <string name="build_running_free">Building: [PROGRESS]...</string>
-    <string name="build_done">Delivered to your inventory: [FOLDER]. Charged: [CHARGED].</string>
-    <string name="build_done_free">Delivered to your inventory: [FOLDER]. Building it cost nothing.</string>
-    <string name="build_done_unbilled">Delivered to your inventory: [FOLDER]. [CHARGED] will be taken from your balance shortly.</string>
+    <string name="build_done">Delivered to Objects &gt; [FOLDER] (rez the &quot;- box&quot; inside to place build &amp; furniture). Charged: [CHARGED].</string>
+    <string name="build_done_free">Delivered to Objects &gt; [FOLDER] — rez the &quot;- box&quot; inside and touch it to place your build &amp; furniture.</string>
+    <string name="build_done_unbilled">Delivered to Objects &gt; [FOLDER] (rez the &quot;- box&quot; inside). [CHARGED] will be taken from your balance shortly.</string>
     <string name="build_cancelled">Cancelled - you have not been charged.</string>
     <string name="build_failed">The yard could not build it. You have not been charged.</string>
-    <!-- [PICTURE 2026-11-22] -->
     <string name="picture_none">A photo or drawing helps with the shape, colours and details. If your words and the picture differ, your words win.</string>
     <string name="picture_checking">Checking your picture...</string>
     <string name="picture_ready">Your picture is ready. The plan will use it with your words.</string>
@@ -106,84 +99,162 @@
     <string name="picture_wait">Wait a moment: your picture is still being checked.</string>
     <string name="quote_wait_picture">What designing it costs shows once your picture has been checked.</string>
     <string name="plan_with_picture">Planned from your words and your picture.</string>
+    <string name="fp_previewing">Checking Land Impact &amp; preparing building (free)...</string>
+    <string name="fp_saved">Saved floor plan to [PATH].</string>
+    <string name="fp_save_fail">Could not save floor plan to [PATH].</string>
+    <string name="fp_loaded">Loaded floor plan "[TITLE]".</string>
+    <string name="fp_load_fail">Could not load floor plan: [ERR]</string>
+    <string name="fp_cleared">Cleared floor plan. Press Undo to restore.</string>
 
-    <!-- [TICKET 529 PATTERN 2026-11-05] Paul "fix 2": the window never grows past the screen. The plan and the request (1-4)
-         sit in a scroll container (body_scroll / body; their tops are the body panel's, the window's top + 20, and the right
-         column ends 12 px before the scroll bar); wolffloaterbuildinggen.cpp keeps the window inside the floater view's snap
-         rect (wolffloaterfit.h, the Region tab's ticket 529 rule) and the rest scrolls. Plan it moved to the footer beside
-         Build it, so both presses are always on show with the status line; the plan's result scrolls into view. -->
-    <scroll_container follows="all" height="580" layout="topleft" left="0" name="body_scroll" top="20" width="720"
-     reserve_scroll_corner="false" opaque="false">
-    <panel follows="left|top" height="580" layout="topleft" left="0" name="body" top="0" width="704" background_visible="false">
-    <!-- left: the plan. The read-only boxes are opaque (DkGray, the dark of every skin, paired there with
-         TextFgReadOnlyColor, the read-only text): the default TextBgReadOnlyColor is 5% white and let the world, hover text
-         included, show through. -->
-    <panel follows="left|top" height="250" layout="topleft" left="12" name="preview_panel" top="6" width="330"
-     tool_tip="Your plan as it will look. Drag to turn it." />
-    <text follows="left|top" font="SansSerifBold" height="18" layout="topleft" left="12" name="plan_title" top="262" width="330" />
-    <text_editor follows="left|top" height="168" layout="topleft" left="12" name="plan_text" top="282" width="330" word_wrap="true"
-     read_only="true" allow_scroll="true" parse_urls="false" max_length="20000" bg_readonly_color="DkGray" />
-    <text follows="left|top" height="32" layout="topleft" left="12" name="budget_text" top="456" width="330" wrap="true"
-     tool_tip="What it will take on your land: its land impact, how many objects and textures, and the textures' download size" />
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="12" name="sources_label" top="492" width="330">Researched from</text>
-    <text_editor follows="left|top" height="64" layout="topleft" left="12" name="sources_text" top="510" width="330" word_wrap="true"
-     read_only="true" allow_scroll="true" parse_urls="true" trusted_content="false" max_length="20000" bg_readonly_color="DkGray"
-     tool_tip="The pages the style was researched from. Click one to open it in your browser." />
+    <tab_container follows="all" height="632" layout="topleft" left="8" name="mode_tabs" tab_position="top" halign="center" top="22" width="1104">
+      <!-- ═══════════════ TAB 1: FULL-WIDTH HOUSE STUDIO V2 ═══════════════ -->
+      <panel label="Draw Floor Plan" name="draw_tab" layout="topleft" follows="all" height="606" width="1104" background_visible="false">
+        <!-- Top action toolbar -->
+        <combo_box follows="left|top" height="22" layout="topleft" left="4" name="fp_template_combo" top="6" width="152"
+         tool_tip="Load a starter template (home, castle, theatre, office, factory, space station) or a blank plot" />
+        <combo_box follows="left|top" height="22" layout="topleft" left="160" name="fp_floor_combo" top="6" width="96"
+         tool_tip="Switch active floor" />
+        <button follows="left|top" height="22" label="+ Floor" layout="topleft" left="260" name="fp_add_floor_btn" top="6" width="54" />
+        <button follows="left|top" height="22" label="Copy" layout="topleft" left="318" name="fp_copy_floor_btn" top="6" width="44" />
+        <button follows="left|top" height="22" label="- Floor" layout="topleft" left="366" name="fp_del_floor_btn" top="6" width="52" />
+        <button follows="left|top" height="22" label="Undo" layout="topleft" left="428" name="fp_undo_btn" top="6" width="46" />
+        <button follows="left|top" height="22" label="Redo" layout="topleft" left="478" name="fp_redo_btn" top="6" width="46" />
+        <button follows="left|top" height="22" label="Save" layout="topleft" left="536" name="fp_save_btn" top="6" width="52"
+         tool_tip="Save your floor plan to a file on your computer" />
+        <button follows="left|top" height="22" label="Load" layout="topleft" left="592" name="fp_load_btn" top="6" width="52"
+         tool_tip="Load a saved floor plan file from your computer" />
+        <button follows="left|top" height="22" label="Clear" layout="topleft" left="664" name="fp_clear_btn" top="6" width="54"
+         tool_tip="Clear the floor plan to start a blank plot (press Undo to restore)" />
+        <button follows="right|top" height="22" label="Check Land Impact (Free)" layout="topleft" left="904" name="fp_preview_btn" top="6" width="194"
+         tool_tip="Optional: check exact Land Impact and object count before building (pressing Build it also does this automatically)" />
 
-    <!-- right: the request, top to bottom -->
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="request_label" top="6" width="336">1. What would you like built?</text>
-    <text_editor follows="left|top" height="90" layout="topleft" left="356" name="request_text" top="24" width="336" word_wrap="true"
-     parse_urls="false" max_length="10000" commit_on_focus_lost="false"
-     tool_tip="In your own words, up to 2,500 characters - the more detail the better: for example a huge castle, a row of shops, or a farmhouse in wartime France" />
-    <text follows="left|top" halign="right" height="16" layout="topleft" left="356" name="request_counter" top="116" width="336" />
+        <!-- Full-width native 3-region studio widget (Left Toolbox | 2D Editor | Live 3D Orbit) -->
+        <panel follows="all" height="506" layout="topleft" left="4" name="floorplan_canvas_panel" top="34" width="1094"
+         tool_tip="Drag rooms/doors/items from the toolbox on the left. Drag room edges to resize. Drag 3D pane to orbit." />
 
-    <!-- [PICTURE 2026-11-22] Paul: "allow users to upload their own picture". A photo or drawing of what they want: Add a
-         picture... opens the image picker, the thumbnail shows with the check's state beside it, Remove picture takes it away.
-         The yard checks it (nothing sexual, no children, nothing hateful or violent, a building in it) and keeps it a day;
-         the plan reads it with the words, and the words win. 1-4 below moved down 76 px; the body scrolls. -->
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="picture_label" top="136" width="336">A picture of it (if you have one)</text>
-    <panel follows="left|top" height="56" layout="topleft" left="356" name="picture_panel" top="156" width="80"
-     tool_tip="Your picture. The yard uses it for the shape, colours and details; it is never shown to anyone else." />
-    <button follows="left|top" height="23" layout="topleft" left="444" name="picture_add_btn" top="156" width="120" label="Add a picture..."
-     tool_tip="Choose a photo or drawing of the building you would like: PNG, JPEG, BMP or TGA, up to 8 MB" />
-    <button follows="left|top" height="23" layout="topleft" left="572" name="picture_remove_btn" top="156" width="120" label="Remove picture"
-     tool_tip="Plan from your words only" />
-    <text follows="left|top" height="28" layout="topleft" left="444" name="picture_state" top="182" width="248" wrap="true" />
+        <!-- Compact bottom inspector strip -->
+        <panel follows="left|right|bottom" height="58" layout="topleft" left="4" name="fp_bottom_strip" top="544" width="1094" background_visible="true" bg_alpha_color="DkGray">
+          <!-- Row A: Title, Selection, Name/Angle/Style, Size, Material + Tex + Swatch -->
+          <text follows="left|top" height="18" layout="topleft" left="8" name="fp_title_lbl" top="7" width="32">Title:</text>
+          <line_editor follows="left|top" height="20" layout="topleft" left="42" max_length_bytes="64" name="fp_title_edit" top="5" width="136" label="House title" />
+          <text follows="left|top" font="SansSerifBold" height="18" layout="topleft" left="184" name="fp_sel_label" top="7" width="96">Exterior / Plan</text>
+          <line_editor follows="left|top" height="20" layout="topleft" left="284" max_length_bytes="48" name="fp_room_name" top="5" width="128" label="Room name" />
+          <spinner follows="left|top" height="20" layout="topleft" left="284" top="5" width="128" label="Ang°" label_width="34"
+           name="fp_yaw_spin" min_val="-180" max_val="360" increment="15" initial_value="0" decimal_digits="0" visible="false"
+           tool_tip="Rotation angle in degrees (or drag the gold rotation knob on the 2D plan)" />
+          <combo_box follows="left|top" height="20" layout="topleft" left="284" name="fp_kind_combo" top="5" width="128" visible="false"
+           tool_tip="Door or window style" />
+          <spinner follows="left|top" height="20" layout="topleft" left="418" top="5" width="80" label="W" label_width="18"
+           name="fp_num1_spin" min_val="0.3" max_val="56.0" increment="0.25" initial_value="5.0" decimal_digits="2" />
+          <spinner follows="left|top" height="20" layout="topleft" left="502" top="5" width="80" label="D" label_width="18"
+           name="fp_num2_spin" min_val="0.3" max_val="56.0" increment="0.25" initial_value="4.0" decimal_digits="2" />
+          <combo_box follows="left|top" height="20" layout="topleft" left="588" name="fp_mat_a_combo" top="5" width="142"
+           tool_tip="Primary finish material (Floor / Exterior / Opening)" />
+          <button follows="left|top" height="20" label="Tex..." layout="topleft" left="734" name="fp_tex_a_btn" top="5" width="44"
+           tool_tip="Choose a custom inventory texture for this material" />
+          <color_swatch follows="left|top" height="20" layout="topleft" left="782" name="fp_col_a_swatch" top="5" width="28" label_height="0" can_apply_immediately="true" />
+          <button follows="left|top" height="20" label="In Tex..." layout="topleft" left="814" name="fp_wall_tex_btn" top="5" width="56" visible="false"
+           tool_tip="Choose a custom inventory texture for interior room walls" />
+          <spinner follows="left|top" height="20" layout="topleft" left="874" top="5" width="104" label="Floor H" label_width="46"
+           name="fp_floor_h_spin" min_val="2.2" max_val="12.0" increment="0.1" initial_value="4.0" decimal_digits="1" />
+          <text follows="right|top" halign="right" height="18" layout="topleft" left="982" name="fp_coords_text" top="7" width="104">0.00, 0.00 m</text>
 
-    <!-- Style is inferred automatically from the resident's description; keep hidden widgets so C++ lookup stays valid -->
-    <text follows="left|top" font="SansSerifBold" height="1" layout="topleft" left="356" name="style_label" top="216" width="336" visible="false">Style</text>
-    <combo_box follows="left|top" height="1" layout="topleft" left="356" name="style" top="216" width="336" visible="false"
-     tool_tip="Style is chosen automatically from your description" />
-    <text_editor follows="left|top" height="1" layout="topleft" left="356" name="style_info" top="216" width="336" word_wrap="true"
-     read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0" visible="false" />
+          <!-- Row B: Roof style/pitch/mat/trim + Tex, toggles, live stats -->
+          <text follows="left|top" height="18" layout="topleft" left="8" name="fp_roof_lbl" top="33" width="32">Roof:</text>
+          <combo_box follows="left|top" height="20" layout="topleft" left="42" name="fp_roof_style_combo" top="31" width="114"
+           tool_tip="Roof architectural style" />
+          <spinner follows="left|top" height="20" layout="topleft" left="160" top="31" width="76" label="Deg" label_width="26"
+           name="fp_roof_pitch_spin" min_val="0" max_val="60" increment="2" initial_value="32" decimal_digits="0" />
+          <combo_box follows="left|top" height="20" layout="topleft" left="240" name="fp_roof_mat_combo" top="31" width="120"
+           tool_tip="Roof material" />
+          <button follows="left|top" height="20" label="Tex..." layout="topleft" left="364" name="fp_roof_tex_btn" top="31" width="42"
+           tool_tip="Choose a custom inventory texture for the roof" />
+          <color_swatch follows="left|top" height="20" layout="topleft" left="410" name="fp_roof_col_swatch" top="31" width="26" label_height="0" can_apply_immediately="true" />
+          <combo_box follows="left|top" height="20" layout="topleft" left="442" name="fp_trim_mat_combo" top="31" width="120"
+           tool_tip="Trim material" />
+          <button follows="left|top" height="20" label="Tex..." layout="topleft" left="566" name="fp_trim_tex_btn" top="31" width="42"
+           tool_tip="Choose a custom inventory texture for the trim and door frames" />
+          <color_swatch follows="left|top" height="20" layout="topleft" left="612" name="fp_trim_col_swatch" top="31" width="26" label_height="0" can_apply_immediately="true" />
+          <check_box follows="left|top" height="18" label="Interiors" layout="topleft" left="644" name="fp_interiors_chk" top="32" width="68" />
+          <check_box follows="left|top" height="18" label="Night lights" layout="topleft" left="714" name="fp_lights_chk" top="32" width="82" />
+          <check_box follows="left|top" height="18" initial_value="true" label="Teleporters" layout="topleft" left="798" name="fp_teleporters_chk" top="32" width="88"
+           tool_tip="Use 1-click wall-mounted teleporter switches instead of stairs on multi-floor buildings" />
+          <text follows="left|right|top" halign="right" font="SansSerifSmallBold" height="18" layout="topleft" left="890" name="fp_stats_text" top="33" width="196" wrap="false" />
+        </panel>
+      </panel>
 
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="options_label" top="224" width="336">2. Options</text>
-    <check_box follows="left|top" height="16" label="Wartime damage" layout="topleft" left="356" name="option_1" top="242" width="336" />
-    <check_box follows="left|top" height="16" label="Interiors with doors and stairs" layout="topleft" left="356" name="option_2" top="262" width="336" />
-    <check_box follows="left|top" height="16" label="Street props" layout="topleft" left="356" name="option_3" top="282" width="336" />
-    <check_box follows="left|top" height="16" label="Lit at night" layout="topleft" left="356" name="option_4" top="302" width="336" />
+      <!-- ═══════════════ TAB 2: DESCRIBE WITH AI ═══════════════ -->
+      <panel label="Describe with AI" name="ai_tab" layout="topleft" follows="all" height="606" width="1104" background_visible="false">
+        <scroll_container follows="all" height="602" layout="topleft" left="0" name="body_scroll" top="2" width="1102"
+         reserve_scroll_corner="false" opaque="false">
+        <panel follows="left|top" height="596" layout="topleft" left="0" name="body" top="0" width="1086" background_visible="false">
+          <!-- Left column inside AI tab: 3D turntable, plan summary, budget and sources -->
+          <panel follows="left|top" height="270" layout="topleft" left="10" name="preview_panel" top="8" width="360"
+           tool_tip="Your plan as it will look. Drag to turn it." />
+          <text follows="left|top" font="SansSerifBold" height="18" layout="topleft" left="10" name="plan_title" top="284" width="360" />
+          <text_editor follows="left|top" height="176" layout="topleft" left="10" name="plan_text" top="304" width="360" word_wrap="true"
+           read_only="true" allow_scroll="true" parse_urls="false" max_length="20000" bg_readonly_color="DkGray" />
+          <text follows="left|top" height="32" layout="topleft" left="10" name="budget_text" top="484" width="360" wrap="true"
+           tool_tip="What it will take on your land: its land impact, how many objects and textures, and the textures' download size" />
+          <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="10" name="sources_label" top="518" width="360">Researched from</text>
+          <text_editor follows="left|top" height="58" layout="topleft" left="10" name="sources_text" top="536" width="360" word_wrap="true"
+           read_only="true" allow_scroll="true" parse_urls="true" trusted_content="false" max_length="20000" bg_readonly_color="DkGray"
+           tool_tip="The pages the style was researched from. Click one to open it in your browser." />
 
-    <text_editor follows="left|top" height="52" layout="topleft" left="356" name="quote_text" top="324" width="336" word_wrap="true"
-     read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0"
-     tool_tip="What designing it costs in AI credits: what the AI costs us, plus 10%. You are never charged more than the figure shown." />
+          <!-- Right column inside AI tab: prompt, picture, options, price -->
+          <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="390" name="request_label" top="10" width="680">1. What would you like built?</text>
+          <text_editor follows="left|top" height="110" layout="topleft" left="390" name="request_text" top="30" width="680" word_wrap="true"
+           parse_urls="false" max_length="10000" commit_on_focus_lost="false"
+           tool_tip="In your own words, up to 2,500 characters - the more detail the better: for example a huge castle, a row of shops, or a farmhouse in wartime France" />
+          <text follows="left|top" halign="right" height="16" layout="topleft" left="390" name="request_counter" top="144" width="680" />
 
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="price_label" top="392" width="336">3. Price to build it</text>
-    <text_editor follows="left|top" height="90" layout="topleft" left="356" name="price_text" top="410" width="336" word_wrap="true"
-     read_only="true" allow_scroll="true" parse_urls="false" max_length="8000" bg_readonly_color="DkGray" />
-    <text follows="left|top" height="34" layout="topleft" left="356" name="balance_text" top="506" width="336" wrap="true" />
-    </panel>
-    </scroll_container>
+          <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="390" name="picture_label" top="168" width="680">A picture of it (if you have one)</text>
+          <panel follows="left|top" height="56" layout="topleft" left="390" name="picture_panel" top="188" width="80"
+           tool_tip="Your picture. The yard uses it for the shape, colours and details; it is never shown to anyone else." />
+          <button follows="left|top" height="23" layout="topleft" left="478" name="picture_add_btn" top="188" width="130" label="Add a picture..."
+           tool_tip="Choose a photo or drawing of the building you would like: PNG, JPEG, BMP or TGA, up to 8 MB" />
+          <button follows="left|top" height="23" layout="topleft" left="616" name="picture_remove_btn" top="188" width="130" label="Remove picture"
+           tool_tip="Plan from your words only" />
+          <text follows="left|top" height="28" layout="topleft" left="478" name="picture_state" top="216" width="590" wrap="true" />
 
-    <!-- bottom, always on show: access, status and the buttons (Plan it beside Build it) -->
-    <text follows="left|bottom" height="32" layout="topleft" left="12" name="access_text" top="600" width="696" wrap="true"
+          <text follows="left|top" font="SansSerifBold" height="1" layout="topleft" left="390" name="style_label" top="250" width="680" visible="false">Style</text>
+          <combo_box follows="left|top" height="1" layout="topleft" left="390" name="style" top="250" width="680" visible="false"
+           tool_tip="Style is chosen automatically from your description" />
+          <text_editor follows="left|top" height="1" layout="topleft" left="390" name="style_info" top="250" width="680" word_wrap="true"
+           read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0" visible="false" />
+
+          <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="390" name="options_label" top="258" width="680">2. Options</text>
+          <check_box follows="left|top" height="16" label="Wartime damage" layout="topleft" left="390" name="option_1" top="278" width="320" />
+          <check_box follows="left|top" height="16" label="Interiors with doors and stairs" layout="topleft" left="720" name="option_2" top="278" width="340" />
+          <check_box follows="left|top" height="16" label="Street props" layout="topleft" left="390" name="option_3" top="298" width="320" />
+          <check_box follows="left|top" height="16" label="Lit at night" layout="topleft" left="720" name="option_4" top="298" width="340" />
+
+          <text_editor follows="left|top" height="52" layout="topleft" left="390" name="quote_text" top="324" width="680" word_wrap="true"
+           read_only="true" allow_scroll="true" parse_urls="false" max_length="4000" bg_readonly_color="Transparent" h_pad="0" v_pad="0"
+           tool_tip="What designing it costs in AI credits: what the AI costs us, plus 10%. You are never charged more than the figure shown." />
+
+          <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="390" name="price_label" top="386" width="680">3. Price to build it</text>
+          <text_editor follows="left|top" height="114" layout="topleft" left="390" name="price_text" top="406" width="680" word_wrap="true"
+           read_only="true" allow_scroll="true" parse_urls="false" max_length="8000" bg_readonly_color="DkGray" />
+          <text follows="left|top" height="34" layout="topleft" left="390" name="balance_text" top="528" width="680" wrap="true" />
+        </panel>
+        </scroll_container>
+      </panel>
+    </tab_container>
+
+    <!-- bottom, always on show: access, status and action buttons -->
+    <text follows="left|right|bottom" height="22" layout="topleft" left="12" name="access_text" top="658" width="1096" wrap="true"
      text_color="AlertCautionTextColor" visible="false" />
-    <text follows="left|bottom" height="36" layout="topleft" left="12" name="status_text" top="634" width="696" wrap="true" />
-    <button follows="left|bottom" height="23" layout="topleft" left="12" name="cancel_btn" top="674" width="150" label="Cancel"
+    <text follows="left|right|bottom" height="30" layout="topleft" left="12" name="status_text" top="682" width="1096" wrap="true" />
+    <button follows="left|bottom" height="24" layout="topleft" left="12" name="cancel_btn" top="716" width="140" label="Cancel"
      tool_tip="Take it back while it is still waiting for the yard (nothing has been charged)" />
-    <button follows="right|bottom" height="23" layout="topleft" left="440" name="buy_btn" top="674" width="130" label="Buy credits..."
-     tool_tip="Open the AI credits shop in your browser" />
-    <button follows="right|bottom" height="23" layout="topleft" left="588" name="build_btn" top="674" width="120" label="Build it"
-     tool_tip="Have the yard build this plan and put it in your inventory. The price to build it is shown under 3." />
-    <button follows="right|bottom" height="23" layout="topleft" left="316" name="plan_btn" top="674" width="118" label="Plan it"
+    <text follows="left|bottom" font="SansSerifSmall" height="18" layout="topleft" left="158" name="ph_credit_text"
+     parse_urls="true" top="720" width="326"
+     tool_tip="Public-domain CC0 3D models and PBR texture scans from Poly Haven">3D models &amp; PBR textures: https://polyhaven.com (CC0)</text>
+    <button follows="right|bottom" height="24" layout="topleft" left="680" name="plan_btn" top="716" width="124" label="Plan it"
      tool_tip="Have the yard design it, for the cost shown under 2. Nothing is built yet." />
+    <button follows="right|bottom" height="24" layout="topleft" left="816" name="buy_btn" top="716" width="136" label="Buy credits..."
+     tool_tip="Open the AI credits shop in your browser" />
+    <button follows="right|bottom" height="24" layout="topleft" left="964" name="build_btn" top="716" width="144" label="Build it"
+     tool_tip="Have the yard build this plan and put it in your inventory." />
 </floater>

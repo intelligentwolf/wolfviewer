@@ -50,6 +50,15 @@ namespace WolfVkNative
     bool isHung();
     std::string hungReason();
 
+    // True when swapchain recreation failed persistently past the bounded retry window (not a minimised window).
+    bool hasFatalSwapchainError();
+    const std::string& fatalSwapchainReason();
+
+    // True briefly (2 s cooldown) after a VK_ERROR_OUT_OF_DEVICE_MEMORY / host-memory allocation failure so callers
+    // (avatar impostors, texture budget) back off creating optional GPU targets and shed off-screen textures.
+    bool isUnderDeviceMemoryPressure();
+    bool consumeDeviceMemoryExhaustedEvent();
+
     // Hardware-derived memory bandwidth estimate (GB/s) for LLFeatureManager GPU class selection in Native Vulkan
     // (replaces the OpenGL ARB_timer_query benchmark, which produces 0/0 NaN without an OpenGL context).
     F32 estimatedMemoryBandwidthGBps();

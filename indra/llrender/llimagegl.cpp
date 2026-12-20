@@ -1533,6 +1533,7 @@ void LLImageGL::updateClass()
     if (!sFreeList[idx].empty())
     {
         free_tex_images((GLsizei) sFreeList[idx].size(), sFreeList[idx].data());
+        gGL.notifyTexturesDeleted((S32)sFreeList[idx].size(), sFreeList[idx].data());
         if (gGLManager.mIsNativeVulkan)
         {
             if (sWolfVkNativeStore)

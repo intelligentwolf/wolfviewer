@@ -45,7 +45,8 @@ private:
 
     void showStep(EStep step);
     void setStatus(const std::string& text, EStatus kind);
-    std::string pickedDate() const;   // "YYYY-MM-DD", or "" when a part is not chosen
+    std::string pickedDate() const;   // "YYYY-MM-DD", or "" when invalid/incomplete
+    bool parseEnteredDate(std::string& out_dob, std::string& out_err) const;
     void onContinue();
     void onSave();
     void send(const std::string& action, const std::string& dob);

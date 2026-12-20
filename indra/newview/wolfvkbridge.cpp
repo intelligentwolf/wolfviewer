@@ -2468,6 +2468,10 @@ bool present()
         {
             stopAtRunTime("the graphics card did not finish a Vulkan frame (" + WolfVkNative::hungReason() + ")");
         }
+        else if (WolfVkNative::hasFatalSwapchainError())
+        {
+            stopAtRunTime("the Vulkan window surface could not be rebuilt (" + WolfVkNative::fatalSwapchainReason() + ")");
+        }
         return presented;
     }
     // [RUN-TIME STOP 2026-11-09] after a run-time failure nothing more reaches the window, by Vulkan or by OpenGL's own

@@ -461,8 +461,12 @@ namespace
 
     void deleteTexture(GLuint& t)
     {
-        if (t && !LLImageGL::wolfVkDestroyStorage(t)) glDeleteTextures(1, &t);   // [VK S6 2026-11-26/] the owner deletes its own
-        t = 0;
+        if (t)
+        {
+            gGL.notifyTexturesDeleted(1, &t);
+            if (!LLImageGL::wolfVkDestroyStorage(t)) glDeleteTextures(1, &t);   // [VK S6 2026-11-26/] the owner deletes its own
+            t = 0;
+        }
     }
 
     /** The draw state of one precompute pass: no depth, no culling, no scissor, all four channels written (the

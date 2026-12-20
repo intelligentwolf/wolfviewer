@@ -35,12 +35,12 @@
 
     <text follows="left|top" height="16" layout="topleft" left="12" name="loading" top="158" width="416" visible="false">Checking your account...</text>
 
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="12" name="day_label" top="158" width="70">Day</text>
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="92" name="month_label" top="158" width="140">Month</text>
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="242" name="year_label" top="158" width="90">Year</text>
-    <combo_box follows="left|top" height="23" layout="topleft" left="12" name="day" top="176" width="70" max_chars="8" tool_tip="The day you were born" />
-    <combo_box follows="left|top" height="23" layout="topleft" left="92" name="month" top="176" width="140" max_chars="12" tool_tip="The month you were born" />
-    <combo_box follows="left|top" height="23" layout="topleft" left="242" name="year" top="176" width="90" max_chars="6" tool_tip="The year you were born" />
+    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="12" name="month_label" top="158" width="164">Month</text>
+    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="188" name="day_label" top="158" width="84">Day</text>
+    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="284" name="year_label" top="158" width="104">Year</text>
+    <combo_box follows="left|top" height="23" layout="topleft" left="12" name="month" top="176" width="164" allow_text_entry="true" allow_new_values="true" max_chars="16" tool_tip="The month you were born (choose or type e.g. December or 12)" />
+    <combo_box follows="left|top" height="23" layout="topleft" left="188" name="day" top="176" width="84" allow_text_entry="true" allow_new_values="true" max_chars="4" tool_tip="The day of the month you were born (e.g. 30)" />
+    <combo_box follows="left|top" height="23" layout="topleft" left="284" name="year" top="176" width="104" allow_text_entry="true" allow_new_values="true" max_chars="6" tool_tip="The 4-digit year you were born (e.g. 1960)" />
     <text follows="left|top" height="16" layout="topleft" left="12" name="enter_hint" top="206" width="416" text_color="LtGray_50">You only do this once. After that, only our support team can change it.</text>
 
     <text follows="left|top" font="SansSerifLarge" height="48" layout="topleft" left="12" name="check_text" top="158" width="416" wrap="true" visible="false">You were born on [DATE], so you're [AGE]. Is that your real-life date of birth (not your avatar's birthday)?</text>

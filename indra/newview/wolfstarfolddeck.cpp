@@ -78,10 +78,12 @@ namespace
         return llclamp((S32)t, 0, 3);
     }
 
+    const char* tierName(S32 t) { return t == 1 ? "OUTPOST" : t == 3 ? "CITADEL" : t >= 4 ? "BASTION" : "STARPORT"; }
+
     // The picture's own units: 1600 across. The Glass Arc's console is ARC_EDGE_H tall at the window's sides and ARC_CENTRE_H in
     // the middle; PIC_H is how tall the cockpit stands with the hold line and the radar's stalks over it (the size limit below).
-    const F32 PIC_W = 1600.f, PIC_H = 230.f;
-    const F32 ARC_EDGE_H = 128.f, ARC_CENTRE_H = 196.f;
+    const F32 PIC_W = 1600.f, PIC_H = 266.f;
+    const F32 ARC_EDGE_H = 176.f, ARC_CENTRE_H = 236.f;
 
     // ---- primitives, view-local, untextured (Source: wolftraincab.cpp's, after wolfhelmhud.cpp's) ----
     void noTex() { gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE); }
@@ -361,6 +363,7 @@ const char* WolfStarfoldDeck::hitName(S32 id)
         { H_GUIDE_NEXT, H_GUIDE_NEXT, "H_GUIDE_NEXT" },
         { H_GUIDE_CLOSE, H_GUIDE_CLOSE, "H_GUIDE_CLOSE" },
         { H_RADAR_STATION, H_RADAR_STATION, "H_RADAR_STATION" },
+        { H_RADAR_STATION_1, H_RADAR_STATION_3, "H_RADAR_STATION_1" },
         { H_RADAR_BELT, H_RADAR_BELT, "H_RADAR_BELT" },
         { H_RADAR_WORMHOLE, H_RADAR_WORMHOLE, "H_RADAR_WORMHOLE" },
         { H_ALIEN_0, H_ALIEN_LAST, "H_ALIEN_0" },
@@ -398,6 +401,7 @@ const char* WolfStarfoldDeck::hitName(S32 id)
         { H_BASE_ROWA_0, H_BASE_ROWA_LAST, "H_BASE_ROWA_0" },
         { H_BASE_ROWB_0, H_BASE_ROWB_LAST, "H_BASE_ROWB_0" },
         { H_BASE_ROWC_0, H_BASE_ROWC_LAST, "H_BASE_ROWC_0" },
+        { H_BASE_VISIT_0, H_BASE_VISIT_LAST, "H_BASE_VISIT_0" },
         { H_BASE_GHOST_0, H_BASE_GHOST_LAST, "H_BASE_GHOST_0" },
         { H_RADAR_BASE_0, H_RADAR_BASE_LAST, "H_RADAR_BASE_0" },
         { H_BANNER_STOP, H_BANNER_STOP, "H_BANNER_STOP" },
@@ -426,6 +430,14 @@ const char* WolfStarfoldDeck::hitName(S32 id)
         { H_BUILD_USE_0, H_BUILD_USE_LAST, "H_BUILD_USE_0" },
         { H_SCAN, H_SCAN, "H_SCAN" },
         { H_RADAR_SIG, H_RADAR_SIG, "H_RADAR_SIG" },
+        { H_PIP_ENG, H_PIP_ENG, "H_PIP_ENG" },
+        { H_PIP_WEP, H_PIP_WEP, "H_PIP_WEP" },
+        { H_PIP_SHD, H_PIP_SHD, "H_PIP_SHD" },
+        { H_PIP_RST, H_PIP_RST, "H_PIP_RST" },
+        { H_BOOST, H_BOOST, "H_BOOST" },
+        { H_RADAR_RANGE, H_RADAR_RANGE, "H_RADAR_RANGE" },
+        { H_CONTRACT_ABANDON, H_CONTRACT_ABANDON, "H_CONTRACT_ABANDON" },
+        { H_CONTRACT_ACCEPT_0, H_CONTRACT_ACCEPT_LAST, "H_CONTRACT_ACCEPT_0" },
     };
     for (const auto& n : NAMES) if (id >= n.first && id <= n.last) return n.name;
     return "H_UNKNOWN";
@@ -602,16 +614,26 @@ bool WolfStarfoldDeck::onPanel(S32 x, S32 y) const
 void WolfStarfoldDeck::capsule(F32 l, F32 b, F32 r, F32 t, EHit id, const std::string& label, bool lit, const std::string& tip, F32 u,
                                bool dim)
 {
-    // a fully rounded button (make_mockups.py btn: rx = h / 2, navy fill 0.75, a cyan outline; lit: amber on dark amber)
+    // Sleek layered avionics capsule (rx = h / 2, deep navy glass backing, subtle top gleam, amber highlight when active, coral caution on Leave)
     const bool down = mPressed == id;
-    const LLColor4 fill = down ? LLColor4(0.20f, 0.34f, 0.56f, 0.92f) : (lit ? LLColor4(0.23f, 0.16f, 0.03f, 0.85f) : LLColor4(0.05f, 0.13f, 0.27f, 0.80f));
-    const LLColor4 edge = lit ? C_AMBER : (dim ? C_CYAN * 0.45f : C_CYAN);
+    const bool caution = id == H_LEAVE;
+    const LLColor4 fill = down ? LLColor4(0.18f, 0.34f, 0.58f, 0.94f)
+                        : (lit ? LLColor4(0.26f, 0.17f, 0.03f, 0.88f)
+                        : (caution ? LLColor4(0.14f, 0.05f, 0.07f, 0.86f)
+                                   : LLColor4(0.04f, 0.10f, 0.22f, 0.88f)));
+    const LLColor4 edge = lit ? C_AMBER : (dim ? C_CYAN * 0.40f : (caution ? LLColor4(0.95f, 0.42f, 0.38f, 0.90f) : C_CYAN * 0.92f));
     pill(l, b, r, t, fill);
-    pillLine(l, b, r, t, llmax(1.5f, 2.f * u), edge);
-    F32 px = llmin((t - b) * 0.42f, 20.f * u);
-    const F32 room = (r - l) - (t - b) * 0.6f, smallest = px * 0.6f;
+    pillLine(l, b, r, t, llmax(1.5f, 1.8f * u), edge);
+    const F32 inset = (t - b) * 0.48f;
+    if (r - l > 2.f * inset + 8.f * u)
+    {
+        lineW(l + inset, t - 2.f * u, r - inset, t - 2.f * u, 1.f * u, LLColor4(edge.mV[0], edge.mV[1], edge.mV[2], 0.30f));
+    }
+    F32 px = llmin((t - b) * 0.40f, 19.f * u);
+    const F32 room = (r - l) - (t - b) * 0.55f, smallest = px * 0.58f;
     while (px > smallest && textW(label, px, true) > room) px *= 0.92f;
-    T((l + r) * 0.5f, (b + t) * 0.5f, fit(label, px, true, room), px, lit ? C_AMBER : (dim ? C_DIM : C_TEXT), true);
+    const LLColor4 txtCol = lit ? C_AMBER : (dim ? C_DIM : (caution ? LLColor4(1.f, 0.72f, 0.68f, 1.f) : C_TEXT));
+    T((l + r) * 0.5f, (b + t) * 0.5f, fit(label, px, true, room), px, txtCol, true);
     // the target is at least 44 px tall and wide whatever the drawn size (design: "Every target is at least 44 px")
     const F32 cy = (b + t) * 0.5f, hh = llmax((t - b) * 0.5f, 22.f), cx = (l + r) * 0.5f, hw = llmax((r - l) * 0.5f, 22.f);
     addHit(cx - hw, cy - hh, cx + hw, cy + hh, id, tip);
@@ -654,40 +676,67 @@ void WolfStarfoldDeck::drawCockpit(F32 bottom, F32 W, F32 u)
         const F32 x0 = W * (F32)i / (F32)STRIPS, x1 = W * (F32)(i + 1) / (F32)STRIPS;
         lineW(x0, arcTop(x0), x1, arcTop(x1), 7.f * u, LLColor4(0.24f, 0.50f, 0.84f, 0.18f));
         lineW(x0, arcTop(x0), x1, arcTop(x1), llmax(1.5f, 2.f * u), LLColor4(0.37f, 0.82f, 1.f, 0.65f));
+        lineW(x0, arcTop(x0) - 3.f * u, x1, arcTop(x1) - 3.f * u, 1.f * u, LLColor4(0.37f, 0.82f, 1.f, 0.20f));
     }
+    // Subtle zone dividers separating Left Systems / Centre Nav & Combat / Right Tactical Radar
+    lineW(X(348.f), Y(10.f), X(348.f), Y(132.f), 1.f * u, LLColor4(0.37f, 0.82f, 1.f, 0.18f));
+    lineW(X(1288.f), Y(10.f), X(1288.f), arcTop(X(1288.f)) - 12.f * u, 1.f * u, LLColor4(0.37f, 0.82f, 1.f, 0.18f));
 
-    // ── LEFT: shield, armour and hull as three upper arcs (make_mockups.py arcgauge: 140 degrees over the top), with words and
-    //    numbers (never colour alone: WCAG 1.4.1) ──
+    // ── LEFT: shield, armour and hull as three upper arcs (140 degrees over the top), words/numbers, and power distributor pips ──
     {
-        const F32 cx = X(150.f), cy = Y(24.f);
+        const F32 cx = X(104.f), cy = Y(58.f);
         struct Bar { const char* name; F32 v, full; LLColor4 c; F32 r; };   // "full", not "max": <windows.h> defines max
-        const Bar bars[3] = { { "SHIELD", s.mShield, s.mShieldMax, C_CYAN, 100.f }, { "ARMOUR", s.mArmour, s.mArmourMax, C_AMBER, 82.f },
-                              { "HULL", s.mHull, s.mHullMax, C_RED, 64.f } };
+        const Bar bars[3] = { { "SHIELD", s.mShield, s.mShieldMax, C_CYAN, 86.f }, { "ARMOUR", s.mArmour, s.mArmourMax, C_AMBER, 70.f },
+                              { "HULL", s.mHull, s.mHullMax, C_RED, 54.f } };
         for (const Bar& b : bars)
         {
             const F32 f = llclamp(b.v / llmax(b.full, 1.f), 0.f, 1.f);
-            clockArc(cx, cy, b.r * u, 10.f * u, -72.f, 72.f, LLColor4(b.c.mV[0], b.c.mV[1], b.c.mV[2], 0.25f));
-            if (f > 0.f) clockArc(cx, cy, b.r * u, 10.f * u, -72.f, -72.f + 144.f * f, b.c);
+            clockArc(cx, cy, b.r * u, 9.f * u, -72.f, 72.f, LLColor4(b.c.mV[0], b.c.mV[1], b.c.mV[2], 0.25f));
+            if (f > 0.f) clockArc(cx, cy, b.r * u, 9.f * u, -72.f, -72.f + 144.f * f, b.c);
         }
-        T(cx, Y(52.f), s.mClass.empty() ? std::string("CUB") : upper(s.mClass), 15.f * u, C_TEXT, true);
-        if (s.mSafe) T(cx, Y(32.f), "SAFE HARBOUR", 12.f * u, C_GREEN, true);
-        else if (s.mAir) T(cx, Y(32.f), "IN THE AIR - CLIMBING", 12.f * u, C_AMBER, true);
-        const F32 lx = X(272.f);
-        T(lx, Y(118.f), llformat("SHIELD %d", (S32)llround(s.mShield)), 19.f * u, C_CYAN, true, LLFontGL::LEFT);
-        T(lx, Y(94.f), llformat("ARMOUR %d", (S32)llround(s.mArmour)), 19.f * u, C_AMBER, true, LLFontGL::LEFT);
-        T(lx, Y(70.f), llformat("HULL %d", (S32)llround(s.mHull)), 19.f * u, LLColor4(1.f, 0.54f, 0.49f, 1.f), true, LLFontGL::LEFT);
+        T(cx, Y(72.f), s.mClass.empty() ? std::string("CUB") : upper(s.mClass), 14.f * u, C_TEXT, true);
+        if (s.mSafe) T(cx, Y(22.f), "SAFE HARBOUR", 11.f * u, C_GREEN, true);
+        else if (s.mAir) T(cx, Y(22.f), "IN THE AIR - CLIMBING", 11.f * u, C_AMBER, true);
+        const F32 lx = X(204.f);
+        T(lx, Y(114.f), llformat("SHIELD %d", (S32)llround(s.mShield)), 17.f * u, C_CYAN, true, LLFontGL::LEFT);
+        T(lx, Y(90.f), llformat("ARMOUR %d", (S32)llround(s.mArmour)), 17.f * u, C_AMBER, true, LLFontGL::LEFT);
+        T(lx, Y(66.f), llformat("HULL %d", (S32)llround(s.mHull)), 17.f * u, LLColor4(1.f, 0.54f, 0.49f, 1.f), true, LLFontGL::LEFT);
+        // Power distributor pips (ENG [1], WEP [2], SHD [3], RST [4]): strictly inside arcTop and clear of row 1 & row 2
+        {
+            struct PipBtn { EHit id; const char* lbl; S32 val; const char* tip; };
+            const PipBtn pb[4] = {
+                { H_PIP_ENG, "ENG", s.mPip[0], "Route power to engines (Key 1)" },
+                { H_PIP_WEP, "WEP", s.mPip[1], "Route power to weapons (Key 2)" },
+                { H_PIP_SHD, "SHD", s.mPip[2], "Route power to shields (Key 3)" },
+                { H_PIP_RST, "RST", -1, "Reset power pips 2/2/2 (Key 4)" },
+            };
+            const F32 pw = 52.f * u, pgap = 5.f * u, py0 = Y(144.f), py1 = Y(188.f);
+            for (S32 pi = 0; pi < 4; ++pi)
+            {
+                const F32 px0 = X(202.f) + (F32)pi * (pw + pgap), px1 = px0 + pw;
+                const std::string txt = pb[pi].val >= 0 ? llformat("%s %d", pb[pi].lbl, pb[pi].val) : std::string("RST 4");
+                capsule(px0, py0, px1, py1, pb[pi].id, txt, pb[pi].val >= 3, pb[pi].tip, u);
+            }
+        }
     }
 
-    // ── CENTRE: the speed, the throttle and the mode in words, the throttle strip, the five big capsules ──
+    // ── CENTRE: speed, throttle/autopilot line, throttle strip, five combat/nav capsules, row 1 nav/panel capsules, SCAN/CAP/BOOST ──
     {
         const F32 thr = sf.throttle();
-        T(X(800.f), Y(172.f), llformat("%d m/s", (S32)llround(s.mSpeed)), 30.f * u, C_TEXT, true);
-        T(X(800.f), Y(148.f), llformat("THROTTLE %d%%   %s", (S32)llround(thr * 100.f), sf.drift() ? "DRIFT" : "STEADY"), 14.f * u, C_AMBER, false);
+        T(X(790.f), Y(204.f), llformat("%d m/s", (S32)llround(s.mSpeed)), 28.f * u, C_TEXT, true);
+        std::string thrLine = llformat("THROTTLE %d%%   %s", (S32)llround(thr * 100.f), sf.drift() ? "DRIFT" : "STEADY");
+        if (!sf.flyingTo().empty()) thrLine += "   AUTO: " + upper(sf.flyingTo());
+        T(X(790.f), Y(176.f), thrLine, 13.f * u, sf.flyingTo().empty() ? C_AMBER : C_CYAN, !sf.flyingTo().empty());
         // the throttle strip: drag along it (W and S, Page Up and Page Down as well); in Drift its middle is stop
-        const F32 sl = X(560.f), sr = X(1040.f), sb = Y(118.f), st = Y(128.f);
+        const F32 sl = X(540.f), sr = X(1020.f), sb = Y(140.f), st = Y(150.f);
         mThrB = sl; mThrT = sr;
-        pill(sl, sb, sr, st, LLColor4(0.02f, 0.05f, 0.12f, 0.85f));
+        pill(sl, sb, sr, st, LLColor4(0.02f, 0.05f, 0.12f, 0.88f));
         pillLine(sl, sb, sr, st, llmax(1.f, 1.5f * u), C_CYAN * 0.6f);
+        for (S32 ti = 1; ti < 4; ++ti)
+        {
+            const F32 tx = sl + (sr - sl) * ((F32)ti * 0.25f);
+            lineW(tx, sb + 1.f * u, tx, st - 1.f * u, 1.f * u, LLColor4(0.37f, 0.82f, 1.f, 0.35f));
+        }
         const F32 zero = sf.drift() ? (sl + sr) * 0.5f : sl;
         const F32 at = sf.drift() ? zero + (sr - sl) * 0.5f * thr : sl + (sr - sl) * thr;
         if (fabsf(at - zero) > 1.f) rectF(llmin(zero, at), sb + 2.f * u, llmax(zero, at), st - 2.f * u, thr < 0.f ? C_RED : C_AMBER);
@@ -695,76 +744,75 @@ void WolfStarfoldDeck::drawCockpit(F32 bottom, F32 W, F32 u)
         const F32 hy = (sb + st) * 0.5f, hh = llmax(19.f * u, 22.f);
         addHit(sl - 10.f * u, hy - hh, sr + 10.f * u, hy + hh, H_THROTTLE, "Throttle: drag right for faster (W and S, or Page Up and Page Down)");
 
-        // FIRE, MINE, NEXT TARGET, DOCK, FLY THERE (make_mockups.py concept_a: one row, FIRE lit while firing)
-        // [WOLFTREK v11] the station by its name (design.html#names: "the radar's station label and the Fly there button ('Fly to
-        // Kestrel Reach')"); with a fly-in bay DOCK and FLY THERE work from anywhere here (SpaceBay.cs BayDock: the autopilot to
-        // the approach point, then the automatic approach)
+        // FIRE, MINE, NEXT TARGET, DOCK, FLY THERE (Row 2: strictly <= X 1142 so CAP/BOOST sits cleanly on the right)
         const std::string sname = sf.stationName();
         const std::string stationWords = sname.empty() ? std::string("the station") : sname;
         const std::string dockTip = sf.system().mBay ? "Dock at " + stationWords + ": your ship flies in by itself from anywhere here"
                                                      : "Dock at " + stationWords + " (within 150 m)";
         std::string flyLabel = "FLY THERE";
         if (mPicked == "station" && !sname.empty()) flyLabel = "FLY TO " + upper(sname);
-        // [WOLFTREK v11 stage D] a found wandering wormhole picked: FLY TO <REGION> (as WolfStorm)
+        if (mPicked.compare(0, 8, "station:") == 0)
+        {
+            const S32 si = atoi(mPicked.c_str() + 8);
+            for (const auto& se : sf.system().mStations)
+            {
+                if (se.mIndex == si) { flyLabel = "FLY TO " + upper(se.mName.empty() ? se.mTitle : se.mName); break; }
+            }
+        }
         if (mPicked.compare(0, 4, "sig:") == 0 && sf.signal().mFound && !sf.signal().mRegion.empty()) flyLabel = "FLY TO " + upper(sf.signal().mRegion);
-        // the FLY THERE capsule grows with a name, up to 230 (the centre row then still clears the gauges' words and the radar)
-        const F32 flyW = llclamp(textW(flyLabel, 20.f * u, true) / llmax(u, 0.01f) + 34.f, 160.f, 230.f);
+        const F32 flyW = llclamp(textW(flyLabel, 19.f * u, true) / llmax(u, 0.01f) + 30.f, 150.f, 206.f);
         const std::string flyTip = mPicked.empty() ? std::string("Pick a place on the radar first, then FLY THERE")
                                  : (mPicked == "station" ? "Fly to " + stationWords + (sf.system().mBay ? " and dock in its bay" : "")
                                  : (mPicked.compare(0, 4, "sig:") == 0 ? "Fly into the wandering wormhole to " + sf.signal().mRegion
                                                                        : std::string("Fly to the place you picked on the radar")));
         struct Big { EHit id; std::string label; F32 w; bool lit; bool dim; std::string tip; };
         const Big bigs[5] = {
-            { H_FIRE, "FIRE", 120.f, sf.firing(), false, "Fire at your target (hold Space)" },
-            { H_MINE, "MINE", 120.f, sf.mining(), false, "Mine the nearest rock in reach (M)" },
-            { H_NEXT, "NEXT TARGET", 176.f, false, false, "Pick the next Glasswing (Tab)" },
-            { H_DOCK, "DOCK", 120.f, false, false, dockTip },
+            { H_FIRE, "FIRE", 100.f, sf.firing(), false, "Fire at your target (hold Space)" },
+            { H_MINE, "MINE", 100.f, sf.mining(), false, "Mine the nearest rock in reach (M)" },
+            { H_NEXT, "NEXT TARGET", 154.f, false, false, "Pick the next Glasswing (Tab)" },
+            { H_DOCK, "DOCK", 100.f, false, false, dockTip },
             { H_FLY_PICKED, flyLabel, flyW, !mPicked.empty(), mPicked.empty(), flyTip } };
         F32 total = 0.f;
         for (const Big& b : bigs) total += b.w;
-        total += 12.f * 4.f;
-        F32 bx = 800.f - total * 0.5f;
+        total += 8.f * 4.f;
+        F32 bx = 796.f - total * 0.5f;
         for (const Big& b : bigs)
         {
-            capsule(X(bx), Y(46.f), X(bx + b.w), Y(96.f), b.id, b.label, b.lit, b.tip, u, b.dim);
-            bx += b.w + 12.f;
+            capsule(X(bx), Y(60.f), X(bx + b.w), Y(106.f), b.id, b.label, b.lit, b.tip, u, b.dim);
+            bx += b.w + 8.f;
         }
 
-        // the small capsules: the mode and Fly there to the region's places on the left, the cockpit's own on the right
-        F32 fx = 785.f;
+        // Row 1: navigation destinations on the left (min X 358 with STOP shown), console actions on the right (max X 1192, LEAVE SHIP outermost)
+        F32 fx = 796.f;
         auto capsuleSmall = [&](F32 w, EHit id, const std::string& label, bool lit, const std::string& tip, bool leftward)
         {
-            if (leftward) { capsule(X(fx - w), Y(6.f), X(fx), Y(40.f), id, label, lit, tip, u); fx -= w + 8.f; }
-            else { capsule(X(fx), Y(6.f), X(fx + w), Y(40.f), id, label, lit, tip, u); fx += w + 8.f; }
+            if (leftward) { capsule(X(fx - w), Y(6.f), X(fx), Y(48.f), id, label, lit, tip, u); fx -= w + 6.f; }
+            else { capsule(X(fx), Y(6.f), X(fx + w), Y(48.f), id, label, lit, tip, u); fx += w + 6.f; }
         };
         const WolfStarfold::System& sys = sf.system();
-        if (!sf.flyingTo().empty()) capsuleSmall(70.f, H_FLY_STOP, "STOP", false, "Stop flying there", true);
-        if (sys.mHaveWormhole) capsuleSmall(118.f, H_FLY_WORMHOLE, "WORMHOLE", sf.flyingTo() == "wormhole", "Fly into the wormhole", true);
-        if (sys.mHaveBelt) capsuleSmall(72.f, H_FLY_BELT, "BELT", sf.flyingTo() == "belt", "Fly to the asteroid belt and stop at its edge", true);
-        if (sys.mHaveStation) capsuleSmall(96.f, H_FLY_STATION, "STATION", sf.flyingTo() == "station",
+        if (!sf.flyingTo().empty()) capsuleSmall(66.f, H_FLY_STOP, "STOP", false, "Stop flying there", true);
+        if (sys.mHaveWormhole) capsuleSmall(108.f, H_FLY_WORMHOLE, "WORMHOLE", sf.flyingTo() == "wormhole", "Fly into the wormhole", true);
+        if (sys.mHaveBelt) capsuleSmall(64.f, H_FLY_BELT, "BELT", sf.flyingTo() == "belt", "Fly to the asteroid belt and stop at its edge", true);
+        if (sys.mHaveStation) capsuleSmall(88.f, H_FLY_STATION, "STATION", sf.flyingTo() == "station",
                                            sys.mBay ? "Fly to " + stationWords + " and dock in its bay" : "Fly to " + stationWords + " and stop there", true);
-        capsuleSmall(96.f, H_MODE, sf.drift() ? "DRIFT" : "STEADY", sf.drift(), "Steady flies where the nose points; Drift keeps sliding as you turn (Z)", true);
-        fx = 815.f;
+        capsuleSmall(88.f, H_MODE, sf.drift() ? "DRIFT" : "STEADY", sf.drift(), "Steady flies where the nose points; Drift keeps sliding as you turn (Z)", true);
+        fx = 804.f;
         capsuleSmall(44.f, H_HELP, "?", sf.guideShown(), "The guide: how to fly, mine, sell and fight", false);
-        capsuleSmall(84.f, H_THEME, "PANEL", false, std::string("Change the console's glass (now: ") + THEMES[theme()].name + ")", false);
-        capsuleSmall(72.f, H_HIDE, "HIDE", false, "Hide the cockpit (a tab brings it back)", false);
-        capsuleSmall(124.f, H_LEAVE, "LEAVE SHIP", false, "Stand up and leave the ship", false);
-        // [STARBASES 2026-11-24] design.html#bases: "in the cockpit (a Base button)"
-        capsuleSmall(76.f, H_BASE_OPEN, "BASE", WolfStarbase::instance().shown(), "Your starbase: found it, build on it, go home", false);
+        capsuleSmall(74.f, H_THEME, "PANEL", false, std::string("Change the console's glass (now: ") + THEMES[theme()].name + ")", false);
+        capsuleSmall(64.f, H_HIDE, "HIDE", false, "Hide the cockpit (a tab brings it back)", false);
+        capsuleSmall(70.f, H_BASE_OPEN, "BASE", WolfStarbase::instance().shown(), "Your starbase: found it, build on it, go home", false);
+        capsuleSmall(112.f, H_LEAVE, "LEAVE SHIP", false, "Stand up and leave the ship", false);
 
-        // [WOLFTREK v11 stage D] SCAN (design.html#wormholes2: "one button, with a progress ring, no probe-juggling"): over the big
-        // row's right end, left of the radar (the radar's ellipse begins at x 1264 at this height; the throttle strip ends at 1040);
-        // its ring fills with the region's k=scan p=, and the result stays in words (top left, "SCAN: ...")
+        // SCAN button + progress ring on upper-right deck shoulder (X 1044..1155, Y 158..200)
         {
             const S32 sp = sf.scanProgress();
             const bool on = sf.scanning();
-            capsule(X(1080.f), Y(104.f), X(1170.f), Y(138.f), H_SCAN, on ? llformat("%d%%", sp) : std::string("SCAN"), on,
+            capsule(X(1044.f), Y(158.f), X(1126.f), Y(200.f), H_SCAN, on ? llformat("%d%%", sp) : std::string("SCAN"), on,
                     "Scan for wandering wormholes near you (Runner: 3 km in 3 s; other ships 1.5 km in 6 s)", u);
-            const F32 rcx = X(1192.f), rcy = Y(121.f), rr = 13.f * u;
+            const F32 rcx = X(1144.f), rcy = Y(179.f), rr = 11.f * u;
             ring(rcx, rcy, rr, 2.f * u, LLColor4(0.38f, 0.90f, 1.f, 0.35f));
             if (on)
             {
-                // the region says every 25 % (SpaceWormholes.cs StepScan): the small turning arc shows it is working meanwhile
                 const F32 spin = (F32)fmod(LLFrameTimer::getElapsedSeconds() * 180.0, 360.0);
                 clockArc(rcx, rcy, rr, 3.f * u, 0.f, 360.f * llclamp((F32)sp / 100.f, 0.f, 1.f), C_AMBER, 32);
                 clockArc(rcx, rcy, rr + 4.f * u, 1.5f * u, spin, spin + 40.f, C_CYAN, 8);
@@ -775,37 +823,73 @@ void WolfStarfoldDeck::drawCockpit(F32 bottom, F32 W, F32 u)
                 line = "SCAN: " + line;
                 const F32 px = 13.f * u;
                 line = fit(line, px, true, 620.f * u);
-                const F32 lw = textW(line, px, true) + 20.f * u, ly = Y(166.f), lx = X(40.f);
-                pill(lx, ly - px, lx + lw, ly + px, LLColor4(0.01f, 0.03f, 0.08f, 0.78f));
+                const F32 lw = textW(line, px, true) + 20.f * u, ly = Y(216.f), lx = X(40.f);
+                pill(lx, ly - px, lx + lw, ly + px, LLColor4(0.01f, 0.03f, 0.08f, 0.82f));
                 T(lx + 10.f * u, ly, line, px, on ? C_AMBER : C_TEXT, true, LLFontGL::LEFT);
             }
         }
+        // Capacitor + Afterburner Boost on Row 2 right shoulder (X 1158..1274, strictly clear of FLY THERE and Radar)
+        {
+            const F32 cx0 = X(1158.f), cx1 = X(1274.f), cmB = Y(120.f), cmT = Y(130.f);
+            pill(cx0, cmB, cx1, cmT, LLColor4(0.02f, 0.05f, 0.12f, 0.88f));
+            pillLine(cx0, cmB, cx1, cmT, llmax(1.f, 1.2f * u), C_CYAN * 0.6f);
+            const F32 capF = llclamp(s.mCap / 100.f, 0.f, 1.f);
+            if (capF > 0.01f) rectF(cx0 + 2.f * u, cmB + 2.f * u, cx0 + 2.f * u + (cx1 - cx0 - 4.f * u) * capF, cmT - 2.f * u, capF < 0.25f ? C_AMBER : C_CYAN);
+            T(cx0, Y(140.f), llformat("CAP %d%%", (S32)llround(s.mCap)), 12.f * u, C_TEXT, true, LLFontGL::LEFT);
+            capsule(cx0, Y(60.f), cx1, Y(106.f), H_BOOST, s.mBoost ? "BOOSTING" : "BOOST [B]", s.mBoost, "Engage afterburner boost above space line (Key B)", u);
+        }
     }
 
-    // ── RIGHT: the hold and Starmarks, the target in words, the holographic radar and the wolf-ear mark ──
+    // ── RIGHT: hold/Starmarks, target readout, RANGE toggle clear of stalks, holographic radar, wolf-ear mark ──
     {
-        const F32 rx = X(1400.f);
+        const F32 rx = X(1424.f);
         auto backed = [&](F32 x, F32 y, const std::string& text, F32 px, const LLColor4& c, bool bold)
         {
             const F32 w = textW(text, px, bold) + 18.f * u, h = px * 1.6f;
-            pill(x - w * 0.5f, y - h * 0.5f, x + w * 0.5f, y + h * 0.5f, LLColor4(0.01f, 0.03f, 0.08f, 0.62f));
+            pill(x - w * 0.5f, y - h * 0.5f, x + w * 0.5f, y + h * 0.5f, LLColor4(0.01f, 0.03f, 0.08f, 0.68f));
             T(x, y, text, px, c, bold);
         };
         const bool full = s.mHold >= s.mHoldMax - 0.5f && s.mHoldMax > 0.f;
-        backed(rx, Y(240.f), llformat("HOLD %d/%d   %s %s", (S32)floorf(s.mHold), (S32)llround(s.mHoldMax), thousands(s.mCredits).c_str(),
-               WolfStarfold::currency()), 14.f * u, full ? C_AMBER : C_TEXT, false);
+        backed(rx, Y(246.f), llformat("HOLD %d/%d   %s %s", (S32)floorf(s.mHold), (S32)llround(s.mHoldMax), thousands(s.mCredits).c_str(),
+               WolfStarfold::currency()), 13.f * u, full ? C_AMBER : C_TEXT, false);
         if (s.mTarget.notNull())
         {
-            backed(rx, Y(216.f), llformat("TARGET  shield %d  armour %d  hull %d", (S32)llround(s.mTargetShield), (S32)llround(s.mTargetArmour),
-                   (S32)llround(s.mTargetHull)), 13.f * u, C_VIOLET, true);
+            backed(rx, Y(222.f), llformat("TARGET  shield %d  armour %d  hull %d", (S32)llround(s.mTargetShield), (S32)llround(s.mTargetArmour),
+                   (S32)llround(s.mTargetHull)), 12.f * u, C_VIOLET, true);
         }
         else
         {
-            backed(rx, Y(216.f), s.mAliens.empty() ? std::string("NO TARGET   no Glasswings near") : llformat("NO TARGET   %d Glasswing%s near",
-                   (S32)s.mAliens.size(), s.mAliens.size() == 1 ? "" : "s"), 13.f * u, s.mAliens.empty() ? C_DIM : C_VIOLET, true);
+            backed(rx, Y(222.f), s.mAliens.empty() ? std::string("NO TARGET   no Glasswings near") : llformat("NO TARGET   %d Glasswing%s near",
+                   (S32)s.mAliens.size(), s.mAliens.size() == 1 ? "" : "s"), 12.f * u, s.mAliens.empty() ? C_DIM : C_VIOLET, true);
         }
-        drawRadar(rx, Y(80.f), 150.f * u, 56.f * u, u);
-        wolfMark(X(1548.f), Y(152.f), 1.2f * u, C_AMBER);
+        // Radar range cycle button cleanly above-left of radar, inside arcTop; station tier centered cleanly below radar
+        capsule(X(1166.f), Y(158.f), X(1278.f), Y(200.f), H_RADAR_RANGE, "RANGE " + distance(sf.radarRange()), false, "Cycle radar range (Key R)", u);
+        if (sf.system().mHaveStation) T(rx, Y(14.f), tierName(sf.system().mStationTier), 11.f * u, C_CYAN, true);
+        drawRadar(rx, Y(108.f), 120.f * u, 44.f * u, u);
+        wolfMark(X(1564.f), Y(162.f), 1.0f * u, C_AMBER);
+    }
+
+    // [2026-12-18] Tethered repair badge & active HUD contract tracker above centre arc
+    {
+        F32 topY = Y(210.f);
+        if (s.mTethered)
+        {
+            const std::string tmsg = "TETHERED - REPAIRING";
+            const F32 tw = textW(tmsg, 13.f * u, true) + 22.f * u, th2 = 22.f * u;
+            pill(X(800.f) - tw * 0.5f, topY - th2 * 0.5f, X(800.f) + tw * 0.5f, topY + th2 * 0.5f, LLColor4(0.01f, 0.08f, 0.09f, 0.90f));
+            pillLine(X(800.f) - tw * 0.5f, topY - th2 * 0.5f, X(800.f) + tw * 0.5f, topY + th2 * 0.5f, llmax(1.f, 1.5f * u), LLColor4(0.15f, 0.96f, 0.78f, 1.f));
+            T(X(800.f), topY, tmsg, 13.f * u, LLColor4(0.15f, 0.96f, 0.78f, 1.f), true);
+            topY += 26.f * u;
+        }
+        if (s.mContract.mHave)
+        {
+            const std::string cmsg = llformat("CONTRACT: %s  %d/%d  (+%s %s)", s.mContract.mTitle.c_str(),
+                (S32)llround(s.mContract.mProg), (S32)llround(s.mContract.mTarget), thousands(s.mContract.mReward).c_str(), WolfStarfold::currency());
+            const F32 cw2 = textW(cmsg, 13.f * u, true) + 22.f * u, ch2 = 22.f * u;
+            pill(X(800.f) - cw2 * 0.5f, topY - ch2 * 0.5f, X(800.f) + cw2 * 0.5f, topY + ch2 * 0.5f, LLColor4(0.02f, 0.05f, 0.12f, 0.88f));
+            pillLine(X(800.f) - cw2 * 0.5f, topY - ch2 * 0.5f, X(800.f) + cw2 * 0.5f, topY + ch2 * 0.5f, llmax(1.f, 1.5f * u), C_AMBER);
+            T(X(800.f), topY, cmsg, 13.f * u, C_AMBER, true);
+        }
     }
 
     // a word for a press that could not act (FLY THERE with nothing picked): shown, never only a sound (ARIA rules, CLAUDE.md)
@@ -827,13 +911,13 @@ void WolfStarfoldDeck::drawRadar(F32 cx, F32 cy, F32 rx, F32 ry, F32 u)
     WolfStarfold& sf = WolfStarfold::instance();
     const WolfStarfold::Ship& s = sf.ship();
     const WolfStarfold::System& sys = sf.system();
-    const F32 RANGE = 1500.f;
+    const F32 RANGE = sf.radarRange();
     ellipseF(cx, cy, rx, ry, LLColor4(0.04f, 0.16f, 0.27f, 0.45f));
     ellipseLine(cx, cy, rx, ry, llmax(1.5f, 2.f * u), C_CYAN);
     ellipseLine(cx, cy, rx * 0.5f, ry * 0.5f, 1.f * u, C_CYAN * 0.45f);
     lineW(cx - rx, cy, cx + rx, cy, 1.f * u, LLColor4(0.38f, 0.90f, 1.f, 0.3f));
     lineW(cx, cy - ry, cx, cy + ry, 1.f * u, LLColor4(0.38f, 0.90f, 1.f, 0.3f));
-    T(cx + rx * 0.78f, cy - ry - 8.f * u, "1.5 km", 11.f * u, C_DIM, false);
+    T(cx + rx * 0.78f, cy - ry - 8.f * u, distance(RANGE), 11.f * u, C_DIM, false);
     // our ship (make_mockups.py: an amber triangle at the centre, nose up the scope)
     quadF(cx, cy + 9.f * u, cx + 7.f * u, cy - 5.f * u, cx, cy - 2.f * u, cx - 7.f * u, cy - 5.f * u, C_AMBER);
     LLViewerObject* ship = gObjectList.findObject(s.mRoot);
@@ -842,7 +926,7 @@ void WolfStarfoldDeck::drawRadar(F32 cx, F32 cy, F32 rx, F32 ry, F32 u)
     LLViewerObject* root = ship->getRootEdit() ? ship->getRootEdit() : ship;
     const LLVector3 me = root->getPositionAgent();
     const LLQuaternion inv = ~root->getRotationRegion();
-    const F32 STALK = 44.f * u;   // the longest stalk (a contact 1.5 km above or more)
+    const F32 STALK = 26.f * u;   // the longest stalk (keeps contacts and labels clear of deck edges)
     struct Mark { F32 x, y, head; F32 dz; };
     struct Lab { F32 x, y; std::string text; LLColor4 c; S32 pri; };   // pri: who gets the room first (lower first)
     auto place = [&](const LLVector3& agent) -> Mark
@@ -903,6 +987,20 @@ void WolfStarfoldDeck::drawRadar(F32 cx, F32 cy, F32 rx, F32 ry, F32 u)
         labels.push_back({ m.x, m.head + 14.f * u, (sname.empty() ? std::string("STATION") : upper(sname)) + height(m.dz), c, mPicked == "station" ? 0 : 1 });
         addHit(m.x - hit, m.head - hit, m.x + hit, m.head + hit, H_RADAR_STATION,
                (sname.empty() ? std::string("The station") : sname + ", the station") + ": click, then FLY THERE or DOCK");
+    }
+    for (const WolfStarfold::System::StationEntry& se : sys.mStations)
+    {
+        if (se.mIndex < 1 || se.mIndex > 3) continue;
+        const std::string key = llformat("station:%d", se.mIndex);
+        const bool picked = mPicked == key;
+        const Mark m = place(region->getPosAgentFromRegion(se.mPos));
+        const LLColor4 c = picked ? C_AMBER : C_CYAN;
+        stalk(m, c);
+        rectF(m.x - 5.f * u, m.head - 5.f * u, m.x + 5.f * u, m.head + 5.f * u, c);
+        const std::string sname = se.mName.empty() ? se.mTitle : se.mName;
+        labels.push_back({ m.x, m.head + 14.f * u, upper(sname) + height(m.dz), c, picked ? 0 : 2 });
+        addHit(m.x - hit, m.head - hit, m.x + hit, m.head + hit, (EHit)(H_RADAR_STATION_1 + se.mIndex - 1),
+               sname + ": click, then FLY THERE or DOCK");
     }
     if (sys.mHaveWormhole)
     {
@@ -1090,6 +1188,102 @@ void WolfStarfoldDeck::drawHud(F32 u)
         T(tcx, ty + 16.f * u, llformat("%03d", ((S32)llround(heading)) % 360), 20.f * u, cyan, true);
     }
 
+    // [2026-12-19] 3D approach corridor chevron gates (nearest bay station) + Station Tier Waypoint reticles for all sector stations
+    const WolfStarfold::System& sys = sf.system();
+    if (LLViewerRegion* region = gAgent.getRegion())
+    {
+        auto drawGatesFor = [&](const LLVector3& mouthR, F32 yawDeg)
+        {
+            const LLVector3 mouthA = region->getPosAgentFromRegion(mouthR);
+            if ((mouthA - eye).length() >= 1100.f) return;
+            const F32 yaw = yawDeg * DEG_TO_RAD;
+            const LLVector3 dir(cosf(yaw), sinf(yaw), 0.f), left(-sinf(yaw), cosf(yaw), 0.f), up(0.f, 0.f, 1.f);
+            const F32 t = (F32)LLFrameTimer::getElapsedSeconds();
+            for (S32 g = 0; g < 5; ++g)
+            {
+                const LLVector3 gc = mouthA + dir * (28.f + 45.f * (F32)g);
+                const F32 wave = 0.35f + 0.55f * (0.5f + 0.5f * sinf(t * 3.4f + (F32)g * 1.15f));
+                const LLColor4 gcCol = g == 0 ? LLColor4(1.f, 0.72f, 0.22f, wave * 0.8f) : LLColor4(0.24f, 0.86f, 1.f, wave * 0.7f);
+                const F32 dy = 9.5f, dz = 6.5f;
+                const LLVector3 corners[4] = {
+                    gc + left * dy + up * dz, gc - left * dy + up * dz,
+                    gc - left * dy - up * dz, gc + left * dy - up * dz
+                };
+                F32 px[4], py[4];
+                bool ok = true;
+                for (S32 ci = 0; ci < 4; ++ci)
+                {
+                    if (!project(corners[ci], px[ci], py[ci]) || py[ci] < mPanelT) { ok = false; break; }
+                }
+                if (ok)
+                {
+                    const F32 arm = 0.34f;
+                    for (S32 ci = 0; ci < 4; ++ci)
+                    {
+                        const S32 nxt = (ci + 1) & 3, prv = (ci + 3) & 3;
+                        lineW(px[ci], py[ci], px[ci] + (px[nxt] - px[ci]) * arm, py[ci] + (py[nxt] - py[ci]) * arm, lw, gcCol);
+                        lineW(px[ci], py[ci], px[ci] + (px[prv] - px[ci]) * arm, py[ci] + (py[prv] - py[ci]) * arm, lw, gcCol);
+                    }
+                }
+            }
+        };
+        auto drawReticleFor = [&](S32 idx, S32 tier, const std::string& nm, const LLVector3& posR, bool hasMouth, const LLVector3& mouthR, F32 yawDeg)
+        {
+            const LLVector3 aimA = region->getPosAgentFromRegion(hasMouth ? mouthR : posR);
+            const F32 stRange = (aimA - me).length();
+            if (stRange < 50.f) return;
+            F32 sx = 0.f, sy = 0.f;
+            if (!project(aimA, sx, sy) || sx <= (F32)world.mLeft + 20.f || sx >= (F32)world.mRight - 20.f
+                || sy <= mPanelT + 20.f || sy >= (F32)world.mTop - 20.f) return;
+            bool aligned = false;
+            if (sys.mBay && hasMouth)
+            {
+                const F32 yr = yawDeg * DEG_TO_RAD;
+                const LLVector3 mouthA = region->getPosAgentFromRegion(mouthR);
+                const F32 dx = me.mV[VX] - mouthA.mV[VX], dy = me.mV[VY] - mouthA.mV[VY];
+                const F32 dXY = sqrtf(dx * dx + dy * dy);
+                if (dXY > 10.f && dXY < 900.f)
+                {
+                    const F32 corrDot = (dx * cosf(yr) + dy * sinf(yr)) / dXY;
+                    const F32 noseDot = (-dx * fwd.mV[VX] - dy * fwd.mV[VY]) / dXY;
+                    aligned = corrDot > 0.72f && noseDot > 0.80f;
+                }
+            }
+            const bool isPicked = (idx == 0 && mPicked == "station") || mPicked == llformat("station:%d", idx);
+            const LLColor4 scol = aligned ? LLColor4(0.15f, 0.96f, 0.78f, 0.95f) : (isPicked ? C_AMBER : cyan);
+            const F32 r = (idx == 0 ? 14.f : 11.f) * u;
+            lineW(sx, sy + r, sx + r, sy, lw, scol); lineW(sx + r, sy, sx, sy - r, lw, scol);
+            lineW(sx, sy - r, sx - r, sy, lw, scol); lineW(sx - r, sy, sx, sy + r, lw, scol);
+            std::string slab = std::string(tierName(tier)) + (nm.empty() ? std::string() : " · " + upper(nm)) + "  " + distance(stRange);
+            T(sx, sy + r + 14.f * u, slab, (idx == 0 ? 14.f : 12.f) * u, scol, true);
+            if (aligned) T(sx, sy - r - 14.f * u, "APPROACH ALIGNED", 12.f * u, scol, true);
+        };
+        if (!sys.mStations.empty())
+        {
+            if (sys.mBay)
+            {
+                F32 bestD = 1100.f;
+                const WolfStarfold::System::StationEntry* best = nullptr;
+                for (const auto& se : sys.mStations)
+                {
+                    if (!se.mHaveMouth) continue;
+                    const F32 d = (region->getPosAgentFromRegion(se.mMouth) - eye).length();
+                    if (d < bestD) { bestD = d; best = &se; }
+                }
+                if (best) drawGatesFor(best->mMouth, best->mYaw);
+            }
+            for (const auto& se : sys.mStations)
+                drawReticleFor(se.mIndex, se.mTier, se.mName.empty() ? se.mTitle : se.mName, se.mPos, se.mHaveMouth, se.mMouth, se.mYaw);
+        }
+        else
+        {
+            if (sys.mBay && sys.mHaveStationMouth && sys.mHaveStationYaw)
+                drawGatesFor(sys.mStationMouth, sys.mStationYaw);
+            if (sys.mHaveStation)
+                drawReticleFor(0, sys.mStationTier, sf.stationName(), sys.mStation, sys.mHaveStationMouth && sys.mHaveStationYaw, sys.mStationMouth, sys.mStationYaw);
+        }
+    }
+
     // the target: an amber box round it, "GLASSWING 640 m" over it and the closing speed under it; off the screen, an arrow at
     // the edge pointing the way to turn
     // (its object when this viewer has it, else the region's tgp= / ap= position: at the normal far clip the Glasswing is often
@@ -1194,18 +1388,14 @@ void WolfStarfoldDeck::drawStation(F32 above, F32 W, F32 H, F32 u)
     // The Station window (design "Stations": Market, Repairs, Launch in stage 1), on the left of the world, drawn as the cockpit is.
     WolfStarfold& sf = WolfStarfold::instance();
     const WolfStarfold::Station& st = sf.station();
-    // [WOLFTREK v11 stage B] MARKET / SHIPYARD / HANGAR (design.html#fleet: "the Station window's new Hangar tab ... and the Shipyard
-    // tab"), only when the region lists the fleet (k=docked fleet=); none: the window as before. The ship tabs are a wider window.
+    // [WOLFTREK v11 stage B] MARKET / CONTRACTS / SHIPYARD / HANGAR
     const bool tabs = !st.mFleet.empty();
-    if (!tabs) mStationTab = 0;
-    const bool ships = mStationTab != 0;
-    // [WOLFTREK v11 2026-11-25] on the left, never over the middle of the view: docked at a bay the hangar view frames the ship
-    // there and turns round it (aimHangarCamera; design.html#bay "The camera frames your ship on its pad ... The Station window
-    // opens"). [rig 25 Nov 10:46:28Z: the window centred hid the ship.] The MARKET window keeps to 38% of the width (it scales
-    // down, not below the panel's 0.8); the wider ship tabs, the pilot's choice, keep the same scale so the words do not change
-    // size between the tabs. The Starbase window opens on the right (drawBase), so both stay in sight.
+    if (!tabs && mStationTab > 1) mStationTab = 0;
+    const bool contractsTab = mStationTab == 1;
+    const bool ships = mStationTab >= 2;
     u = llmax(llmin(u, (W * 0.38f - 24.f) / 720.f), 0.8f);
-    const F32 w = llmin(W - 40.f, (ships ? 1180.f : 720.f) * u), h = llmin(H - above - 32.f, (ships ? 780.f : (tabs ? 540.f : 460.f)) * u);
+    const F32 w = llmin(W - 40.f, (ships ? 1180.f : contractsTab ? 880.f : 720.f) * u);
+    const F32 h = llmin(H - above - 32.f, (ships ? 780.f : contractsTab ? 620.f : 540.f) * u);
     const F32 l = 24.f, r = l + w;
     const F32 b = above + (H - above - h) * 0.5f, t = b + h;
     rectG(l, b, r, t, SOLID.hi, SOLID.lo);
@@ -1221,7 +1411,9 @@ void WolfStarfoldDeck::drawStation(F32 above, F32 W, F32 H, F32 u)
     {
         const bool owner = sf.canRenameStation();
         const F32 rw = 230.f * u, room = (r - pad) - (l + pad) - (owner ? rw + 12.f * u : 0.f);
-        T(l + pad, (rb + rt) * 0.5f, fit(sname.empty() ? std::string("STATION") : sname, 30.f * u, true, room), 30.f * u, C_AMBER, true, LLFontGL::LEFT);
+        const std::string hdrTitle = sname.empty() ? (std::string(tierName(sf.system().mStationTier)) + " STATION")
+            : (sname + " · " + tierName(sf.system().mStationTier));
+        T(l + pad, (rb + rt) * 0.5f, fit(hdrTitle, 30.f * u, true, room), 30.f * u, C_AMBER, true, LLFontGL::LEFT);
         if (owner)
             button(r - pad - rw, rb, r - pad, rt, H_STATION_RENAME, "RENAME STATION", false,
                    "Give this station a new name (3 to 32 letters; it must not be in use anywhere on the grid)", u);
@@ -1240,13 +1432,13 @@ void WolfStarfoldDeck::drawStation(F32 above, F32 W, F32 H, F32 u)
         }
     }
     F32 top = rb - 36.f * u;
-    if (tabs)
     {
-        const char* names[3] = { "MARKET", "SHIPYARD", "HANGAR" };
-        const char* tips[3] = { "Sell your ore, repairs, launch", "Every ship, its numbers and its price: buy one",
-                                "The ships you own: choose the one you fly next" };
-        const F32 tbh2 = llmax(52.f * u, 44.f), tw = 200.f * u, gap = 8.f * u;   // design: every target at least 44 px
-        for (S32 i = 0; i < 3; ++i)
+        const S32 tabCount = tabs ? 4 : 2;
+        const char* names[4] = { "MARKET", "CONTRACTS", "SHIPYARD", "HANGAR" };
+        const char* tips[4] = { "Sell your ore, repairs, launch", "Accept repeatable station contracts for bonus rewards",
+                                "Every ship, its numbers and its price: buy one", "The ships you own: choose the one you fly next" };
+        const F32 tbh2 = llmax(52.f * u, 44.f), tw = llmin(185.f * u, (w - 2.f * pad - 24.f * u) / (F32)tabCount), gap = 8.f * u;
+        for (S32 i = 0; i < tabCount; ++i)
             button(l + pad + (F32)i * (tw + gap), top - tbh2, l + pad + (F32)i * (tw + gap) + tw, top, (EHit)(H_STAB_0 + i), names[i], mStationTab == i, tips[i], u);
         top -= tbh2 + 10.f * u;
     }
@@ -1265,6 +1457,11 @@ void WolfStarfoldDeck::drawStation(F32 above, F32 W, F32 H, F32 u)
         rectF(l + pad, ab, r - pad, at, LLColor4(0.18f, 0.12f, 0.02f, 0.92f));
         frameW(l + pad, ab, r - pad, at, llmax(1.f, 1.5f * u), C_AMBER);
         T(l + pad + 12.f * u, (ab + at) * 0.5f, fit(sf.stationAnswer(), apx, true, w - 2.f * pad - 24.f * u), apx, C_AMBER, true, LLFontGL::LEFT);
+    }
+    if (contractsTab)
+    {
+        drawContracts(l + pad, at + 8.f * u, r - pad, top, u);
+        return;
     }
     if (ships)
     {
@@ -1421,9 +1618,9 @@ namespace
     {
         if (const WolfStarbase::Kit* k = WolfStarbase::instance().kit(kind)) return k->mTitle;
         static const std::pair<const char*, const char*> NAMES[] = {
-            { "core", "Core" }, { "dock", "Docking ring" }, { "quarters", "Living quarters" }, { "hangar", "Hangar" },
-            { "refinery", "Refinery" }, { "market", "Market stall" }, { "shield", "Shield generator" }, { "turret", "Turret" },
-            { "decor", "Decoration" } };
+            { "core", "Core" }, { "dock", "Docking ring" }, { "quarters", "Living quarters" }, { "concourse", "Promenade hub" },
+            { "hangar", "Hangar" }, { "refinery", "Refinery" }, { "market", "Market stall" }, { "shield", "Shield generator" },
+            { "terrace", "Exterior terrace" }, { "turret", "Turret" }, { "decor", "Decoration" } };
         for (const auto& n : NAMES) if (kind == n.first) return n.second;
         return kind;
     }
@@ -1433,8 +1630,8 @@ namespace
     {
         if (own) return C_VIOLET;
         if (kind == "core") return C_AMBER;
-        if (kind == "dock") return C_CYAN;
-        if (kind == "quarters") return C_GREEN;
+        if (kind == "dock" || kind == "concourse") return C_CYAN;
+        if (kind == "quarters" || kind == "terrace") return C_GREEN;
         return C_TEXT;
     }
 
@@ -1523,7 +1720,10 @@ void WolfStarfoldDeck::drawGhosts(F32 u)
         for (const auto& e : E)
             if (ok[e[0]] && ok[e[1]]) lineW(sx[e[0]], sy[e[0]], sx[e[1]], sy[e[1]], lw, edge);
     };
-    box(-3.f * C, -3.f * C, -2.f * C, 3.f * C, 3.f * C, 2.f * C, LLColor4(0.38f, 0.90f, 1.f, 0.22f), LLColor4(0.f, 0.f, 0.f, 0.f));
+    const WolfStarbase::Frame& fr = sb.frame();
+    box((F32)fr.mMinXY * C, (F32)fr.mMinXY * C, (F32)fr.mMinZ * C,
+        (F32)(fr.mMaxXY + 1) * C, (F32)(fr.mMaxXY + 1) * C, (F32)(fr.mMaxZ + 1) * C,
+        LLColor4(0.38f, 0.90f, 1.f, 0.22f), LLColor4(0.f, 0.f, 0.f, 0.f));
     if (sb.ghostFor().empty() || !sb.ghostsArrived()) return;
     S32 size[3];
     sb.ghostSize(size);
@@ -1587,9 +1787,12 @@ void WolfStarfoldDeck::drawBasePicture(F32 cx, F32 cy, F32 size, F32 u)
     // "a lit picture of your base that turns slowly, the building drones": the parts' cells seen from above and to the side,
     // turning once a minute or so, lit from the upper left; a part being built pulses and has its drones circling it
     WolfStarbase& sb = WolfStarbase::instance();
+    const WolfStarbase::Frame& fr = sb.frame();
+    const F32 C = WolfStarbase::CELL_M;
+    const F32 span = (F32)llmax(fr.mMaxXY + 1 - fr.mMinXY, 6) * C + 20.f;
     const F32 t = (F32)LLFrameTimer::getElapsedSeconds();
     const F32 a = t * 0.12f, ca = cosf(a), sa = sinf(a);
-    const F32 k = size / 80.f;   // pixels a metre: the 60 m frame with room round it
+    const F32 k = size / span;   // pixels a metre, scaled to this region's frame
     ellipseF(cx, cy - size * 0.30f, size * 0.46f, size * 0.12f, LLColor4(0.04f, 0.16f, 0.27f, 0.55f));
     ellipseLine(cx, cy - size * 0.30f, size * 0.46f, size * 0.12f, llmax(1.f, 1.5f * u), C_CYAN * 0.5f);
     auto P = [&](F32 x, F32 y, F32 z, F32& px, F32& py)
@@ -1599,7 +1802,6 @@ void WolfStarfoldDeck::drawBasePicture(F32 cx, F32 cy, F32 size, F32 u)
     };
     struct Cube { F32 depth; S32 c[3]; LLColor4 col; bool building; };
     std::vector<Cube> cubes;
-    const F32 C = WolfStarbase::CELL_M;
     for (const WolfStarbase::Part& p : sb.parts())
     {
         if (p.mState == "stored" || p.mState == "off") continue;
@@ -1924,6 +2126,12 @@ void WolfStarfoldDeck::drawBaseHome(F32 l, F32 b, F32 r, F32 t, F32 u)
                    "Take it down (all its cost back within 10 minutes of buying, three quarters after)", u);
             bx -= bw + 8.f * u;
         }
+        if (p.mState == "fine" && !p.building() && p.mPowered && p.mKind != "turret" && p.mKind != "decor")
+        {
+            button(bx - bw * 0.65f, mid - bh * 0.5f, bx, mid + bh * 0.5f, (EHit)(H_BASE_VISIT_0 + slot), "VISIT", false,
+                   "Use the internal turbolift to step inside this module", u, true);
+            bx -= bw * 0.65f + 8.f * u;
+        }
         if (p.mState == "off")
         {
             button(bx - bw, mid - bh * 0.5f, bx, mid + bh * 0.5f, (EHit)(H_BASE_ROWA_0 + slot), "PUT IT BACK", false, "Snap it back to its old spot", u);
@@ -1967,9 +2175,9 @@ void WolfStarfoldDeck::drawBaseAdd(F32 l, F32 b, F32 r, F32 t, F32 u)
         para(l, t - 16.f * u, "No modules can be bought here just now.", 18.f * u, w, C_DIM);
         return;
     }
-    const F32 gap = 12.f * u, cw = llmin(250.f * u, (w - gap * 2.f) / 3.f), ch = 150.f * u;
+    const F32 gap = 10.f * u, cw = llmin(250.f * u, (w - gap * 2.f) / 3.f), ch = 122.f * u;
     F32 x = l, y = t;
-    for (size_t i = 0; i < kits.size() && i < 8; ++i)
+    for (size_t i = 0; i < kits.size() && i < 12; ++i)
     {
         const WolfStarbase::Kit& k = *kits[i];
         if (x + cw > r + 1.f) { x = l; y -= ch + gap; }
@@ -1978,18 +2186,18 @@ void WolfStarfoldDeck::drawBaseAdd(F32 l, F32 b, F32 r, F32 t, F32 u)
         frameW(x, y - ch, x + cw, y, llmax(1.f, 2.f * u), lit ? C_AMBER : C_EDGE);
         // its little picture: the module's cells
         const LLColor4 col = kindColour(k.mKind, false);
-        const F32 cell = 16.f * u;
+        const F32 cell = 14.f * u;
         for (S32 a = 0; a < llclamp(k.mSize[0], 1, 3); ++a)
             for (S32 bb = 0; bb < llclamp(k.mSize[1], 1, 3); ++bb)
             {
-                const F32 px = x + cw - 18.f * u - (F32)(a + 1) * cell - (F32)bb * cell * 0.5f, py = y - 18.f * u - cell - (F32)bb * cell * 0.5f;
+                const F32 px = x + cw - 16.f * u - (F32)(a + 1) * cell - (F32)bb * cell * 0.5f, py = y - 16.f * u - cell - (F32)bb * cell * 0.5f;
                 rectF(px, py, px + cell - 2.f * u, py + cell - 2.f * u, col * 0.85f);
             }
-        T(x + 14.f * u, y - 24.f * u, fit(k.mTitle, 19.f * u, true, cw - 90.f * u), 19.f * u, lit ? C_AMBER : C_TEXT, true, LLFontGL::LEFT);
-        T(x + 14.f * u, y - 58.f * u, thousands(k.mPrice) + " " + WolfStarfold::currency(), 17.f * u, C_GREEN, true, LLFontGL::LEFT);
-        T(x + 14.f * u, y - 84.f * u, llformat("Built in about %d minutes", k.mMinutes), 14.f * u, C_TEXT, false, LLFontGL::LEFT);
-        T(x + 14.f * u, y - 106.f * u, llformat("%d prims, %d x %d x %d cells", k.mPrims, k.mSize[0], k.mSize[1], k.mSize[2]), 14.f * u, C_TEXT, false, LLFontGL::LEFT);
-        if (k.mLane > 0.f) T(x + 14.f * u, y - 128.f * u, llformat("Needs a %d m clear lane", (S32)llround(k.mLane)), 14.f * u, C_DIM, false, LLFontGL::LEFT);
+        T(x + 12.f * u, y - 22.f * u, fit(k.mTitle, 17.f * u, true, cw - 84.f * u), 17.f * u, lit ? C_AMBER : C_TEXT, true, LLFontGL::LEFT);
+        T(x + 12.f * u, y - 48.f * u, thousands(k.mPrice) + " " + WolfStarfold::currency(), 15.f * u, C_GREEN, true, LLFontGL::LEFT);
+        T(x + 12.f * u, y - 72.f * u, llformat("Built in about %d minutes", k.mMinutes), 13.f * u, C_TEXT, false, LLFontGL::LEFT);
+        T(x + 12.f * u, y - 92.f * u, llformat("%d prims, %d x %d x %d cells", k.mPrims, k.mSize[0], k.mSize[1], k.mSize[2]), 13.f * u, C_TEXT, false, LLFontGL::LEFT);
+        if (k.mLane > 0.f) T(x + 12.f * u, y - 110.f * u, llformat("Needs a %d m clear lane", (S32)llround(k.mLane)), 12.f * u, C_DIM, false, LLFontGL::LEFT);
         addHit(x, y - ch, x + cw, y, (EHit)(H_BASE_CARD_0 + (S32)i), "Choose the " + k.mTitle + " and see where it fits");
         mCardIds.push_back(k.mKind);
         x += cw + gap;
@@ -2084,8 +2292,8 @@ void WolfStarfoldDeck::drawBaseOwn(F32 l, F32 b, F32 r, F32 t, F32 u)
     // my base from anywhere else (the object is moved, never copied)
     WolfStarbase& sb = WolfStarbase::instance();
     const F32 w = r - l;
-    F32 y = para(l, t - 14.f * u, "Build anything with the normal build tools and write starbase:quarters (or dock, hangar...) in its Description. "
-                 "Just starbase makes it decoration. No scripts or contents, at most 64 prims.", 16.f * u, w, C_DIM) - 6.f * u;
+    F32 y = para(l, t - 14.f * u, "Build anything with the normal build tools and write starbase:quarters (or dock, concourse, terrace, hangar, market, refinery, shield...) in its Description. "
+                 "Just starbase makes it an exterior decoration. No scripts or contents, at most 128 prims.", 16.f * u, w, C_DIM) - 6.f * u;
     if (!sb.ownAsked()) { para(l, y, "Looking for your builds nearby...", 17.f * u, w, C_DIM); return; }
     if (sb.own().empty())
     {
@@ -2159,6 +2367,12 @@ void WolfStarfoldDeck::pressBase(EHit id)
     {
         const size_t slot = (size_t)(id - H_BASE_ROWC_0);
         if (slot < mRowIds.size() && !mRowIds[slot].empty()) sb.makeSeat(mRowIds[slot]);
+        return;
+    }
+    if (id >= H_BASE_VISIT_0 && id <= H_BASE_VISIT_LAST)
+    {
+        const size_t slot = (size_t)(id - H_BASE_VISIT_0);
+        if (slot < mRowIds.size() && !mRowIds[slot].empty()) sb.visitPart(mRowIds[slot]);
         return;
     }
     const bool rowA = id >= H_BASE_ROWA_0 && id <= H_BASE_ROWA_LAST, rowB = id >= H_BASE_ROWB_0 && id <= H_BASE_ROWB_LAST;
@@ -2268,6 +2482,23 @@ void WolfStarfoldDeck::press(EHit id, S32 x, S32 y)
                 }
             }
             if (base) sf.intent("dock|at=" + mDockBase);
+            else if (mPicked.compare(0, 8, "station:") == 0) sf.intent("dock|at=" + mPicked);
+            else if (sf.system().mStations.size() > 1 && sf.beamEnd(sf.ship().mRoot, -1, shipAt))
+            {
+                LLViewerRegion* region = gAgent.getRegion();
+                if (region)
+                {
+                    S32 bestIdx = 0; F32 bestD = 1e9f;
+                    for (const auto& se : sf.system().mStations)
+                    {
+                        const F32 d = (region->getPosAgentFromRegion(se.mPos) - shipAt).length();
+                        if (d < bestD) { bestD = d; bestIdx = se.mIndex; }
+                    }
+                    if (bestIdx > 0) sf.intent(llformat("dock|at=station:%d", bestIdx));
+                    else sf.dock();
+                }
+                else sf.dock();
+            }
             else sf.dock();
             break;
         }
@@ -2282,6 +2513,9 @@ void WolfStarfoldDeck::press(EHit id, S32 x, S32 y)
             else { sf.flyTo(mPicked); mPicked.clear(); }
             break;
         case H_RADAR_STATION: mPicked = "station"; break;
+        case H_RADAR_STATION_1: mPicked = "station:1"; break;
+        case H_RADAR_STATION_2: mPicked = "station:2"; break;
+        case H_RADAR_STATION_3: mPicked = "station:3"; break;
         case H_RADAR_BELT: mPicked = "belt"; break;
         case H_RADAR_WORMHOLE: mPicked = "wormhole"; break;
         case H_RADAR_SIG:
@@ -2292,6 +2526,13 @@ void WolfStarfoldDeck::press(EHit id, S32 x, S32 y)
             if (sf.scanning()) showHint("Scanning... the result shows beside SCAN");
             else sf.startScan();
             break;
+        case H_PIP_ENG: sf.pipUp('e'); break;
+        case H_PIP_WEP: sf.pipUp('w'); break;
+        case H_PIP_SHD: sf.pipUp('s'); break;
+        case H_PIP_RST: sf.pipReset(); break;
+        case H_BOOST: sf.boost(); break;
+        case H_RADAR_RANGE: sf.cycleRadarRange(); break;
+        case H_CONTRACT_ABANDON: sf.abandonContract(); break;
         case H_HELP: sf.showGuide(!sf.guideShown()); break;
         case H_THEME: gSavedSettings.setS32("WolfStarfoldTheme", (theme() + 1) % 4); break;
         case H_HIDE: sf.togglePanel(); break;
@@ -2330,6 +2571,12 @@ void WolfStarfoldDeck::press(EHit id, S32 x, S32 y)
                 break;
             }
             if (id >= H_BASE_CLOSE && id <= H_BASE_GHOST_LAST) { pressBase(id); break; }
+            if (id >= H_CONTRACT_ACCEPT_0 && id <= H_CONTRACT_ACCEPT_LAST)
+            {
+                const size_t ci = (size_t)(id - H_CONTRACT_ACCEPT_0);
+                if (ci < mContractIds.size() && !mContractIds[ci].empty()) sf.acceptContract(mContractIds[ci]);
+                break;
+            }
             if (id >= H_STAB_0 && id <= H_BUILD_USE_LAST) { pressShip(id); break; }
             if (id >= H_ALIEN_0 && id <= H_ALIEN_LAST)
             {
@@ -2696,11 +2943,58 @@ namespace
     }
 }
 
+void WolfStarfoldDeck::drawContracts(F32 l, F32 b, F32 r, F32 t, F32 u)
+{
+    WolfStarfold& sf = WolfStarfold::instance();
+    const WolfStarfold::Station& st = sf.station();
+    mContractIds.assign(8, std::string());
+    const F32 w = r - l, bh = llmax(46.f * u, 44.f);
+    F32 y = para(l, t - 14.f * u, std::string("Complete repeatable station contracts for bonus ") + WolfStarfold::currency() +
+                 ". Only one contract may be active at a time.", 15.f * u, w, C_DIM) - 8.f * u;
+    if (st.mContract.mHave)
+    {
+        const F32 ab = y - 82.f * u;
+        rectF(l, ab, r, y, LLColor4(0.03f, 0.08f, 0.16f, 0.85f));
+        frameW(l, ab, r, y, llmax(1.5f, 2.f * u), C_AMBER);
+        T(l + 14.f * u, y - 20.f * u, "ACTIVE CONTRACT: " + st.mContract.mTitle, 17.f * u, C_AMBER, true, LLFontGL::LEFT);
+        T(l + 14.f * u, y - 44.f * u, llformat("Progress: %d / %d  ·  Reward: +%s %s",
+          (S32)llround(st.mContract.mProg), (S32)llround(st.mContract.mTarget), thousands(st.mContract.mReward).c_str(), WolfStarfold::currency()),
+          15.f * u, C_TEXT, false, LLFontGL::LEFT);
+        const F32 frac = llclamp(st.mContract.mProg / llmax(st.mContract.mTarget, 1.f), 0.f, 1.f);
+        rectF(l + 14.f * u, ab + 12.f * u, r - 230.f * u, ab + 24.f * u, LLColor4(0.086f, 0.196f, 0.310f, 1.f));
+        if (frac > 0.f) rectF(l + 14.f * u, ab + 12.f * u, l + 14.f * u + (r - 230.f * u - (l + 14.f * u)) * frac, ab + 24.f * u, C_AMBER);
+        button(r - 210.f * u, ab + 14.f * u, r - 12.f * u, y - 14.f * u, H_CONTRACT_ABANDON, "ABANDON CONTRACT", false,
+               "Cancel the current station contract", u);
+        y = ab - 14.f * u;
+    }
+    if (st.mContracts.empty())
+    {
+        T(l, y - 20.f * u, "No station contracts offered here yet.", 16.f * u, C_DIM, false, LLFontGL::LEFT);
+        return;
+    }
+    const F32 rowH = llclamp((y - b) / (F32)llmax(1, (S32)st.mContracts.size()), 72.f * u, 94.f * u);
+    for (size_t i = 0; i < st.mContracts.size() && i < 8; ++i)
+    {
+        const WolfStarfold::ContractOffer& c = st.mContracts[i];
+        const F32 rt = y - (F32)i * rowH, rb = rt - rowH + 6.f * u, mid = (rt + rb) * 0.5f;
+        const bool active = st.mContract.mHave && st.mContract.mId == c.mId;
+        mContractIds[i] = c.mId;
+        rectF(l, rb, r, rt, LLColor4(0.03f, 0.07f, 0.16f, 0.78f));
+        rectF(l, rb, l + 5.f * u, rt, active ? C_GREEN : C_CYAN);
+        T(l + 16.f * u, mid + 14.f * u, c.mTitle, 18.f * u, C_TEXT, true, LLFontGL::LEFT);
+        T(l + 16.f * u, mid - 10.f * u, fit(c.mDesc + llformat("  (+%s %s)", thousands(c.mReward).c_str(), WolfStarfold::currency()), 14.f * u, false, w - 260.f * u),
+          14.f * u, C_AMBER, false, LLFontGL::LEFT);
+        if (active) T(r - 120.f * u, mid, "ACTIVE", 15.f * u, C_GREEN, true);
+        else button(r - 230.f * u, mid - bh * 0.5f, r - 12.f * u, mid + bh * 0.5f, (EHit)(H_CONTRACT_ACCEPT_0 + (S32)i),
+                    st.mContract.mHave ? "REPLACE CONTRACT" : "ACCEPT CONTRACT", false, c.mDesc, u, true);
+    }
+}
+
 void WolfStarfoldDeck::drawShips(F32 l, F32 b, F32 r, F32 t, F32 u)
 {
     WolfStarfold& sf = WolfStarfold::instance();
     const WolfStarfold::Station& st = sf.station();
-    const bool hangar = mStationTab == 2;
+    const bool hangar = mStationTab == 3;
     mShipIds.assign(8, std::string());
     std::vector<const WolfStarfold::ShipInfo*> list;
     for (const WolfStarfold::ShipInfo& c : st.mFleet) if (!hangar || c.mOwned) list.push_back(&c);

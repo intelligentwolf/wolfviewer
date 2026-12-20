@@ -37,7 +37,7 @@ namespace
                                              // and own are never refused by it, but each one restarts the second)
     const size_t GHOSTS_MAX = 12;            // SpaceBases.cs Ghost: BasePlacement.Ghosts max = 12
     const size_t OWN_MAX = 12;               // README wire k=bown: at most 12
-    const size_t PARTS_MAX = 64;             // a base's parts (design.html#bases: 20 home-made + the kit's, far below this)
+    const size_t PARTS_MAX = 128;            // mega-region bases hold up to 40 own builds + kit modules
     const size_t BASES_MAX = 24;             // BaseRules.CAP_MAX
 
     // ── GAME TUNING (the viewer's own) ────────────────────────────────────────────────────────────────────────────────
@@ -303,6 +303,7 @@ void WolfStarbase::parseBase(const std::vector<std::pair<std::string, std::strin
     mKits.clear();
     mParts.clear();
     mStarmarks = -1;
+    mFrame = Frame();
     for (const auto& p : kv)
     {
         const std::string& k = p.first;
@@ -325,6 +326,18 @@ void WolfStarbase::parseBase(const std::vector<std::pair<std::string, std::strin
             const std::vector<std::string> f = split(v, '/');
             mRegionPrims = clean(v, 24);
             if (f.size() == 2) { mPrimsUsed = toInt(f[0]); mPrimsMax = toInt(f[1]); }
+        }
+        else if (k == "frame")
+        {
+            const std::vector<std::string> f = split(v, ',');
+            if (f.size() == 4)
+            {
+                const S32 x0 = toInt(f[0], -99), x1 = toInt(f[1], -99), z0 = toInt(f[2], -99), z1 = toInt(f[3], -99);
+                if (x0 < x1 && z0 < z1 && x0 >= -16 && x1 <= 16 && z0 >= -16 && z1 <= 16)
+                {
+                    mFrame.mMinXY = x0; mFrame.mMaxXY = x1; mFrame.mMinZ = z0; mFrame.mMaxZ = z1;
+                }
+            }
         }
         else if (k == "kit")
         {
@@ -398,6 +411,7 @@ void WolfStarbase::reset()
     mOpen = false;
     mCount = mCap = mCorePrice = 0;
     mRegionPrims.clear();
+    mFrame = Frame();
     mKits.clear();
     mParts.clear();
     mBases.clear();
@@ -715,6 +729,7 @@ void WolfStarbase::makeSeat(const std::string& p)
 }
 
 void WolfStarbase::placeAsIs(const std::string& p) { if (!token(p).empty()) order("base|place=" + token(p)); }
+void WolfStarbase::visitPart(const std::string& p) { if (!token(p).empty()) order("base|visit=" + token(p)); }
 void WolfStarbase::attachAsIs(const std::string& object) { if (!token(object).empty()) order("base|attach=" + token(object)); }
 void WolfStarbase::sendToBase(const std::string& object) { if (!token(object).empty()) order("base|send=" + token(object)); }
 

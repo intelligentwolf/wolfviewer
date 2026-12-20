@@ -68,6 +68,8 @@ public:
         bool mOk = false;
         S32 mSize[3] = { 1, 1, 1 };
     };
+    /** Dynamic buildable region frame in 10 m cells (default -3..2, -2..1). */
+    struct Frame { S32 mMinXY = -3, mMaxXY = 2, mMinZ = -2, mMaxZ = 1; };
 
     /** A WolfSpace GenericMessage about bases (k=bases, base, bpart, bghost, bown); false when it is not one. */
     bool receive(const std::string& kind, const std::vector<std::pair<std::string, std::string>>& kv);
@@ -110,6 +112,7 @@ public:
     S32 corePrice() const { return mCorePrice; }
     const std::vector<Kit>& kits() const { return mKits; }
     const Kit* kit(const std::string& kind) const;
+    const Frame& frame() const { return mFrame; }
     const std::vector<Part>& parts() const { return mParts; }
     const Part* part(const std::string& id) const;
     const std::vector<Known>& bases() const { return mBases; }
@@ -162,6 +165,7 @@ public:
     void findSpot();
     void restore();
     void home();
+    void visitPart(const std::string& part);
     void flyHome();                 // SF1|fly|to=base (piloting only)
     void dockHere();                // SF1|dock|at=<id> (piloting only)
     void setDock(const std::string& who);   // all, friends, group, me
@@ -199,6 +203,7 @@ private:
     S64 mStarmarks = -1;
     bool mOpen = false;
     S32 mCount = 0, mCap = 0, mCorePrice = 0;
+    Frame mFrame;
     std::string mRegionPrims;
     std::vector<Kit> mKits;
     std::vector<Part> mParts;

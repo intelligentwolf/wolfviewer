@@ -21,22 +21,28 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 #include <boost/json.hpp>
 
 #include "llbutton.h"
 #include "llcheckboxctrl.h"
+#include "llcolorswatch.h"
 #include "llcombobox.h"
 #include "llcoros.h"
 #include "llfilepicker.h"
 #include "llfocusmgr.h"
+#include "lllineeditor.h"
 #include "lllocalcliprect.h"
 #include "llrender.h"
 #include "llrender2dutils.h"
 #include "llscrollcontainer.h"   // [TICKET 529 PATTERN 2026-11-05/]
 #include "llsdjson.h"
+#include "llspinctrl.h"
+#include "lltabcontainer.h"
 #include "lltextbox.h"
 #include "lltexteditor.h"
+#include "lltexturectrl.h"
 #include "lluicolortable.h"
 #include "lluictrlfactory.h"
 #include "llviewermenufile.h"   // LLFilePickerReplyThread
@@ -45,6 +51,7 @@
 #include "wolfai.h"
 #include "wolfcave.h"
 #include "wolffloaterfit.h"     // [TICKET 529 PATTERN 2026-11-05/]
+#include "wolffloorplancanvas.h"
 #include "wolfgrid.h"
 #include "wolfpicture.h"      // [PICTURE 2026-11-22/]
 
@@ -303,7 +310,9 @@ WolfFloaterBuildingGen::WolfFloaterBuildingGen(const LLSD& key)
 
 WolfFloaterBuildingGen::~WolfFloaterBuildingGen()
 {
+    if (LLFloater* tp = mFpTexPicker.get()) tp->closeFloater();
     if (mPreview && gFocusMgr.getMouseCapture() == mPreview) gFocusMgr.setMouseCapture(nullptr);
+    if (mFloorCanvas && gFocusMgr.getMouseCapture() == mFloorCanvas) gFocusMgr.setMouseCapture(nullptr);
 }
 
 bool WolfFloaterBuildingGen::postBuild()
@@ -336,6 +345,8 @@ bool WolfFloaterBuildingGen::postBuild()
     // XML's height is read here: llfloater.cpp:3845-3852 runs postBuild before the saved rect is applied.
     mScroll = getChild<LLScrollContainer>("body_scroll");
     mNaturalHeight = getRect().getHeight();
+    mUserWidth = llmax(getMinWidth(), getRect().getWidth());
+    mUserHeight = llmax(getMinHeight(), getRect().getHeight());
 
     LLPanel* holder = getChild<LLPanel>("preview_panel");
     WolfBuildingPreview::Params pp;
@@ -366,6 +377,8 @@ bool WolfFloaterBuildingGen::postBuild()
     mStyle->add(getString("style_auto"), LLSD(STYLE_AUTO));
     mStyle->selectFirstItem();
 
+    initFloorPlanUi();
+
     // Each lambda captures only `this`; the floater owns the controls, so they never call it after it is gone.
     mRequest->setKeystrokeCallback([this](LLTextEditor*) { onRequestEdited(); });
     mStyle->setCommitCallback([this](LLUICtrl*, const LLSD&) { onStyleChanged(); });
@@ -391,6 +404,24 @@ void WolfFloaterBuildingGen::onOpen(const LLSD& key)
         return;
     }
     mOpenFailed = false;
+    if (isMinimized())
+    {
+        setMinimized(false);
+    }
+    if (getRect().getWidth() < getMinWidth() || getRect().getHeight() < getMinHeight())
+    {
+        reshape(llmax(1120, getMinWidth()), llmax(750, getMinHeight()), false);
+        if (gFloaterView && getParent() == gFloaterView)
+        {
+            centerWithin(gFloaterView->getSnapRect());
+        }
+    }
+    else if (gFloaterView && getParent() == gFloaterView)
+    {
+        gFloaterView->adjustToFitScreen(this, false);
+    }
+    mUserWidth = llmax(getMinWidth(), getRect().getWidth());
+    mUserHeight = llmax(getMinHeight(), getRect().getHeight());
     if (mReady)
     {
         // the balance is read again every time the window opens (Paul: never cache it)
@@ -430,8 +461,106 @@ void WolfFloaterBuildingGen::draw()
         mPolling = true;
         request("status", LLSD().with("job", mJob));
     }
-    WolfFloaterFit::fit(this, mNaturalHeight);   // [TICKET 529 PATTERN 2026-11-05/]
+    if (mFloorCanvas && mFpCoords)
+    {
+        const LLVector2 hw = mFloorCanvas->hoverWorld();
+        mFpCoords->setText(llformat("%.2f, %.2f m", hw.mV[0], hw.mV[1]));
+    }
+    const bool isDrawTab = (mModeTabs && mModeTabs->getCurrentPanel() && mModeTabs->getCurrentPanel()->getName() == "draw_tab");
+    if (!isMinimized() && gFloaterView && getParent() == gFloaterView)
+    {
+        const LLRect snap = gFloaterView->getSnapRect();
+        if (snap.getWidth() >= 400 && snap.getHeight() >= 400)
+        {
+            if (isDrawTab)
+            {
+                // Keep user-chosen size (no one-way ratchet during OS minimize/tile), clamped only inside a valid snap rect.
+                const S32 wantW = llclamp(mUserWidth, getMinWidth(), llmax(getMinWidth(), snap.getWidth()));
+                const S32 wantH = llclamp(mUserHeight, getMinHeight(), llmax(getMinHeight(), snap.getHeight()));
+                const LLRect r = getRect();
+                if (r.getWidth() != wantW || r.getHeight() != wantH)
+                {
+                    reshape(wantW, wantH, false);
+                }
+                const LLRect r2 = getRect();
+                S32 left = r2.mLeft;
+                S32 bottom = r2.mBottom;
+                if (left + r2.getWidth() > snap.mRight) left = snap.mRight - r2.getWidth();
+                if (left < snap.mLeft) left = snap.mLeft;
+                if (bottom + r2.getHeight() > snap.mTop) bottom = snap.mTop - r2.getHeight();
+                if (bottom < snap.mBottom) bottom = snap.mBottom;
+                if (left != r2.mLeft || bottom != r2.mBottom)
+                {
+                    setOrigin(left, bottom);
+                }
+            }
+            else
+            {
+                WolfFloaterFit::fit(this, mNaturalHeight);   // [TICKET 529 PATTERN 2026-11-05/]
+            }
+        }
+    }
     LLFloater::draw();
+}
+
+void WolfFloaterBuildingGen::handleReshape(const LLRect& new_rect, bool by_user)
+{
+    LLFloater::handleReshape(new_rect, by_user);
+    if (by_user && !isMinimized())
+    {
+        mUserWidth = llmax(getMinWidth(), new_rect.getWidth());
+        mUserHeight = llmax(getMinHeight(), new_rect.getHeight());
+    }
+}
+
+void WolfFloaterBuildingGen::setMinimized(bool minimize)
+{
+    if (minimize == isMinimized()) return;
+    if (minimize)
+    {
+        mUserWidth = llmax(getMinWidth(), getRect().getWidth());
+        mUserHeight = llmax(getMinHeight(), getRect().getHeight());
+        // Hide content BEFORE minimizing so stale hit rects cannot answer clicks on the collapsed bar.
+        if (mModeTabs) mModeTabs->setVisible(false);
+        if (mAccess) mAccess->setVisible(false);
+        if (mStatus) mStatus->setVisible(false);
+        if (mCancelBtn) mCancelBtn->setVisible(false);
+        if (mPlanBtn) mPlanBtn->setVisible(false);
+        if (mBuyBtn) mBuyBtn->setVisible(false);
+        if (mBuildBtn) mBuildBtn->setVisible(false);
+        LLFloater::setMinimized(true);
+        if (gFloaterView && getParent() == gFloaterView)
+        {
+            const LLRect snap = gFloaterView->getSnapRect();
+            if (snap.getWidth() >= 400 && snap.getHeight() >= 400)
+            {
+                const LLRect r = getRect();
+                const S32 minL = snap.mLeft + 12;
+                const S32 maxL = llmax(minL, snap.mRight - r.getWidth() - 12);
+                const S32 minB = snap.mBottom + 56;
+                const S32 maxB = llmax(minB, snap.mTop - 84);
+                setOrigin(llclamp(r.mLeft, minL, maxL), llclamp(r.mBottom, minB, maxB));
+            }
+        }
+    }
+    else
+    {
+        LLFloater::setMinimized(false);
+        if (mModeTabs) mModeTabs->setVisible(true);
+        if (mStatus) mStatus->setVisible(true);
+        if (mBuildBtn) mBuildBtn->setVisible(true);
+        updateControls();
+        const S32 wantW = llmax(getMinWidth(), mUserWidth);
+        const S32 wantH = llmax(getMinHeight(), mUserHeight);
+        if (getRect().getWidth() < getMinWidth() || getRect().getHeight() < getMinHeight())
+        {
+            reshape(wantW, wantH, false);
+        }
+        if (gFloaterView && getParent() == gFloaterView)
+        {
+            gFloaterView->adjustToFitScreen(this, false);
+        }
+    }
 }
 
 std::string WolfFloaterBuildingGen::requestText() const
@@ -524,6 +653,7 @@ void WolfFloaterBuildingGen::onOpenReply(const LLSD& reply)
     mReady = true;
     setStatus(std::string(), false);
     onStyleChanged();
+    request("floorplan_catalogue", LLSD::emptyMap());
 
     const LLSD& active = reply["active"];
     const LLSD& last = reply["last_plan"];
@@ -640,6 +770,9 @@ void WolfFloaterBuildingGen::clearPlan()
 {
     mPlanId.clear();
     mPlanPrice = -1;
+    mPlanIsFloorPlan = false;
+    mBuildAfterFpPreview = false;
+    mFpBudgetText.clear();
     mPreview->setMesh(nullptr);
     mPreview->setMessage(getString("no_plan_yet"));
     mPlanTitle->setText(std::string());
@@ -679,6 +812,8 @@ void WolfFloaterBuildingGen::showPlan(const LLSD& o, bool fromLastTime)
     const LLSD& plan = o["plan"];
     mPlanId = o["job"].asString();
     mPlanPrice = intOr(o["price"], -1);
+    mPlanIsFloorPlan = (plan["mode"].asString() == "floorplan_v1" || plan["schema"].asString() == "wolf_floorplan_v1"
+                        || plan["style"]["id"].asString() == "floorplan_v1" || o["floorplan"].isMap());
 
     // [TICKET 529 PATTERN 2026-11-05] a new plan: the body back to its top, where the turntable and the plan's words are
     // (Plan it and Build it are in the footer, always on show)
@@ -730,11 +865,19 @@ void WolfFloaterBuildingGen::showPlan(const LLSD& o, bool fromLastTime)
         a["[OBJECTS]"] = llformat("%d", budget["objects"].asInteger());
         a["[TEXTURES]"] = llformat("%d", budget["textures"].asInteger());
         a["[MB]"] = llformat("%ld", std::lround(budget["texture_mb"].asReal()));
-        mBudget->setText(getString("budget_line", a));
+        const std::string line = getString("budget_line", a);
+        mBudget->setText(line);
+        mFpBudgetText = llformat("LI %d | %d obj | %d tex (%.0f MB)",
+                                 budget["land_impact"].asInteger(),
+                                 budget["objects"].asInteger(),
+                                 budget["textures"].asInteger(),
+                                 budget["texture_mb"].asReal());
+        if (mFpStats) mFpStats->setText(mFpBudgetText);
     }
     else
     {
         mBudget->setText(std::string());
+        mFpBudgetText.clear();
     }
 
     // the researched style's sources: links when they are plain web addresses, otherwise their titles only
@@ -820,10 +963,18 @@ void WolfFloaterBuildingGen::updateControls()
     mPictureAddBtn->setEnabled(canPlan && mPictureChecking.empty());
     mPictureRemoveBtn->setVisible(mPictureShown);
     mPictureRemoveBtn->setEnabled(canPlan || !mPictureChecking.empty());
-    mBuildBtn->setEnabled(open && mAccessBuild && !working && !mBusy && !mPlanId.empty() && mPlanPrice >= 0 && mAvailable >= 0
-                          && mAvailable >= mPlanPrice);
-    const S32 need = !mPlanId.empty() ? mPlanPrice : (quoted ? mQuoteAtMost : -1);
-    mBuyBtn->setVisible(open && mAvailable >= 0 && (mShortOf || (need >= 0 && mAvailable < need)));
+    const bool isDrawTab = (mModeTabs && mModeTabs->getCurrentPanel() && mModeTabs->getCurrentPanel()->getName() == "draw_tab");
+    const bool hasFp = mFloorCanvas && mFloorCanvas->hasBuildableFloorPlan();
+    const bool drawPlanReady = !mPlanId.empty() && mPlanIsFloorPlan && mPlanPrice >= 0
+                               && (mPlanPrice == 0 || (mAvailable >= 0 && mAvailable >= mPlanPrice));
+    const bool aiPlanReady = !mPlanId.empty() && !mPlanIsFloorPlan && mPlanPrice >= 0
+                             && mAvailable >= 0 && mAvailable >= mPlanPrice;
+    const bool canAutoBuildFp = mAccessPlan && hasFp;
+    mBuildBtn->setEnabled(open && mAccessBuild && !working && !mBusy
+                          && (isDrawTab ? (drawPlanReady || canAutoBuildFp) : aiPlanReady));
+    mBuildBtn->setLabel(isDrawTab && (!drawPlanReady || mPlanPrice <= 0) ? "Build it (Free)" : "Build it");
+    const S32 need = (!mPlanId.empty() && (!isDrawTab || mPlanIsFloorPlan)) ? mPlanPrice : (quoted ? mQuoteAtMost : -1);
+    mBuyBtn->setVisible(open && !isDrawTab && mAvailable >= 0 && (mShortOf || (need >= 0 && mAvailable < need)));
     mCancelBtn->setVisible(working && mJobState == "queued");
     mCancelBtn->setEnabled(!mBusy);
 
@@ -831,6 +982,8 @@ void WolfFloaterBuildingGen::updateControls()
     const bool limited = open && (!mAccessPlan || !mAccessBuild) && !mAccessReason.empty();
     mAccess->setText(limited ? mAccessReason : std::string());
     mAccess->setVisible(limited);
+    if (mPlanBtn) mPlanBtn->setVisible(!isDrawTab);
+    if (mFpPreview) mFpPreview->setEnabled(open && mAccessPlan && !working && !mBusy && hasFp);
 }
 
 void WolfFloaterBuildingGen::onPlan()
@@ -862,7 +1015,20 @@ void WolfFloaterBuildingGen::onPlan()
 
 void WolfFloaterBuildingGen::onBuild()
 {
-    if (mBusy || !mJob.empty() || mPlanId.empty() || !mAccessBuild) return;
+    if (mBusy || !mJob.empty() || !mAccessBuild) return;
+    const bool isDrawTab = (mModeTabs && mModeTabs->getCurrentPanel() && mModeTabs->getCurrentPanel()->getName() == "draw_tab");
+    if (isDrawTab && (mPlanId.empty() || !mPlanIsFloorPlan))
+    {
+        if (!mFloorCanvas || !mFloorCanvas->hasBuildableFloorPlan())
+        {
+            setStatus("Add at least one room to your floor plan first (max 6 floors).", true);
+            return;
+        }
+        mBuildAfterFpPreview = true;
+        onPreviewFloorPlan();
+        return;
+    }
+    if (mPlanId.empty()) return;
     if (!WolfGrid::isOnWolfTerritoriesConfirmed())
     {
         setStatus(getString("not_confirmed"), true);
@@ -882,6 +1048,7 @@ void WolfFloaterBuildingGen::onBuild()
 void WolfFloaterBuildingGen::onCancelJob()
 {
     if (mJob.empty() || mBusy || mJobState != "queued") return;
+    mBuildAfterFpPreview = false;
     mBusy = true;
     setStatus(getString("cancelling"), false);
     updateControls();
@@ -933,6 +1100,15 @@ void WolfFloaterBuildingGen::showJob(const LLSD& o)
             showPlan(o, false);
             WolfAI::instance().creditsUsed();
             request("credits", LLSD::emptyMap());
+            if (mBuildAfterFpPreview)
+            {
+                mBuildAfterFpPreview = false;
+                if (!mPlanId.empty() && mPlanPrice <= 0 && mAccessBuild)
+                {
+                    onBuild();
+                    return;
+                }
+            }
         }
         else if (state == "done")
         {
@@ -947,16 +1123,20 @@ void WolfFloaterBuildingGen::showJob(const LLSD& o)
             // a building is built once: its plan is no longer on offer
             mPlanId.clear();
             mPlanPrice = -1;
+            mPlanIsFloorPlan = false;
+            mBuildAfterFpPreview = false;
             showPriceIdle();
             WolfAI::instance().creditsUsed();
             request("credits", LLSD::emptyMap());
         }
         else if (state == "cancelled")
         {
+            mBuildAfterFpPreview = false;
             setStatus(getString(kind == "build" ? "build_cancelled" : "plan_cancelled"), false);
         }
         else
         {
+            mBuildAfterFpPreview = false;
             // Source: buildinggen_lib.php bg_worker_plan: a plan whose kept picture had gone fails with code picture_gone
             if (o["code"].asString() == "picture_gone") forgetPicture();
             // [t1006 2026-11-23] a failed plan marks the design still on show as the EARLIER one: Xenon Darrow's second
@@ -1174,15 +1354,18 @@ void WolfFloaterBuildingGen::onReply(const std::string& what, const LLSD& body, 
         }
         updateCredits();
     }
-    else if (what == "plan" || what == "build")
+    else if (what == "plan" || what == "build" || what == "floorplan_preview")
     {
         mBusy = false;
         if (ok)
         {
+            if (what == "floorplan_preview") mPlanIsFloorPlan = true;
+            else if (what == "plan") mPlanIsFloorPlan = false;
             showJob(reply);
         }
         else
         {
+            mBuildAfterFpPreview = false;
             readCredits(reply);   // credits_short carries balance, available and buyurl
             if (code == "credits_short") mShortOf = true;
             if (code == "quote_changed")
@@ -1198,6 +1381,15 @@ void WolfFloaterBuildingGen::onReply(const std::string& what, const LLSD& body, 
             if (code == "picture_gone") forgetPicture();   // [PICTURE] kept a day only: the member adds it again
             setStatus(error, true);
             updateCredits();
+        }
+    }
+    else if (what == "floorplan_catalogue")
+    {
+        if (ok && reply.isMap() && reply["floorplan_catalogue"].isMap() && mFloorCanvas)
+        {
+            mFloorCanvas->setCatalogue(reply["floorplan_catalogue"]);
+            refreshFloorPlanCatalogUi();
+            refreshFloorPlanInspector();
         }
     }
     else if (what == "picture")
@@ -1248,4 +1440,737 @@ void WolfFloaterBuildingGen::onReply(const std::string& what, const LLSD& body, 
         }
     }
     updateControls();
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// [STUDIO V2 2026-12-19] Room-Block Drag-and-Drop 2D + Live 3D House Studio wiring
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+void WolfFloaterBuildingGen::initFloorPlanUi()
+{
+    mModeTabs = getChild<LLTabContainer>("mode_tabs");
+    LLPanel* fpHolder = getChild<LLPanel>("floorplan_canvas_panel");
+    WolfFloorPlanCanvas::Params cp;
+    cp.name = "wolf_floorplan_canvas";
+    cp.rect = fpHolder->getLocalRect();
+    cp.follows.flags = FOLLOWS_ALL;
+    cp.mouse_opaque = true;
+    mFloorCanvas = LLUICtrlFactory::create<WolfFloorPlanCanvas>(cp);
+    fpHolder->addChild(mFloorCanvas);
+
+    mFpTemplate = getChild<LLComboBox>("fp_template_combo");
+    mFpFloor = getChild<LLComboBox>("fp_floor_combo");
+    mFpMatA = getChild<LLComboBox>("fp_mat_a_combo");
+    mFpKindCombo = getChild<LLComboBox>("fp_kind_combo");
+    mFpRoofStyle = getChild<LLComboBox>("fp_roof_style_combo");
+    mFpRoofMat = getChild<LLComboBox>("fp_roof_mat_combo");
+    mFpTrimMat = getChild<LLComboBox>("fp_trim_mat_combo");
+
+    mFpUndo = getChild<LLButton>("fp_undo_btn");
+    mFpRedo = getChild<LLButton>("fp_redo_btn");
+    mFpSave = getChild<LLButton>("fp_save_btn");
+    mFpLoad = getChild<LLButton>("fp_load_btn");
+    mFpClear = getChild<LLButton>("fp_clear_btn");
+    mFpPreview = getChild<LLButton>("fp_preview_btn");
+    mFpAddFloor = getChild<LLButton>("fp_add_floor_btn");
+    mFpCopyFloor = getChild<LLButton>("fp_copy_floor_btn");
+    mFpDelFloor = getChild<LLButton>("fp_del_floor_btn");
+    mFpTexABtn = getChild<LLButton>("fp_tex_a_btn");
+    mFpWallTexBtn = getChild<LLButton>("fp_wall_tex_btn");
+    mFpRoofTexBtn = getChild<LLButton>("fp_roof_tex_btn");
+    mFpTrimTexBtn = getChild<LLButton>("fp_trim_tex_btn");
+
+    mFpInteriors = getChild<LLCheckBoxCtrl>("fp_interiors_chk");
+    mFpLights = getChild<LLCheckBoxCtrl>("fp_lights_chk");
+    mFpTeleporters = getChild<LLCheckBoxCtrl>("fp_teleporters_chk");
+    mFpCoords = getChild<LLTextBox>("fp_coords_text");
+    mFpSelLabel = getChild<LLTextBox>("fp_sel_label");
+    mFpStats = getChild<LLTextBox>("fp_stats_text");
+    mFpRoomName = getChild<LLLineEditor>("fp_room_name");
+    mFpTitle = getChild<LLLineEditor>("fp_title_edit");
+    mFpNum1 = getChild<LLSpinCtrl>("fp_num1_spin");
+    mFpNum2 = getChild<LLSpinCtrl>("fp_num2_spin");
+    mFpYaw = getChild<LLSpinCtrl>("fp_yaw_spin");
+    mFpFloorH = getChild<LLSpinCtrl>("fp_floor_h_spin");
+    mFpRoofPitch = getChild<LLSpinCtrl>("fp_roof_pitch_spin");
+    mFpColA = getChild<LLColorSwatchCtrl>("fp_col_a_swatch");
+    mFpRoofCol = getChild<LLColorSwatchCtrl>("fp_roof_col_swatch");
+    mFpTrimCol = getChild<LLColorSwatchCtrl>("fp_trim_col_swatch");
+
+    mFpUndo->setCommitCallback([this](LLUICtrl*, const LLSD&) { mFloorCanvas->undo(); });
+    mFpRedo->setCommitCallback([this](LLUICtrl*, const LLSD&) { mFloorCanvas->redo(); });
+    mFpSave->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSaveFloorPlanJson(); });
+    mFpLoad->setCommitCallback([this](LLUICtrl*, const LLSD&) { onLoadFloorPlanJson(); });
+    mFpClear->setCommitCallback([this](LLUICtrl*, const LLSD&) { onClearFloorPlan(); });
+    mFpPreview->setCommitCallback([this](LLUICtrl*, const LLSD&) { onPreviewFloorPlan(); });
+
+    mFpTemplate->setCommitCallback([this](LLUICtrl*, const LLSD& val) {
+        const S32 idx = val.asInteger();
+        if (idx >= -1)
+        {
+            mFloorCanvas->loadTemplate(idx);
+            mFpTemplate->selectFirstItem();
+        }
+    });
+    mFpFloor->setCommitCallback([this](LLUICtrl*, const LLSD& val) {
+        if (!mFpUpdatingUi) mFloorCanvas->selectFloor(val.asInteger());
+    });
+    mFpAddFloor->setCommitCallback([this](LLUICtrl*, const LLSD&) { mFloorCanvas->addFloor(false); });
+    mFpCopyFloor->setCommitCallback([this](LLUICtrl*, const LLSD&) { mFloorCanvas->addFloor(true); });
+    mFpDelFloor->setCommitCallback([this](LLUICtrl*, const LLSD&) { mFloorCanvas->removeCurrentFloor(); });
+
+    mFpRoomName->setCommitCallback([this](LLUICtrl*, const LLSD&) {
+        if (mFpUpdatingUi) return;
+        const auto sel = mFloorCanvas->getSelection();
+        if (sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+        {
+            if (auto* rb = mFloorCanvas->findRoomBlock(sel.id))
+            {
+                mFloorCanvas->pushUndoSnapshot();
+                rb->label = mFpRoomName->getText();
+                mFloorCanvas->notifyPlanEdited(true);
+            }
+        }
+    });
+    mFpNum1->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpNumChanged(); });
+    mFpNum2->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpNumChanged(); });
+    mFpYaw->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpYawChanged(); });
+    mFpKindCombo->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpKindChanged(); });
+    mFpMatA->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpMatAChanged(); });
+    mFpColA->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpColAChanged(); });
+    mFpTexABtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { openFpTexturePicker(0); });
+    mFpWallTexBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { openFpTexturePicker(1); });
+    mFpRoofTexBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { openFpTexturePicker(2); });
+    mFpTrimTexBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { openFpTexturePicker(3); });
+
+    mFpTitle->setCommitCallback([this](LLUICtrl*, const LLSD&) {
+        if (mFpUpdatingUi) return;
+        mFloorCanvas->plan().title = mFpTitle->getText();
+        onFpDirty();
+    });
+    mFpFloorH->setCommitCallback([this](LLUICtrl*, const LLSD&) {
+        if (mFpUpdatingUi) return;
+        if (auto* fl = mFloorCanvas->currentFloor())
+        {
+            F32 otherH = 0.f;
+            for (const auto& f : mFloorCanvas->plan().floors)
+            {
+                if (&f != fl) otherH += f.heightM;
+            }
+            const F32 maxAllowed = llclamp(54.0f - otherH, 2.2f, 12.0f);
+            const F32 reqH = (F32)mFpFloorH->getValue().asReal();
+            fl->heightM = llclamp(reqH, 2.2f, maxAllowed);
+            if (std::fabs(fl->heightM - reqH) > 0.01f)
+            {
+                mFpUpdatingUi = true;
+                mFpFloorH->set(fl->heightM);
+                mFpUpdatingUi = false;
+            }
+            mFloorCanvas->mark3DDirty();
+            onFpDirty();
+        }
+    });
+    mFpRoofStyle->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpRoofChanged(); });
+    mFpRoofPitch->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpRoofChanged(); });
+    mFpRoofMat->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpRoofChanged(); });
+    mFpTrimMat->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpRoofChanged(); });
+    mFpRoofCol->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpRoofChanged(); });
+    mFpTrimCol->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpRoofChanged(); });
+    mFpInteriors->setCommitCallback([this](LLUICtrl*, const LLSD&) {
+        if (!mFpUpdatingUi) { mFloorCanvas->plan().optInteriors = mFpInteriors->get(); onFpDirty(); }
+    });
+    mFpLights->setCommitCallback([this](LLUICtrl*, const LLSD&) {
+        if (!mFpUpdatingUi) { mFloorCanvas->plan().optNightLights = mFpLights->get(); onFpDirty(); }
+    });
+    mFpTeleporters->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFpTeleportersChanged(); });
+
+    mModeTabs->setCommitCallback([this](LLUICtrl*, const LLSD&) { onFloorPlanTabChanged(); });
+    mFloorCanvas->setOnChanged([this]() { refreshFloorPlanInspector(); });
+    mFloorCanvas->setOnDirty([this]() { onFpDirty(); });
+    mFloorCanvas->setOnStatus([this](const std::string& msg, bool err) { setStatus(msg, err); });
+
+    refreshFloorPlanCatalogUi();
+    refreshFloorPlanInspector();
+    mFloorCanvas->fitView();
+}
+
+void WolfFloaterBuildingGen::onFpDirty()
+{
+    mFpBudgetText.clear();
+    mBuildAfterFpPreview = false;
+    if (!mPlanId.empty() && mPlanIsFloorPlan && mJob.empty())
+    {
+        mPlanId.clear();
+        mPlanPrice = -1;
+        mPlanIsFloorPlan = false;
+        updateCredits();
+    }
+    updateControls();
+    if (mFpStats && mFloorCanvas) mFpStats->setText(mFloorCanvas->statsText());
+}
+
+void WolfFloaterBuildingGen::onFloorPlanTabChanged()
+{
+    mBuildAfterFpPreview = false;
+    updateControls();
+}
+
+void WolfFloaterBuildingGen::refreshFloorPlanCatalogUi()
+{
+    if (!mFloorCanvas) return;
+    mFpUpdatingUi = true;
+    mFpTemplate->removeall();
+    mFpTemplate->add(std::string("Starter Templates..."), LLSD(-2));
+    mFpTemplate->add(std::string("Blank Plot"), LLSD(-1));
+    const auto titles = mFloorCanvas->templateTitles();
+    for (S32 i = 0; i < (S32)titles.size(); ++i) mFpTemplate->add(titles[i], LLSD(i));
+    mFpTemplate->selectFirstItem();
+
+    auto fillCombo = [](LLComboBox* cb, const std::vector<WolfFloorPlanCanvas::MatItem>& items) {
+        cb->removeall();
+        for (const auto& m : items) cb->add(m.title, LLSD(m.id));
+    };
+    fillCombo(mFpRoofMat, mFloorCanvas->roofMaterials());
+    fillCombo(mFpTrimMat, mFloorCanvas->trimMaterials());
+    mFpRoofStyle->removeall();
+    for (const auto& rs : mFloorCanvas->roofStyles()) mFpRoofStyle->add(rs.second, LLSD(rs.first));
+    mFpUpdatingUi = false;
+}
+
+void WolfFloaterBuildingGen::refreshFloorPlanInspector()
+{
+    if (!mFloorCanvas) return;
+    mFpUpdatingUi = true;
+
+    mFpUndo->setEnabled(mFloorCanvas->canUndo());
+    mFpRedo->setEnabled(mFloorCanvas->canRedo());
+
+    mFpFloor->removeall();
+    for (S32 i = 0; i < mFloorCanvas->floorCount(); ++i)
+    {
+        mFpFloor->add(i == 0 ? std::string("Ground (L0)") : llformat("Floor %d (L%d)", i, i), LLSD(i));
+    }
+    mFpFloor->setSelectedByValue(LLSD(mFloorCanvas->currentFloorIdx()), true);
+    mFpAddFloor->setEnabled(mFloorCanvas->floorCount() < 10);
+    mFpCopyFloor->setEnabled(mFloorCanvas->floorCount() < 10);
+    mFpDelFloor->setEnabled(mFloorCanvas->floorCount() > 1);
+
+    auto fillMatCombo = [](LLComboBox* cb, const std::vector<WolfFloorPlanCanvas::MatItem>& items, const std::string& cur) {
+        cb->removeall();
+        if (cur.rfind("uuid:", 0) == 0 || cur.rfind("dooruuid:", 0) == 0)
+        {
+            const size_t colon = cur.find(':');
+            const std::string uid = cur.substr(colon + 1);
+            cb->add(std::string("Custom Texture (") + uid.substr(0, 8) + "...)", LLSD(cur));
+        }
+        for (const auto& m : items) cb->add(m.title, LLSD(m.id));
+        cb->setSelectedByValue(LLSD(cur), true);
+    };
+
+    const auto sel = mFloorCanvas->getSelection();
+    const LLColor4 fbCol(0.92f, 0.90f, 0.85f, 1.f);
+    mFpSelLabel->setText(mFloorCanvas->selectedLabel());
+
+    bool showName = false, showYaw = false, showKind = false, showNum1 = false, showNum2 = false, showWallTex = false;
+    F32 yawVal = 0.f;
+    if (sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+    {
+        if (auto* rb = mFloorCanvas->findRoomBlock(sel.id))
+        {
+            showName = showNum1 = showNum2 = true;
+            showWallTex = (rb->kind == "room");
+            mFpRoomName->setText(rb->label);
+            mFpNum1->setLabel(std::string("W")); mFpNum1->set(std::fabs(rb->x1 - rb->x0));
+            mFpNum2->setLabel(std::string("D")); mFpNum2->set(std::fabs(rb->y1 - rb->y0));
+            fillMatCombo(mFpMatA, mFloorCanvas->floorMaterials(), rb->floorMat);
+            mFpColA->set(WolfFloorPlanCanvas::hexToColor(rb->floorColor, fbCol), true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Opening)
+    {
+        if (auto* o = mFloorCanvas->findOpening(sel.id))
+        {
+            showKind = showNum1 = showNum2 = true;
+            std::string curCat = "window";
+            for (const auto& sp : mFloorCanvas->openingSpecs())
+            {
+                if (sp.id == o->kind) { curCat = sp.category; break; }
+            }
+            mFpKindCombo->removeall();
+            for (const auto& sp : mFloorCanvas->openingSpecs())
+            {
+                if (sp.category == curCat) mFpKindCombo->add(sp.title, LLSD(sp.id));
+            }
+            mFpKindCombo->setSelectedByValue(LLSD(o->kind), true);
+            mFpNum1->setLabel(std::string("W")); mFpNum1->set(o->widthM);
+            mFpNum2->setLabel(std::string("H")); mFpNum2->set(o->heightM);
+            fillMatCombo(mFpMatA, mFloorCanvas->trimMaterials(), o->mat);
+            mFpColA->set(WolfFloorPlanCanvas::hexToColor(o->color, fbCol), true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Stair)
+    {
+        if (auto* s = mFloorCanvas->findStair(sel.id))
+        {
+            showYaw = showNum1 = showNum2 = true;
+            yawVal = s->yawDeg;
+            mFpNum1->setLabel(std::string("W")); mFpNum1->set(s->widthM);
+            mFpNum2->setLabel(std::string("L")); mFpNum2->set(s->lengthM);
+            fillMatCombo(mFpMatA, mFloorCanvas->trimMaterials(), s->mat);
+            mFpColA->set(WolfFloorPlanCanvas::hexToColor(s->color, fbCol), true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Component)
+    {
+        if (auto* c = mFloorCanvas->findComponent(sel.id))
+        {
+            showYaw = (c->kind != "ceiling_light");
+            yawVal = c->yawDeg;
+            if (WolfFloorPlanCanvas::componentIsResizable(c->kind))
+            {
+                F32 hx = 0.f, hy = 0.f, ch = 0.f;
+                WolfFloorPlanCanvas::componentInstanceHalfExtents(*c, hx, hy, ch);
+                showNum1 = showNum2 = true;
+                mFpNum1->setLabel(std::string("W")); mFpNum1->set(hx * 2.f);
+                mFpNum2->setLabel(std::string("D")); mFpNum2->set(hy * 2.f);
+            }
+            fillMatCombo(mFpMatA, mFloorCanvas->trimMaterials(), c->mat);
+            mFpColA->set(WolfFloorPlanCanvas::hexToColor(c->color, fbCol), true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Divider)
+    {
+        if (auto* d = mFloorCanvas->findDivider(sel.id))
+        {
+            showNum1 = true;
+            mFpNum1->setLabel(std::string("T")); mFpNum1->set(d->thicknessM);
+            fillMatCombo(mFpMatA, mFloorCanvas->wallMaterials(), d->mat);
+            mFpColA->set(WolfFloorPlanCanvas::hexToColor(d->color, fbCol), true);
+        }
+    }
+    else
+    {
+        // Nothing selected -> edits exterior wall finish for whole house
+        fillMatCombo(mFpMatA, mFloorCanvas->wallMaterials(), mFloorCanvas->plan().extMat);
+        mFpColA->set(WolfFloorPlanCanvas::hexToColor(mFloorCanvas->plan().extColor, fbCol), true);
+    }
+
+    mFpRoomName->setVisible(!showYaw && !showKind);
+    mFpRoomName->setEnabled(showName);
+    if (!showName) mFpRoomName->setText(std::string());
+    if (mFpYaw)
+    {
+        mFpYaw->setVisible(showYaw);
+        mFpYaw->setEnabled(showYaw);
+        if (showYaw) mFpYaw->set(yawVal);
+    }
+    if (mFpKindCombo)
+    {
+        mFpKindCombo->setVisible(showKind);
+        mFpKindCombo->setEnabled(showKind);
+    }
+    if (mFpWallTexBtn)
+    {
+        mFpWallTexBtn->setVisible(showWallTex);
+        mFpWallTexBtn->setEnabled(showWallTex);
+    }
+    mFpNum1->setEnabled(showNum1);
+    mFpNum2->setEnabled(showNum2);
+
+    const auto& pl = mFloorCanvas->plan();
+    mFpTitle->setText(pl.title);
+    if (const auto* fl = mFloorCanvas->currentFloor()) mFpFloorH->set(fl->heightM);
+    mFpRoofStyle->setSelectedByValue(LLSD(pl.roof.style), true);
+    mFpRoofPitch->set(pl.roof.pitchDeg);
+    fillMatCombo(mFpRoofMat, mFloorCanvas->roofMaterials(), pl.roof.mat);
+    mFpRoofCol->set(WolfFloorPlanCanvas::hexToColor(pl.roof.color, fbCol), true);
+    fillMatCombo(mFpTrimMat, mFloorCanvas->trimMaterials(), pl.roof.trimMat);
+    mFpTrimCol->set(WolfFloorPlanCanvas::hexToColor(pl.roof.trimColor, fbCol), true);
+    mFpInteriors->set(pl.optInteriors);
+    mFpLights->set(pl.optNightLights);
+    if (mFpTeleporters) mFpTeleporters->set(pl.optTeleporters);
+
+    mFpStats->setText(mFpBudgetText.empty() ? mFloorCanvas->statsText() : mFpBudgetText);
+    mFpUpdatingUi = false;
+}
+
+void WolfFloaterBuildingGen::onFpNumChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas) return;
+    const auto sel = mFloorCanvas->getSelection();
+    if (sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+    {
+        if (auto* rb = mFloorCanvas->findRoomBlock(sel.id))
+        {
+            const F32 cx = 0.5f * (rb->x0 + rb->x1), cy = 0.5f * (rb->y0 + rb->y1);
+            const F32 hw = llclamp((F32)mFpNum1->getValue().asReal(), 1.5f, 56.0f) * 0.5f;
+            const F32 hd = llclamp((F32)mFpNum2->getValue().asReal(), 1.5f, 56.0f) * 0.5f;
+            mFloorCanvas->pushUndoSnapshot();
+            rb->x0 = cx - hw; rb->x1 = cx + hw;
+            rb->y0 = cy - hd; rb->y1 = cy + hd;
+            mFloorCanvas->notifyPlanEdited(true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Opening)
+    {
+        if (auto* o = mFloorCanvas->findOpening(sel.id))
+        {
+            mFloorCanvas->pushUndoSnapshot();
+            o->widthM = llclamp((F32)mFpNum1->getValue().asReal(), 0.5f, 12.0f);
+            o->heightM = llclamp((F32)mFpNum2->getValue().asReal(), 0.4f, 11.5f);
+            mFloorCanvas->notifyPlanEdited(true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Stair)
+    {
+        if (auto* s = mFloorCanvas->findStair(sel.id))
+        {
+            const F32 reqW = llclamp((F32)mFpNum1->getValue().asReal(), 0.9f, 4.0f);
+            const F32 reqL = llclamp((F32)mFpNum2->getValue().asReal(), 1.8f, 9.0f);
+            F32 shx = 0.f, shy = 0.f, bhx = 0.f, bhy = 0.f;
+            WolfFloorPlanCanvas::stairHalfExtents(s->kind, reqW, reqL, 1, shx, shy);
+            WolfFloorPlanCanvas::stairHalfExtents(s->kind, reqW, reqL, 0, bhx, bhy);
+            F32 nx = s->x, ny = s->y;
+            bool nudged = false;
+            if (!mFloorCanvas->resolveClearPose(mFloorCanvas->currentFloorIdx(), s->x, s->y, shx, shy, bhx, bhy, s->yawDeg, false, true, s->id, nx, ny, nudged))
+            {
+                mFpUpdatingUi = true;
+                mFpNum1->set(s->widthM);
+                mFpNum2->set(s->lengthM);
+                mFpUpdatingUi = false;
+                setStatus("Cannot resize stairs to that size — it would block a doorway or stairwell.", true);
+                return;
+            }
+            mFloorCanvas->pushUndoSnapshot();
+            s->widthM = reqW;
+            s->lengthM = reqL;
+            s->x = nx; s->y = ny;
+            if (mFloorCanvas->currentFloorIdx() + 1 < mFloorCanvas->floorCount())
+                mFloorCanvas->deconflictFloorObstacles(mFloorCanvas->currentFloorIdx() + 1);
+            if (nudged) setStatus("Resized stairs and moved clear of doorway / stairwell.", false);
+            mFloorCanvas->notifyPlanEdited(true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Component)
+    {
+        if (auto* c = mFloorCanvas->findComponent(sel.id))
+        {
+            if (!WolfFloorPlanCanvas::componentIsResizable(c->kind)) return;
+            const auto cs = WolfFloorPlanCanvas::componentSpec(c->kind);
+            const F32 reqW = llclamp((F32)mFpNum1->getValue().asReal(), cs.minW, cs.maxW);
+            const F32 reqD = llclamp((F32)mFpNum2->getValue().asReal(), cs.minD, cs.maxD);
+            F32 nx = c->x, ny = c->y;
+            bool nudged = false;
+            if (c->kind != "ceiling_light")
+            {
+                const bool isLantern = (c->kind == "exterior_lantern");
+                if (!mFloorCanvas->resolveClearPose(mFloorCanvas->currentFloorIdx(), c->x, c->y, reqW * 0.5f, reqD * 0.5f, reqW * 0.5f, reqD * 0.5f, c->yawDeg, isLantern, !isLantern, std::string(), nx, ny, nudged))
+                {
+                    F32 hx = 0.f, hy = 0.f, ch = 0.f;
+                    WolfFloorPlanCanvas::componentInstanceHalfExtents(*c, hx, hy, ch);
+                    mFpUpdatingUi = true;
+                    mFpNum1->set(hx * 2.f);
+                    mFpNum2->set(hy * 2.f);
+                    mFpUpdatingUi = false;
+                    setStatus("Cannot resize item to that size — it would block a doorway or stairwell.", true);
+                    return;
+                }
+            }
+            mFloorCanvas->pushUndoSnapshot();
+            c->widthM = reqW;
+            c->depthM = reqD;
+            c->x = nx; c->y = ny;
+            if (nudged) setStatus("Resized item and moved clear of doorway / stairwell.", false);
+            mFloorCanvas->notifyPlanEdited(true);
+        }
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Divider)
+    {
+        if (auto* d = mFloorCanvas->findDivider(sel.id))
+        {
+            mFloorCanvas->pushUndoSnapshot();
+            d->thicknessM = llclamp((F32)mFpNum1->getValue().asReal(), 0.1f, 0.5f);
+            mFloorCanvas->notifyPlanEdited(true);
+        }
+    }
+}
+
+void WolfFloaterBuildingGen::onFpYawChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas || !mFpYaw) return;
+    const F32 deg = (F32)mFpYaw->getValue().asReal();
+    if (!mFloorCanvas->setSelectedYaw(deg, true))
+    {
+        refreshFloorPlanInspector();
+    }
+}
+
+void WolfFloaterBuildingGen::onFpKindChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas || !mFpKindCombo) return;
+    mFloorCanvas->setSelectedOpeningKind(mFpKindCombo->getValue().asString());
+}
+
+void WolfFloaterBuildingGen::onFpTeleportersChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas || !mFpTeleporters) return;
+    mFloorCanvas->setTeleportersMode(mFpTeleporters->get());
+}
+
+void WolfFloaterBuildingGen::openFpTexturePicker(S32 target)
+{
+    if (!mFloorCanvas) return;
+    if (LLFloater* old = mFpTexPicker.get()) old->closeFloater();
+
+    auto extractCur = [](const std::string& mat) -> LLUUID {
+        if (mat.rfind("uuid:", 0) == 0 || mat.rfind("dooruuid:", 0) == 0)
+        {
+            const size_t colon = mat.find(':');
+            return LLUUID(mat.substr(colon + 1));
+        }
+        return LLUUID::null;
+    };
+
+    const auto sel = mFloorCanvas->getSelection();
+    std::string curMat;
+    if (target == 1 && sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+    {
+        if (auto* r = mFloorCanvas->findRoomBlock(sel.id)) curMat = r->wallMat;
+    }
+    else if (target == 2) curMat = mFloorCanvas->plan().roof.mat;
+    else if (target == 3) curMat = mFloorCanvas->plan().roof.trimMat;
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+    {
+        if (auto* r = mFloorCanvas->findRoomBlock(sel.id)) curMat = r->floorMat;
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Opening)
+    {
+        if (auto* o = mFloorCanvas->findOpening(sel.id)) curMat = o->mat;
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Stair)
+    {
+        if (auto* s = mFloorCanvas->findStair(sel.id)) curMat = s->mat;
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Component)
+    {
+        if (auto* c = mFloorCanvas->findComponent(sel.id)) curMat = c->mat;
+    }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Divider)
+    {
+        if (auto* d = mFloorCanvas->findDivider(sel.id)) curMat = d->mat;
+    }
+    else curMat = mFloorCanvas->plan().extMat;
+
+    const LLUUID curId = extractCur(curMat);
+    const char* dlgTitle = (target == 1) ? "CHOOSE WALL TEXTURE"
+                         : (target == 2) ? "CHOOSE ROOF TEXTURE"
+                         : (target == 3) ? "CHOOSE TRIM TEXTURE"
+                         : "CHOOSE CUSTOM TEXTURE";
+    LLFloaterTexturePicker* fp = new LLFloaterTexturePicker(
+        this, curId, LLUUID::null, curId, false, true, dlgTitle,
+        PERM_NONE, PERM_NONE, false, nullptr, PICK_TEXTURE);
+    mFpTexPicker = fp->getHandle();
+    const LLHandle<LLFloater> handle = getHandle();
+    const auto selCopy = sel;
+    fp->setOnFloaterCommitCallback([handle, target, selCopy](LLTextureCtrl::ETexturePickOp op, LLPickerSource, const LLUUID& asset_id, const LLUUID&, const LLUUID&)
+    {
+        if (op != LLTextureCtrl::TEXTURE_SELECT || asset_id.isNull()) return;
+        WolfFloaterBuildingGen* self = dynamic_cast<WolfFloaterBuildingGen*>(handle.get());
+        if (!self || !self->mFloorCanvas) return;
+        const std::string uid = asset_id.asString();
+        self->mFloorCanvas->pushUndoSnapshot();
+        if (target == 1 && selCopy.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+        {
+            if (auto* r = self->mFloorCanvas->findRoomBlock(selCopy.id)) r->wallMat = "uuid:" + uid;
+        }
+        else if (target == 2) self->mFloorCanvas->plan().roof.mat = "uuid:" + uid;
+        else if (target == 3) self->mFloorCanvas->plan().roof.trimMat = "uuid:" + uid;
+        else if (selCopy.kind == WolfFloorPlanCanvas::SelKind::RoomBlock)
+        {
+            if (auto* r = self->mFloorCanvas->findRoomBlock(selCopy.id)) r->floorMat = "uuid:" + uid;
+        }
+        else if (selCopy.kind == WolfFloorPlanCanvas::SelKind::Opening)
+        {
+            if (auto* o = self->mFloorCanvas->findOpening(selCopy.id))
+            {
+                bool isDoor = false;
+                for (const auto& sp : self->mFloorCanvas->openingSpecs())
+                {
+                    if (sp.id == o->kind) { isDoor = (sp.category == "door"); break; }
+                }
+                o->mat = (isDoor ? "dooruuid:" : "uuid:") + uid;
+                if (isDoor && (o->color == "#6e4e35" || o->color == "#7c5838" || o->color == "#5e2b2b" || o->color == "#543c2c"))
+                    o->color = "#ffffff";
+            }
+        }
+        else if (selCopy.kind == WolfFloorPlanCanvas::SelKind::Stair)
+        {
+            if (auto* s = self->mFloorCanvas->findStair(selCopy.id)) s->mat = "uuid:" + uid;
+        }
+        else if (selCopy.kind == WolfFloorPlanCanvas::SelKind::Component)
+        {
+            if (auto* c = self->mFloorCanvas->findComponent(selCopy.id)) c->mat = "uuid:" + uid;
+        }
+        else if (selCopy.kind == WolfFloorPlanCanvas::SelKind::Divider)
+        {
+            if (auto* d = self->mFloorCanvas->findDivider(selCopy.id)) d->mat = "uuid:" + uid;
+        }
+        else
+        {
+            self->mFloorCanvas->plan().extMat = "uuid:" + uid;
+        }
+        self->mFloorCanvas->notifyPlanEdited(true);
+    });
+    fp->setLocalTextureEnabled(false);
+    fp->setBakeTextureEnabled(false);
+    fp->setCanApply(false, true, false);
+    addDependentFloater(mFpTexPicker);
+    fp->openFloater();
+    fp->setFocus(true);
+}
+
+void WolfFloaterBuildingGen::onFpMatAChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas) return;
+    const std::string mat = mFpMatA->getValue().asString();
+    const auto sel = mFloorCanvas->getSelection();
+    mFloorCanvas->pushUndoSnapshot();
+    if (sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock) { if (auto* r = mFloorCanvas->findRoomBlock(sel.id)) r->floorMat = mat; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Opening) { if (auto* o = mFloorCanvas->findOpening(sel.id)) o->mat = mat; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Stair) { if (auto* s = mFloorCanvas->findStair(sel.id)) s->mat = mat; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Component) { if (auto* c = mFloorCanvas->findComponent(sel.id)) c->mat = mat; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Divider) { if (auto* d = mFloorCanvas->findDivider(sel.id)) d->mat = mat; }
+    else { mFloorCanvas->plan().extMat = mat; }
+    mFloorCanvas->notifyPlanEdited(true);
+}
+
+void WolfFloaterBuildingGen::onFpColAChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas) return;
+    const std::string hex = WolfFloorPlanCanvas::colorToHex(mFpColA->get());
+    const auto sel = mFloorCanvas->getSelection();
+    mFloorCanvas->pushUndoSnapshot();
+    if (sel.kind == WolfFloorPlanCanvas::SelKind::RoomBlock) { if (auto* r = mFloorCanvas->findRoomBlock(sel.id)) r->floorColor = hex; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Opening) { if (auto* o = mFloorCanvas->findOpening(sel.id)) o->color = hex; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Stair) { if (auto* s = mFloorCanvas->findStair(sel.id)) s->color = hex; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Component) { if (auto* c = mFloorCanvas->findComponent(sel.id)) c->color = hex; }
+    else if (sel.kind == WolfFloorPlanCanvas::SelKind::Divider) { if (auto* d = mFloorCanvas->findDivider(sel.id)) d->color = hex; }
+    else { mFloorCanvas->plan().extColor = hex; }
+    mFloorCanvas->notifyPlanEdited(true);
+}
+
+void WolfFloaterBuildingGen::onFpRoofChanged()
+{
+    if (mFpUpdatingUi || !mFloorCanvas) return;
+    auto& rf = mFloorCanvas->plan().roof;
+    rf.style = mFpRoofStyle->getValue().asString();
+    rf.pitchDeg = (F32)mFpRoofPitch->getValue().asReal();
+    rf.mat = mFpRoofMat->getValue().asString();
+    rf.color = WolfFloorPlanCanvas::colorToHex(mFpRoofCol->get());
+    rf.trimMat = mFpTrimMat->getValue().asString();
+    rf.trimColor = WolfFloorPlanCanvas::colorToHex(mFpTrimCol->get());
+    mFloorCanvas->mark3DDirty();
+    onFpDirty();
+}
+
+void WolfFloaterBuildingGen::onSaveFloorPlanJson()
+{
+    if (!mFloorCanvas) return;
+    const std::string json = mFloorCanvas->toJsonString();
+    const LLHandle<LLFloater> handle = getHandle();
+    LLFilePickerReplyThread::startPicker(
+        [handle, json](const std::vector<std::string>& filenames, LLFilePicker::ELoadFilter, LLFilePicker::ESaveFilter)
+        {
+            if (filenames.empty() || filenames[0].empty()) return;
+            WolfFloaterBuildingGen* self = dynamic_cast<WolfFloaterBuildingGen*>(handle.get());
+            if (!self) return;
+            llofstream out(filenames[0].c_str(), std::ios::binary | std::ios::trunc);
+            LLStringUtil::format_map_t a;
+            a["[PATH]"] = filenames[0];
+            if (!out.is_open())
+            {
+                self->setStatus(self->getString("fp_save_fail", a), true);
+                return;
+            }
+            out.write(json.data(), json.size());
+            out.close();
+            self->setStatus(self->getString("fp_saved", a), false);
+        },
+        LLFilePicker::FFSAVE_ALL, "house.floorplan.json");
+}
+
+void WolfFloaterBuildingGen::onLoadFloorPlanJson()
+{
+    if (!mFloorCanvas) return;
+    const LLHandle<LLFloater> handle = getHandle();
+    LLFilePickerReplyThread::startPicker(
+        [handle](const std::vector<std::string>& filenames, LLFilePicker::ELoadFilter, LLFilePicker::ESaveFilter)
+        {
+            if (filenames.empty() || filenames[0].empty()) return;
+            WolfFloaterBuildingGen* self = dynamic_cast<WolfFloaterBuildingGen*>(handle.get());
+            if (!self || !self->mFloorCanvas) return;
+            llifstream in(filenames[0].c_str(), std::ios::binary);
+            std::string err;
+            if (!in.is_open())
+            {
+                LLStringUtil::format_map_t a;
+                a["[ERR]"] = "Could not open file.";
+                self->setStatus(self->getString("fp_load_fail", a), true);
+                return;
+            }
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            const std::string raw = ss.str();
+            if (raw.size() > 512 * 1024)
+            {
+                LLStringUtil::format_map_t a;
+                a["[ERR]"] = "File is too large (max 512 KB).";
+                self->setStatus(self->getString("fp_load_fail", a), true);
+                return;
+            }
+            if (!self->mFloorCanvas->fromJsonString(raw, err, true))
+            {
+                LLStringUtil::format_map_t a;
+                a["[ERR]"] = err;
+                self->setStatus(self->getString("fp_load_fail", a), true);
+                return;
+            }
+            LLStringUtil::format_map_t a;
+            a["[TITLE]"] = self->mFloorCanvas->plan().title;
+            self->setStatus(self->getString("fp_loaded", a), false);
+        },
+        LLFilePicker::FFLOAD_ALL, false);
+}
+
+void WolfFloaterBuildingGen::onClearFloorPlan()
+{
+    if (!mFloorCanvas) return;
+    mFloorCanvas->clearToBlank();
+    if (mFpTemplate) mFpTemplate->selectFirstItem();
+    setStatus(getString("fp_cleared"), false);
+}
+
+void WolfFloaterBuildingGen::onPreviewFloorPlan()
+{
+    if (!mFloorCanvas || mBusy || !mJob.empty()) return;
+    if (!mAccessPlan)
+    {
+        mBuildAfterFpPreview = false;
+        setStatus(mAccessReason.empty() ? getString("plan_not_allowed") : mAccessReason, true);
+        return;
+    }
+    if (!WolfGrid::isOnWolfTerritoriesConfirmed())
+    {
+        mBuildAfterFpPreview = false;
+        setStatus(getString("not_confirmed"), true);
+        return;
+    }
+    mBusy = true;
+    mPlanIsFloorPlan = true;
+    setStatus(getString("fp_previewing"), false);
+    updateControls();
+    LLSD body = LLSD::emptyMap();
+    body["floorplan"] = mFloorCanvas->toLLSD();
+    body["options"] = mFloorCanvas->optionsLLSD();
+    request("floorplan_preview", body);
 }

@@ -1073,6 +1073,7 @@ set(viewer_SOURCE_FILES
     wolffloaterseatunnels.cpp # [WOLF SEA TUNNEL 2026-10-28] Sea Tunnels: air-filled glass tubes under the sea
     wolffloateranimator.cpp    # [WOLF ANIMATOR 2026-11-05] Wolf Animator: describe a movement, get an animation in your inventory (ticket 547)
     wolffloaterbuildinggen.cpp # [BUILDING GENERATOR 2026-11-01] Building Generator: describe a building, the yard plans, builds and delivers it
+    wolffloorplancanvas.cpp    # [FLOORPLAN 2026-12-19] 2D multi-floor plan designer canvas (wolf_floorplan_v1)
     wolfpicture.cpp            # [PICTURE 2026-11-22] a resident's own reference picture (Building Generator, Create with AI)
     wolffloaterplanebuilder.cpp # [PLANE BUILDER 2026-11-01] Plane Builder: design a fighter, the yard builds and delivers it
     wolffloatershipbuilder.cpp # [SHIP BUILDER 2026-10-29] Ship Builder: design a ship, the shipyard builds and delivers her
@@ -2182,6 +2183,7 @@ set(viewer_HEADER_FILES
     wolffloateranimator.h      # [WOLF ANIMATOR 2026-11-05]
     wolffloaterfit.h           # [WOLF ANIMATOR 2026-11-05] ticket 529 rule: tall Wolf windows stay inside the screen
     wolffloaterbuildinggen.h   # [BUILDING GENERATOR 2026-11-01]
+    wolffloorplancanvas.h      # [FLOORPLAN 2026-12-19]
     wolfpicture.h              # [PICTURE 2026-11-22]
     wolffloaterplanebuilder.h   # [PLANE BUILDER 2026-11-01]
     wolffloatershipbuilder.h   # [SHIP BUILDER 2026-10-29]

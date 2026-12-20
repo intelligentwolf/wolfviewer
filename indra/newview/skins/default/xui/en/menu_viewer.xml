@@ -1967,7 +1967,7 @@
             <menu_item_separator>
                 <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_separator>
-            <menu_item_call label="Building Generator..." name="WolfWorldBuildingGen">
+            <menu_item_call label="House &amp; Building Builder..." name="WolfWorldBuildingGen">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_building_gen" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
@@ -2572,7 +2572,7 @@
            </menu_item_call>
        </menu>
        <menu create_jump_keys="true" label="Generators &amp; Imports" name="WolfBuildGenerators" tear_off="true">
-           <menu_item_call label="Building Generator..." name="WolfBuildingGenBuildMenu">
+           <menu_item_call label="House &amp; Building Builder..." name="WolfBuildingGenBuildMenu">
                <menu_item_call.on_click function="Floater.Show" parameter="wolf_building_gen" />
                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
            </menu_item_call>

@@ -63,6 +63,7 @@
 #include "llviewermedia.h"
 #include "lltexturecache.h"
 #include "llviewerwindow.h"
+#include "wolfvknative.h"
 #include "llwindow.h"
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -546,9 +547,28 @@ void LLViewerTexture::updateClass()
     F32 over_pct = (used - target) / target;
 
     bool is_sys_low = isSystemMemoryLow();
-    bool is_low = is_sys_low || over_pct > 0.f;
+    const bool vk_oom_event = WolfVkNative::consumeDeviceMemoryExhaustedEvent();
+    const bool vk_mem_pressure = vk_oom_event || WolfVkNative::isUnderDeviceMemoryPressure();
+    bool is_low = is_sys_low || over_pct > 0.f || vk_mem_pressure;
 
     static bool was_low = false;
+    static LLFrameTimer sLastVkOomPurgeTimer;
+    static bool sHasRunVkOomPurge = false;
+
+    if (vk_oom_event)
+    {
+        sDesiredDiscardBias = 4.f;
+        if (!sHasRunVkOomPurge || sLastVkOomPurgeTimer.getElapsedTimeF32() > 5.f)
+        {
+            sHasRunVkOomPurge = true;
+            sLastVkOomPurgeTimer.reset();
+            LL_WARNS("Vulkan") << "Native Vulkan device memory exhausted; raising discard bias to 4.0 and downrezzing off-screen textures" << LL_ENDL;
+            for (auto& image : gTextureList)
+            {
+                gTextureList.updateImageDecodePriority(image, false /*will modify gTextureList otherwise!*/);
+            }
+        }
+    }
 
     if (is_low && !was_low)
     {

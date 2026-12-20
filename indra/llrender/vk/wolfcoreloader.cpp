@@ -277,19 +277,26 @@ namespace WolfCoreLoader
             if (vk->set_log_callback)
             {
                 auto log_cb = +[](int32_t level, const char* tag, const char* msg, void*) {
-                    const char* t = (tag && *tag) ? tag : "Vulkan";
-                    const char* m = msg ? msg : "";
-                    if (level >= 2)
+                    try
                     {
-                        LL_WARNS(t) << m << LL_ENDL;
+                        const char* t = (tag && *tag) ? tag : "Vulkan";
+                        const char* m = msg ? msg : "";
+                        if (level >= 2)
+                        {
+                            LL_WARNS(t) << m << LL_ENDL;
+                        }
+                        else if (level == 1)
+                        {
+                            LL_INFOS(t) << m << LL_ENDL;
+                        }
+                        else
+                        {
+                            LL_DEBUGS(t) << m << LL_ENDL;
+                        }
                     }
-                    else if (level == 1)
+                    catch (...)
                     {
-                        LL_INFOS(t) << m << LL_ENDL;
-                    }
-                    else
-                    {
-                        LL_DEBUGS(t) << m << LL_ENDL;
+                        // Never allow an exception to cross the C ABI callback boundary back into wolfcore.
                     }
                 };
                 vk->set_log_callback(log_cb, nullptr);

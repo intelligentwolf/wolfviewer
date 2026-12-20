@@ -28,10 +28,15 @@
 
 class LLButton;
 class LLCheckBoxCtrl;
+class LLColorSwatchCtrl;
 class LLComboBox;
+class LLLineEditor;
 class LLScrollContainer;
+class LLSpinCtrl;
+class LLTabContainer;
 class LLTextBox;
 class LLTextEditor;
+class WolfFloorPlanCanvas;
 class WolfPictureView;
 
 /**
@@ -108,6 +113,8 @@ public:
     bool postBuild() override;
     void onOpen(const LLSD& key) override;
     void draw() override;
+    void handleReshape(const LLRect& new_rect, bool by_user = false) override;
+    void setMinimized(bool b) override;
 
 private:
     void setStatus(const std::string& text, bool error);
@@ -145,6 +152,25 @@ private:
     static void requestCoro(LLHandle<LLFloater> h, std::string what, LLSD body);
     void onReply(const std::string& what, const LLSD& body, bool ok, const LLSD& reply, const std::string& error);
 
+    // [STUDIO V2 2026-12-19] Room-Block 2D + Live 3D House Studio helpers
+    void initFloorPlanUi();
+    void refreshFloorPlanCatalogUi();
+    void refreshFloorPlanInspector();
+    void onSaveFloorPlanJson();
+    void onLoadFloorPlanJson();
+    void onClearFloorPlan();
+    void onPreviewFloorPlan();
+    void onFloorPlanTabChanged();
+    void onFpMatAChanged();
+    void onFpColAChanged();
+    void onFpRoofChanged();
+    void onFpNumChanged();
+    void onFpYawChanged();
+    void onFpKindChanged();
+    void onFpTeleportersChanged();
+    void openFpTexturePicker(S32 target); // 0=primary, 1=room wall, 2=roof, 3=trim
+    void onFpDirty();
+
     LLTextEditor *mRequest = nullptr, *mSources = nullptr, *mPlanText = nullptr, *mPrice = nullptr, *mStyleInfo = nullptr,
                  *mQuote = nullptr;
     LLComboBox* mStyle = nullptr;
@@ -157,6 +183,8 @@ private:
     // [TICKET 529 PATTERN 2026-11-05] the body scrolls; the window is kept inside the screen (wolffloaterfit.h)
     LLScrollContainer* mScroll = nullptr;
     S32 mNaturalHeight = 0;
+    S32 mUserWidth = 1120;
+    S32 mUserHeight = 750;
 
     LLSD mCatalogue;
     std::string mBuyUrl;
@@ -197,6 +225,25 @@ private:
     // the finished plan on show (the plan JOB's uuid is what build sends)
     std::string mPlanId;
     S32 mPlanPrice = -1;
+    bool mPlanIsFloorPlan = false;
+    bool mBuildAfterFpPreview = false;
+
+    // [STUDIO V2 2026-12-19] tabbed House Studio v2 widgets
+    LLTabContainer* mModeTabs = nullptr;
+    WolfFloorPlanCanvas* mFloorCanvas = nullptr;
+    LLComboBox *mFpTemplate = nullptr, *mFpFloor = nullptr, *mFpMatA = nullptr, *mFpKindCombo = nullptr,
+               *mFpRoofStyle = nullptr, *mFpRoofMat = nullptr, *mFpTrimMat = nullptr;
+    LLButton *mFpUndo = nullptr, *mFpRedo = nullptr, *mFpSave = nullptr, *mFpLoad = nullptr, *mFpClear = nullptr,
+             *mFpPreview = nullptr, *mFpAddFloor = nullptr, *mFpCopyFloor = nullptr, *mFpDelFloor = nullptr,
+             *mFpTexABtn = nullptr, *mFpWallTexBtn = nullptr, *mFpRoofTexBtn = nullptr, *mFpTrimTexBtn = nullptr;
+    LLCheckBoxCtrl *mFpInteriors = nullptr, *mFpLights = nullptr, *mFpTeleporters = nullptr;
+    LLHandle<LLFloater> mFpTexPicker;
+    LLTextBox *mFpCoords = nullptr, *mFpSelLabel = nullptr, *mFpStats = nullptr;
+    LLLineEditor *mFpRoomName = nullptr, *mFpTitle = nullptr;
+    LLSpinCtrl *mFpNum1 = nullptr, *mFpNum2 = nullptr, *mFpYaw = nullptr, *mFpFloorH = nullptr, *mFpRoofPitch = nullptr;
+    LLColorSwatchCtrl *mFpColA = nullptr, *mFpRoofCol = nullptr, *mFpTrimCol = nullptr;
+    std::string mFpBudgetText;
+    bool mFpUpdatingUi = false;
 };
 
 #endif // WOLF_FLOATERBUILDINGGEN_H

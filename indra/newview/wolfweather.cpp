@@ -15,6 +15,7 @@
 
 #include "llviewerprecompiledheaders.h"
 
+#include <algorithm>
 #include <cstddef>
 
 #include "vk/wolfcoreloader.h"
@@ -335,9 +336,31 @@ WolfWeatherPartSource::WolfWeatherPartSource() : LLViewerPartSource(LL_PART_SOUR
 void WolfRoofGrid::configure(S32 n, F32 half_m)
 {
     if (n == mN && half_m == mHalf) return;
+    if (n <= 0)
+    {
+        mN = 0;
+        mHalf = half_m;
+        mCell = 0.f;
+        mRadialOrder.clear();
+        clear();
+        return;
+    }
     mN = n;
     mHalf = half_m;
     mCell = (2.f * half_m) / (F32)n;
+    mRadialOrder.resize((size_t)n * n);
+    const S32 c = n / 2;
+    for (S32 k = 0; k < n * n; ++k)
+    {
+        mRadialOrder[k] = k;
+    }
+    std::sort(mRadialOrder.begin(), mRadialOrder.end(), [n, c](S32 a, S32 b) {
+        const S32 ax = (a % n) - c, ay = (a / n) - c;
+        const S32 bx = (b % n) - c, by = (b / n) - c;
+        const S32 da = ax * ax + ay * ay;
+        const S32 db = bx * bx + by * by;
+        return da != db ? da < db : a < b;
+    });
     clear();
 }
 
@@ -464,11 +487,12 @@ void WolfRoofGrid::update(const LLVector3& cam, S32 rays)
         rayCell(mCameraCell, cam.mV[VZ]);
         if (rays <= 0) ++mStillRays;   // the one-cell grid's whole sweep (see above)
     }
-    // Unanswered cells first (a slide just exposed a strip of them, where nothing may fall until
-    // a ray has looked), then the oldest answers round-robin.
+    // Unanswered cells nearest the camera first (a slide just exposed a strip of them),
+    // then the oldest answers round-robin.
     S32 r = 0;
-    for (S32 k = 0; k < cells && r < rays; ++k)
+    for (S32 idx = 0; idx < cells && r < rays; ++idx)
     {
+        const S32 k = mRadialOrder[idx];
         if (mLand[k] >= UNKNOWN) { rayCell(k, cam.mV[VZ]); ++r; }
     }
     for (; r < rays; ++r)
@@ -1702,10 +1726,13 @@ void WolfWeather::updateShelter()
     mShelterRegionOriginZ = origin_z;
     mShelter.update(LLViewerCamera::getInstance()->getOrigin(), SHELTER_RAYS_PER_FRAME);
     U8* raw = mShelterRaw->getData();
+    // Unrayed cells after a fast camera slide keep matching the outdoor shader outside the 140m box
+    // (open outdoors so terrain snow does not flash bare green; sheltered indoors so snow stays outside).
+    const bool fallback_open = (mIndoors < 0.5f);
     for (S32 k = 0; k < SHELTER_N * SHELTER_N; ++k)
     {
         const F32 landing = mShelter.landing(k);
-        U16 enc = 0;
+        U16 enc = fallback_open ? 65535 : 0;
         if (landing < WolfRoofGrid::UNKNOWN)
         {
             const F32 roof_z = sheltered(landing, mShelter.ground(k)) ? landing : mShelter.subRoof(k);

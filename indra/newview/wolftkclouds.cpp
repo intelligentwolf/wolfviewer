@@ -653,7 +653,7 @@ namespace
         S32 w = 0, h = 0, d = 0;
         GLenum fmt = GL_RGBA16F;
         // [VK S6 2026-11-26] a texture in Vulkan-owned memory is deleted by its owner
-        void release() { if (id) { if (!LLImageGL::wolfVkDestroyStorage(id)) glDeleteTextures(1, &id); id = 0; } w = h = d = 0; }
+        void release() { if (id) { gGL.notifyTexturesDeleted(1, &id); if (!LLImageGL::wolfVkDestroyStorage(id)) glDeleteTextures(1, &id); id = 0; } w = h = d = 0; }
     };
 
     GLenum baseFormat(GLenum fmt) { return (fmt == GL_R16F || fmt == GL_R8 || fmt == GL_R32F) ? GL_RED : GL_RGBA; }

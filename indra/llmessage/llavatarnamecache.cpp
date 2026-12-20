@@ -248,8 +248,26 @@ void LLAvatarNameCache::handleAvNameCacheSuccess(const LLSD &data, const LLSD &h
             av_name.fromLLSD(info);
         }
         else
-        // </FS> Contact sets alias
-        av_name.fromLLSD(row);
+        {
+            // </FS> Contact sets alias
+            av_name.fromLLSD(row);
+            // Foreign OpenSim Hypergrid regions do not carry home-grid display names and return
+            // a default/UUI placeholder instead. Preserve a cached non-default home-grid display name.
+            const std::string legacy_last = row["legacy_last_name"].asString();
+            const bool foreign_default = av_name.isDisplayNameDefault()
+                && (mLookupIsForeignGrid || (!legacy_last.empty() && legacy_last[0] == '@'));
+            if (foreign_default)
+            {
+                cache_t::const_iterator existing = mCache.find(agent_id);
+                if (existing != mCache.end()
+                    && existing->second.isValidName()
+                    && !existing->second.isDisplayNameDefault()
+                    && !existing->second.getDisplayName(true).empty())
+                {
+                    av_name = existing->second;
+                }
+            }
+        }
 
         // Use expiration time from header
         av_name.mExpires = expires;
@@ -550,6 +568,21 @@ void LLAvatarNameCache::exportFile(std::ostream& ostr)
 void LLAvatarNameCache::setNameLookupURL(const std::string& name_lookup_url)
 {
     mNameLookupURL = name_lookup_url;
+}
+
+bool LLAvatarNameCache::setLookupIsForeignGrid(bool is_foreign)
+{
+    const bool returned_home = mLookupIsForeignGrid && !is_foreign;
+    mLookupIsForeignGrid = is_foreign;
+    if (returned_home)
+    {
+        const F64 expired_at = std::max(0.0, LLFrameTimer::getTotalSeconds() - 1.0);
+        for (auto& [id, av_name] : mCache)
+        {
+            av_name.mExpires = expired_at;
+        }
+    }
+    return returned_home;
 }
 
 bool LLAvatarNameCache::hasNameLookupURL()

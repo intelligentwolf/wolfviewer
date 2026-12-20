@@ -493,39 +493,57 @@ void LLConsole::addConsoleLine(const LLWString& wline, const LLColor4 &color, co
         return;
     }
 
+    std::lock_guard<std::mutex> lock(mMutex);
     if (!mSessionSupport)
     {
-        removeExtraLines();
+        const S32 limit = llmax((S32)0, (S32)(mMaxLines - 1));
+        while ((S32)mLines.size() > limit)
+        {
+            mLines.pop_front();
+            mAddTimes.pop_front();
+            mLineLengths.pop_front();
+            if (!mLineColors.empty())
+            {
+                mLineColors.pop_front();
+            }
+            if (!mLineStyle.empty())
+            {
+                mLineStyle.pop_front();
+            }
+            if (!mSessionIDs.empty())
+            {
+                mSessionIDs.pop_front();
+            }
+        }
     }
 
-    mMutex.lock();
     mLines.push_back(wline);
     mLineLengths.push_back((S32)wline.length());
     mAddTimes.push_back(mTimer.getElapsedTimeF32());
     mLineColors.push_back(color);
     mLineStyle.push_back(styleflags);
     mSessionIDs.push_back(session_id);
-    mMutex.unlock();
 }
 
 void LLConsole::clear()
 {
     LL_INFOS() << "Clearing Console..." << LL_ENDL;
-    mMutex.lock();
-    mLines.clear();
-    mAddTimes.clear();
-    mLineLengths.clear();
-    mLineColors.clear();
-    mLineStyle.clear();
-    mSessionIDs.clear();
-    mMutex.unlock();
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mLines.clear();
+        mAddTimes.clear();
+        mLineLengths.clear();
+        mLineColors.clear();
+        mLineStyle.clear();
+        mSessionIDs.clear();
+    }
 
     mTimer.reset();
 }
 
 void LLConsole::removeExtraLines()
 {
-    mMutex.lock();
+    std::lock_guard<std::mutex> lock(mMutex);
     while ((S32)mLines.size() > llmax((S32)0, (S32)(mMaxLines - 1)))
     {
         mLines.pop_front();
@@ -539,8 +557,11 @@ void LLConsole::removeExtraLines()
         {
             mLineStyle.pop_front();
         }
+        if (!mSessionIDs.empty())
+        {
+            mSessionIDs.pop_front();
+        }
     }
-    mMutex.unlock();
 }
 // </FS:Ansariel> Chat console
 
@@ -780,39 +801,42 @@ void LLConsole::updateClass()
 static LLTrace::BlockTimerStatHandle FTM_CONSOLE_UPDATE_PARAGRAPHS("Update Console Paragraphs");
 void LLConsole::update()
 {
+    // Drain pending lines under mMutex and release it BEFORE Paragraph construction:
+    // Paragraph() invokes font glyph rasterization / texture uploads and URL callbacks,
+    // which can log back into RecordToFixedBuffer (same thread/fiber) -> addLine() -> mMutex.
+    std::deque<LLWString> pending_lines;
+    std::deque<LLColor4> pending_colors;
+    std::deque<LLFontGL::StyleFlags> pending_styles;
+    std::deque<LLUUID> pending_sessions;
     {
-        LLCoros::LockType lock(mMutex);
+        std::lock_guard<std::mutex> lock(mMutex);
+        pending_lines.swap(mLines);
+        pending_colors.swap(mLineColors);
+        pending_styles.swap(mLineStyle);
+        pending_sessions.swap(mSessionIDs);
+        mAddTimes.clear();
+        mLineLengths.clear();
+    }
 
-        while (!mLines.empty())
-        {
-            // <FS:Ansariel> Chat console
-            //mParagraphs.push_back(
-            //  Paragraph(  mLines.front(),
-            //              LLColor4::white,
-            //              mTimer.getElapsedTimeF32(),
-            //              mFont,
-            //              (F32)getRect().getWidth()));
-            //mLines.pop_front();
-
-            mParagraphs.push_back(
-                Paragraph(  mLines.front(),
-                            (!mLineColors.empty() ? mLineColors.front() : LLColor4::white),
-                            mTimer.getElapsedTimeF32(),
-                            mFont,
-                            (F32)getRect().getWidth(),
-                            (!mLineStyle.empty() ? mLineStyle.front() : LLFontGL::NORMAL),
-                            (!mSessionIDs.empty() ? mSessionIDs.front(): LLUUID::null),
-                            mParseUrls,
-                            this));
-            mLines.pop_front();
-            if (!mLineColors.empty())
-                mLineColors.pop_front();
-            if (!mLineStyle.empty())
-                mLineStyle.pop_front();
-            if (!mSessionIDs.empty())
-                mSessionIDs.pop_front();
-            // </FS:Ansariel>
-        }
+    while (!pending_lines.empty())
+    {
+        mParagraphs.push_back(
+            Paragraph(  pending_lines.front(),
+                        (!pending_colors.empty() ? pending_colors.front() : LLColor4::white),
+                        mTimer.getElapsedTimeF32(),
+                        mFont,
+                        (F32)getRect().getWidth(),
+                        (!pending_styles.empty() ? pending_styles.front() : LLFontGL::NORMAL),
+                        (!pending_sessions.empty() ? pending_sessions.front() : LLUUID::null),
+                        mParseUrls,
+                        this));
+        pending_lines.pop_front();
+        if (!pending_colors.empty())
+            pending_colors.pop_front();
+        if (!pending_styles.empty())
+            pending_styles.pop_front();
+        if (!pending_sessions.empty())
+            pending_sessions.pop_front();
     }
 
     // remove old paragraphs which can't possibly be visible any more.  ::draw() will do something similar but more conservative - we do this here because ::draw() isn't guaranteed to ever be called!  (i.e. the console isn't visible)

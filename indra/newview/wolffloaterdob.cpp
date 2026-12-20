@@ -182,10 +182,10 @@ bool WolfFloaterDob::postBuild()
     mSave = getChild<LLButton>("save");
     mClose = getChild<LLButton>("close_btn");
 
+    mMonth->add("Month", LLSD(std::string()));
+    for (int m = 0; m < 12; ++m) mMonth->add(llformat("%02d - %s", m + 1, MONTHS[m]), LLSD(llformat("%02d", m + 1)));
     mDay->add("Day", LLSD(std::string()));
     for (int d = 1; d <= 31; ++d) mDay->add(llformat("%d", d), LLSD(llformat("%02d", d)));
-    mMonth->add("Month", LLSD(std::string()));
-    for (int m = 0; m < 12; ++m) mMonth->add(MONTHS[m], LLSD(llformat("%02d", m + 1)));
     mYear->add("Year", LLSD(std::string()));
     const std::time_t t = std::time(nullptr);
     std::tm utc {};
@@ -246,7 +246,7 @@ void WolfFloaterDob::showStep(EStep step)
     mClose->setVisible(done || step == EStep::LOADING);
     getChild<LLUICtrl>("tickets")->setVisible(done);
     getChild<LLUICtrl>("loading")->setVisible(step == EStep::LOADING);
-    if (enter) mDay->setFocus(true);
+    if (enter) mMonth->setFocus(true);
     if (check) mSave->setFocus(true);
 }
 
@@ -265,17 +265,157 @@ void WolfFloaterDob::setStatus(const std::string& text, EStatus kind)
 
 std::string WolfFloaterDob::pickedDate() const
 {
-    const std::string d = mDay->getValue().asString(), m = mMonth->getValue().asString(), y = mYear->getValue().asString();
-    if (d.empty() || m.empty() || y.empty()) return std::string();
-    return y + "-" + m + "-" + d;
+    std::string dob, err;
+    return parseEnteredDate(dob, err) ? dob : std::string();
+}
+
+bool WolfFloaterDob::parseEnteredDate(std::string& out_dob, std::string& out_err) const
+{
+    out_dob.clear();
+    out_err.clear();
+
+    auto trim = [](std::string s) {
+        LLStringUtil::trim(s);
+        return s;
+    };
+    auto is_all_digits = [](const std::string& s) {
+        if (s.empty()) return false;
+        for (unsigned char c : s)
+        {
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    };
+    auto days_in_month = [](int y, int m) -> int {
+        static const int kDays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+        if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) return 29;
+        return (m >= 1 && m <= 12) ? kDays[m - 1] : 0;
+    };
+
+    std::string m_raw = trim(mMonth->getValue().asString());
+    std::string d_raw = trim(mDay->getValue().asString());
+    std::string y_raw = trim(mYear->getValue().asString());
+    std::string m_lc = m_raw; LLStringUtil::toLower(m_lc);
+    std::string d_lc = d_raw; LLStringUtil::toLower(d_lc);
+    std::string y_lc = y_raw; LLStringUtil::toLower(y_lc);
+    if (m_lc == "month") m_raw.clear();
+    if (d_lc == "day") d_raw.clear();
+    if (y_lc == "year") y_raw.clear();
+
+    if (m_raw.empty() || d_raw.empty() || y_raw.empty())
+    {
+        out_err = "Choose or type the month, day and 4-digit year you were born (for example: December, 30, 1960).";
+        return false;
+    }
+
+    int month = 0;
+    if (is_all_digits(m_raw))
+    {
+        const int mv = std::atoi(m_raw.c_str());
+        if (mv >= 1 && mv <= 12)
+        {
+            month = mv;
+        }
+        else if (mv >= 13 && mv <= 31)
+        {
+            out_err = llformat("%d isn't a month — choose your month by name (e.g. December) in Month and enter %d in Day.", mv, mv);
+            return false;
+        }
+    }
+    else
+    {
+        // Accept "01 - January", "12 - dec", "dec", or full month names case-insensitively.
+        const size_t dash = m_raw.find('-');
+        std::string m_prefix = trim(dash != std::string::npos ? m_raw.substr(0, dash) : m_raw);
+        std::string m_word = trim(dash != std::string::npos ? m_raw.substr(dash + 1) : m_raw);
+        if (dash != std::string::npos && is_all_digits(m_prefix))
+        {
+            const int mv = std::atoi(m_prefix.c_str());
+            if (mv >= 1 && mv <= 12) month = mv;
+        }
+        if (month == 0)
+        {
+            LLStringUtil::toLower(m_word);
+            for (int i = 0; i < 12; ++i)
+            {
+                std::string name_lc = MONTHS[i];
+                LLStringUtil::toLower(name_lc);
+                if (m_word == name_lc || (m_word.size() >= 3 && name_lc.compare(0, m_word.size(), m_word) == 0))
+                {
+                    month = i + 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (month == 0)
+    {
+        out_err = "Choose or type a real month (for example: December or 12).";
+        return false;
+    }
+
+    if (!is_all_digits(d_raw))
+    {
+        out_err = "Enter the day of the month as a number from 1 to 31 (for example: 30).";
+        return false;
+    }
+    const int day = std::atoi(d_raw.c_str());
+    if (day < 1 || day > 31)
+    {
+        out_err = "Enter a day from 1 to 31.";
+        return false;
+    }
+
+    if (!is_all_digits(y_raw))
+    {
+        out_err = "Enter the full 4-digit year you were born, for example 1960.";
+        return false;
+    }
+    if (y_raw.size() <= 2)
+    {
+        out_err = "Enter the full 4-digit year you were born, for example 1960.";
+        return false;
+    }
+    const std::time_t now_t = std::time(nullptr);
+    std::tm utc {};
+#if LL_WINDOWS
+    gmtime_s(&utc, &now_t);
+#else
+    gmtime_r(&now_t, &utc);
+#endif
+    const int this_year = utc.tm_year + 1900;
+    const int min_year = this_year - MAX_AGE_YEARS;
+    const int year = std::atoi(y_raw.c_str());
+    if (y_raw.size() != 4 || year < min_year || year > this_year)
+    {
+        out_err = llformat("Enter a 4-digit year between %d and %d.", min_year, this_year);
+        return false;
+    }
+
+    const int max_days = days_in_month(year, month);
+    if (day > max_days)
+    {
+        out_err = llformat("%s %d only has %d days — check the day and month.", MONTHS[month - 1], year, max_days);
+        return false;
+    }
+    const int cur_month = utc.tm_mon + 1;
+    const int cur_day = utc.tm_mday;
+    if (year == this_year && (month > cur_month || (month == cur_month && day > cur_day)))
+    {
+        out_err = "Your date of birth can't be in the future.";
+        return false;
+    }
+
+    out_dob = llformat("%04d-%02d-%02d", year, month, day);
+    return true;
 }
 
 void WolfFloaterDob::onContinue()
 {
-    const std::string dob = pickedDate();
-    if (dob.empty())
+    std::string dob, err;
+    if (!parseEnteredDate(dob, err))
     {
-        setStatus("Choose the day, the month and the year you were born.", EStatus::ERR);
+        setStatus(err, EStatus::ERR);
         return;
     }
     send("check", dob);

@@ -191,10 +191,13 @@ namespace
         }
         // Nebulae: three faint coloured clouds away from the band.
         static const F32 NEB[3][3] = { { 1.0f, 0.45f, 0.62f }, { 0.42f, 0.80f, 0.85f }, { 0.70f, 0.50f, 1.0f } };
-        for (const auto& c : NEB)
+        F64 nebCentres[3][3] = {};
+        for (int ni = 0; ni < 3; ++ni)
         {
+            const auto& c = NEB[ni];
             F64 centre[3];
             onSphere(centre);
+            for (int k = 0; k < 3; ++k) nebCentres[ni][k] = centre[k];
             for (int i = 0; i < 26; ++i)
             {
                 F64 d[3];
@@ -206,6 +209,85 @@ namespace
                 for (F64& x : d) x /= l;
                 const F64 size = 22.0 + 40.0 * rnd();
                 push(add, d, size, c, 0.022 + 0.02 * rnd());
+            }
+        }
+        // [2026-12-19] Multi-octave FBM domain-warped filamentary emission wisps & dark dust lanes (separate seed so star positions never shift).
+        U32 nseed = 0x4E454231u;
+        auto nrnd = [&nseed]() -> F64
+        {
+            nseed += 0x6D2B79F5u;
+            U32 t = nseed;
+            t = (t ^ (t >> 15)) * (t | 1u);
+            t ^= t + (t ^ (t >> 7)) * (t | 61u);
+            return (F64)(t ^ (t >> 14)) / 4294967296.0;
+        };
+        auto nh3 = [](F64 x, F64 y, F64 z) -> F64
+        {
+            const F64 s = sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
+            return s - floor(s);
+        };
+        auto vn3 = [&nh3](F64 x, F64 y, F64 z) -> F64
+        {
+            const F64 ix = floor(x), iy = floor(y), iz = floor(z);
+            const F64 fx = x - ix, fy = y - iy, fz = z - iz;
+            const F64 ux = fx * fx * (3.0 - 2.0 * fx), uy = fy * fy * (3.0 - 2.0 * fy), uz = fz * fz * (3.0 - 2.0 * fz);
+            auto lerp = [](F64 a, F64 b, F64 t) { return a + (b - a) * t; };
+            const F64 c00 = lerp(nh3(ix, iy, iz), nh3(ix + 1.0, iy, iz), ux);
+            const F64 c10 = lerp(nh3(ix, iy + 1.0, iz), nh3(ix + 1.0, iy + 1.0, iz), ux);
+            const F64 c01 = lerp(nh3(ix, iy, iz + 1.0), nh3(ix + 1.0, iy, iz + 1.0), ux);
+            const F64 c11 = lerp(nh3(ix, iy + 1.0, iz + 1.0), nh3(ix + 1.0, iy + 1.0, iz + 1.0), ux);
+            return lerp(lerp(c00, c10, uy), lerp(c01, c11, uy), uz);
+        };
+        auto fbm3 = [&vn3](F64 x, F64 y, F64 z) -> F64
+        {
+            return 0.52 * vn3(x, y, z) + 0.28 * vn3(x * 2.07 + 3.1, y * 2.07 - 1.7, z * 2.07 + 5.3)
+                 + 0.14 * vn3(x * 4.13 - 2.3, y * 4.13 + 4.9, z * 4.13 - 1.1) + 0.06 * vn3(x * 8.11, y * 8.11, z * 8.11);
+        };
+        static const F32 NEB_PAL[3][2][3] = {
+            { { 1.0f, 0.36f, 0.52f }, { 1.0f, 0.68f, 0.42f } },
+            { { 0.22f, 0.86f, 0.90f }, { 0.46f, 0.62f, 1.0f } },
+            { { 0.62f, 0.34f, 1.0f }, { 0.95f, 0.46f, 0.82f } },
+        };
+        for (int ni = 0; ni < 3; ++ni)
+        {
+            const F64* cen = nebCentres[ni];
+            const F64 ref[3] = { fabs(cen[2]) < 0.85 ? 0.0 : 1.0, 0.0, fabs(cen[2]) < 0.85 ? 1.0 : 0.0 };
+            F64 tvec[3] = { cen[1] * ref[2] - cen[2] * ref[1], cen[2] * ref[0] - cen[0] * ref[2], cen[0] * ref[1] - cen[1] * ref[0] };
+            const F64 tl = llmax(1e-9, sqrt(tvec[0] * tvec[0] + tvec[1] * tvec[1] + tvec[2] * tvec[2]));
+            for (F64& v : tvec) v /= tl;
+            const F64 bvec[3] = { cen[1] * tvec[2] - cen[2] * tvec[1], cen[2] * tvec[0] - cen[0] * tvec[2], cen[0] * tvec[1] - cen[1] * tvec[0] };
+            const F64 ang = nrnd() * F_TWO_PI, ca = cos(ang), sa = sin(ang);
+            F64 uvec[3], vvec[3];
+            for (int k = 0; k < 3; ++k) { uvec[k] = tvec[k] * ca + bvec[k] * sa; vvec[k] = -tvec[k] * sa + bvec[k] * ca; }
+            for (int i = 0; i < 120; ++i)
+            {
+                const F64 s1 = (nrnd() * 2.0 - 1.0) * 0.24, s2 = (nrnd() * 2.0 - 1.0) * 0.14;
+                const F64 wx = (fbm3(s1 * 9.0 + ni * 4.1, s2 * 9.0, 1.3) - 0.5) * 0.11;
+                const F64 wy = (fbm3(s1 * 9.0, s2 * 9.0 + ni * 2.7, 4.9) - 0.5) * 0.09;
+                const F64 u = s1 + wx, v = s2 + wy;
+                F64 d[3];
+                for (int k = 0; k < 3; ++k) d[k] = cen[k] + uvec[k] * u + vvec[k] * v;
+                const F64 l = llmax(1e-9, sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+                for (F64& x : d) x /= l;
+                const F64 f = fbm3(d[0] * 6.5 + ni * 3.7, d[1] * 6.5 - 1.2, d[2] * 6.5 + 2.4);
+                const F64 ridge = 1.0 - fabs(f * 2.0 - 1.0);
+                if (ridge < 0.42) continue;
+                const F32 mixv = (F32)llclamp((ridge - 0.42) / 0.58, 0.0, 1.0);
+                const F32 col[3] = {
+                    NEB_PAL[ni][0][0] + (NEB_PAL[ni][1][0] - NEB_PAL[ni][0][0]) * mixv,
+                    NEB_PAL[ni][0][1] + (NEB_PAL[ni][1][1] - NEB_PAL[ni][0][1]) * mixv,
+                    NEB_PAL[ni][0][2] + (NEB_PAL[ni][1][2] - NEB_PAL[ni][0][2]) * mixv,
+                };
+                push(add, d, 28.0 + 68.0 * nrnd() * (0.6 + 0.6 * mixv), col, 0.012 + 0.032 * mixv * mixv);
+            }
+            for (int i = 0; i < 28; ++i)
+            {
+                const F64 u = (nrnd() * 2.0 - 1.0) * 0.16, v = (nrnd() * 2.0 - 1.0) * 0.055;
+                F64 d[3];
+                for (int k = 0; k < 3; ++k) d[k] = cen[k] + uvec[k] * u + vvec[k] * v;
+                const F64 l = llmax(1e-9, sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+                for (F64& x : d) x /= l;
+                push(over, d, 18.0 + 32.0 * nrnd(), SKY_SPACE_RGB, 0.07 + 0.06 * nrnd());
             }
         }
 

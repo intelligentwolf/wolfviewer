@@ -28,6 +28,8 @@
 
 #include "llrendertarget.h"
 #include <algorithm>   // [G8 2026-11-11] std::find in release()
+#include <chrono>
+#include <mutex>
 #include "llrender.h"
 #include "llgl.h"
 
@@ -61,6 +63,39 @@ LLRenderTarget::WolfVkNativeOwner* LLRenderTarget::sWolfVkNativeOwner = nullptr;
 // that goes away can be taken out of all of them (llrendertarget.h)
 namespace
 {
+    void warnRenderTargetAllocFailure(const char* detail, U32 resx, U32 resy)
+    {
+        static std::mutex sWarnMutex;
+        static std::chrono::steady_clock::time_point sLastWarn;
+        static bool sHasWarned = false;
+        static U64 sSuppressed = 0;
+
+        U64 suppressed_to_report = 0;
+        {
+            std::lock_guard<std::mutex> lock(sWarnMutex);
+            const auto now = std::chrono::steady_clock::now();
+            if (sHasWarned && std::chrono::duration<double>(now - sLastWarn).count() < 10.0)
+            {
+                ++sSuppressed;
+                return;
+            }
+            sHasWarned = true;
+            sLastWarn = now;
+            suppressed_to_report = sSuppressed;
+            sSuppressed = 0;
+        }
+
+        if (suppressed_to_report > 0)
+        {
+            LL_WARNS() << detail << " (" << resx << "x" << resy << ") [+"
+                       << suppressed_to_report << " similar render-target allocation failures suppressed]." << LL_ENDL;
+        }
+        else
+        {
+            LL_WARNS() << detail << " (" << resx << "x" << resy << ")." << LL_ENDL;
+        }
+    }
+
     std::vector<LLRenderTarget*>& wolfVkTargets()
     {
         static std::vector<LLRenderTarget*> targets;
@@ -148,7 +183,7 @@ void LLRenderTarget::resize(U32 resx, U32 resy)
             if (!LLImageGL::sWolfVkNativeStore->uploadImage2D(mTex[i], 0, mInternalFormat[i], resx, resy,
                                                               GL_RGBA, GL_UNSIGNED_BYTE, NULL, false, gen_mips))
             {
-                LL_WARNS() << "Native Vulkan render target resize failed (" << resx << "x" << resy << "), releasing target." << LL_ENDL;
+                warnRenderTargetAllocFailure("Native Vulkan render target resize failed, releasing target", resx, resy);
                 mResX = old_x;
                 mResY = old_y;
                 release();
@@ -163,7 +198,7 @@ void LLRenderTarget::resize(U32 resx, U32 resy)
                                                               resx, resy, GL_DEPTH_COMPONENT, sWolfDepth32F ? GL_FLOAT : GL_UNSIGNED_INT,
                                                               NULL, false, false))
             {
-                LL_WARNS() << "Native Vulkan render target depth resize failed (" << resx << "x" << resy << "), releasing target." << LL_ENDL;
+                warnRenderTargetAllocFailure("Native Vulkan render target depth resize failed, releasing target", resx, resy);
                 mResX = old_x;
                 mResY = old_y;
                 release();
@@ -246,7 +281,6 @@ bool LLRenderTarget::allocate(U32 resx, U32 resy, U32 color_fmt, bool depth, LLT
     {
         if (!allocateDepth())
         {
-            LL_WARNS() << "Failed to allocate depth buffer for render target." << LL_ENDL;
             release();
             return false;
         }
@@ -420,12 +454,12 @@ bool LLRenderTarget::addColorAttachment(U32 color_fmt)
         if (gGLManager.mIsNativeVulkan && !ok)
         {
             LLImageGL::deleteTextures(1, &tex);
-            LL_WARNS() << "Could not allocate Native Vulkan color buffer for render target (" << mResX << "x" << mResY << ")." << LL_ENDL;
+            warnRenderTargetAllocFailure("Could not allocate Native Vulkan color buffer for render target", mResX, mResY);
             return false;
         }
         if (!gGLManager.mIsNativeVulkan && glGetError() != GL_NO_ERROR)
         {
-            LL_WARNS() << "Could not allocate color buffer for render target." << LL_ENDL;
+            warnRenderTargetAllocFailure("Could not allocate color buffer for render target", mResX, mResY);
             return false;
         }
     }
@@ -519,7 +553,7 @@ bool LLRenderTarget::allocateDepth()
         {
             LLImageGL::deleteTextures(1, &mDepth);
             mDepth = 0;
-            LL_WARNS() << "Unable to allocate Native Vulkan depth buffer for render target (" << mResX << "x" << mResY << ")." << LL_ENDL;
+            warnRenderTargetAllocFailure("Unable to allocate Native Vulkan depth buffer for render target", mResX, mResY);
             return false;
         }
     }
@@ -528,7 +562,7 @@ bool LLRenderTarget::allocateDepth()
 
     if (!gGLManager.mIsNativeVulkan && glGetError() != GL_NO_ERROR)
     {
-        LL_WARNS() << "Unable to allocate depth buffer for render target." << LL_ENDL;
+        warnRenderTargetAllocFailure("Unable to allocate depth buffer for render target", mResX, mResY);
         return false;
     }
 

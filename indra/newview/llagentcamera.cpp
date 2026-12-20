@@ -47,8 +47,10 @@
 #include "llviewermenu.h"
 #include "llviewerobjectlist.h"
 #include "llviewerregion.h"
+#include "llviewernetwork.h"
 #include "llviewerwindow.h"
 #include "llvoavatarself.h"
+#include "llvovolume.h"
 #include "llwindow.h"
 #include "llworld.h"
 // [RLVa:KB] - Checked: 2010-05-10 (RLVa-1.2.0g)
@@ -60,6 +62,7 @@
 #include "wolfstarfold.h"   // [STARFOLD 2026-11-25/] the ship's chase camera turns its up with the ship
 #include "wolfadaptivedrawdistance.h"   // [TRACK PICK 2026-11-18/] userDrawDistance
 #include "wolffloatertunnels.h"   // <WolfViewer 2026-10-21/> WolfTunnels: the camera in a tunnel
+#include "wolfweather.h"          // <WolfViewer 2026-12-19/> WolfWeather::isAvatarUnderRoof
 #include "lltrans.h"
 #include "wolfvrscreen.h"   // <WolfViewer 2026-11-07/> VR camera controls
 
@@ -2290,6 +2293,148 @@ LLVector3d LLAgentCamera::calcCameraPositionTargetGlobal(bool *hit_limit)
         }
     }
     // </WolfViewer>
+    // <WolfViewer 2026-12-19> INDOOR SPRING-ARM CAMERA: OpenSim/ubODE does not send CameraConstraint, so 3rd-person
+    // cameras can sit outside walls or above ceilings when walking indoors. Pull the camera cleanly along head -> cam
+    // against opaque static structural geometry (scale >= 1.6 m, non-phantom) when under a roof.
+    bool wolf_indoors = false;
+    {
+        static LLCachedControl<bool> sIgnoreSimCamConstraints(gSavedSettings, "FSIgnoreSimulatorCameraConstraints", false);
+        static F64 s_last_roof_check = -1.0;
+        static bool s_cached_under_roof = false;
+        static F32 s_indoor_frac = 1.0f;
+        static F64 s_last_indoor_time = 0.0;
+
+        const F64 now = LLFrameTimer::getElapsedSeconds();
+        const F32 dt = (s_last_indoor_time > 0.0) ? llclamp((F32)(now - s_last_indoor_time), 0.001f, 0.25f) : 0.016f;
+        s_last_indoor_time = now;
+
+        const bool sl_grid = LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife();
+        const bool following_3p = mFocusOnAvatar
+                                && (CAMERA_MODE_THIRD_PERSON == getCameraMode() || CAMERA_MODE_FOLLOW == getCameraMode());
+        const bool eligible = !wolf_in_tunnel && !sl_grid && !isDisableCameraConstraints() && !sIgnoreSimCamConstraints
+                            && following_3p && mSitCameraReferenceObject.isNull();
+        if (!eligible)
+        {
+            s_cached_under_roof = false;
+            s_indoor_frac = 1.0f;
+        }
+        else
+        {
+            if (s_last_roof_check < 0.0 || now - s_last_roof_check >= 0.12)
+            {
+                s_last_roof_check = now;
+                s_cached_under_roof = WolfWeather::isAvatarUnderRoof();
+            }
+            wolf_indoors = s_cached_under_roof;
+
+            if (s_cached_under_roof || s_indoor_frac < 0.999f)
+            {
+                LLVector3 cam_agent = gAgent.getPosAgentFromGlobal(camera_position_global);
+                const LLVector3 head = (isAgentAvatarValid() && gAgentAvatarp->mHeadp)
+                                     ? gAgentAvatarp->mHeadp->getWorldPosition()
+                                     : (gAgent.getPositionAgent() + LLVector3(0.f, 0.f, 0.65f));
+                const LLVector3 delta = cam_agent - head;
+                const F32 full_dist = delta.length();
+                if (full_dist > 0.60f)
+                {
+                    const LLVector3 dir = delta / full_dist;
+                    F32 target_frac = 1.0f;
+                    const F32 min_dist = 0.55f;
+
+                    if (s_cached_under_roof)
+                    {
+                        auto cast_structural = [&](const LLVector3& p0, const LLVector3& p1, F32& out_hit_dist) -> bool {
+                            const LLVector3 seg = p1 - p0;
+                            const F32 seg_len = seg.length();
+                            if (seg_len < 0.05f) return false;
+                            const LLVector3 seg_dir = seg / seg_len;
+                            LLVector3 cur = p0;
+                            F32 traveled = 0.f;
+                            for (S32 hop = 0; hop < 4 && traveled < seg_len; ++hop)
+                            {
+                                LLVector4a start4, end4, hit4;
+                                start4.load3(cur.mV);
+                                end4.load3(p1.mV);
+                                LLVOVolume::sWolfRoofProbe = true;
+                                LLVOVolume::sWolfRoofProbeStaticOnly = true;
+                                LLViewerObject* hit_obj = gPipeline.lineSegmentIntersectInWorld(
+                                    start4, end4, /*pick_transparent=*/false, /*pick_rigged=*/false,
+                                    /*pick_unselectable=*/true, /*pick_reflection_probe=*/false,
+                                    nullptr, nullptr, nullptr, &hit4, nullptr, nullptr, nullptr);
+                                LLVOVolume::sWolfRoofProbeStaticOnly = false;
+                                LLVOVolume::sWolfRoofProbe = false;
+                                if (!hit_obj) return false;
+
+                                const LLVector3 hp(hit4.getF32ptr()[0], hit4.getF32ptr()[1], hit4.getF32ptr()[2]);
+                                const F32 step = (hp - cur).length();
+                                const LLVector3 sc = hit_obj->getScale();
+                                const F32 max_dim = llmax(sc.mV[VX], llmax(sc.mV[VY], sc.mV[VZ]));
+                                const bool skip = hit_obj->flagPhantom() || hit_obj->flagVolumeDetect() || max_dim < 1.6f;
+                                if (!skip)
+                                {
+                                    out_hit_dist = traveled + step;
+                                    return true;
+                                }
+                                traveled += step + 0.06f;
+                                cur = p0 + seg_dir * traveled;
+                            }
+                            return false;
+                        };
+
+                        F32 hit_dist = full_dist;
+                        if (cast_structural(head, cam_agent, hit_dist))
+                        {
+                            const F32 clamped_dist = llmax(min_dist, hit_dist - 0.28f);
+                            target_frac = llclamp(clamped_dist / full_dist, min_dist / full_dist, 1.0f);
+                        }
+                    }
+
+                    const F32 tau = (target_frac < s_indoor_frac) ? 0.035f : 0.18f;
+                    const F32 alpha = 1.0f - std::exp(-dt / tau);
+                    s_indoor_frac += (target_frac - s_indoor_frac) * alpha;
+                    if (std::fabs(s_indoor_frac - target_frac) < 0.002f) s_indoor_frac = target_frac;
+
+                    const F32 eff_dist = full_dist * s_indoor_frac;
+                    LLVector3 new_cam = head + dir * eff_dist;
+                    if (eff_dist < 1.45f)
+                    {
+                        LLVector3 fwd_xy(-dir.mV[VX], -dir.mV[VY], 0.f);
+                        const F32 fl = fwd_xy.length();
+                        if (fl > 1e-4f)
+                        {
+                            fwd_xy /= fl;
+                            const LLVector3 right_xy(fwd_xy.mV[VY], -fwd_xy.mV[VX], 0.f);
+                            const F32 shoulder_w = llclamp((1.45f - eff_dist) / 0.90f, 0.f, 1.f);
+                            F32 shift = 0.32f * shoulder_w;
+                            LLVector4a s4, e4, h4;
+                            const LLVector3 side_end = new_cam + right_xy * (shift + 0.22f);
+                            s4.load3(new_cam.mV);
+                            e4.load3(side_end.mV);
+                            LLVOVolume::sWolfRoofProbe = true;
+                            LLVOVolume::sWolfRoofProbeStaticOnly = true;
+                            LLViewerObject* side_obj = gPipeline.lineSegmentIntersectInWorld(
+                                s4, e4, false, false, true, false,
+                                nullptr, nullptr, nullptr, &h4, nullptr, nullptr, nullptr);
+                            LLVOVolume::sWolfRoofProbeStaticOnly = false;
+                            LLVOVolume::sWolfRoofProbe = false;
+                            if (side_obj && !side_obj->flagPhantom() && !side_obj->flagVolumeDetect())
+                            {
+                                const LLVector3 shp(h4.getF32ptr()[0], h4.getF32ptr()[1], h4.getF32ptr()[2]);
+                                shift = llmin(shift, llmax(0.f, (shp - new_cam).length() - 0.22f));
+                            }
+                            new_cam += right_xy * shift;
+                        }
+                    }
+                    if (s_indoor_frac < 0.999f)
+                    {
+                        camera_position_global = gAgent.getPosGlobalFromAgent(new_cam);
+                        isConstrained = true;
+                    }
+                }
+            }
+        }
+    }
+    // </WolfViewer>
     // Don't let camera go underground if constrained
     // If not constrained, permit going 1000m below 0, use case: retrieving objects
     F32 camera_min_off_ground = getCameraMinOffGround(); // checks isDisableCameraConstraints
@@ -2310,7 +2455,7 @@ LLVector3d LLAgentCamera::calcCameraPositionTargetGlobal(bool *hit_limit)
     }
     // </WolfViewer>
     F32 minZ = camera_land_height + camera_min_off_ground;
-    if (!wolf_in_tunnel && camera_position_global.mdV[VZ] < minZ)   // <WolfViewer 2026-10-21/> not out of a tunnel
+    if (!wolf_in_tunnel && !wolf_indoors && camera_position_global.mdV[VZ] < minZ)   // <WolfViewer 2026-10-21/> not out of a tunnel or indoors
     {
         camera_position_global.mdV[VZ] = minZ;
         isConstrained = true;

@@ -93,16 +93,17 @@ public:
         H_BASE_DOCK_ALL, H_BASE_DOCK_FRIENDS, H_BASE_DOCK_GROUP, H_BASE_DOCK_ME,
         H_BASE_PACK, H_BASE_SCRAP, H_BASE_PREV, H_BASE_NEXT, H_BASE_TURN, H_BASE_BUILD, H_BASE_CANCEL,
         H_BASE_OWN_CHECK, H_BASE_PAGE_PREV, H_BASE_PAGE_NEXT,
-        H_BASE_CARD_0, H_BASE_CARD_LAST = H_BASE_CARD_0 + 7,
+        H_BASE_CARD_0, H_BASE_CARD_LAST = H_BASE_CARD_0 + 11,
         H_BASE_ROWA_0, H_BASE_ROWA_LAST = H_BASE_ROWA_0 + 11,   // a row's first button (Put it back, Place it, Attach)
         H_BASE_ROWB_0, H_BASE_ROWB_LAST = H_BASE_ROWB_0 + 11,   // its second (Take down, Send to my base)
         H_BASE_ROWC_0, H_BASE_ROWC_LAST = H_BASE_ROWC_0 + 11,   // a row's third (Make seat)
+        H_BASE_VISIT_0, H_BASE_VISIT_LAST = H_BASE_VISIT_0 + 11,// a row's Visit turbolift button
         H_BASE_GHOST_0, H_BASE_GHOST_LAST = H_BASE_GHOST_0 + 11, // a ghost in the world: click to choose it
         H_RADAR_BASE_0, H_RADAR_BASE_LAST = H_RADAR_BASE_0 + 23,  // a starbase on the radar (BaseRules.CAP_MAX 24)
         // [WOLFTREK v11 2026-11-25] the automatic approach's STOP, and renaming the station and the starbase
         H_BANNER_STOP, H_STATION_RENAME, H_BASE_RENAME, H_NAME_FIELD, H_NAME_SAVE, H_NAME_CANCEL,
         // [WOLFTREK v11 stage B] the Station window's tabs and its ship cards (SpaceRules.Fleet: 5 classes; room for 8)
-        H_STAB_0, H_STAB_LAST = H_STAB_0 + 2,
+        H_STAB_0, H_STAB_LAST = H_STAB_0 + 3,
         H_SHIP_BUY_0, H_SHIP_BUY_LAST = H_SHIP_BUY_0 + 7,
         H_SHIP_USE_0, H_SHIP_USE_LAST = H_SHIP_USE_0 + 7,
         H_SHIP_NO_0, H_SHIP_NO_LAST = H_SHIP_NO_0 + 7,
@@ -117,6 +118,11 @@ public:
         H_BUILD_USE_0, H_BUILD_USE_LAST = H_BUILD_USE_0 + 11,
         // [WOLFTREK v11 stage D] SCAN and the wandering wormhole on the radar
         H_SCAN, H_RADAR_SIG,
+        // [2026-12-18] Power pips, Capacitor Boost, Radar range, Station contracts
+        H_PIP_ENG, H_PIP_WEP, H_PIP_SHD, H_PIP_RST, H_BOOST, H_RADAR_RANGE,
+        H_CONTRACT_ABANDON, H_CONTRACT_ACCEPT_0, H_CONTRACT_ACCEPT_LAST = H_CONTRACT_ACCEPT_0 + 7,
+        // [2026-12-19] Secondary stations on multi-station 4x4+ sectors (station:1..3)
+        H_RADAR_STATION_1, H_RADAR_STATION_2, H_RADAR_STATION_3,
     };
 
 private:
@@ -197,7 +203,9 @@ private:
     std::vector<std::string> mShipIds;   // the classes the cards' buttons act on this frame (by slot)
     S32 mShipPage = 0;
     void drawShips(F32 l, F32 b, F32 r, F32 t, F32 u);
+    void drawContracts(F32 l, F32 b, F32 r, F32 t, F32 u);
     void pressShip(EHit id);
+    std::vector<std::string> mContractIds;
     // [WOLFTREK v11 stage C] the Hangar's YOUR OWN DESIGNS (design.html#ownships; as WolfStorm 55ef93e _ownDesigns)
     bool mHangarOwn = false;             // the Hangar shows your own designs (else the ships you own)
     std::string mForgetAsk;              // the design whose "Forget your design ...?" is showing

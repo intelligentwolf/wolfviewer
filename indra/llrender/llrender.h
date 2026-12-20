@@ -517,6 +517,8 @@ public:
     void wolfVkBlendFactors(eBlendFactor& color_s, eBlendFactor& color_d, eBlendFactor& alpha_s, eBlendFactor& alpha_d) const
     { color_s = mCurrBlendColorSFactor; color_d = mCurrBlendColorDFactor; alpha_s = mCurrBlendAlphaSFactor; alpha_d = mCurrBlendAlphaDFactor; }
     const bool* wolfVkColorMask() const { return mCurrColorMask; }
+    // Invalidate any texture unit cache entries pointing at GL texture names about to be (or just) deleted.
+    void notifyTexturesDeleted(S32 count, const U32* textures);
 
 private:
     friend class LLLightState;

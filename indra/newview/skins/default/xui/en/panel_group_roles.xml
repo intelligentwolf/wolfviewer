@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <panel
  width="470"
- height="420"
+ height="560"
  label="Members &amp; Roles"
  layout="topleft"
  left="0"
@@ -577,7 +577,7 @@ things in this group. There&apos;s a broad variety of Abilities.
      top="192"
      left="0"
      right="-1"
-     height="226"
+     height="366"
      background_visible="false"
      bg_alpha_color="FloaterUnfocusBorderColor"
      mouse_opaque="false"
@@ -736,7 +736,7 @@ things in this group. There&apos;s a broad variety of Abilities.
      name="group_roles_layout_panel2"
      top_pad="4"
      right="-1"
-     height="36"
+     height="176"
      follows="all"
      layout="topleft">
 
@@ -758,7 +758,7 @@ things in this group. There&apos;s a broad variety of Abilities.
          tool_tip="For details of each allowed ability see the abilities tab"
          top_pad="0"
          right="-1"
-         height="20"
+         height="160"
          draw_stripes="true"
          search_column="2"
          follows="all"
@@ -791,7 +791,7 @@ things in this group. There&apos;s a broad variety of Abilities.
      top="192"
      left="4"
      right="-4"
-     height="226"
+     height="366"
      background_visible="false"
      bg_alpha_color="FloaterUnfocusBorderColor"
      mouse_opaque="false"
@@ -894,7 +894,7 @@ things in this group. There&apos;s a broad variety of Abilities.
          left="0"
          top_pad="0"
          right="-1"
-         height="46"
+         height="186"
          multi_select="true"
          follows="all"
          layout="topleft" />

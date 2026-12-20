@@ -2500,6 +2500,66 @@ namespace
         return sZeroTex;
     }
 
+    GLuint sZeroTex3D = 0;
+    GLuint zeroTex3D()
+    {
+        if (sZeroTex3D) return sZeroTex3D;
+        const F32 zero[4] = { 0.f, 0.f, 0.f, 0.f };
+        sZeroTex3D = LLImageGL::wolfVkCreateStorage(GL_TEXTURE_3D, 1, GL_RGBA16F, 1, 1, 1, false);
+        if (gGLManager.mIsNativeVulkan)
+        {
+            if (LLImageGL::sWolfVkNativeStore)
+            {
+                LLImageGL::sWolfVkNativeStore->setSamplerOptions(sZeroTex3D, LLTexUnit::TFO_POINT, LLTexUnit::TAM_CLAMP);
+            }
+            WolfVkNative::clearTextureZero(sZeroTex3D);
+            return sZeroTex3D;
+        }
+        const bool owned = sZeroTex3D != 0;
+        if (!owned) glGenTextures(1, &sZeroTex3D);
+        gGL.getTexUnit(0)->bindManual(LLTexUnit::TT_TEXTURE_3D, sZeroTex3D);
+        if (owned) glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, zero);
+        else glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA16F, 1, 1, 1, 0, GL_RGBA, GL_FLOAT, zero);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+        gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE_3D);
+        return sZeroTex3D;
+    }
+
+    GLuint sZeroTex2DArray = 0;
+    GLuint zeroTex2DArray()
+    {
+        if (sZeroTex2DArray) return sZeroTex2DArray;
+        const F32 zero[4] = { 0.f, 0.f, 0.f, 0.f };
+        sZeroTex2DArray = LLImageGL::wolfVkCreateStorage(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA16F, 1, 1, 1, false);
+        if (gGLManager.mIsNativeVulkan)
+        {
+            if (LLImageGL::sWolfVkNativeStore)
+            {
+                LLImageGL::sWolfVkNativeStore->setSamplerOptions(sZeroTex2DArray, LLTexUnit::TFO_POINT, LLTexUnit::TAM_CLAMP);
+            }
+            WolfVkNative::clearTextureZero(sZeroTex2DArray);
+            return sZeroTex2DArray;
+        }
+        const bool owned = sZeroTex2DArray != 0;
+        if (!owned) glGenTextures(1, &sZeroTex2DArray);
+        LLTexUnit* unit = gGL.getTexUnit(0);
+        unit->unbind(LLTexUnit::TT_TEXTURE);
+        unit->activate();
+        glBindTexture(GL_TEXTURE_2D_ARRAY, sZeroTex2DArray);
+        if (owned) glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, zero);
+        else glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA16F, 1, 1, 1, 0, GL_RGBA, GL_FLOAT, zero);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        return sZeroTex2DArray;
+    }
+
     bool allocate(LLRenderTarget& rt, U32 w, U32 h, U32 fmt = GL_RGBA16F)
     {
         if (rt.isComplete() && rt.getWidth() == w && rt.getHeight() == h) return true;
@@ -5540,8 +5600,21 @@ void WolfEnvironmentRender::captureFinal()
 void WolfEnvironmentRender::bindSceneUniforms(LLGLSLShader& shader)
 {
     static LLStaticHashedString s_e2w("wolfTkEyeToWorld"), s_on("wolfTkShadowOn"), s_uw("wolfTkUnderwater");
+    static LLStaticHashedString s_fog("wolfTkFogOn"), s_fogMinH("wolfTkFogMinHeight"), s_fogHazeBelow("wolfTkFogHazeBelow");
     if (shader.getUniformLocation(s_e2w) < 0) return;   // no wolftk/atmosphereLibF.glsl unit in this program
-    if (!skyActive()) return;
+    if (!skyActive())
+    {
+        shader.uniform1f(s_fog, 0.f);
+        shader.uniform1f(s_on, 0.f);
+        WolfTk::bindReserved(shader, LLShaderMgr::TRANSMITTANCE_TEX, GL_TEXTURE_2D, zeroTex());
+        WolfTk::bindReserved(shader, LLShaderMgr::ILLUMINANCE_TEX, GL_TEXTURE_2D, zeroTex());
+        WolfTk::bindReserved(shader, LLShaderMgr::SCATTER_TEX, GL_TEXTURE_3D, zeroTex3D());
+        WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_HIGHER_ORDER_TEX, GL_TEXTURE_3D, zeroTex3D());
+        WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_OVERLAY, GL_TEXTURE_2D, zeroTex());
+        WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_SIGMA, GL_TEXTURE_2D, zeroTex());
+        WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_SHADOW_BUFFER, GL_TEXTURE_2D_ARRAY, zeroTex2DArray());
+        return;
+    }
     DiagScope diagScope(DS_SCENE_UNIF);
     const bool on = sScenePreview == 0 && tier() >= 2 && sFrame.cover > 0.f && sClouds->shadowMapArray() != 0;
     // the uniforms persist in the program: a program already set up this frame for these matrices (the alpha
@@ -5556,7 +5629,6 @@ void WolfEnvironmentRender::bindSceneUniforms(LLGLSLShader& shader)
     // [WolfViewer 2026-10-29 ticket 349] the native fog's inputs (wolfTkNativeFog), outside the cache: whether they are there
     // changes within a frame and matrices (the composite builds them mid-frame), and their units are LL's to reuse
     {
-        static LLStaticHashedString s_fog("wolfTkFogOn"), s_fogMinH("wolfTkFogMinHeight"), s_fogHazeBelow("wolfTkFogHazeBelow");
         LLPipeline::RenderTargetPack* rt = gPipeline.mRT;
         const bool fog = !gCubeSnapshot && sGpu.fogOverlay != 0 && sGpu.fogFrame == frameNo && sGpu.fogSigma.isComplete() && rt
                          && sGpu.fogSigma.getWidth() == rt->screen.getWidth() && sGpu.fogSigma.getHeight() == rt->screen.getHeight();
@@ -5586,12 +5658,25 @@ void WolfEnvironmentRender::bindSceneUniforms(LLGLSLShader& shader)
             WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_OVERLAY, GL_TEXTURE_2D, sGpu.fogOverlay);
             WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_SIGMA, GL_TEXTURE_2D, sGpu.fogSigma.getTexture());
         }
+        else
+        {
+            WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_OVERLAY, GL_TEXTURE_2D, zeroTex());
+            WolfTk::bindReserved(shader, LLShaderMgr::WOLF_FOG_SIGMA, GL_TEXTURE_2D, zeroTex());
+        }
     }
     if (c.frame == frameNo && c.on == on && c.shadowTex == shadowTex && c.tables == tables
         && !memcmp(c.mv, gGLModelView, sizeof(c.mv)) && !memcmp(c.pj, gGLProjection, sizeof(c.pj)))
     {
         sAtmos->setRuntimeUniforms(shader, sFrame.exposure, false);
+        if (tables == 0)
+        {
+            WolfTk::bindReserved(shader, LLShaderMgr::TRANSMITTANCE_TEX, GL_TEXTURE_2D, zeroTex());
+            WolfTk::bindReserved(shader, LLShaderMgr::ILLUMINANCE_TEX, GL_TEXTURE_2D, zeroTex());
+            WolfTk::bindReserved(shader, LLShaderMgr::SCATTER_TEX, GL_TEXTURE_3D, zeroTex3D());
+            WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_HIGHER_ORDER_TEX, GL_TEXTURE_3D, zeroTex3D());
+        }
         if (on) WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_SHADOW_BUFFER, GL_TEXTURE_2D_ARRAY, sClouds->shadowMapArray());
+        else WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_SHADOW_BUFFER, GL_TEXTURE_2D_ARRAY, zeroTex2DArray());
         return;
     }
     c.frame = frameNo; c.on = on; c.shadowTex = shadowTex; c.tables = tables;
@@ -5599,6 +5684,13 @@ void WolfEnvironmentRender::bindSceneUniforms(LLGLSLShader& shader)
     memcpy(c.mv, gGLModelView, sizeof(c.mv));
     memcpy(c.pj, gGLProjection, sizeof(c.pj));
     sAtmos->setRuntimeUniforms(shader, sFrame.exposure);
+    if (tables == 0)
+    {
+        WolfTk::bindReserved(shader, LLShaderMgr::TRANSMITTANCE_TEX, GL_TEXTURE_2D, zeroTex());
+        WolfTk::bindReserved(shader, LLShaderMgr::ILLUMINANCE_TEX, GL_TEXTURE_2D, zeroTex());
+        WolfTk::bindReserved(shader, LLShaderMgr::SCATTER_TEX, GL_TEXTURE_3D, zeroTex3D());
+        WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_HIGHER_ORDER_TEX, GL_TEXTURE_3D, zeroTex3D());
+    }
     setFrameUniforms(shader, false);
     // [WolfViewer round 8] the direction the clouds' shadow map is cast along (wolfTkCloudSkyLight's slant -> vertical)
     static LLStaticHashedString s_cld("wolfTkCloudLightDirection");
@@ -5637,6 +5729,10 @@ void WolfEnvironmentRender::bindSceneUniforms(LLGLSLShader& shader)
         static LLStaticHashedString s_cbh("wolfTkCloudBaseHeight");
         shader.uniform1f(s_cbh, sClouds->shadowBottomHeight());
         WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_SHADOW_BUFFER, GL_TEXTURE_2D_ARRAY, sClouds->shadowMapArray());
+    }
+    else
+    {
+        WolfTk::bindReserved(shader, LLShaderMgr::WOLF_TK_SHADOW_BUFFER, GL_TEXTURE_2D_ARRAY, zeroTex2DArray());
     }
 }
 
@@ -5732,7 +5828,9 @@ void WolfEnvironmentRender::releaseGL()
         for (S32 ch = 2; ch <= 5; ++ch) WolfVkNative::resetAsyncTextureRead(ch);
     }
     sNext.frameLogAvg = -1.f;
-    if (sZeroTex) { if (!LLImageGL::wolfVkDestroyStorage(sZeroTex)) glDeleteTextures(1, &sZeroTex); sZeroTex = 0; }   // [VK S6 2026-11-26/]
+    if (sZeroTex) { gGL.notifyTexturesDeleted(1, &sZeroTex); if (!LLImageGL::wolfVkDestroyStorage(sZeroTex)) glDeleteTextures(1, &sZeroTex); sZeroTex = 0; }   // [VK S6 2026-11-26/]
+    if (sZeroTex3D) { gGL.notifyTexturesDeleted(1, &sZeroTex3D); if (!LLImageGL::wolfVkDestroyStorage(sZeroTex3D)) glDeleteTextures(1, &sZeroTex3D); sZeroTex3D = 0; }
+    if (sZeroTex2DArray) { gGL.notifyTexturesDeleted(1, &sZeroTex2DArray); if (!LLImageGL::wolfVkDestroyStorage(sZeroTex2DArray)) glDeleteTextures(1, &sZeroTex2DArray); sZeroTex2DArray = 0; }
     if (sClouds) sClouds->release();
     sMeter.reset();
     for (auto& f : sGpu.q)

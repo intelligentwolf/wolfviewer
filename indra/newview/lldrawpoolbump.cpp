@@ -36,6 +36,7 @@
 #include "v4math.h"
 #include "llglheaders.h"
 #include "llrender.h"
+#include "vk/wolfvkstate.h"
 
 #include "llcubemap.h"
 #include "lldrawable.h"
@@ -527,8 +528,9 @@ void LLDrawPoolBump::renderBump(U32 pass)
     gGL.diffuseColor4f(1,1,1,1);
     /// Get rid of z-fighting with non-bump pass.
     LLGLEnable polyOffset(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(-1.0f, -1.0f);
+    WolfVkState::polygonOffset(-1.0f, -1.0f);
     pushBumpBatches(pass);
+    WolfVkState::polygonOffset(0.f, 0.f);
 }
 
 //static

@@ -73,6 +73,25 @@ namespace
     bool sIsIntegratedGPU = false;
     VkDeviceSize sDeviceLocalBytes = 0;
     LLWindow* sWindow = nullptr;
+    std::atomic<int64_t> sLastDeviceOomNs{ 0 };
+    std::atomic<bool> sDeviceOomEventPending{ false };
+
+    int64_t steadyNowNs()
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    void noteAllocationFailure(const std::string& err)
+    {
+        if (err.find("OUT_OF_DEVICE_MEMORY") != std::string::npos ||
+            err.find("OUT_OF_HOST_MEMORY") != std::string::npos ||
+            err.find("no memory type") != std::string::npos)
+        {
+            sLastDeviceOomNs.store(steadyNowNs(), std::memory_order_release);
+            sDeviceOomEventPending.store(true, std::memory_order_release);
+        }
+    }
 
     bool isSecondViewerInstance()
     {
@@ -98,6 +117,14 @@ namespace
     std::string sVulkanLine;
 
     bool sResizePending = false;
+    bool sSwapchainFatal = false;
+    std::string sSwapchainFatalReason;
+    uint32_t sSwapchainFailures = 0;
+    double sSwapchainFirstFailure = 0.0;
+    double sSwapchainRetryAt = 0.0;
+    static constexpr double SWAPCHAIN_RETRY_WINDOW = 4.0;
+    static constexpr double SWAPCHAIN_RETRY_SPACING = 0.25;
+    static constexpr double SWAPCHAIN_MINIMISED_RETRY_SPACING = 0.10;
     bool sFrameOpen = false;
     uint32_t sSwapImageIndex = 0;
     VkCommandBuffer sFrameCmd = VK_NULL_HANDLE;
@@ -979,6 +1006,7 @@ namespace
             if (!created->create(sDevice, kind, fmt, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                  layers, mips, usage, false, err))
             {
+                noteAllocationFailure(err);
                 warnOnce("storage_create_" + std::to_string(internal_format), "createStorage failed: " + err);
                 return 0;
             }
@@ -1243,6 +1271,7 @@ namespace
                                      static_cast<uint32_t>(width), static_cast<uint32_t>(height),
                                      want_layers, want_mips, usage, false, err))
                 {
+                    noteAllocationFailure(err);
                     warnOnce("tex_create_" + std::to_string(intformat), "texture create failed: " + err);
                     return false;
                 }
@@ -1625,6 +1654,7 @@ namespace
             if (!created->create(sDevice, img->kind(), img->format(), img->width(), img->height(),
                                  img->layers(), img->mipLevels(), usage, false, err))
             {
+                noteAllocationFailure(err);
                 warnOnce("ensure_color_att_" + std::to_string(name), "ensureColorAttachment failed: " + err);
                 return;
             }
@@ -2608,6 +2638,11 @@ namespace
         WolfVkSurface::resize(w, h);
         if (!sSwapchain.recreate(w, h, vsync, error))
         {
+            return false;
+        }
+        if ((sSwapchain.usage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0u)
+        {
+            error = "swapchain surface does not support VK_IMAGE_USAGE_TRANSFER_DST_BIT";
             return false;
         }
         if (!buildWindowTarget(sSwapchain.extent().width, sSwapchain.extent().height, error))
@@ -3850,16 +3885,46 @@ namespace
     bool ensureFrameOpen()
     {
         if (sFrameOpen) return true;
-        if (!sActive || !sDevice.hasDevice() || sDevice.hung()) return false;
+        if (!sActive || !sDevice.hasDevice() || sDevice.hung() || sSwapchainFatal) return false;
 
         std::string err;
-        if (sResizePending)
+        if (sResizePending || !sSwapchain.isValid())
         {
-            if (!recreateSwapchain(err))
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (now < sSwapchainRetryAt)
             {
-                warnOnce("resize_fail", "swapchain resize failed: " + err);
                 return false;
             }
+            if (!recreateSwapchain(err))
+            {
+                if (sSwapchain.noSize())
+                {
+                    sSwapchainFirstFailure = 0.0;
+                    sSwapchainFailures = 0;
+                    sSwapchainRetryAt = now + SWAPCHAIN_MINIMISED_RETRY_SPACING;
+                }
+                else
+                {
+                    if (sSwapchainFailures == 0)
+                    {
+                        sSwapchainFirstFailure = now;
+                        LL_WARNS("Vulkan") << "[Native] swapchain rebuild failed: " << err << LL_ENDL;
+                    }
+                    ++sSwapchainFailures;
+                    sSwapchainRetryAt = now + SWAPCHAIN_RETRY_SPACING;
+                    if (now - sSwapchainFirstFailure >= SWAPCHAIN_RETRY_WINDOW)
+                    {
+                        sSwapchainFatal = true;
+                        sSwapchainFatalReason = err.empty() ? std::string("swapchain rebuild failed") : err;
+                        LL_WARNS("Vulkan") << "[Native] swapchain rebuild failed for " << SWAPCHAIN_RETRY_WINDOW
+                                           << " s (" << sSwapchainFailures << " attempt(s)): " << sSwapchainFatalReason << LL_ENDL;
+                    }
+                }
+                return false;
+            }
+            sSwapchainFailures = 0;
+            sSwapchainFirstFailure = 0.0;
+            sSwapchainRetryAt = 0.0;
         }
 
         sPerf.resetFrame();
@@ -4646,6 +4711,8 @@ namespace WolfVkNative
 bool init(LLWindow* window, std::string& error)
 {
     if (sActive) return true;
+    sLastDeviceOomNs.store(0, std::memory_order_relaxed);
+    sDeviceOomEventPending.store(false, std::memory_order_relaxed);
     sWindow = window;
     sSpvDir = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "shaders", "spv");
 
@@ -4710,6 +4777,12 @@ bool init(LLWindow* window, std::string& error)
     WolfVkSurface::resize(w, h);
     if (!sSwapchain.create(sDevice, sSurface, w, h, vsync, error))
     {
+        shutdown();
+        return false;
+    }
+    if ((sSwapchain.usage() & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0u)
+    {
+        error = "swapchain surface does not support VK_IMAGE_USAGE_TRANSFER_DST_BIT";
         shutdown();
         return false;
     }
@@ -4857,6 +4930,16 @@ bool isActive()
     return sActive;
 }
 
+bool hasFatalSwapchainError()
+{
+    return sSwapchainFatal;
+}
+
+const std::string& fatalSwapchainReason()
+{
+    return sSwapchainFatalReason;
+}
+
 bool isIntegratedGPU()
 {
     return sActive && sIsIntegratedGPU;
@@ -4870,6 +4953,20 @@ bool isHung()
 std::string hungReason()
 {
     return sDevice.hungReason();
+}
+
+bool isUnderDeviceMemoryPressure()
+{
+    if (!sActive) return false;
+    const int64_t last_ns = sLastDeviceOomNs.load(std::memory_order_acquire);
+    if (last_ns <= 0) return false;
+    constexpr int64_t COOLDOWN_NS = 2000000000LL; // 2.0 seconds
+    return (steadyNowNs() - last_ns) < COOLDOWN_NS;
+}
+
+bool consumeDeviceMemoryExhaustedEvent()
+{
+    return sActive && sDeviceOomEventPending.exchange(false, std::memory_order_acq_rel);
 }
 
 F32 estimatedMemoryBandwidthGBps()
@@ -4911,7 +5008,7 @@ F32 estimatedMemoryBandwidthGBps()
 bool present()
 {
     if (!sActive) return false;
-    if (sDevice.hung()) return true;
+    if (sDevice.hung() || sSwapchainFatal) return true;
     const auto t_pres0 = std::chrono::steady_clock::now();
 
     if (!sFrameOpen)
@@ -4920,6 +5017,11 @@ bool present()
         {
             return true;
         }
+    }
+    const bool have_swapchain = sSwapchain.isValid();
+    if (!have_swapchain)
+    {
+        sResizePending = true;
     }
 
     endActivePass();
@@ -4934,7 +5036,7 @@ bool present()
     bool out_of_date = false;
     bool timed_out = false;
     WolfVkDevice::Frame& frame = sDevice.currentFrame();
-    const bool acquired = sSwapchain.acquire(frame.mAcquire, sSwapImageIndex, out_of_date, timed_out, err) && !out_of_date && !timed_out;
+    const bool acquired = have_swapchain && sSwapchain.acquire(frame.mAcquire, sSwapImageIndex, out_of_date, timed_out, err) && !out_of_date && !timed_out;
     if (out_of_date)
     {
         sResizePending = true;
@@ -6038,6 +6140,7 @@ S32 createShadowBatchPage(U32 vertex_bytes, U32 index_bytes)
     if (!page->mVertexBuf.create(sDevice, vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, /*host_only=*/false, err) ||
         !page->mIndexBuf.create(sDevice, index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, /*host_only=*/false, err))
     {
+        noteAllocationFailure(err);
         page->mVertexBuf.destroy();
         page->mIndexBuf.destroy();
         return -1;
@@ -7064,6 +7167,8 @@ void shutdown()
     clearLastPipeCache();
 
     // Unhook llrender callbacks first
+    sLastDeviceOomNs.store(0, std::memory_order_relaxed);
+    sDeviceOomEventPending.store(false, std::memory_order_relaxed);
     LLGLState::sWolfVkClear = nullptr;
     LLRenderTarget::sWolfVkNativeOwner = nullptr;
     LLImageGL::sWolfVkTextureOwner = nullptr;
@@ -7172,6 +7277,12 @@ void shutdown()
     sIsIntegratedGPU = false;
     sDeviceLocalBytes = 0;
     sWindow = nullptr;
+    sResizePending = false;
+    sSwapchainFatal = false;
+    sSwapchainFatalReason.clear();
+    sSwapchainFailures = 0;
+    sSwapchainFirstFailure = 0.0;
+    sSwapchainRetryAt = 0.0;
     sFrameOpen = false;
     sFrameCmd = VK_NULL_HANDLE;
     sActiveTarget = nullptr;

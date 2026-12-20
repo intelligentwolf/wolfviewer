@@ -913,6 +913,54 @@ void LLLightState::setSpotDirection(const LLVector3& direction)
     mSpotDirection.set(glm::value_ptr(dir));
 }
 
+void LLRender::notifyTexturesDeleted(S32 count, const U32* textures)
+{
+    if (!gGLManager.mInited || count <= 0 || !textures)
+    {
+        return;
+    }
+
+    const U32 prev_unit = mCurrTextureUnitIndex;
+    bool changed_unit = false;
+
+    for (U32 u = 0; u < LL_NUM_TEXTURE_LAYERS; ++u)
+    {
+        LLTexUnit& unit = mTexUnits[u];
+        if (unit.mCurrTexture == 0 && unit.mWolfVkName == 0)
+        {
+            continue;
+        }
+        bool hit = false;
+        for (S32 i = 0; i < count; ++i)
+        {
+            const U32 tex = textures[i];
+            if (tex != 0 && (unit.mCurrTexture == tex || unit.mWolfVkName == tex))
+            {
+                hit = true;
+                break;
+            }
+        }
+        if (hit)
+        {
+            if (unit.mCurrTexType >= LLTexUnit::TT_TEXTURE && unit.mCurrTexType < LLTexUnit::TT_NONE)
+            {
+                unit.unbind(unit.mCurrTexType);
+                changed_unit = true;
+            }
+            else
+            {
+                unit.mCurrTexture = 0;
+                unit.wolfVkBound(LLTexUnit::TT_TEXTURE, 0, nullptr);
+            }
+        }
+    }
+
+    if (changed_unit && prev_unit < LL_NUM_TEXTURE_LAYERS)
+    {
+        mTexUnits[prev_unit].activate();
+    }
+}
+
 LLRender::LLRender()
   : mDirty(false),
     mCount(0),

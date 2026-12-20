@@ -38,6 +38,7 @@
 #include "llrender.h"
 #include "gltfscenemanager.h"
 #include "wolfvkbridge.h"   // [VULKAN G-BUFFER 2026-11-08] dumpGBufferIfAsked
+#include "vk/wolfvkstate.h"
 #include "llagent.h"
 #include "wolfsnowtracks.h"
 #include "wolfweather.h"
@@ -55,7 +56,7 @@ void LLDrawPoolGlow::renderPostDeferred(S32 pass)
     gGL.flush();
     /// Get rid of z-fighting with non-glow pass.
     LLGLEnable polyOffset(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(-1.0f, -1.0f);
+    WolfVkState::polygonOffset(-1.0f, -1.0f);
     gGL.setSceneBlendType(LLRender::BT_ADD);
 
     LLGLDepthTest depth(GL_TRUE, GL_FALSE);
@@ -70,6 +71,7 @@ void LLDrawPoolGlow::renderPostDeferred(S32 pass)
     shader->bind();
     pushRiggedBatches(LLRenderPass::PASS_GLOW_RIGGED, true, true);
 
+    WolfVkState::polygonOffset(0.f, 0.f);
     gGL.setColorMask(true, false);
     gGL.setSceneBlendType(LLRender::BT_ALPHA);
 }

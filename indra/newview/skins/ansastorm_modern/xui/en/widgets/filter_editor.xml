@@ -5,6 +5,7 @@
   search_button_visible="false"
   text_pad_left="4"
   select_on_focus="true"
+  show_label_focused="true"
   text_tentative_color="TextFgTentativeColor"
   highlight_text_field="true"
   background_image="TextField_Off"

@@ -129,6 +129,10 @@ public:
     // <FS:Ansariel> FIRE-6659: Legacy "Resident" name toggle
     void clearCache();
 
+    // Mark whether the current GetDisplayNames endpoint belongs to a foreign Hypergrid region.
+    // Returns true when transitioning back from a foreign grid to the home grid.
+    bool setLookupIsForeignGrid(bool is_foreign);
+
 private:
     // Handle name response off network.
     void processName(const LLUUID& agent_id,
@@ -187,6 +191,7 @@ private:
     // On viewer, usually a simulator capability (at People API team's request)
     // Includes the trailing slash, like "http://pdp60.lindenlab.com:8000/agents/"
     std::string mNameLookupURL;
+    bool mLookupIsForeignGrid = false;
 
     // Accumulated agent IDs for next query against service
     using ask_queue_t = std::set<LLUUID>;

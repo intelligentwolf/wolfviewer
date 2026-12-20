@@ -51,6 +51,7 @@
 #include "pipeline.h"
 #include "llviewershadermgr.h"
 #include "llrender.h"
+#include "vk/wolfvkstate.h"
 #include "llenvironment.h"
 #include "llsettingsvo.h"
 
@@ -226,8 +227,9 @@ void LLDrawPoolTerrain::renderDeferred(S32 pass)
         // shadow receiver normal offset (50mm). Using factor 1.0 pushed grazing terrain depth
         // 0.3–1.5m behind the unbiased terrain shadow map, causing whole 4m/8m quads to self-shadow.
         LLGLEnable polyOffset(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(0.02f, 2.0f);
+        WolfVkState::polygonOffset(0.02f, 2.0f);
         renderFullShader();
+        WolfVkState::polygonOffset(0.f, 0.f);
     }
 
     // Special-case for land ownership feedback
@@ -893,8 +895,9 @@ void LLDrawPoolTerrain::hilightParcelOwners()
         sShader->bind();
         gGL.diffuseColor4f(1, 1, 1, 1);
         LLGLEnable polyOffset(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(-1.0f, -1.0f);
+        WolfVkState::polygonOffset(-1.0f, -1.0f);
         renderOwnership();
+        WolfVkState::polygonOffset(0.f, 0.f);
         sShader = old_shader;
         sShader->bind();
     }

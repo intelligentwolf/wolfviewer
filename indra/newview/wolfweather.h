@@ -121,6 +121,7 @@ private:
     std::vector<F32> mLand;
     std::vector<F32> mGround;
     std::vector<F32> mSubRoof;
+    std::vector<S32> mRadialOrder;
 };
 
 class WolfWeatherPartSource : public LLViewerPartSource

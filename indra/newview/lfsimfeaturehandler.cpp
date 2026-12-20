@@ -21,10 +21,12 @@
 #include "wolfadultcontent.h"   // [ADULT CONTENT 2026-10-26/]
 
 #include "llagent.h"
+#include "llavatarnamecache.h"
 #include "lllogininstance.h"
 #include "llviewercontrol.h"
 #include "llviewernetwork.h"
 #include "llviewerregion.h"
+#include "llvoavatar.h"
 #include "llworld.h"
 // <COLOSI opensim multi-currency support>
 #include "llnotificationsutil.h"
@@ -345,6 +347,48 @@ void LFSimFeatureHandler::setSupportedFeatures()
             LFSimFeatureHandler::updateCurrencySymbols();
         }
         // </COLOSI opensim multi-currency support>
+
+        // Track whether this OpenSim region belongs to a foreign Hypergrid grid so
+        // LLAvatarNameCache preserves custom display names while away and refreshes upon return.
+        if (region->simulatorFeaturesReceived())
+        {
+            auto normalize_grid = [](std::string url)
+            {
+                LLStringUtil::toLower(url);
+                const auto scheme = url.find("://");
+                if (scheme != std::string::npos)
+                {
+                    url.erase(0, scheme + 3);
+                }
+                while (!url.empty() && url.back() == '/')
+                {
+                    url.pop_back();
+                }
+                return url;
+            };
+            bool is_foreign_grid = false;
+            if (!LLGridManager::getInstance()->isInSecondLife() && mGridURLFromRegion)
+            {
+                const std::string region_grid = normalize_grid(mHyperGridPrefix);
+                const std::string login_grid = normalize_grid(LLGridManager::instance().getGrid());
+                const std::string login_gk = normalize_grid(LLGridManager::instance().getGatekeeper());
+                if (!region_grid.empty() && (!login_grid.empty() || !login_gk.empty()))
+                {
+                    const bool matches_grid = !login_grid.empty() && region_grid == login_grid;
+                    const bool matches_gk = !login_gk.empty() && region_grid == login_gk;
+                    is_foreign_grid = !(matches_grid || matches_gk);
+                }
+            }
+            if (LLAvatarNameCache::instanceExists()
+                && LLAvatarNameCache::getInstance()->setLookupIsForeignGrid(is_foreign_grid))
+            {
+                if (gAgent.getID().notNull())
+                {
+                    LLAvatarNameCache::getInstance()->fetch(gAgent.getID());
+                }
+                LLVOAvatar::invalidateNameTags();
+            }
+        }
     }
 }
 

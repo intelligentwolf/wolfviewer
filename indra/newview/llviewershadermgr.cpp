@@ -990,6 +990,7 @@ void LLViewerShaderMgr::setShaders()
 
     unloadShaders();
 
+    const bool prev_render_glow = LLPipeline::sRenderGlow;
     LLPipeline::sRenderGlow = gSavedSettings.getBOOL("RenderGlow");
     LLPipeline::RenderAvatarCloth = gSavedSettings.getBOOL("RenderAvatarCloth");
 
@@ -1072,6 +1073,19 @@ void LLViewerShaderMgr::setShaders()
         gViewerWindow->setCursor(UI_CURSOR_ARROW);
     }
     gPipeline.createGLBuffers();
+    if (prev_render_glow != LLPipeline::sRenderGlow)
+    {
+        gPipeline.rebuildDrawInfo();
+    }
+    LL_INFOS("ShaderLoading") << "Glow pipeline state: sRenderGlow=" << LLPipeline::sRenderGlow
+                              << " setting=" << gSavedSettings.getBOOL("RenderGlow")
+                              << " iterations=" << gSavedSettings.getS32("RenderGlowIterations")
+                              << " strength=" << gSavedSettings.getF32("RenderGlowStrength")
+                              << " resPow=" << gSavedSettings.getS32("RenderGlowResolutionPow")
+                              << " hdr=" << gSavedSettings.getBOOL("RenderGlowHDR")
+                              << " noise=" << gSavedSettings.getBOOL("RenderGlowNoise")
+                              << " targetsComplete=" << (gPipeline.mGlow[0].isComplete() && gPipeline.mGlow[1].isComplete() && gPipeline.mGlow[2].isComplete())
+                              << LL_ENDL;
 
     finalizeShaderList();
 
@@ -1450,6 +1464,7 @@ bool LLViewerShaderMgr::loadShadersEffects()
 
     if (mShaderLevel[SHADER_EFFECT] == 0)
     {
+        LLPipeline::sRenderGlow = false;
         gGlowProgram.unload();
         gGlowExtractProgram.unload();
         gPostVignetteProgram.unload();  // <FS:Ansariel> Import Vignette from Exodus

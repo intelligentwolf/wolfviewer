@@ -155,6 +155,37 @@ namespace
         return o.size() > 240 ? o.substr(0, 240) : o;
     }
 
+    bool parseActiveContract(const std::string& v, WolfStarfold::ActiveContract& out)
+    {
+        const std::vector<std::string> f = split(v, ';');
+        if (f.size() != 5 || f[0].empty()) return false;
+        const F32 prog = llmax(0.f, num(f[2], -1.f)), target = num(f[3], -1.f);
+        const S64 reward = (S64)strtoll(f[4].c_str(), nullptr, 10);
+        if (prog < 0.f || target <= 0.f || reward < 0) return false;
+        out.mHave = true;
+        out.mId = clean(f[0]).substr(0, 32);
+        out.mTitle = clean(f[1]).substr(0, 48);
+        out.mProg = prog;
+        out.mTarget = target;
+        out.mReward = reward;
+        return true;
+    }
+
+    bool parseContractOffer(const std::string& v, WolfStarfold::ContractOffer& out)
+    {
+        const std::vector<std::string> f = split(v, ';');
+        if (f.size() < 5 || f[0].empty()) return false;
+        const F32 target = num(f[3], -1.f);
+        const S64 reward = (S64)strtoll(f[4].c_str(), nullptr, 10);
+        if (target <= 0.f || reward < 0) return false;
+        out.mId = clean(f[0]).substr(0, 32);
+        out.mTitle = clean(f[1]).substr(0, 48);
+        out.mDesc = clean(f[2]).substr(0, 120);
+        out.mTarget = target;
+        out.mReward = reward;
+        return true;
+    }
+
     LLColor3 hsv(F32 h, F32 s, F32 v)
     {
         h = h - floorf(h);
@@ -435,6 +466,13 @@ public:
                 glow = LLColor4(0.35f, 1.f, 0.70f, 0.6f);
                 width = 1.2f;
             }
+            else if (b.mKind == 't')
+            {
+                const F32 pulse = 0.62f + 0.25f * sinf(2.5f * t);
+                glow = LLColor4(0.15f, 0.96f, 0.78f, 0.65f * pulse);
+                core = LLColor4(0.85f, 1.f, 0.98f, 0.9f);
+                width = 1.4f;
+            }
             else
             {
                 glow = LLColor4(1.f, 0.62f, 0.15f, 0.85f);
@@ -453,6 +491,68 @@ public:
                 const F32 w = llmin(width, 0.03f * fromEye);
                 part(c, d, life, LLVector2(w, seg * 1.08f), glow, 0.9f, flags);
                 part(c, d, life, LLVector2(w * 0.18f, seg * 1.04f), core, 1.f, flags);
+            }
+        }
+        // [2026-12-19] Throttle / afterburner engine exhaust plumes behind the piloted ship
+        if (sf.piloting())
+        {
+            const WolfStarfold::Ship& sh = sf.ship();
+            LLViewerObject* shipObj = gObjectList.findObject(sh.mRoot);
+            const F32 thr = llclamp(fabsf(sh.mThrottle), 0.f, 1.f);
+            if (shipObj && !shipObj->isDead() && (thr > 0.04f || sh.mBoost))
+            {
+                LLViewerObject* root = shipObj->getRootEdit() ? shipObj->getRootEdit() : shipObj;
+                const LLVector3 p = root->getPositionAgent();
+                const LLQuaternion q = root->getRotationRegion();
+                const LLVector3 fwd = LLVector3::x_axis * q;
+                const LLVector3 left = LLVector3::y_axis * q;
+                const F32 flicker = 0.92f + 0.08f * sinf(t * 38.f);
+                const F32 power = llmax(thr, sh.mBoost ? 1.f : 0.f);
+                const F32 back = sh.mClass == "Warden" ? 8.5f : sh.mClass == "Haulbear" ? 7.5f : sh.mClass == "Runner" ? 6.2f : 4.2f;
+                const F32 sep = sh.mClass == "Runner" ? 2.4f : sh.mClass == "Warden" ? 2.0f : sh.mClass == "Haulbear" ? 1.8f : 1.15f;
+                const F32 len = (sh.mBoost ? 13.5f : 2.0f + 7.0f * power) * flicker;
+                const F32 wOuter = sh.mBoost ? 2.1f : 0.95f + 0.65f * power;
+                const LLColor4 cOuter = sh.mBoost ? LLColor4(1.f, 0.62f, 0.18f, 0.68f) : LLColor4(0.22f, 0.78f, 1.f, 0.28f + 0.34f * power);
+                const LLColor4 cInner = sh.mBoost ? LLColor4(1.f, 0.96f, 0.85f, 0.95f) : LLColor4(0.86f, 0.97f, 1.f, 0.60f + 0.30f * power);
+                const U32 flags = LLViewerPart::LL_PART_FOLLOW_VELOCITY_MASK | LLViewerPart::LL_PART_EMISSIVE_MASK;
+                for (F32 side : { -sep, sep })
+                {
+                    const LLVector3 noz = p - fwd * (back + len * 0.45f) + left * side;
+                    part(noz, -fwd, life, LLVector2(wOuter, len), cOuter, 0.85f, flags);
+                    part(p - fwd * (back + len * 0.28f) + left * side, -fwd, life, LLVector2(wOuter * 0.45f, len * 0.68f), cInner, 1.f, flags);
+                }
+            }
+        }
+        // [2026-12-19] Subtle additive belt micro-dust ring wisps near the asteroid belt
+        if (sf.system().mHaveBelt && sf.piloting())
+        {
+            LLViewerRegion* reg = gAgent.getRegion();
+            if (reg)
+            {
+                const LLVector3 bc = reg->getPosAgentFromRegion(sf.system().mBeltCentre);
+                const F32 br = sf.system().mBeltR, bw = llmax(40.f, sf.system().mBeltW), bt = llmax(20.f, sf.system().mBeltT);
+                const LLVector3 eye = LLViewerCamera::getInstance()->getOrigin();
+                if ((eye - bc).length() < br + 1600.f)
+                {
+                    static F64 sDustAt = 0.0;
+                    if (now() - sDustAt > 0.14)
+                    {
+                        sDustAt = now();
+                        U32 ds = (U32)(ll_round(now() * 100.0)) ^ 0x51D05717u;
+                        auto dr = [&ds]() -> F32 { ds = ds * 1664525u + 1013904223u; return (F32)(ds & 0xFFFFu) / 65535.f; };
+                        for (S32 i = 0; i < 6; ++i)
+                        {
+                            const F32 a = dr() * F_TWO_PI;
+                            const F32 r = br + (dr() - 0.5f) * bw * 1.25f;
+                            const F32 z = (dr() - 0.5f) * bt * 1.6f;
+                            const LLVector3 dp = bc + LLVector3(cosf(a) * r, sinf(a) * r, z);
+                            const bool ice = dr() < 0.35f;
+                            const LLColor4 dc = ice ? LLColor4(0.55f, 0.80f, 1.f, 0.28f) : LLColor4(0.72f, 0.66f, 0.58f, 0.22f);
+                            part(dp, LLVector3(sinf(a), -cosf(a), 0.f), 2.2f, LLVector2(5.5f + 6.f * dr(), 5.5f + 6.f * dr()), dc, 0.35f,
+                                 LLViewerPart::LL_PART_EMISSIVE_MASK);
+                        }
+                    }
+                }
             }
         }
     }
@@ -851,6 +951,27 @@ void WolfStarfold::parseSystem(const LLUUID& region_id, const std::vector<std::p
         else if (k == "station") s.mHaveStation = parseVec(v, s.mStation);
         else if (k == "sn") s.mStationName = clean(v).substr(0, 40);   // NameFilter.NAME_MAX 32: a checked name, kept whole
         else if (k == "bay") s.mBay = v == "1";
+        else if (k == "stier") s.mStationTier = llclamp((S32)num(v, 2.f), 1, 4);
+        else if (k == "syaw") { s.mStationYaw = num(v, 0.f); s.mHaveStationYaw = true; }
+        else if (k == "smouth") s.mHaveStationMouth = parseVec(v, s.mStationMouth);
+        else if (k == "stlist")
+        {
+            s.mStations.clear();
+            for (const std::string& ent : split(v, ';'))
+            {
+                const std::vector<std::string> p = split(ent, '~');
+                if (p.size() < 6) continue;
+                System::StationEntry se;
+                se.mIndex = (S32)num(p[0], 0.f);
+                se.mTier = llclamp((S32)num(p[1], 2.f), 1, 4);
+                se.mTitle = clean(p[2]).substr(0, 32);
+                se.mName = clean(p[3]).substr(0, 40);
+                if (!parseVec(p[4], se.mPos)) continue;
+                se.mYaw = num(p[5], 0.f);
+                if (p.size() >= 7 && !p[6].empty()) se.mHaveMouth = parseVec(p[6], se.mMouth);
+                s.mStations.push_back(se);
+            }
+        }
         else if (k == "whs")
         {
             // [WOLFTREK v11 stage D] SpaceWormholes.cs WhsField: <stability 0-100>;<size s|l>;<minutes to live, -1 never>;<closing 0|1>
@@ -922,11 +1043,15 @@ void WolfStarfold::parseStatus(const std::vector<std::pair<std::string, std::str
     s.mAlienPos.clear();
     s.mHaveTargetPos = false;
     s.mSeq.clear();                      // seq= comes only while the automatic approach or departure flies (SpaceEngine.Status)
+    s.mBoost = false;
+    s.mTethered = false;
+    s.mContract = ActiveContract();
     std::vector<LLUUID> alRaw;           // al= and ap= as sent (index for index), paired up below
     std::vector<std::string> apRaw;
     bool haveThr = false;
     F32 thr = 0.f;
-    std::string mode;
+    std::string mode, autoTo;
+    bool haveAuto = false;
     for (const auto& p : kv)
     {
         const std::string& k = p.first;
@@ -970,6 +1095,23 @@ void WolfStarfold::parseStatus(const std::vector<std::pair<std::string, std::str
         else if (k == "tgp") s.mHaveTargetPos = parseVec(v, s.mTargetPos);
         else if (k == "cid") s.mClassId = clean(v).substr(0, 32);
         else if (k == "seq" && (v == "in" || v == "out")) s.mSeq = v;
+        else if (k == "pip")
+        {
+            const std::vector<std::string> pf = split(v, ',');
+            if (pf.size() == 3)
+            {
+                const S32 pe = (S32)num(pf[0], -1.f), pw = (S32)num(pf[1], -1.f), ps = (S32)num(pf[2], -1.f);
+                if (pe >= 0 && pe <= 4 && pw >= 0 && pw <= 4 && ps >= 0 && ps <= 4 && pe + pw + ps == 6)
+                {
+                    s.mPip[0] = pe; s.mPip[1] = pw; s.mPip[2] = ps;
+                }
+            }
+        }
+        else if (k == "cap") s.mCap = llclamp(num(v, 100.f), 0.f, 100.f);
+        else if (k == "bst") s.mBoost = v == "1";
+        else if (k == "teth") s.mTethered = v == "1";
+        else if (k == "ct") parseActiveContract(v, s.mContract);
+        else if (k == "auto") { autoTo = clean(v).substr(0, 48); haveAuto = true; }
     }
     const bool pos = apRaw.size() == alRaw.size();
     for (size_t i = 0; i < alRaw.size(); ++i)
@@ -1046,8 +1188,9 @@ void WolfStarfold::parseStatus(const std::vector<std::pair<std::string, std::str
     }
     // The region stops firing when the target is gone (SpaceEngine.KillAlien / Fire: FireAt = Empty): so does the button.
     if (mFireWanted && mShip.mTarget.isNull() && now() - mSentAt > 1.0) mFireWanted = false;
-    // "Fly there" ends where the region stopped the ship (StepShip: the goal within 30 m, Vel = 0)
-    if (!mFlyTo.empty() && mShip.mSpeed < 0.5f && now() - mSentAt > 5.0) mFlyTo.clear();
+    // "Fly there" ends where the region stopped the ship, or syncs immediately from the region's live auto= field
+    if (!first && haveAuto && now() - mSentAt > 1.0) mFlyTo = autoTo;
+    else if (!mFlyTo.empty() && mShip.mSpeed < 0.5f && now() - mSentAt > 5.0) mFlyTo.clear();
 }
 
 void WolfStarfold::parseBeam(const std::vector<std::pair<std::string, std::string>>& kv)
@@ -1064,7 +1207,7 @@ void WolfStarfold::parseBeam(const std::vector<std::pair<std::string, std::strin
         else if (p.first == "on") on = p.second == "1";
         else if (p.first == "kind" && !p.second.empty()) b.mKind = p.second[0];
     }
-    if (b.mFrom.isNull() || (b.mKind != 'p' && b.mKind != 'a' && b.mKind != 'm')) return;
+    if (b.mFrom.isNull() || (b.mKind != 'p' && b.mKind != 'a' && b.mKind != 'm' && b.mKind != 't')) return;
     if (b.mKind == 'm' && bs.size() >= 8)
     {
         const long idx = strtol(bs.substr(0, 8).c_str(), nullptr, 16);
@@ -1109,6 +1252,14 @@ void WolfStarfold::parseDocked(const std::vector<std::pair<std::string, std::str
             if (parseFleet(p.second, c) && st.mFleet.size() < 16
                 && std::none_of(st.mFleet.begin(), st.mFleet.end(), [&](const ShipInfo& x) { return x.mId == c.mId; }))
                 st.mFleet.push_back(c);
+        }
+        else if (p.first == "ct") parseActiveContract(p.second, st.mContract);
+        else if (p.first == "co")
+        {
+            ContractOffer co;
+            if (parseContractOffer(p.second, co) && st.mContracts.size() < 8
+                && std::none_of(st.mContracts.begin(), st.mContracts.end(), [&](const ContractOffer& x) { return x.mId == co.mId; }))
+                st.mContracts.push_back(co);
         }
         else if (p.first == "ore")
         {
@@ -1332,6 +1483,43 @@ void WolfStarfold::mine(bool on)
     say(on ? "mine|on=1" : "mine|on=0");
 }
 
+void WolfStarfold::pipUp(char axis)
+{
+    if (!piloting() || (axis != 'e' && axis != 'w' && axis != 's')) return;
+    say(std::string("pip|up=") + axis);
+}
+
+void WolfStarfold::pipReset()
+{
+    if (piloting()) say("pip|rst=1");
+}
+
+void WolfStarfold::boost()
+{
+    if (piloting()) say("boost|on=1");
+}
+
+void WolfStarfold::acceptContract(const std::string& id)
+{
+    if (!id.empty() && idToken(id)) say("contract|accept=" + id);
+}
+
+void WolfStarfold::abandonContract()
+{
+    say("contract|abandon=1");
+}
+
+F32 WolfStarfold::radarRange() const
+{
+    static const F32 RANGES[3] = { 1500.f, 4000.f, 8000.f };
+    return RANGES[llclamp(mRadarRangeIx, 0, 2)];
+}
+
+void WolfStarfold::cycleRadarRange()
+{
+    mRadarRangeIx = (mRadarRangeIx + 1) % 3;
+}
+
 void WolfStarfold::flyTo(const std::string& where)
 {
     if (!piloting()) return;
@@ -1414,7 +1602,8 @@ bool WolfStarfold::cockpitKey(KEY key, MASK mask) const
     // Source: noteScanKey below and design.html "Controls" - every key the cockpit takes, with no modifier or Shift
     if (!piloting() || (mask != MASK_NONE && mask != MASK_SHIFT)) return false;
     return key == 'W' || key == 'S' || key == KEY_PAGE_UP || key == KEY_PAGE_DOWN || key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT
-        || key == KEY_RIGHT || key == 'Q' || key == 'E' || key == ' ' || key == KEY_TAB || key == 'Z' || key == 'M';
+        || key == KEY_RIGHT || key == 'Q' || key == 'E' || key == ' ' || key == KEY_TAB || key == 'Z' || key == 'M'
+        || key == '1' || key == '2' || key == '3' || key == '4' || key == 'B' || key == 'R';
 }
 
 void WolfStarfold::noteAgentControls()
@@ -1455,6 +1644,12 @@ bool WolfStarfold::noteScanKey(KEY key, MASK mask, bool key_down, bool key_up, b
         else if (key == KEY_TAB) { if (key_down && !repeat) nextTarget(); return true; }
         else if (key == 'Z') { if (key_down && !repeat) setDrift(!mDrift); return true; }
         else if (key == 'M') { if (key_down && !repeat) mine(!mining()); return true; }
+        else if (key == '1') { if (key_down && !repeat) pipUp('e'); return true; }
+        else if (key == '2') { if (key_down && !repeat) pipUp('w'); return true; }
+        else if (key == '3') { if (key_down && !repeat) pipUp('s'); return true; }
+        else if (key == '4') { if (key_down && !repeat) pipReset(); return true; }
+        else if (key == 'B') { if (key_down && !repeat) boost(); return true; }
+        else if (key == 'R') { if (key_down && !repeat) cycleRadarRange(); return true; }
     }
     else
     {
@@ -2164,25 +2359,177 @@ namespace
         for (const auto& q : f) { tri.push_back(q[0]); tri.push_back(q[1]); tri.push_back(q[2]); }
     }
 
-    // One subdivision: each triangle into four, the new points pushed out to the sphere (80 triangles)
-    const std::vector<LLVector3>& rockDirs()
+    // Subdivided icosahedron templates: level 2 (320 tris) for far asteroids, level 3 (1,280 tris) for close.
+    const std::vector<LLVector3>& rockDirsLevel(S32 levels)
     {
-        static std::vector<LLVector3> tris;   // 3 per triangle
+        static std::vector<LLVector3> cache[4];
+        levels = llclamp(levels, 1, 3);
+        auto& tris = cache[levels];
         if (!tris.empty()) return tris;
         std::vector<LLVector3> v;
         std::vector<S32> t;
         icosahedron(v, t);
-        for (size_t i = 0; i < t.size(); i += 3)
+        std::vector<LLVector3> cur;
+        cur.reserve(t.size());
+        for (size_t i = 0; i < t.size(); ++i) cur.push_back(v[(size_t)t[i]]);
+        for (S32 lv = 0; lv < levels; ++lv)
         {
-            const LLVector3 a = v[(size_t)t[i]], b = v[(size_t)t[i + 1]], c = v[(size_t)t[i + 2]];
-            LLVector3 ab = a + b, bc = b + c, ca = c + a;
-            ab.normVec(); bc.normVec(); ca.normVec();
-            const LLVector3 out[4][3] = { { a, ab, ca }, { b, bc, ab }, { c, ca, bc }, { ab, bc, ca } };
-            for (const auto& f : out) { tris.push_back(f[0]); tris.push_back(f[1]); tris.push_back(f[2]); }
+            std::vector<LLVector3> nxt;
+            nxt.reserve(cur.size() * 4);
+            for (size_t i = 0; i < cur.size(); i += 3)
+            {
+                const LLVector3 a = cur[i], b = cur[i + 1], c = cur[i + 2];
+                LLVector3 ab = a + b, bc = b + c, ca = c + a;
+                ab.normVec(); bc.normVec(); ca.normVec();
+                const LLVector3 out[4][3] = { { a, ab, ca }, { b, bc, ab }, { c, ca, bc }, { ab, bc, ca } };
+                for (const auto& f : out) { nxt.push_back(f[0]); nxt.push_back(f[1]); nxt.push_back(f[2]); }
+            }
+            cur.swap(nxt);
         }
+        tris.swap(cur);
         return tris;
     }
-    const U32 ROCK_VERTS = 240;   // 80 triangles
+
+    // Procedural 512x512 basalt/chondrite rock albedo textures (ore 0 basalt, ore 1 blue-slate + Lumen veins, normal/dim).
+    LLPointer<LLViewerTexture>& rockTex(S32 ore, bool dim)
+    {
+        static LLPointer<LLViewerTexture> sTex[2][2];
+        const S32 oi = ore == 1 ? 1 : 0, di = dim ? 1 : 0;
+        if (sTex[oi][di].notNull()) return sTex[oi][di];
+        const S32 S = 512;
+        LLPointer<LLImageRaw> raw = new LLImageRaw(S, S, 4);
+        U8* px = raw->getData();
+        auto hash2 = [](F32 x, F32 y) -> F32 {
+            F32 h = sinf(x * 127.1f + y * 311.7f) * 43758.5453f;
+            return h - floorf(h);
+        };
+        auto n2 = [&](F32 x, F32 y) -> F32 {
+            F32 ix = floorf(x), iy = floorf(y), fx = x - ix, fy = y - iy;
+            F32 ux = fx * fx * (3.f - 2.f * fx), uy = fy * fy * (3.f - 2.f * fy);
+            F32 a = hash2(ix, iy), b = hash2(ix + 1.f, iy), c = hash2(ix, iy + 1.f), d = hash2(ix + 1.f, iy + 1.f);
+            return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+        };
+        const F32 dimMul = dim ? 0.38f : 1.f;
+        for (S32 y = 0; y < S; ++y)
+        {
+            for (S32 x = 0; x < S; ++x)
+            {
+                const F32 u = (F32)x / S * 8.f, v = (F32)y / S * 8.f;
+                F32 f = 0.5f * n2(u, v) + 0.25f * n2(u * 2.f, v * 2.f) + 0.125f * n2(u * 4.f, v * 4.f) + 0.0625f * n2(u * 8.f, v * 8.f);
+                const F32 ridge = 1.f - fabsf(f * 2.f - 1.f);
+                const F32 h = 0.5f * ridge * ridge + 0.5f * f;
+                F32 r, g, b;
+                if (oi == 1)
+                {
+                    const F32 vein = llmax(0.f, 1.f - fabsf(ridge - 0.88f) / 0.10f);
+                    r = (92.f + 78.f * h + 38.f * vein) * dimMul;
+                    g = (104.f + 86.f * h + 115.f * vein) * dimMul;
+                    b = (118.f + 94.f * h + 140.f * vein) * dimMul;
+                }
+                else
+                {
+                    const F32 iron = (68.f + 90.f * h) * dimMul;
+                    r = iron * 1.08f; g = iron * 0.94f; b = iron * 0.82f;
+                }
+                const S32 idx = (y * S + x) * 4;
+                px[idx + 0] = (U8)llclamp(r, 12.f, 255.f);
+                px[idx + 1] = (U8)llclamp(g, 12.f, 255.f);
+                px[idx + 2] = (U8)llclamp(b, 12.f, 255.f);
+                px[idx + 3] = 255;
+            }
+        }
+        sTex[oi][di] = LLViewerTextureManager::getLocalTexture(raw.get(), true);
+        if (sTex[oi][di].notNull()) sTex[oi][di]->setAddressMode(LLTexUnit::TAM_WRAP);
+        return sTex[oi][di];
+    }
+
+    // 8 shared ridged+cratered unit asteroid templates at close (1,280 tris) and far (320 tris) LOD.
+    // Drawing from shared templates lets every asteroid tumble smoothly around its own centre each frame.
+    const S32 ROCK_VARIANTS = 8;
+    LLPointer<LLVertexBuffer>& rockTemplateVB(S32 variant, bool closeLod)
+    {
+        static LLPointer<LLVertexBuffer> sVB[ROCK_VARIANTS][2];
+        const S32 vi = llclamp(variant, 0, ROCK_VARIANTS - 1), li = closeLod ? 0 : 1;
+        if (sVB[vi][li].notNull()) return sVB[vi][li];
+        const std::vector<LLVector3>& dirs = rockDirsLevel(closeLod ? 3 : 2);
+        LLPointer<LLVertexBuffer> vb = new LLVertexBuffer(LLVertexBuffer::MAP_VERTEX | LLVertexBuffer::MAP_NORMAL
+                                                          | LLVertexBuffer::MAP_TEXCOORD0 | LLVertexBuffer::MAP_COLOR);
+        if (!vb->allocateBuffer((U32)dirs.size(), 0)) return sVB[vi][li];
+        LLStrider<LLVector3> pos, norm;
+        LLStrider<LLVector2> uv;
+        LLStrider<LLColor4U> col;
+        if (!vb->getVertexStrider(pos) || !vb->getNormalStrider(norm) || !vb->getTexCoord0Strider(uv) || !vb->getColorStrider(col))
+        {
+            vb->unmapBuffer();
+            return sVB[vi][li];
+        }
+        U32 s = 0xA511E9B3u ^ (U32)((vi + 1) * 0x9E3779B1u);
+        auto nextU = [&s]() -> F32 { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (F32)(s & 0xFFFFFFu) / (F32)0x1000000u; };
+        LLVector3 lump[4];
+        F32 freq[4], phase[4];
+        for (S32 k = 0; k < 4; ++k)
+        {
+            lump[k].set(nextU() * 2.f - 1.f, nextU() * 2.f - 1.f, nextU() * 2.f - 1.f);
+            if (lump[k].normVec() < 1e-3f) lump[k].set(1.f, 0.f, 0.f);
+            freq[k] = 1.6f + 3.2f * nextU();
+            phase[k] = nextU() * F_TWO_PI;
+        }
+        struct Crater { LLVector3 dir; F32 rad, depth; };
+        Crater craters[6];
+        for (S32 k = 0; k < 6; ++k)
+        {
+            craters[k].dir.set(nextU() * 2.f - 1.f, nextU() * 2.f - 1.f, nextU() * 2.f - 1.f);
+            if (craters[k].dir.normVec() < 1e-3f) craters[k].dir.set(0.f, 0.f, 1.f);
+            craters[k].rad = 0.24f + 0.30f * nextU();
+            craters[k].depth = 0.08f + 0.14f * nextU();
+        }
+        auto surface = [&](const LLVector3& d)
+        {
+            F32 r = 1.f;
+            for (S32 k = 0; k < 4; ++k)
+            {
+                const F32 sn = sinf((d * lump[k]) * freq[k] + phase[k]);
+                const F32 ridge = 1.f - fabsf(sn);
+                r += (k == 0 ? 0.20f : 0.09f) * (ridge * ridge - 0.45f);
+            }
+            for (const Crater& cr : craters)
+            {
+                const F32 dot = llclamp(d * cr.dir, -1.f, 1.f);
+                const F32 ang = acosf(dot);
+                if (ang < cr.rad * 1.35f)
+                {
+                    const F32 t = ang / cr.rad;
+                    if (t < 1.f) r -= cr.depth * (1.f - t * t) * 0.9f;
+                    else { const F32 rim = 1.f - (t - 1.f) / 0.35f; r += cr.depth * 0.34f * rim * rim; }
+                }
+            }
+            return d * r;
+        };
+        auto dirUV = [](const LLVector3& d) {
+            return LLVector2(0.5f + atan2f(d.mV[1], d.mV[0]) / F_TWO_PI, 0.5f - asinf(llclamp(d.mV[2], -1.f, 1.f)) / F_PI);
+        };
+        const LLColor4U white(255, 255, 255, 255);
+        for (size_t f = 0; f < dirs.size(); f += 3)
+        {
+            const LLVector3 p0 = surface(dirs[f]), p1 = surface(dirs[f + 1]), p2 = surface(dirs[f + 2]);
+            LLVector3 fn = (p1 - p0) % (p2 - p0);
+            if (fn.normVec() < 1e-6f) fn = dirs[f];
+            if (fn * (p0 + p1 + p2) < 0.f) fn = -fn;
+            const LLVector3 tri[3] = { p0, p1, p2 };
+            const LLVector3 triD[3] = { dirs[f], dirs[f + 1], dirs[f + 2] };
+            for (S32 k = 0; k < 3; ++k)
+            {
+                *pos++ = tri[k];
+                LLVector3 sn = fn + triD[k] * 0.45f; sn.normVec();
+                *norm++ = sn;
+                *uv++ = dirUV(triD[k]);
+                *col++ = white;
+            }
+        }
+        vb->unmapBuffer();
+        sVB[vi][li] = vb;
+        return sVB[vi][li];
+    }
 }
 
 void WolfStarfold::renderDeferred()
@@ -2191,89 +2538,8 @@ void WolfStarfold::renderDeferred()
     LLViewerRegion* region = gAgent.getRegion();
     if (!region || LLViewerFetchedTexture::sWhiteImagep.isNull()) return;
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL;
-    const LLVector3 origin = region->getOriginAgent();
-    if (mRocksDirty || mRockVB.isNull() || origin != mRockOrigin)
-    {
-        mRocksDirty = false;
-        mRockOrigin = origin;
-        const U32 count = (U32)mRocks.size() * ROCK_VERTS;
-        LLPointer<LLVertexBuffer> vb = new LLVertexBuffer(LLVertexBuffer::MAP_VERTEX | LLVertexBuffer::MAP_NORMAL
-                                                          | LLVertexBuffer::MAP_TEXCOORD0 | LLVertexBuffer::MAP_COLOR);
-        if (!vb->allocateBuffer(count, 0))
-        {
-            LL_WARNS("WolfStarfold") << "could not allocate the belt's vertex buffer (" << count << " vertices)" << LL_ENDL;
-            mRockVB = nullptr;
-            mRockVerts = 0;
-            return;
-        }
-        LLStrider<LLVector3> pos, norm;
-        LLStrider<LLVector2> uv;
-        LLStrider<LLColor4U> col;
-        if (!vb->getVertexStrider(pos) || !vb->getNormalStrider(norm) || !vb->getTexCoord0Strider(uv) || !vb->getColorStrider(col))
-        {
-            vb->unmapBuffer();
-            mRockVB = nullptr;
-            mRockVerts = 0;
-            return;
-        }
-        const std::vector<LLVector3>& dirs = rockDirs();
-        for (size_t i = 0; i < mRocks.size(); ++i)
-        {
-            const Rock& rock = mRocks[i];
-            // each rock's own shape: README "client look rules" - seed ^ (i * 0x9E3779B1)
-            U32 s = mSys.mSeed ^ (U32)((U32)i * 0x9E3779B1u);
-            if (s == 0) s = 1;
-            // three lumps (a direction, a frequency, a phase) and a squash per axis, then a turn
-            LLVector3 lump[3];
-            F32 freq[3], phase[3];
-            for (S32 k = 0; k < 3; ++k)
-            {
-                lump[k].set((F32)next(s) * 2.f - 1.f, (F32)next(s) * 2.f - 1.f, (F32)next(s) * 2.f - 1.f);
-                if (lump[k].normVec() < 1e-3f) lump[k].set(1.f, 0.f, 0.f);
-                freq[k] = 1.5f + 3.f * (F32)next(s);
-                phase[k] = (F32)(next(s) * 2.0 * F_PI);
-            }
-            const LLVector3 squash(1.f, 0.65f + 0.35f * (F32)next(s), 0.5f + 0.4f * (F32)next(s));
-            LLQuaternion turn;
-            turn.setQuat((F32)(next(s) * 2.0 * F_PI), LLVector3((F32)next(s) - 0.5f, (F32)next(s) - 0.5f, (F32)next(s) - 0.5f + 0.01f));
-            const F32 shade = 0.8f + 0.4f * (F32)next(s);
-            const LLVector3 centre = region->getPosAgentFromRegion(rock.mPos);
-            auto surface = [&](const LLVector3& d)
-            {
-                F32 r = 1.f;
-                for (S32 k = 0; k < 3; ++k) r += (k == 0 ? 0.22f : 0.12f) * sinf((d * lump[k]) * freq[k] + phase[k]);
-                LLVector3 p(d.mV[0] * squash.mV[0], d.mV[1] * squash.mV[1], d.mV[2] * squash.mV[2]);
-                return (p * r) * turn * rock.mSize;
-            };
-            for (size_t f = 0; f < dirs.size(); f += 3)
-            {
-                const LLVector3 p0 = surface(dirs[f]), p1 = surface(dirs[f + 1]), p2 = surface(dirs[f + 2]);
-                LLVector3 n = (p1 - p0) % (p2 - p0);
-                if (n.normVec() < 1e-6f) n = dirs[f];
-                if (n * (p0 + p1 + p2) < 0.f) n = -n;   // outward
-                // the colour: Ferrite grey-brown; Lumen crystal darker blue-grey with glinting faces; mined out: dim
-                LLColor3 c = rock.mOre == 0 ? LLColor3(0.36f, 0.31f, 0.27f) : LLColor3(0.27f, 0.30f, 0.38f);
-                if (rock.mOre == 1 && ((f / 3) % 7) == 0) c = LLColor3(0.70f, 0.85f, 1.f);
-                c *= shade * (rock.mLeft ? 1.f : 0.45f);
-                const LLColor4U cu((U8)llclamp(c.mV[0] * 255.f, 0.f, 255.f), (U8)llclamp(c.mV[1] * 255.f, 0.f, 255.f),
-                                   (U8)llclamp(c.mV[2] * 255.f, 0.f, 255.f), 255);
-                const LLVector3 tri[3] = { p0, p1, p2 };
-                for (const LLVector3& p : tri)
-                {
-                    *pos++ = centre + p;
-                    *norm++ = n;
-                    *uv++ = LLVector2(0.5f, 0.5f);
-                    *col++ = cu;
-                }
-            }
-        }
-        vb->unmapBuffer();
-        mRockVB = vb;
-        mRockVerts = count;
-    }
-    if (mRockVB.isNull() || mRockVerts == 0) return;
-    // Source: WolfBirds::renderDeferred (wolfbirds.cpp, itself WolfFarGround::renderDeferred) - the same program, matrices and
-    // attributes, so the rocks are lit, fogged and hazed as the scene round them is; a white texture leaves the colours.
+    const LLVector3 camPos = LLViewerCamera::getInstance()->getOrigin();
+    const F32 t = (F32)now();
     LLGLDisable blend(GL_BLEND);
     LLGLEnable cull(GL_CULL_FACE);
     LLGLSLShader& shader = gDeferredNonIndexedDiffuseAlphaMaskProgram;
@@ -2281,10 +2547,44 @@ void WolfStarfold::renderDeferred()
     shader.setMinimumAlpha(0.5f);
     gGLLastMatrix = nullptr;
     gGL.matrixMode(LLRender::MM_MODELVIEW);
-    gGL.loadMatrix(gGLModelView);
-    gGL.getTexUnit(0)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
-    mRockVB->setBuffer();
-    mRockVB->drawArrays(LLRender::TRIANGLES, 0, mRockVerts);
+    const LLMatrix4 baseMV(gGLModelView);
+    S32 boundOre = -1, boundDim = -1;
+    for (size_t i = 0; i < mRocks.size(); ++i)
+    {
+        const Rock& rock = mRocks[i];
+        const LLVector3 centre = region->getPosAgentFromRegion(rock.mPos);
+        const F32 dist = (centre - camPos).length();
+        const bool closeLod = dist < 600.f;
+        U32 s = mSys.mSeed ^ (U32)((U32)i * 0x9E3779B1u);
+        if (s == 0) s = 1;
+        const S32 variant = (S32)(next(s) * (F64)ROCK_VARIANTS) % ROCK_VARIANTS;
+        const LLVector3 squash(0.75f + 0.5f * (F32)next(s), 0.75f + 0.5f * (F32)next(s), 0.75f + 0.5f * (F32)next(s));
+        LLQuaternion q0;
+        q0.setQuat((F32)(next(s) * F_TWO_PI), LLVector3((F32)next(s) - 0.5f, (F32)next(s) - 0.5f, (F32)next(s) - 0.5f + 0.01f));
+        const F32 wx = (0.015f + 0.03f * (F32)next(s)) * (next(s) < 0.5 ? -1.f : 1.f);
+        const F32 wy = (0.015f + 0.03f * (F32)next(s)) * (next(s) < 0.5 ? -1.f : 1.f);
+        const F32 wz = (0.015f + 0.03f * (F32)next(s)) * (next(s) < 0.5 ? -1.f : 1.f);
+        LLQuaternion tumble;
+        tumble.setEulerAngles(wx * t, wy * t, wz * t);
+        const LLQuaternion rot = tumble * q0;
+        const S32 oi = rock.mOre == 1 ? 1 : 0, di = rock.mLeft ? 0 : 1;
+        if (oi != boundOre || di != boundDim)
+        {
+            boundOre = oi; boundDim = di;
+            LLPointer<LLViewerTexture>& rt = rockTex(oi, di == 1);
+            if (rt.notNull()) gGL.getTexUnit(0)->bind(rt.get());
+            else gGL.getTexUnit(0)->bind(LLViewerFetchedTexture::sWhiteImagep.get());
+        }
+        LLPointer<LLVertexBuffer>& vb = rockTemplateVB(variant, closeLod);
+        if (vb.isNull()) continue;
+        LLMatrix4 m;
+        m.initAll(squash * rock.mSize, rot, centre);
+        gGL.loadMatrix(baseMV.mMatrix[0]);
+        gGL.multMatrix(m.mMatrix[0]);
+        vb->setBuffer();
+        vb->drawArrays(LLRender::TRIANGLES, 0, vb->getNumVerts());
+    }
+    gGL.loadMatrix(baseMV.mMatrix[0]);
     shader.unbind();
 }
 

@@ -85,16 +85,37 @@ public:
         // and bay=1 (the station has a fly-in bay: SpaceBay.cs ReadBay found bay_pad_<n> prims and a bay_mouth)
         std::string mStationName;
         bool        mBay = false;
+        S32         mStationTier = 2;
+        F32         mStationYaw = 0.f;
+        bool        mHaveStationYaw = false;
+        bool        mHaveStationMouth = false;
+        LLVector3   mStationMouth;
         // [WOLFTREK v11 stage D] SpaceEngine.SendSystem whs= (SpaceWormholes.cs WhsField): stability 0-100, size s|l, minutes to live
         // (-1 never), closing; without it (an older region, or the owner's own named link: "100;l;-1;0") a stable large hole
         S32         mWhStab = 100;
         char        mWhSize = 'l';
         S32         mWhLife = -1;
         bool        mWhClosing = false;
+        struct StationEntry
+        {
+            S32         mIndex = 0;
+            S32         mTier = 2;
+            std::string mTitle;
+            std::string mName;
+            LLVector3   mPos;
+            F32         mYaw = 0.f;
+            bool        mHaveMouth = false;
+            LLVector3   mMouth;
+        };
+        std::vector<StationEntry> mStations;
     };
     /** [WOLFTREK v11 stage D] The region's wandering wormhole as k=sig told this pilot (SpaceWormholes.cs SendSig): its id (16 hex,
      *  AlphaWolf space.rs), its place (rounded to 200 m until found), found, and the region it leads to (once found). */
     struct Signal { bool mHave = false; std::string mId; LLVector3 mPos; bool mFound = false; std::string mRegion; };
+    /** Active station contract on k=st and k=docked (ct=<id>;<title>;<prog>;<target>;<reward>). */
+    struct ActiveContract { bool mHave = false; std::string mId, mTitle; F32 mProg = 0.f, mTarget = 0.f; S64 mReward = 0; };
+    /** Offered station contract on k=docked (co=<id>;<title>;<desc>;<target>;<reward>). */
+    struct ContractOffer { std::string mId, mTitle, mDesc; F32 mTarget = 0.f; S64 mReward = 0; };
     /** k=st (SpaceEngine.Status): this avatar's ship, twice a second while it flies. */
     struct Ship
     {
@@ -119,6 +140,11 @@ public:
         // departure flies the ship (SpaceBay.cs StartSeq .. EndSeq / CancelSeq); empty when the pilot has the controls
         std::string mClassId;
         std::string mSeq;
+        S32         mPip[3] = { 2, 2, 2 };
+        F32         mCap = 100.f;
+        bool        mBoost = false;
+        bool        mTethered = false;
+        ActiveContract mContract;
     };
     struct Ore { std::string mId, mTitle; S32 mPrice = 0; F32 mHeld = 0.f; };
     /** [WOLFTREK v11 stage B] One class of the fleet as k=docked lists it (SpaceFleet.cs FleetArgs): fleet=<id>;<title>;<price>;<owned>;
@@ -149,6 +175,8 @@ public:
         S32              mPad = -1;
         std::vector<ShipInfo> mFleet;   // [WOLFTREK v11 stage B] the Shipyard's classes, in its order (none: no Shipyard here)
         std::vector<Design>   mDesigns; // [WOLFTREK v11 stage C] the pilot's saved designs
+        ActiveContract        mContract;
+        std::vector<ContractOffer> mContracts;
     };
     struct Rock { LLVector3 mPos; F32 mSize = 0.f; U8 mOre = 0; bool mLeft = true; };
     /** A beam the region said is on (k=beam on=1): its shooter, its target (or a rock), its kind ('p', 'a', 'm'). */
@@ -243,6 +271,13 @@ public:
     const LLUUID& selected() const { return mSelected; }
     void mine(bool on);
     bool mining() const;
+    void pipUp(char axis);
+    void pipReset();
+    void boost();
+    void acceptContract(const std::string& id);
+    void abandonContract();
+    F32  radarRange() const;
+    void cycleRadarRange();
     void flyTo(const std::string& where);   // "station", "belt", "wormhole", "stop", "base" (the pilot's own starbase)
     /** [WOLFTREK v11] The bay's automatic approach (seq=in) or departure (seq=out) flies the ship: the keys and the pointer send
      *  nothing (SpaceEngine.OnChat ignores them during it; STOP during an approach hands the controls back). */
@@ -462,6 +497,7 @@ private:
     bool    mScanHeard = false;      // a k=scan came for this scan
     F64     mScanEndAt = -100.0;     // p=100 came: the region's k=msg just after it is the result
     std::string mScanResult;
+    S32     mRadarRangeIx = 0;       // 0: 1500 m, 1: 4000 m, 2: 8000 m
 };
 
 #endif // WOLF_STARFOLD_H

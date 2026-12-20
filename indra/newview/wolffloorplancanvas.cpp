@@ -190,7 +190,7 @@ namespace
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             label, 0, (F32)r.getCenterX(), (F32)r.getCenterY(),
             active || danger ? LLColor4::white : COL_TEXT,
-            LLFontGL::HCENTER, LLFontGL::VCENTER);
+            LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 
     struct SegDist { F32 dist; F32 t; F32 x; F32 y; };
@@ -3691,13 +3691,13 @@ void WolfFloorPlanCanvas::drawToolbox(const Layout& lay)
         fillRect((F32)x0, (F32)(tb.mTop - HEADER_H + 3), (F32)x1, (F32)(tb.mTop - 3), on ? COL_TAB_ON : COL_TAB_OFF);
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             std::string(TAB_LABELS[i]), 0, 0.5f * (F32)(x0 + x1), (F32)(tb.mTop - HEADER_H / 2),
-            on ? LLColor4::white : COL_MUTED, LLFontGL::HCENTER, LLFontGL::VCENTER);
+            on ? LLColor4::white : COL_MUTED, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 
     // Hint line
     LLFontGL::getFontSansSerifSmall()->renderUTF8(
         std::string(mTab == ToolboxTab::Themes ? "Click a style to apply:" : "Drag onto 2D/3D or click:"),
-        0, (F32)(tb.mLeft + 8), (F32)(tb.mTop - HEADER_H - 10), COL_MUTED, LLFontGL::LEFT, LLFontGL::VCENTER);
+        0, (F32)(tb.mLeft + 8), (F32)(tb.mTop - HEADER_H - 10), COL_MUTED, LLFontGL::LEFT, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
 
     // Card list clipped cleanly below hint line
     const S32 listClipTop = tb.mTop - HEADER_H - 18;
@@ -3723,9 +3723,9 @@ void WolfFloorPlanCanvas::drawToolbox(const Layout& lay)
                 strokeRect((F32)tb.mLeft + 6.f, cy0, cardRight, cy1, 1.f, hov ? COL_ACCENT : COL_TB_BORDER);
                 drawCardIcon(c, (F32)tb.mLeft + 26.f, 0.5f * (cy0 + cy1), 10.5f);
                 LLFontGL::getFontSansSerifSmallBold()->renderUTF8(
-                    c.label, 0, (F32)tb.mLeft + 46.f, cy1 - 12.f, COL_TEXT, LLFontGL::LEFT, LLFontGL::VCENTER);
+                    c.label, 0, (F32)tb.mLeft + 46.f, cy1 - 12.f, COL_TEXT, LLFontGL::LEFT, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
                 LLFontGL::getFontSansSerifSmall()->renderUTF8(
-                    c.detail, 0, (F32)tb.mLeft + 46.f, cy0 + 11.f, COL_MUTED, LLFontGL::LEFT, LLFontGL::VCENTER);
+                    c.detail, 0, (F32)tb.mLeft + 46.f, cy0 + 11.f, COL_MUTED, LLFontGL::LEFT, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             }
             y -= (F32)(CARD_H + CARD_GAP);
         }
@@ -3780,7 +3780,7 @@ void WolfFloorPlanCanvas::drawHeaderBar(const Layout& lay)
     {
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             std::string("Drag rooms to snap & auto-merge  |  Drag 3D to orbit"),
-            0, (F32)(hd.mRight - 8), (F32)hd.getCenterY(), COL_MUTED, LLFontGL::RIGHT, LLFontGL::VCENTER);
+            0, (F32)(hd.mRight - 8), (F32)hd.getCenterY(), COL_MUTED, LLFontGL::RIGHT, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 }
 
@@ -3847,13 +3847,13 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             isMezz ? (rb.label + " (Mezzanine)") : rb.label, 0,
             0.5f * (a.mV[0] + b.mV[0]), 0.5f * (a.mV[1] + b.mV[1]) + 6.f,
-            COL_TEXT, LLFontGL::HCENTER, LLFontGL::VCENTER);
+            COL_TEXT, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             isMezz
                 ? llformat("%.1f x %.1f m (+%.1fm, %s)", std::fabs(rb.x1 - rb.x0), std::fabs(rb.y1 - rb.y0), mezzanineRiseM(fl->heightM), rb.railing.c_str())
                 : llformat("%.1f x %.1f m (%s)", std::fabs(rb.x1 - rb.x0), std::fabs(rb.y1 - rb.y0), rb.railing.c_str()),
             0, 0.5f * (a.mV[0] + b.mV[0]), 0.5f * (a.mV[1] + b.mV[1]) - 7.f,
-            COL_MUTED, LLFontGL::HCENTER, LLFontGL::VCENTER);
+            COL_MUTED, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     };
     for (const auto& rb : fl->rooms)
     {
@@ -3884,10 +3884,10 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
         const F32 cx = 0.5f * (a.mV[0] + b.mV[0]), cy = 0.5f * (a.mV[1] + b.mV[1]);
         LLFontGL::getFontSansSerifSmallBold()->renderUTF8(
             rb.mergeGroup.empty() ? rb.label : (rb.label + " (Merged)"),
-            0, cx, cy + 7.f, COL_TEXT, LLFontGL::HCENTER, LLFontGL::VCENTER);
+            0, cx, cy + 7.f, COL_TEXT, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             llformat("%.1f x %.1f m  (%.1f m2)", rw, rd, rw * rd),
-            0, cx, cy - 7.f, COL_MUTED, LLFontGL::HCENTER, LLFontGL::VCENTER);
+            0, cx, cy - 7.f, COL_MUTED, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 
     // Interior mezzanine balconies drawn on top of rooms (below walls & furniture)
@@ -4047,11 +4047,11 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 blocked ? "BLOCKED" : "STAIRWELL", 0, c.mV[0], c.mV[1] + 6.f,
                 blocked ? rgb(255, 176, 176) : rgb(214, 236, 255),
-                LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 llformat("DOWN to L%d", llmax(0, mFloorIdx - 1)), 0, c.mV[0], c.mV[1] - 7.f,
                 blocked ? rgb(255, 200, 200) : rgb(169, 212, 255),
-                LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             return;
         }
         if (isLHole)
@@ -4079,11 +4079,11 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 blocked ? "BLOCKED" : "STAIRWELL", 0, lblP.mV[0], lblP.mV[1] + 6.f,
                 blocked ? rgb(255, 176, 176) : rgb(214, 236, 255),
-                LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 llformat("DOWN to L%d", llmax(0, mFloorIdx - 1)), 0, lblP.mV[0], lblP.mV[1] - 7.f,
                 blocked ? rgb(255, 200, 200) : rgb(169, 212, 255),
-                LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             return;
         }
         gGL.color4f(lc.mV[0], lc.mV[1], lc.mV[2], blocked ? 0.22f : (kz.isDoor ? 0.07f : 0.14f));
@@ -4109,11 +4109,11 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 blocked ? "BLOCKED" : "STAIRWELL", 0, c.mV[0], c.mV[1] + 6.f,
                 blocked ? rgb(255, 176, 176) : rgb(214, 236, 255),
-                LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 llformat("DOWN to L%d", llmax(0, mFloorIdx - 1)), 0, c.mV[0], c.mV[1] - 7.f,
                 blocked ? rgb(255, 200, 200) : rgb(169, 212, 255),
-                LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
         }
     };
     for (const auto& kz : keepZones)
@@ -4422,7 +4422,7 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
         LLFontGL::getFontSansSerifSmall()->renderUTF8(
             stairLbl, 0, c.mV[0], c.mV[1],
             needsFloor ? rgb(255, 204, 102) : LLColor4::white,
-            LLFontGL::HCENTER, LLFontGL::VCENTER);
+            LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 
     // Components (original + Theatre / Office / Factory / Space Station footprints, rotated by yawDeg)
@@ -4590,7 +4590,7 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
                 const LLVector2 lblP = pt(0.f, dPx * 0.5f + 13.f);
                 LLFontGL::getFontSansSerifSmall()->renderUTF8(
                     std::string("TP"), 0, lblP.mV[0], lblP.mV[1], LLColor4::white,
-                    LLFontGL::HCENTER, LLFontGL::VCENTER);
+                    LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
             }
         }
         else if (c.kind == "reactor_core")
@@ -4619,7 +4619,7 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
         {
             const std::string dim = llformat("%.1f x %.1f m", ihx * 2.f, ihy * 2.f);
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
-                dim, 0, p.mV[0], p.mV[1], LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER);
+                dim, 0, p.mV[0], p.mV[1], LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
         }
     }
 
@@ -4656,7 +4656,7 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
                 drawQuadLine(q3.mV[0], q3.mV[1], q0.mV[0], q0.mV[1], 2.f, COL_GOLD);
             }
             LLFontGL::getFontSansSerifSmallBold()->renderUTF8(
-                dc.label, 0, sc.mV[0], sc.mV[1], LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER);
+                dc.label, 0, sc.mV[0], sc.mV[1], LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
         }
     }
 
@@ -4767,7 +4767,7 @@ void WolfFloorPlanCanvas::draw2DStage(const LLRect& vp)
                 : llformat("%.1f x %.1f m", st->lengthM, st->widthM);
             LLFontGL::getFontSansSerifSmall()->renderUTF8(
                 dimLbl, 0, sc.mV[0], sc.mV[1],
-                LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER);
+                LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
         }
     }
 
@@ -4894,7 +4894,7 @@ void WolfFloorPlanCanvas::draw3DStage(const LLRect& vp)
     {
         LLFontGL::getFontSansSerif()->renderUTF8(
             std::string("Drop rooms here or on 2D plan"), 0, (F32)vp.getCenterX(), (F32)vp.getCenterY(),
-            rgb(40, 52, 68), LLFontGL::HCENTER, LLFontGL::VCENTER);
+            rgb(40, 52, 68), LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 
     auto drawWireBox3D = [&](F32 cxW, F32 cyW, F32 z0, F32 z1, F32 hx, F32 hy, F32 yawRad,
@@ -5000,7 +5000,7 @@ void WolfFloorPlanCanvas::draw3DStage(const LLRect& vp)
     fillRect((F32)vp.mLeft + 8.f, (F32)vp.mTop - 24.f, (F32)vp.mLeft + 114.f, (F32)vp.mTop - 6.f, rgb(22, 30, 42, 0.78f));
     LLFontGL::getFontSansSerifSmall()->renderUTF8(
         std::string(mDollhouse ? "Live 3D Dollhouse" : "Live 3D Full Roof"),
-        0, (F32)vp.mLeft + 61.f, (F32)vp.mTop - 15.f, LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER);
+        0, (F32)vp.mLeft + 61.f, (F32)vp.mTop - 15.f, LLColor4::white, LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
 
     if (mViewMode == ViewMode::Only3D)
     {
@@ -5031,7 +5031,7 @@ void WolfFloorPlanCanvas::drawDragGhost()
     fillRect(x0, y0, x0 + 5.f, y1, sw);
     strokeRect(x0, y0, x0 + pillW, y1, 1.5f, COL_GOLD);
     LLFontGL::getFontSansSerifSmallBold()->renderUTF8(
-        c.label, 0, x0 + 10.f, 0.5f * (y0 + y1), LLColor4::white, LLFontGL::LEFT, LLFontGL::VCENTER);
+        c.label, 0, x0 + 10.f, 0.5f * (y0 + y1), LLColor4::white, LLFontGL::LEFT, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
 }
 
 // ─── Hit Testing & Snap Helpers ───
@@ -5040,7 +5040,7 @@ S32 WolfFloorPlanCanvas::hitToolboxTab(const LLRect& tb, S32 x, S32 y) const
 {
     if (y < tb.mTop - HEADER_H || y > tb.mTop) return -1;
     const S32 tabW = llmax(1, tb.getWidth() / 5);
-    return clampf((F32)((x - tb.mLeft) / tabW), 0.f, 4.f);
+    return llclamp((x - tb.mLeft) / tabW, 0, 4);
 }
 
 S32 WolfFloorPlanCanvas::hitPaletteCard(const LLRect& tb, S32 x, S32 y) const
@@ -5061,7 +5061,6 @@ S32 WolfFloorPlanCanvas::hitResizeHandle(const LLRect& vp, const RoomBlock& rb, 
 {
     const LLVector2 a = worldToScreen(vp, llmin(rb.x0, rb.x1), llmin(rb.y0, rb.y1));
     const LLVector2 b = worldToScreen(vp, llmax(rb.x0, rb.x1), llmax(rb.y0, rb.y1));
-    const F32 mx = 0.5f * (a.mV[0] + b.mV[0]), my = 0.5f * (a.mV[1] + b.mV[1]);
     const F32 px = (F32)sx, py = (F32)sy;
     const F32 hr = 9.f;
     // Corners first (4=SW,5=SE,6=NW,7=NE)
@@ -7101,7 +7100,7 @@ bool WolfFloorPlanCanvas::studioFromLLSD(const LLSD& s)
     }
     if (np.floors.empty()) return false;
     mPlan = std::move(np);
-    mFloorIdx = clampf((F32)mFloorIdx, 0.f, (F32)(mPlan.floors.size() - 1));
+    mFloorIdx = llclamp(mFloorIdx, 0, (S32)mPlan.floors.size() - 1);
     mSel = Selection();
     recomputeCompiled();
     return true;

@@ -89,3 +89,106 @@ jobs:
           echo "Discord responded: $code"
           [ -s resp.txt ] && cat resp.txt || true
           case "$code" in 200|204) ;; *) echo "::error::Discord rejected the post"; exit 1;; esac
+
+      - name: Post release notes to Reddit (r/wolfgrid)
+        env:
+          GH_TOKEN:             ${{ github.token }}
+          REPO:                 ${{ github.repository }}
+          TAG:                  ${{ github.event.release.tag_name || inputs.tag }}
+          REDDIT_CLIENT_ID:     ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+          REDDIT_REFRESH_TOKEN: ${{ secrets.REDDIT_REFRESH_TOKEN }}
+          REDDIT_USERNAME:      ${{ secrets.REDDIT_USERNAME }}
+          REDDIT_PASSWORD:      ${{ secrets.REDDIT_PASSWORD }}
+          REDDIT_SUBREDDIT:     "wolfgrid"
+          DOWNLOAD_URL:         "https://wolf-grid.com/viewers.php"
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, sys, urllib.error, urllib.parse, urllib.request, subprocess
+
+          cid = os.environ.get("REDDIT_CLIENT_ID", "")
+          secret = os.environ.get("REDDIT_CLIENT_SECRET", "")
+          refresh = os.environ.get("REDDIT_REFRESH_TOKEN", "")
+          user = os.environ.get("REDDIT_USERNAME", "")
+          pw = os.environ.get("REDDIT_PASSWORD", "")
+          if not (cid and secret and (refresh or (user and pw))):
+              print("::notice::Reddit secrets not configured on repository yet; local publish_reddit_post.sh handles r/wolfgrid or add REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET / REDDIT_REFRESH_TOKEN secrets")
+              sys.exit(0)
+
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          sr = os.environ.get("REDDIT_SUBREDDIT", "wolfgrid")
+          rel = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases/tags/{tag}"], text=True))
+          if rel.get("prerelease") is not False:
+              print(f"Skipping Reddit post for pre-release {tag}")
+              sys.exit(0)
+
+          def scrub(s):
+              rules = [
+                  (r"\bevery\s+OpenSim(?:ulator)?\s+grid\b", "other 3D virtual worlds"),
+                  (r"\ball\s+OpenSim(?:ulator)?\s+grids\b", "other 3D virtual worlds"),
+                  (r"\ban\s+OpenSim(?:ulator)?\s+grid\b", "a 3D virtual world"),
+                  (r"\bOpenSim(?:ulator)?\s+grids\b", "3D virtual worlds"),
+                  (r"\bOpenSim(?:ulator)?\s+grid\b", "3D virtual world"),
+                  (r"\bOpenSim(?:ulator)?\s+viewers?\b", "3D virtual-world viewers"),
+                  (r"\bOpenSim(?:ulator)?\s+community\b", "virtual-world community"),
+                  (r"\bOpenSim(?:ulator)?\b", "3D virtual world"),
+              ]
+              for pat, rep in rules:
+                  s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+              return s
+
+          raw_title = (rel.get("name") or tag).strip()
+          m = re.match(r"^v(\d+\.\d+\.\d+)-w(\d+)$", tag)
+          blog_url = f"https://wolf-grid.com/blog/post.php?s=wolfviewer-{m.group(1).replace('.', '-')}-{m.group(2)}" if m else ""
+          title = scrub(f"{raw_title} ({tag}) is out!" if tag not in raw_title else f"{raw_title} is out!")[:300]
+          lines = (rel.get("body") or "").replace("\r\n", "\n").splitlines()
+          while lines and not lines[0].strip():
+              lines.pop(0)
+          if lines and re.match(r"^#{1,6}\s+", lines[0].strip()):
+              lines.pop(0)
+          notes = scrub("\n".join(lines).strip())
+          footer = ["---", ""]
+          if blog_url:
+              footer.append(f"- **Full release notes & screenshots:** {blog_url}")
+          footer.append(f"- **Download the update:** {os.environ['DOWNLOAD_URL']}")
+          footer.append("- **Play free on Wolf Territories Grid** (a living, free 3D & VR online virtual world): https://wolf-grid.com")
+          body = ((notes + "\n\n") if notes else "") + "\n".join(footer) + "\n"
+          if len(body) > 39000:
+              body = notes[:38000].rstrip() + "\n\n…\n\n" + "\n".join(footer) + "\n"
+          assert not re.search(r"\bopensim(?:ulator)?\b", title + "\n" + body, re.IGNORECASE), "forbidden OpenSim jargon remained"
+
+          ua = f"linux:com.wolfgrid.releases:v1.0 (by /u/{user or 'WolfGrid'})"
+          auth = base64.b64encode(f"{cid}:{secret}".encode()).decode()
+          grant = {"grant_type": "refresh_token", "refresh_token": refresh} if refresh else {"grant_type": "password", "username": user, "password": pw}
+          def call(url, data=None, headers=None):
+              enc = urllib.parse.urlencode(data).encode() if data is not None else None
+              h = dict(headers or {})
+              if enc is not None:
+                  h["Content-Type"] = "application/x-www-form-urlencoded"
+              req = urllib.request.Request(url, data=enc, headers=h, method="POST" if enc is not None else "GET")
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.loads(r.read().decode("utf-8", errors="replace"))
+
+          tok = call("https://www.reddit.com/api/v1/access_token", grant, {"Authorization": f"Basic {auth}", "User-Agent": ua})
+          access = tok["access_token"]
+          ah = {"Authorization": f"Bearer {access}", "User-Agent": ua}
+          listing = call(f"https://oauth.reddit.com/r/{sr}/new.json?limit=25&raw_json=1", headers=ah)
+          markers = [tag.lower()] + ([blog_url.lower()] if blog_url else [])
+          if m:
+              markers.append(f"(w{m.group(2)})")
+          for ch in listing.get("data", {}).get("children", []):
+              d = ch.get("data", {})
+              hay = (str(d.get("title", "")) + " " + str(d.get("selftext", ""))).lower()
+              if any(mk in hay for mk in markers) or d.get("title", "").strip().lower() == title.strip().lower():
+                  print(f"Already posted on r/{sr}: https://www.reddit.com{d.get('permalink', '')}")
+                  sys.exit(0)
+          res = call("https://oauth.reddit.com/api/submit", {
+              "api_type": "json", "kind": "self", "sr": sr, "title": title, "text": body,
+              "resubmit": "true", "sendreplies": "true",
+          }, ah)
+          errs = res.get("json", {}).get("errors", [])
+          if errs:
+              raise RuntimeError(f"Reddit API rejected post: {errs}")
+          print("Posted to Reddit:", res.get("json", {}).get("data", {}).get("url", ""))
+          PY

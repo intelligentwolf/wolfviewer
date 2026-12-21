@@ -3544,6 +3544,14 @@
              name="wolf_youtube_url"
              parameter="WebLaunchExternalTarget,https://www.youtube.com/@wolfterritoriesgrid" />
        </menu_item_call>
+    	<menu_item_call
+             label="Reddit"
+             name="Wolf Reddit">
+             <menu_item_call.on_click
+             function="PromptShowURL"
+             name="wolf_reddit_url"
+             parameter="WebLaunchExternalTarget,https://www.reddit.com/r/wolfgrid/" />
+       </menu_item_call>
        <menu_item_separator/>
     	<menu_item_call
              label="Get a Viewer"
@@ -3626,6 +3634,14 @@
              function="PromptShowURL"
              name="wolf_support_url"
              parameter="WebLaunchExternalTarget,https://discord.gg/S3wj882aQH" />
+        </menu_item_call>
+        <menu_item_call
+         label="Community on Reddit"
+         name="wolf_reddit_help">
+            <menu_item_call.on_click
+             function="PromptShowURL"
+             name="wolf_reddit_url"
+             parameter="WebLaunchExternalTarget,https://www.reddit.com/r/wolfgrid/" />
         </menu_item_call>
         <!-- [COFFEE 2026-11-25] As Wolf World > Buy us a coffee: the system browser, every grid (coffee.php offers Create a free account). -->
         <menu_item_call

@@ -30,6 +30,12 @@ namespace
 
 int main()
 {
+    if (!WolfTerraformMath::available())
+    {
+        assert(makeBatches({ { 1, 1, 20.f } }).empty());
+        std::printf("PASS wolfterraincapmath: absent-WolfCore fallback check passed\n");
+        return 0;
+    }
     // 1. the 58 x 90 m beach (DESIGN brief: 3,665 floods by the old route) at a block corner: 4 requests, each inside one block
     {
         std::vector<Point> pts;

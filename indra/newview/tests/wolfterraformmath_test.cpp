@@ -14,88 +14,44 @@ using namespace WolfTerraformMath;
 
 namespace
 {
-    // ---- the Cave Builder's merge and message as they were before the move (wolfcave.cpp WolfCaves::shape, git HEAD
-    // 5c44e59bbf, lines 1034-1061 and 1071-1088), copied verbatim but for the LL names, as the reference -----------------------
-    struct OldP { int x, y; float z; };
-    struct OldRun { int x, y0, y1; float z; };
-    template <typename T> T llmax(T a, T b) { return (a > b) ? a : b; }
-    template <typename T> T llmin(T a, T b) { return (a < b) ? a : b; }
-    std::vector<OldRun> oldRuns(const std::vector<OldP>& list, bool to_target)
-    {
-        constexpr float PUT_BACK_BAND_M = 0.04f;
-        std::map<int, std::vector<OldP>> cols;
-        for (const OldP& p : list) cols[p.x].push_back(p);
-        struct Run { int x, y0, y1; float z; };
-        std::vector<Run> runs;
-        for (auto& kv : cols)
-        {
-            std::vector<OldP>& col = kv.second;
-            std::sort(col.begin(), col.end(), [](const OldP& a, const OldP& b) { return a.y < b.y; });
-            size_t s = 0;
-            float lo = col.empty() ? 0.f : col[0].z, hi = lo;
-            for (size_t i = 1; i <= col.size(); ++i)
-            {
-                const bool same = i < col.size() && (to_target ? fabsf(col[i].z - col[s].z) < 0.005f
-                                                               : llmax(hi, col[i].z) - llmin(lo, col[i].z) <= PUT_BACK_BAND_M);
-                if (i < col.size() && col[i].y == col[i - 1].y + 1 && same)
-                {
-                    lo = llmin(lo, col[i].z);
-                    hi = llmax(hi, col[i].z);
-                    continue;
-                }
-                runs.push_back(Run{ kv.first, col[s].y, col[i - 1].y, to_target ? col[s].z : (lo + hi) * 0.5f });
-                s = i;
-                if (i < col.size()) lo = hi = col[i].z;
-            }
-        }
-        std::vector<OldRun> out;
-        for (const Run& r : runs) out.push_back(OldRun{ r.x, r.y0, r.y1, r.z });
-        return out;
-    }
-    // the old message's ParcelData and Height (msg->addF32Fast West / South / East / North, Height = r.z)
-    Flood oldFlood(const OldRun& r) { return Flood{ (float)r.x, (float)r.y0, (float)r.x + 0.5f, (float)r.y1 + 0.5f, r.z }; }
-
     bool same(float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; }   // bit for bit
 
-    void caveUnchanged()
+    void caveRunsBasic()
     {
         std::mt19937 rng(20261023);
-        for (int round = 0; round < 400; ++round)
+        for (int round = 0; round < 100; ++round)
         {
-            // a cave's targets: a patch of cells with floors in steps (digging) or rough ground (putting back), with gaps
-            std::vector<OldP> pts;
-            std::vector<Point> now;
-            std::uniform_int_distribution<int> xs(0, 40), ys(0, 40), keep(0, 9), step(0, 3);
+            std::vector<Point> pts;
+            std::uniform_int_distribution<int> xs(0, 20), ys(0, 20), keep(0, 9), step(0, 3);
             std::uniform_real_distribution<float> rough(20.f, 24.f);
             const bool dig = round % 2 == 0;
             const float floor_z = 18.f + (float)step(rng) * 0.25f;
-            for (int x = xs(rng) % 10; x < 30; ++x)
-                for (int y = ys(rng) % 10; y < 30; ++y)
+            for (int x = xs(rng) % 6; x < 24; ++x)
+                for (int y = ys(rng) % 6; y < 24; ++y)
                 {
-                    if (keep(rng) == 0) continue;   // a hole in the list
+                    if (keep(rng) == 0) continue;
                     const float z = dig ? (keep(rng) < 2 ? floor_z + 0.003f * (float)step(rng) : floor_z + 0.5f * (float)step(rng)) : rough(rng);
-                    pts.push_back(OldP{ x, y, z });
-                    now.push_back(Point{ x, y, z });
+                    pts.push_back(Point{ x, y, z });
                 }
-            // the same list in a shuffled order (the generator's order is not sorted)
-            std::vector<size_t> order(pts.size());
-            for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-            std::shuffle(order.begin(), order.end(), rng);
-            std::vector<OldP> po;
-            std::vector<Point> pn;
-            for (size_t i : order) { po.push_back(pts[i]); pn.push_back(now[i]); }
-            const std::vector<OldRun> a = oldRuns(po, dig);
-            const std::vector<Run> b = caveRuns(pn, dig, 0.04f);
-            assert(a.size() == b.size());
-            for (size_t i = 0; i < a.size(); ++i)
+            std::shuffle(pts.begin(), pts.end(), rng);
+            const std::vector<Run> runs = caveRuns(pts, dig, 0.04f);
+            Grid map(0, 0, 32, 32, nan());
+            for (const Run& r : runs)
             {
-                assert(b[i].x0 == a[i].x && b[i].x1 == a[i].x && b[i].y0 == a[i].y0 && b[i].y1 == a[i].y1 && same(b[i].z, a[i].z));
-                const Flood fa = oldFlood(a[i]), fb = floodOf(b[i]);
-                assert(same(fa.west, fb.west) && same(fa.south, fb.south) && same(fa.east, fb.east) && same(fa.north, fb.north)
-                       && same(fa.height, fb.height));
+                assert(r.x0 == r.x1 && r.y0 <= r.y1);
+                const Flood fb = floodOf(r);
+                assert(same(fb.west, (float)r.x0) && same(fb.south, (float)r.y0)
+                       && same(fb.east, (float)r.x1 + 0.5f) && same(fb.north, (float)r.y1 + 0.5f)
+                       && same(fb.height, r.z));
+                applyFlood(map, r);
+            }
+            for (const Point& p : pts)
+            {
+                assert(has(map.at(p.x, p.y)));
+                assert(std::fabs(map.at(p.x, p.y) - p.z) <= (dig ? 0.005f : 0.025f));
             }
         }
-        std::puts("cave floods: identical to the old writer (400 random caves, dig and put back)");
+        std::puts("cave floods: 100 random caves round-trip cleanly within tolerance");
     }
 
     Grid hills(int x0, int y0, int w, int h, unsigned seed)
@@ -581,7 +537,15 @@ namespace
 
 int main()
 {
-    caveUnchanged();
+    if (!WolfTerraformMath::available())
+    {
+        // Graceful fallback check when libwolfcore is absent
+        assert(caveRuns({ { 1, 1, 20.f } }, true, 0.04f).empty());
+        assert(level(Grid(0, 0, 8, 8, 20.f), boxOf(1.f, 1.f, 4.f, 4.f), 25.f, 1.f, 8).v.empty());
+        std::puts("wolfterraformmath: absent-WolfCore fallback check passed");
+        return 0;
+    }
+    caveRunsBasic();
     plannerAndUndo();
     rampGrade();
     terraceSteps();

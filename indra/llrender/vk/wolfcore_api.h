@@ -25,6 +25,11 @@ extern "C" {
 #define WOLFCORE_VK_ABI_VERSION    1u
 #define WOLFCORE_WATER_ABI_VERSION 1u
 #define WOLFCORE_MAP_ABI_VERSION   1u
+#define WOLFCORE_TERRAFORM_ABI_VERSION 1u
+#define WOLFCORE_ROADS_ABI_VERSION     1u
+#define WOLFCORE_FLOORPLAN_ABI_VERSION 1u
+#define WOLFCORE_TRANSIT_ABI_VERSION   1u
+#define WOLFCORE_WORLDMESH_ABI_VERSION 1u
 
 #if defined(_WIN32)
 #  if defined(WOLFCORE_BUILDING_DLL)
@@ -397,6 +402,31 @@ struct WolfCoreApi
      * Return the WolfCore Planetary & Orbital World Map C ABI table (v1.5.0+), or NULL if unavailable.
      */
     const struct WolfCoreMapApi* (WOLFCORE_CALL *map_api)(void);
+
+    /**
+     * Return the WolfCore Smart Terraforming C ABI table (v1.6.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreTerraformApi* (WOLFCORE_CALL *terraform_api)(void);
+
+    /**
+     * Return the WolfCore Roads, Bridges & Tunnels C ABI table (v1.6.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreRoadsApi* (WOLFCORE_CALL *roads_api)(void);
+
+    /**
+     * Return the WolfCore Building Generator Studio v2 C ABI table (v1.6.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreFloorPlanApi* (WOLFCORE_CALL *floorplan_api)(void);
+
+    /**
+     * Return the WolfCore Transit Route Solvers C ABI table (v1.6.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreTransitApi* (WOLFCORE_CALL *transit_api)(void);
+
+    /**
+     * Return the WolfCore World Meshes & Space Procedural Builders C ABI table (v1.6.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreWorldMeshApi* (WOLFCORE_CALL *worldmesh_api)(void);
 };
 
 /* ============================================================================
@@ -1156,6 +1186,860 @@ typedef struct WolfCoreMapApi
         WolfCoreMapColorVert*      out_verts,
         uint32_t                   vert_cap);
 } WolfCoreMapApi;
+
+/* ============================================================================
+ * Smart Terraforming C ABI (v1.6.0+)
+ *
+ * Proprietary to IntelligentWolf Ltd — zero Linden Lab or Firestorm code.
+ * ========================================================================== */
+
+typedef struct WolfCoreTfPoint
+{
+    int32_t x;
+    int32_t y;
+    float   z;
+} WolfCoreTfPoint;
+
+typedef struct WolfCoreTfRun
+{
+    int32_t x0;
+    int32_t x1;
+    int32_t y0;
+    int32_t y1;
+    float   z;
+} WolfCoreTfRun;
+
+typedef struct WolfCoreTfFlood
+{
+    float west;
+    float south;
+    float east;
+    float north;
+    float height;
+} WolfCoreTfFlood;
+
+typedef struct WolfCoreTfBox
+{
+    int32_t x0;
+    int32_t y0;
+    int32_t x1;
+    int32_t y1;
+} WolfCoreTfBox;
+
+typedef struct WolfCoreTfOval
+{
+    float cx;
+    float cy;
+    float a;
+    float b;
+} WolfCoreTfOval;
+
+typedef struct WolfCoreTfRamp
+{
+    float ax, ay, az;
+    float bx, by, bz;
+    float width;
+    float shoulder;
+} WolfCoreTfRamp;
+
+typedef struct WolfCoreTfGridView
+{
+    int32_t      x0;
+    int32_t      y0;
+    int32_t      w;
+    int32_t      h;
+    const float* data;
+} WolfCoreTfGridView;
+
+typedef struct WolfCoreTfGridOut
+{
+    int32_t x0;
+    int32_t y0;
+    int32_t w;
+    int32_t h;
+    float*  data;
+} WolfCoreTfGridOut;
+
+typedef void (WOLFCORE_CALL *WolfCoreTfGridSink)(
+    int32_t      x0,
+    int32_t      y0,
+    int32_t      w,
+    int32_t      h,
+    const float* data,
+    void*        user);
+
+typedef void (WOLFCORE_CALL *WolfCoreTfBatchSink)(
+    int32_t                x0,
+    int32_t                y0,
+    int32_t                w,
+    int32_t                h,
+    const float*           heights,
+    const WolfCoreTfPoint* pts,
+    uint32_t               pt_count,
+    void*                  user);
+
+typedef struct WolfCoreTerraformApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    int32_t (WOLFCORE_CALL *max_grid_side)(void);
+    float   (WOLFCORE_CALL *fall)(float t);
+    float   (WOLFCORE_CALL *slope_degrees)(float grade_ratio);
+    void    (WOLFCORE_CALL *flood_of)(const WolfCoreTfRun* run, WolfCoreTfFlood* out_flood);
+    void    (WOLFCORE_CALL *apply_flood)(WolfCoreTfGridOut* map, const WolfCoreTfRun* run);
+
+    uint32_t (WOLFCORE_CALL *cave_runs)(
+        const WolfCoreTfPoint* list,
+        uint32_t               count,
+        uint8_t                exact,
+        float                  band,
+        WolfCoreTfRun*         out_runs,
+        uint32_t               out_cap);
+
+    uint32_t (WOLFCORE_CALL *plan_runs)(
+        const WolfCoreTfGridView* target,
+        const WolfCoreTfGridView* current,
+        float                     band,
+        float                     skip,
+        WolfCoreTfRun*            out_runs,
+        uint32_t                  out_cap);
+
+    float (WOLFCORE_CALL *sample_grid)(const WolfCoreTfGridView* g, float fx, float fy);
+    void  (WOLFCORE_CALL *box_of)(float ax, float ay, float bx, float by, WolfCoreTfBox* out_box);
+    float (WOLFCORE_CALL *outside)(const WolfCoreTfBox* b, int32_t x, int32_t y);
+    int32_t (WOLFCORE_CALL *inward)(const WolfCoreTfBox* b, int32_t x, int32_t y);
+    void  (WOLFCORE_CALL *oval_of)(const WolfCoreTfBox* b, WolfCoreTfOval* out_oval);
+    float (WOLFCORE_CALL *oval_rho)(const WolfCoreTfOval* o, int32_t x, int32_t y);
+    float (WOLFCORE_CALL *oval_radial)(const WolfCoreTfOval* o, int32_t x, int32_t y);
+    float (WOLFCORE_CALL *oval_outside)(const WolfCoreTfOval* o, int32_t x, int32_t y);
+    float (WOLFCORE_CALL *oval_inward)(const WolfCoreTfOval* o, int32_t x, int32_t y);
+    float (WOLFCORE_CALL *oval_weight)(const WolfCoreTfOval* o, int32_t x, int32_t y, float soft);
+    float (WOLFCORE_CALL *round_cell)(const WolfCoreTfOval* o, int32_t x, int32_t y, float g, float z, float soft, float edge);
+    uint8_t (WOLFCORE_CALL *area_grid_bounds)(const WolfCoreTfBox* b, int32_t margin, int32_t region_w, int32_t* ox0, int32_t* oy0, int32_t* ow, int32_t* oh);
+
+    void (WOLFCORE_CALL *level)(const WolfCoreTfGridView* ground, const WolfCoreTfBox* box, float height, float edge, int32_t region_w, uint8_t round, float soft, WolfCoreTfGridSink sink, void* user);
+    float (WOLFCORE_CALL *grade)(float ax, float ay, float az, float bx, float by, float bz);
+    uint8_t (WOLFCORE_CALL *ramp_at)(const WolfCoreTfRamp* r, float px, float py, float* out_z, float* out_d);
+    void (WOLFCORE_CALL *ramp)(const WolfCoreTfGridView* ground, const WolfCoreTfRamp* r, int32_t region_w, WolfCoreTfGridSink sink, void* user);
+    float (WOLFCORE_CALL *terraced)(float g, float step, float sharpness);
+    void (WOLFCORE_CALL *terrace)(const WolfCoreTfGridView* ground, const WolfCoreTfBox* box, float step, float sharpness, float edge, int32_t region_w, uint8_t round, float soft, WolfCoreTfGridSink sink, void* user);
+    void (WOLFCORE_CALL *smooth)(const WolfCoreTfGridView* ground, const WolfCoreTfBox* box, int32_t radius, float strength, int32_t region_w, uint8_t round, float soft, WolfCoreTfGridSink sink, void* user);
+
+    uint32_t (WOLFCORE_CALL *route_build)(const float* in_xy, uint32_t in_pairs, float* out_x, float* out_y, float* out_cum, uint32_t out_cap, float* out_len);
+    void (WOLFCORE_CALL *route_nearest)(const float* rx, const float* ry, const float* rcum, uint32_t rcount, float px, float py, float* out_dist, float* out_along);
+    void (WOLFCORE_CALL *route_at)(const float* rx, const float* ry, const float* rcum, uint32_t rcount, float rlen, float s, float* out_x, float* out_y);
+    void (WOLFCORE_CALL *route_bounds)(const float* rx, const float* ry, uint32_t rcount, float reach, WolfCoreTfBox* out_box);
+    uint32_t (WOLFCORE_CALL *ground_profile)(const WolfCoreTfGridView* ground, const float* rx, const float* ry, const float* rcum, uint32_t rcount, float rlen, float* out_z, uint32_t out_cap, uint8_t* out_ok);
+    void (WOLFCORE_CALL *smooth_profile)(const float* in_z, uint32_t count, float len, float sigma_m, float* out_z);
+    void (WOLFCORE_CALL *limit_grade)(float* z, uint32_t count, float len, float max_grade);
+    float (WOLFCORE_CALL *steepest)(const float* z, uint32_t count, float len);
+    void (WOLFCORE_CALL *road_profile)(const float* in_z, uint32_t count, float len, float width, uint8_t follow, float max_grade, float* out_z);
+    void (WOLFCORE_CALL *river_bed)(const float* in_z, uint32_t count, float len, float width, float depth, float sea_bed, float* out_z);
+    void (WOLFCORE_CALL *road)(const WolfCoreTfGridView* ground, const float* rx, const float* ry, const float* rcum, uint32_t rcount, float rlen, const float* prof_z, uint32_t prof_count, float width, float shoulder, int32_t region_w, WolfCoreTfGridSink sink, void* user);
+    void (WOLFCORE_CALL *ramp_route)(const WolfCoreTfGridView* ground, const float* rx, const float* ry, const float* rcum, uint32_t rcount, float rlen, float za, float zb, float width, float shoulder, int32_t region_w, WolfCoreTfGridSink sink, void* user);
+    float (WOLFCORE_CALL *river_across)(float bed, float depth, float half, float banks, float d, float g);
+    void (WOLFCORE_CALL *river)(const WolfCoreTfGridView* ground, const float* rx, const float* ry, const float* rcum, uint32_t rcount, float rlen, const float* bed_z, uint32_t bed_count, float width, float depth, float banks, int32_t region_w, WolfCoreTfGridSink sink, void* user);
+    void (WOLFCORE_CALL *shore_distance)(const WolfCoreTfGridView* ground, float water, float* out_data);
+    void (WOLFCORE_CALL *beach)(const WolfCoreTfGridView* ground, const WolfCoreTfBox* box, float water, float slope, float above, float below, float edge, int32_t region_w, uint8_t round, float soft, WolfCoreTfGridSink sink, void* user);
+
+    uint32_t (WOLFCORE_CALL *cap_make_batches)(const WolfCoreTfPoint* pts, uint32_t pt_count, WolfCoreTfBatchSink sink, void* user);
+    void     (WOLFCORE_CALL *cap_encode_f32_le)(const float* heights, uint32_t count, uint8_t* out_bytes);
+    uint32_t (WOLFCORE_CALL *cap_not_set)(int32_t w, int32_t h, int32_t x0, int32_t y0, const WolfCoreTfPoint* pts, uint32_t pt_count, const uint8_t* cells, uint32_t cells_len, WolfCoreTfPoint* out_pts, uint8_t* out_codes, uint32_t out_cap);
+} WolfCoreTerraformApi;
+
+/* ============================================================================
+ * Roads, Bridges, Tunnels & Elevated Space Roads C ABI (v1.6.0+)
+ *
+ * Proprietary to IntelligentWolf Ltd — zero Linden Lab or Firestorm code.
+ * ========================================================================== */
+
+typedef struct WolfCoreRoadParams
+{
+    int32_t mode;
+    int32_t style;
+    float   width_m;
+    float   max_grade;
+    float   air_altitude_m;
+    float   bridge_water_clear_m;
+    float   bridge_valley_drop_m;
+    float   tunnel_hill_rise_m;
+    float   tunnel_height_m;
+    float   light_spacing_m;
+    float   pier_spacing_m;
+    uint8_t sidewalks;
+    uint8_t street_lights;
+    uint8_t terraform_ground;
+    uint8_t reserved;
+    float   region_size_m;
+} WolfCoreRoadParams;
+
+typedef struct WolfCoreRoadExistingSeg
+{
+    float   ax, ay, az;
+    float   bx, by, bz;
+    float   width_m;
+    int32_t kind;
+} WolfCoreRoadExistingSeg;
+
+typedef struct WolfCoreRoadSample
+{
+    float   px, py, pz;
+    float   ground_z;
+    float   water_z;
+    float   s;
+    float   dx, dy;
+    int32_t kind;
+    uint8_t steep;
+    uint8_t reserved[3];
+} WolfCoreRoadSample;
+
+typedef struct WolfCoreRoadSegment
+{
+    float   ax, ay, az;
+    float   bx, by, bz;
+    float   length_m;
+    float   pad_start_m;
+    float   pad_end_m;
+    float   yaw_rad;
+    float   pitch_rad;
+    float   grade;
+    float   mid_ground_z;
+    int32_t kind;
+    uint8_t steep;
+    uint8_t needs_pier_end;
+    uint8_t floating_pod;
+    uint8_t needs_light;
+    uint8_t tunnel_start_portal;
+    uint8_t tunnel_end_portal;
+    uint8_t needs_cliff_cut;
+    uint8_t reserved;
+    float   pier_bottom_z;
+    float   max_deck_ground_z;
+    float   portal_ext_start_m;
+    float   portal_ext_end_m;
+} WolfCoreRoadSegment;
+
+typedef struct WolfCoreRoadJunction
+{
+    int32_t kind;
+    float   px, py, pz;
+    float   ex, ey, ez;
+    float   cx, cy;
+    float   ndx, ndy;
+    float   cdx, cdy;
+    float   new_w;
+    float   cross_w;
+    float   s_new;
+    float   s_self_b;
+    float   plateau_half_m;
+    float   cross_slope;
+    uint8_t at_start;
+    uint8_t at_end;
+    uint8_t from_self;
+    uint8_t has_bridge;
+} WolfCoreRoadJunction;
+
+typedef struct WolfCoreRoadSubSpan
+{
+    float start_m;
+    float end_m;
+} WolfCoreRoadSubSpan;
+
+typedef struct WolfCoreRoadPlanSummary
+{
+    uint8_t valid;
+    uint8_t reserved[3];
+    float   total_len_m;
+    float   ground_len_m;
+    float   bridge_len_m;
+    float   tunnel_len_m;
+    float   max_grade;
+    int32_t steep_count;
+    int32_t bridge_span_count;
+    int32_t tunnel_span_count;
+    int32_t tee_count;
+    int32_t cross_count;
+    int32_t est_prims;
+    char    error[160];
+} WolfCoreRoadPlanSummary;
+
+typedef struct WolfCoreRoadPrim
+{
+    int32_t shape; /* 0=box, 1=arch, 2=cylinder, 3=disc_sector */
+    float   cx, cy, cz;
+    float   sx, sy, sz;
+    float   qx, qy, qz, qw;
+    uint8_t material;
+    uint8_t shiny;
+    uint8_t fullbright;
+    uint8_t is_light;
+    float   hollow;
+    float   begin_s;
+    float   end_s;
+    float   ratio_x;
+    float   ratio_y;
+    float   cr, cg, cb, ca;
+    int32_t tex_slot; /* 0=white, 1=farm_grass, 2=farm_gravel, 3=farm_wood, 4=farm_stone */
+    float   glow;
+    float   rep_x, rep_y;
+    float   lcr, lcg, lcb, lca;
+    float   light_radius;
+    float   light_intensity;
+    char    name[48];
+} WolfCoreRoadPrim;
+
+typedef struct WolfCoreRoadCutout
+{
+    float cx, cy, cz;
+    float sx, sy, sz;
+    float yaw_deg;
+} WolfCoreRoadCutout;
+
+typedef uint8_t (WOLFCORE_CALL *WolfCoreRoadHeightQueryFn)(float x, float y, float* out_gz, float* out_wz, void* user);
+
+typedef void (WOLFCORE_CALL *WolfCoreRoadPlanSink)(
+    const WolfCoreRoadPlanSummary* summary,
+    const WolfCoreRoadSample*      samples,
+    uint32_t                       sample_count,
+    const WolfCoreRoadSegment*     segs,
+    uint32_t                       seg_count,
+    const WolfCoreRoadJunction*    juncs,
+    uint32_t                       junc_count,
+    void*                          user);
+
+typedef void (WOLFCORE_CALL *WolfCoreRoadPrimSink)(const WolfCoreRoadPrim* prims, uint32_t count, void* user);
+typedef void (WOLFCORE_CALL *WolfCoreRoadCutoutSink)(const WolfCoreRoadCutout* boxes, uint32_t count, void* user);
+typedef void (WOLFCORE_CALL *WolfCoreRoadChunkSink)(const uint32_t* indices, uint32_t count, void* user);
+
+typedef struct WolfCoreRoadsApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    uint8_t (WOLFCORE_CALL *is_deck_name)(const char* name);
+    uint8_t (WOLFCORE_CALL *is_trimmable_detail_name)(const char* name);
+    void    (WOLFCORE_CALL *compute_corner_origin)(const WolfCoreRoadJunction* j, float* out_x, float* out_y);
+
+    uint32_t (WOLFCORE_CALL *resample_spline)(
+        const float* wp_xy,
+        uint32_t     wp_count,
+        float        step_m,
+        float        region_size_m,
+        float*       out_xy,
+        uint32_t     out_cap);
+
+    uint32_t (WOLFCORE_CALL *trim_interval_against_junctions)(
+        float                       total_len_m,
+        float                       sx, float sy,
+        float                       ex, float ey,
+        const WolfCoreRoadJunction* juncs,
+        uint32_t                    junc_count,
+        float                       clearance_m,
+        float                       min_piece_m,
+        float                       prim_half_width_m,
+        WolfCoreRoadSubSpan*        out_spans,
+        uint32_t                    out_cap);
+
+    uint32_t (WOLFCORE_CALL *trim_kerb_outer_edge_against_junctions)(
+        float                       total_len_m,
+        float                       osx, float osy,
+        float                       oex, float oey,
+        float                       csx, float csy,
+        float                       cex, float cey,
+        float                       sw_width_m,
+        const WolfCoreRoadJunction* juncs,
+        uint32_t                    junc_count,
+        uint8_t                     connect_curved_corners,
+        float                       min_piece_m,
+        WolfCoreRoadSubSpan*        out_spans,
+        uint32_t                    out_cap);
+
+    uint32_t (WOLFCORE_CALL *trim_curved_kerb_sector_against_junctions)(
+        float                       begin_s,
+        float                       end_s,
+        float                       r_in,
+        float                       r_out,
+        float                       cx, float cy,
+        float                       bxx, float bxy,
+        float                       byx, float byy,
+        const WolfCoreRoadJunction* juncs,
+        uint32_t                    junc_count,
+        uint8_t                     connect_curved_corners,
+        WolfCoreRoadSubSpan*        out_spans,
+        uint32_t                    out_cap);
+
+    uint8_t (WOLFCORE_CALL *build_plan)(
+        const float*                   waypoints_xy,
+        uint32_t                       wp_count,
+        const WolfCoreRoadParams*      params,
+        WolfCoreRoadHeightQueryFn      query_fn,
+        void*                          query_user,
+        const WolfCoreRoadExistingSeg* existing,
+        uint32_t                       existing_count,
+        WolfCoreRoadPlanSink           sink,
+        void*                          sink_user);
+
+    uint32_t (WOLFCORE_CALL *generate_prims)(
+        const WolfCoreRoadSample*      samples,
+        uint32_t                       sample_count,
+        const WolfCoreRoadSegment*     segs,
+        uint32_t                       seg_count,
+        const WolfCoreRoadJunction*    juncs,
+        uint32_t                       junc_count,
+        const WolfCoreRoadParams*      params,
+        const WolfCoreRoadExistingSeg* existing,
+        uint32_t                       existing_count,
+        WolfCoreRoadPrimSink           sink,
+        void*                          sink_user);
+
+    uint32_t (WOLFCORE_CALL *collect_tunnel_cutouts)(
+        const WolfCoreRoadSegment* segs,
+        uint32_t                   seg_count,
+        float                      width_m,
+        float                      tunnel_h,
+        WolfCoreRoadCutoutSink     sink,
+        void*                      sink_user);
+
+    uint32_t (WOLFCORE_CALL *partition_link_chunks)(
+        const WolfCoreRoadPrim* prims,
+        uint32_t                prim_count,
+        WolfCoreRoadChunkSink   sink,
+        void*                   sink_user);
+} WolfCoreRoadsApi;
+
+/* ============================================================================
+ * Building Generator 2D/3D Floor Plan Studio (Studio v2) C ABI (v1.6.0+)
+ *
+ * Proprietary to IntelligentWolf Ltd — zero Linden Lab or Firestorm code.
+ * ========================================================================== */
+
+typedef struct WolfCoreFpVert
+{
+    float px, py, pz;
+    float nx, ny, nz;
+    float r, g, b, a;
+} WolfCoreFpVert;
+
+typedef struct WolfCoreFpBounds
+{
+    float min_x, min_y, min_z;
+    float max_x, max_y, max_z;
+    float cx, cy, cz;
+    float radius;
+} WolfCoreFpBounds;
+
+typedef struct WolfCoreFpCompSpec
+{
+    float   def_w, def_d;
+    float   min_w, max_w;
+    float   min_d, max_d;
+    float   height_m;
+    uint8_t resizable;
+    uint8_t reserved[3];
+} WolfCoreFpCompSpec;
+
+typedef void (WOLFCORE_CALL *WolfCoreFpMeshSink)(
+    const WolfCoreFpVert*   verts,
+    uint32_t                vert_count,
+    const WolfCoreFpBounds* bounds,
+    void*                   user);
+
+typedef struct WolfCoreFloorPlanApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    uint32_t (WOLFCORE_CALL *template_count)(void);
+    int32_t  (WOLFCORE_CALL *template_title_at)(uint32_t index, char* out_buf, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *template_plan_json)(int32_t index, char* out_buf, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *default_catalogue_json)(char* out_buf, size_t out_cap);
+
+    void     (WOLFCORE_CALL *component_spec)(const char* kind, WolfCoreFpCompSpec* out_spec);
+    void     (WOLFCORE_CALL *component_half_extents)(const char* kind, float* out_hx, float* out_hy, float* out_h);
+    void     (WOLFCORE_CALL *stair_half_extents)(const char* kind, float width_m, float length_m, int32_t zone, float* out_hx, float* out_hy);
+    uint8_t  (WOLFCORE_CALL *obb_overlap_2d)(float cx0, float cy0, float hx0, float hy0, float deg0,
+                                             float cx1, float cy1, float hx1, float hy1, float deg1);
+
+    int32_t  (WOLFCORE_CALL *compile_floor_json)(const char* floor_json, const char* ext_mat, const char* ext_color, char* out_buf, size_t out_cap);
+    uint8_t  (WOLFCORE_CALL *build_3d_mesh_json)(const char* plan_json, uint8_t dollhouse, int32_t active_floor, WolfCoreFpMeshSink sink, void* user);
+    uint8_t  (WOLFCORE_CALL *snap_teleporter_json)(const char* plan_json, int32_t floor_idx, float req_x, float req_y, float* out_x, float* out_y, float* out_yaw_deg);
+    int32_t  (WOLFCORE_CALL *ensure_teleporters_json)(const char* plan_json, char* out_buf, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *check_pose_blocked_json)(const char* req_json, char* out_reason, size_t out_cap);
+    int32_t  (WOLFCORE_CALL *resolve_clear_pose_json)(const char* req_json, char* out_json, size_t out_cap);
+} WolfCoreFloorPlanApi;
+
+/* ============================================================================
+ * Railway Track & Cable Lift Route Solvers C ABI (v1.6.0+)
+ *
+ * Proprietary to IntelligentWolf Ltd — zero Linden Lab or Firestorm code.
+ * ========================================================================== */
+
+typedef struct WolfCoreTrPt2
+{
+    double x;
+    double y;
+} WolfCoreTrPt2;
+
+typedef struct WolfCoreTrSeg3
+{
+    float x0, y0, z0;
+    float x1, y1, z1;
+    float r, g, b, a;
+} WolfCoreTrSeg3;
+
+typedef struct WolfCoreTrLineRef
+{
+    uint32_t pt_offset;
+    uint32_t pt_count;
+    uint8_t  closed;
+    uint8_t  reserved[7];
+} WolfCoreTrLineRef;
+
+typedef struct WolfCoreTrStretch
+{
+    int32_t line_idx;
+    double  a_m;
+    double  b_m;
+} WolfCoreTrStretch;
+
+typedef struct WolfCoreTrGroundBox
+{
+    double  gx0;
+    double  gy0;
+    double  step;
+    int32_t nx;
+    int32_t ny;
+} WolfCoreTrGroundBox;
+
+typedef void (WOLFCORE_CALL *WolfCoreTrSegSink)(const WolfCoreTrSeg3* segs, uint32_t count, void* user);
+
+typedef struct WolfCoreTransitApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    uint8_t (WOLFCORE_CALL *track_on_line)(
+        const WolfCoreTrPt2* all_pts,
+        const WolfCoreTrLineRef* lines,
+        uint32_t line_count,
+        double qx, double qy,
+        double max_dist_m,
+        int32_t* out_line,
+        double* out_x, double* out_y,
+        double* out_chainage);
+
+    uint8_t (WOLFCORE_CALL *track_line_end)(
+        const WolfCoreTrPt2* all_pts,
+        const WolfCoreTrLineRef* lines,
+        uint32_t line_count,
+        double qx, double qy,
+        double max_dist_m,
+        int32_t* out_line,
+        uint8_t* out_at_end,
+        double* out_x, double* out_y);
+
+    int32_t (WOLFCORE_CALL *track_insert_click_near)(
+        const WolfCoreTrPt2* pts,
+        uint32_t pt_count,
+        uint8_t closed,
+        double qx, double qy,
+        double max_dist_m,
+        double min_gap_m);
+
+    double (WOLFCORE_CALL *track_drawn_chainage)(
+        const WolfCoreTrPt2* pts,
+        uint32_t pt_count,
+        uint8_t closed,
+        double qx, double qy);
+
+    uint8_t (WOLFCORE_CALL *track_stretches_overlap)(
+        const WolfCoreTrStretch* a,
+        const WolfCoreTrStretch* b,
+        double min_gap_m);
+
+    uint8_t (WOLFCORE_CALL *track_choose_ground_box)(
+        double min_x, double min_y,
+        double max_x, double max_y,
+        double margin_m,
+        int32_t max_side,
+        WolfCoreTrGroundBox* out_box);
+
+    void (WOLFCORE_CALL *track_encode_ground_u16_le)(
+        const float*   heights,
+        const uint8_t* known,
+        uint32_t       count,
+        float*         out_base,
+        uint8_t*       out_bytes);
+
+    int32_t (WOLFCORE_CALL *lift_insert_click_near)(
+        const float* pts_xy,
+        uint32_t pt_count,
+        float qx, float qy,
+        float max_dist_m,
+        float min_gap_m);
+
+    uint32_t (WOLFCORE_CALL *lift_build_wire_segs)(
+        const float*   cable_xyz,
+        const float*   ground_z,
+        const uint8_t* is_tower,
+        uint32_t       support_count,
+        WolfCoreTrSegSink sink,
+        void*          user);
+} WolfCoreTransitApi;
+
+/* ============================================================================
+ * World Meshes, Water Ribbons, Foliage & Space Procedural Builders C ABI (v1.6.0+)
+ *
+ * Proprietary to IntelligentWolf Ltd — zero Linden Lab or Firestorm code.
+ * ========================================================================== */
+
+typedef struct WolfCoreWmWaterVert
+{
+    float   px, py, pz;
+    float   nx, ny, nz;
+    float   u, v;
+    float   lift4, lift16;
+    uint8_t cr, cg, cb, ca;
+} WolfCoreWmWaterVert;
+
+typedef struct WolfCoreWmWaterDesc
+{
+    float    min_x, min_y, min_z;
+    float    max_x, max_y, max_z;
+    uint32_t vert_count;
+    uint32_t index_count;
+} WolfCoreWmWaterDesc;
+
+typedef float (WOLFCORE_CALL *WolfCoreWmHeightFn)(float x, float y, void* user);
+typedef void  (WOLFCORE_CALL *WolfCoreWmWaterSink)(const WolfCoreWmWaterDesc* desc, const WolfCoreWmWaterVert* verts, const uint16_t* indices, void* user);
+
+typedef struct WolfCoreWmTreeProtoVert
+{
+    float px, py, pz;
+    float nx, ny, nz;
+    float tx, ty, tz, tw;
+    float u, v;
+    float sway, tip;
+} WolfCoreWmTreeProtoVert;
+
+typedef struct WolfCoreWmTreeOutVert
+{
+    float   px, py, pz;
+    float   nx, ny, nz;
+    float   tx, ty, tz, tw;
+    float   u, v;
+    float   s0, s1;
+    uint8_t r, g, b, a;
+} WolfCoreWmTreeOutVert;
+
+typedef struct WolfCoreWmTreeStroke
+{
+    const float* pts_xy;
+    uint32_t     pt_count;
+    float        width_m;
+    float        opacity;
+    float        height_m;
+    int32_t      slot;
+    int32_t      preset;
+    uint8_t      is_water;
+    uint8_t      is_square;
+    uint8_t      reserved[2];
+} WolfCoreWmTreeStroke;
+
+typedef struct WolfCoreWmTreePlacement
+{
+    float   x, y, z;
+    float   h;
+    float   yaw;
+    float   phase;
+    float   shade;
+    int32_t proto_id;
+} WolfCoreWmTreePlacement;
+
+typedef uint8_t (WOLFCORE_CALL *WolfCoreWmTerrainSampleFn)(float x, float y, float* out_z, float out_n[3], uint8_t* out_dry, void* user);
+typedef void (WOLFCORE_CALL *WolfCoreWmTreePlacementSink)(const WolfCoreWmTreePlacement* items, uint32_t count, uint8_t incomplete, void* user);
+
+typedef struct WolfCoreWmGrassProtoVert
+{
+    float px, py, pz;
+    float nx, ny, nz;
+    float tx, ty, tz, tw;
+    float u, v;
+} WolfCoreWmGrassProtoVert;
+
+typedef struct WolfCoreWmGrassStroke
+{
+    const float* pts_xy;
+    uint32_t     pt_count;
+    float        width_m;
+    float        opacity;
+    float        height_m;
+    float        density;
+    int32_t      slot;
+    int32_t      preset;
+    uint8_t      is_square;
+    uint8_t      reserved[3];
+} WolfCoreWmGrassStroke;
+
+typedef struct WolfCoreWmGrassPlacement
+{
+    float   px, py, pz;
+    float   nx, ny, nz;
+    float   yaw;
+    float   xy_scale;
+    float   draw_h;
+    float   phase;
+    float   base_rgb[3];
+    float   tip_rgb[3];
+    float   c_jitter;
+    float   sway_scale;
+    uint8_t gloss;
+    uint8_t is_flower;
+    int16_t group_id;
+    int32_t variant_lo;
+    int32_t variant_hi;
+    float   proto_u;
+} WolfCoreWmGrassPlacement;
+
+typedef void (WOLFCORE_CALL *WolfCoreWmGrassPlacementSink)(const WolfCoreWmGrassPlacement* items, uint32_t count, void* user);
+typedef void (WOLFCORE_CALL *WolfCoreWmGrassTurfSink)(const WolfCoreWmTreeOutVert* verts, uint32_t vert_count, const uint16_t* indices, uint32_t idx_count, void* user);
+
+typedef struct WolfCoreWmPlanet
+{
+    uint32_t seed;
+    float    dir[3];
+    float    radius_rad;
+    uint8_t  is_gas;
+    uint8_t  has_rings;
+    uint8_t  reserved[2];
+    float    hue;
+    float    nebula_hue;
+} WolfCoreWmPlanet;
+
+typedef struct WolfCoreWmRockVert
+{
+    float   px, py, pz;
+    float   nx, ny, nz;
+    float   u, v;
+    uint8_t r, g, b, a;
+} WolfCoreWmRockVert;
+
+typedef struct WolfCoreWmSkyPoint
+{
+    float d[3];
+    float size;
+    float c[3];
+    float a;
+} WolfCoreWmSkyPoint;
+
+typedef struct WolfCoreWmSkyView
+{
+    double yaw;
+    double pitch;
+    double lens;
+    float  star_gain;
+    float  cloud_gain;
+    float  exposure;
+} WolfCoreWmSkyView;
+
+typedef struct WolfCoreWorldMeshApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    uint32_t (WOLFCORE_CALL *water_simplify_stroke)(
+        const float* in_xy,
+        const float* in_z,
+        uint32_t     in_count,
+        float        tol,
+        float*       out_xy,
+        float*       out_z,
+        uint32_t     out_cap);
+
+    float (WOLFCORE_CALL *water_build_meshes)(
+        const float*            pts_xy,
+        const float*            pts_z,
+        uint32_t                pt_count,
+        float                   width_m,
+        float                   z_bias,
+        float                   meters_per_grid,
+        WolfCoreWmHeightFn      height_fn,
+        void*                   height_user,
+        WolfCoreWmWaterSink     sink,
+        void*                   sink_user);
+
+    void (WOLFCORE_CALL *tree_scatter_chunk)(
+        float                       rx0, float ry0,
+        float                       chunk_m,
+        float                       region_size_m,
+        float                       water_h,
+        float                       z_base,
+        const WolfCoreWmTreeStroke* strokes,
+        uint32_t                    stroke_count,
+        const int32_t*              preset_protos, /* 13*3 or N*3 table */
+        uint32_t                    preset_count,
+        uint32_t                    proto_count,
+        WolfCoreWmTerrainSampleFn   sample_fn,
+        void*                       sample_user,
+        WolfCoreWmTreePlacementSink sink,
+        void*                       sink_user);
+
+    void (WOLFCORE_CALL *tree_transform_submesh)(
+        const WolfCoreWmTreeProtoVert* proto_verts,
+        uint32_t                       proto_vert_count,
+        const WolfCoreWmTreePlacement* placement,
+        uint8_t                        is_leaf,
+        WolfCoreWmTreeOutVert*         out_verts,
+        float*                         io_zmin,
+        float*                         io_zmax);
+
+    void (WOLFCORE_CALL *grass_build_turf_chunk)(
+        float                        rx0, float ry0,
+        float                        chunk_m,
+        float                        region_size_m,
+        float                        water_h,
+        float                        z_base,
+        const WolfCoreWmGrassStroke* strokes,
+        uint32_t                     stroke_count,
+        WolfCoreWmTerrainSampleFn    sample_fn,
+        void*                        sample_user,
+        WolfCoreWmGrassTurfSink      sink,
+        void*                        sink_user,
+        uint8_t*                     out_incomplete);
+
+    void (WOLFCORE_CALL *grass_scatter_chunk)(
+        float                        rx0, float ry0,
+        float                        chunk_m,
+        float                        region_size_m,
+        float                        water_h,
+        float                        z_base,
+        const WolfCoreWmGrassStroke* strokes,
+        uint32_t                     stroke_count,
+        WolfCoreWmTerrainSampleFn    sample_fn,
+        void*                        sample_user,
+        WolfCoreWmGrassPlacementSink sink,
+        void*                        sink_user,
+        uint8_t*                     out_incomplete);
+
+    void (WOLFCORE_CALL *grass_transform_proto)(
+        const WolfCoreWmGrassProtoVert* proto_verts,
+        uint32_t                        proto_vert_count,
+        const WolfCoreWmGrassPlacement* placement,
+        WolfCoreWmTreeOutVert*          out_verts);
+
+    void     (WOLFCORE_CALL *starbase_turn)(int32_t rot, const int32_t in_v[3], int32_t out_v[3]);
+    void     (WOLFCORE_CALL *starbase_front)(int32_t rot, int32_t out_v[3]);
+    uint32_t (WOLFCORE_CALL *starbase_footprint)(const int32_t size[3], const int32_t at[3], int32_t rot, int32_t* out_xyz, uint32_t out_cap);
+
+    void     (WOLFCORE_CALL *starfold_planet_of)(uint32_t seed, WolfCoreWmPlanet* out_planet);
+    void     (WOLFCORE_CALL *starfold_rock_tex_rgba)(int32_t ore, uint8_t dim, int32_t size, uint8_t* out_rgba);
+    uint32_t (WOLFCORE_CALL *starfold_rock_mesh)(int32_t variant, uint8_t close_lod, WolfCoreWmRockVert* out_verts, uint32_t out_cap);
+
+    void (WOLFCORE_CALL *spacesky_paint_rgb)(int32_t width, int32_t height, float scale, const WolfCoreWmSkyView* view, uint8_t* out_rgb, int32_t out_w, int32_t out_h);
+    void (WOLFCORE_CALL *spacesky_paint_sphere_rgb)(int32_t width, uint8_t* out_rgb);
+    uint32_t (WOLFCORE_CALL *spacesky_copy_points)(uint8_t dust_layer, WolfCoreWmSkyPoint* out_pts, uint32_t out_cap);
+} WolfCoreWorldMeshApi;
 
 typedef const WolfCoreApi* (WOLFCORE_CALL *PFN_wolfcore_get_api)(uint32_t requested_abi_version);
 

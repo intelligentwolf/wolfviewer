@@ -32,6 +32,7 @@
 #include "llrender.h"
 #include "llsdjson.h"
 #include "lluictrlfactory.h"
+#include "vk/wolfcoreloader.h"
 
 namespace
 {
@@ -50,8 +51,106 @@ namespace
 
     F32 clampf(F32 v, F32 lo, F32 hi) { return llmax(lo, llmin(hi, v)); }
     F32 r2(F32 v) { return std::round(v * 100.f) / 100.f; }
-    S32 cm(F32 v) { return (S32)std::lround(v * 100.f); }
     F32 q05(F32 v) { return std::round(v * 20.f) / 20.f; }
+
+    // Studio WolfCore C-ABI bridge helpers
+    std::map<std::string, std::string>& fpCompTitleCache()
+    {
+        static std::map<std::string, std::string> cache;
+        return cache;
+    }
+
+    template <typename CallFn>
+    bool fpQueryString(CallFn&& fn, std::string& out)
+    {
+        out.clear();
+        std::string buf(4096, '\0');
+        int32_t needed = fn(buf.data(), buf.size());
+        if (needed < 0) return false;
+        if (static_cast<size_t>(needed) >= buf.size())
+        {
+            buf.assign(static_cast<size_t>(needed) + 1, '\0');
+            needed = fn(buf.data(), buf.size());
+            if (needed < 0) return false;
+        }
+        buf.resize(static_cast<size_t>(needed));
+        out = std::move(buf);
+        return true;
+    }
+
+    LLSD fpJsonToLLSD(const std::string& text)
+    {
+        boost::system::error_code ec;
+        boost::json::value jv = boost::json::parse(text, ec);
+        if (ec) return LLSD();
+        return LlsdFromJson(jv);
+    }
+
+    LLSD fpRoomToLLSD(const WolfFloorPlanCanvas::RoomBlock& r)
+    {
+        LLSD rm = LLSD::emptyMap();
+        rm["id"] = r.id; rm["kind"] = r.kind; rm["label"] = r.label;
+        rm["x0"] = r.x0; rm["y0"] = r.y0; rm["x1"] = r.x1; rm["y1"] = r.y1;
+        rm["mergeGroup"] = r.mergeGroup;
+        rm["floorMat"] = r.floorMat; rm["floorColor"] = r.floorColor;
+        rm["wallMat"] = r.wallMat; rm["wallColor"] = r.wallColor;
+        rm["ceilingMat"] = r.ceilingMat; rm["ceilingColor"] = r.ceilingColor;
+        rm["railing"] = r.railing;
+        return rm;
+    }
+
+    LLSD fpFloorToLLSD(const WolfFloorPlanCanvas::StudioFloor& f)
+    {
+        LLSD fm = LLSD::emptyMap();
+        fm["level"] = f.level;
+        fm["heightM"] = f.heightM;
+        fm["slabThicknessM"] = f.slabThicknessM;
+        LLSD rms = LLSD::emptyArray();
+        for (const auto& r : f.rooms) rms.append(fpRoomToLLSD(r));
+        fm["rooms"] = rms;
+        LLSD ops = LLSD::emptyArray();
+        for (const auto& o : f.openings)
+        {
+            LLSD om = LLSD::emptyMap();
+            om["id"] = o.id; om["kind"] = o.kind; om["x"] = o.x; om["y"] = o.y;
+            om["widthM"] = o.widthM; om["heightM"] = o.heightM; om["sillM"] = o.sillM;
+            om["swing"] = o.swing; om["mat"] = o.mat; om["color"] = o.color;
+            ops.append(om);
+        }
+        fm["openings"] = ops;
+        LLSD sts = LLSD::emptyArray();
+        for (const auto& st : f.stairs)
+        {
+            LLSD sm = LLSD::emptyMap();
+            sm["id"] = st.id; sm["kind"] = st.kind; sm["x"] = st.x; sm["y"] = st.y;
+            sm["yawDeg"] = st.yawDeg; sm["widthM"] = st.widthM; sm["lengthM"] = st.lengthM;
+            sm["mat"] = st.mat; sm["color"] = st.color;
+            sts.append(sm);
+        }
+        fm["stairs"] = sts;
+        LLSD cs = LLSD::emptyArray();
+        for (const auto& c : f.components)
+        {
+            F32 hx = 0.f, hy = 0.f, ch = 0.f;
+            WolfFloorPlanCanvas::componentInstanceHalfExtents(c, hx, hy, ch);
+            LLSD cm = LLSD::emptyMap();
+            cm["id"] = c.id; cm["kind"] = c.kind; cm["x"] = c.x; cm["y"] = c.y;
+            cm["yawDeg"] = c.yawDeg; cm["widthM"] = r2(hx * 2.f); cm["depthM"] = r2(hy * 2.f);
+            cm["mat"] = c.mat; cm["color"] = c.color;
+            cs.append(cm);
+        }
+        fm["components"] = cs;
+        LLSD dvs = LLSD::emptyArray();
+        for (const auto& d : f.dividers)
+        {
+            LLSD dm = LLSD::emptyMap();
+            dm["id"] = d.id; dm["x0"] = d.x0; dm["y0"] = d.y0; dm["x1"] = d.x1; dm["y1"] = d.y1;
+            dm["thicknessM"] = d.thicknessM; dm["mat"] = d.mat; dm["color"] = d.color;
+            dvs.append(dm);
+        }
+        fm["dividers"] = dvs;
+        return fm;
+    }
 
     std::string strOr(const LLSD& v, const std::string& fb)
     {
@@ -333,17 +432,6 @@ namespace
         return out;
     }
 
-    bool pointInRoomBlocks(F32 px, F32 py, const std::vector<WolfFloorPlanCanvas::RoomBlock>& blocks, F32 tol = 0.05f)
-    {
-        for (const auto& r : blocks)
-        {
-            const F32 x0 = llmin(r.x0, r.x1) - tol, x1 = llmax(r.x0, r.x1) + tol;
-            const F32 y0 = llmin(r.y0, r.y1) - tol, y1 = llmax(r.y0, r.y1) + tol;
-            if (px >= x0 && px <= x1 && py >= y0 && py <= y1) return true;
-        }
-        return false;
-    }
-
     void drawDashedCircle(F32 cx, F32 cy, F32 r, F32 thickPx, const LLColor4& col, S32 segs = 32)
     {
         for (S32 i = 0; i < segs; i += 2)
@@ -427,142 +515,117 @@ WolfFloorPlanCanvas::WolfFloorPlanCanvas(const Params& p)
 
 void WolfFloorPlanCanvas::initDefaultCatalogue()
 {
-    mWallMats = {
-        { "render", "Painted Plaster / Render", "#ebe5d8" },
-        { "brick_red", "Red Brick", "#c97a63" },
-        { "brick_yellow", "Yellow Brick", "#d6be86" },
-        { "brick_brown", "Brown Brick", "#9e7c64" },
-        { "stone_ashlar", "Cut Ashlar Stone", "#cfc8b9" },
-        { "stone_grey", "Grey Stone", "#a8abb0" },
-        { "stone_rubble", "Fieldstone / Rubble", "#9c9488" },
-        { "clapboard", "Painted Clapboard", "#dfe4e8" },
-        { "timber_boards", "Timber Boards", "#9e7854" },
-        { "half_timber", "Half-Timber Infill", "#e8e0cf" },
-        { "adobe", "Adobe Stucco", "#d8c0a0" },
-        { "concrete", "Architectural Concrete", "#b8bcbf" },
-        { "plaster_in", "Interior Plaster", "#efeae0" },
-        { "metal_brushed", "Brushed Metal", "#b8bec4" },
-        { "wood_light", "Light Wood Panelling", "#c9a579" },
-        { "wood_dark", "Dark Wood Panelling", "#6e5038" },
-        { "coral_stone", "Warm Limestone", "#dcd1be" },
-        { "flint", "Knapped Flint", "#8b8c88" },
-        { "log", "Timber Log", "#8f6742" },
-        { "corrugated_iron", "Corrugated Steel", "#878d94" },
-        { "zinc", "Titanium / Hull Plating", "#8a949e" },
-        { "copper", "Patina Copper", "#6fa193" },
-        { "lead", "Dark Industrial Metal", "#626770" },
-        { "stone_panel", "Architectural Stone Panel", "#cfc9be" },
-        { "stone_rusticated", "Rusticated Civic Stone", "#c4bba8" },
-        { "glass_curtain", "Curtain-Wall Glass", "#7fa4be" }
+    mWallMats.clear();
+    mFloorMats.clear();
+    mRoofMats.clear();
+    mTrimMats.clear();
+    mOpeningSpecs.clear();
+    mStairSpecs.clear();
+    mRoofStyles.clear();
+    mComponentTypes.clear();
+    mRailingStyles.clear();
+    mThemes.clear();
+
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->default_catalogue_json)
+    {
+        rebuildPaletteCards();
+        return;
+    }
+    std::string catJson;
+    if (!fpQueryString([&](char* buf, size_t cap) { return fp->default_catalogue_json(buf, cap); }, catJson))
+    {
+        rebuildPaletteCards();
+        return;
+    }
+    const LLSD cat = fpJsonToLLSD(catJson);
+    if (!cat.isMap())
+    {
+        rebuildPaletteCards();
+        return;
+    }
+    auto readMats = [](const LLSD& arr, std::vector<MatItem>& dst) {
+        if (!arr.isArray()) return;
+        for (const LLSD& m : llsd::inArray(arr))
+        {
+            if (m.isMap() && !m["id"].asString().empty())
+            {
+                dst.push_back({ m["id"].asString(), strOr(m["title"], m["id"].asString()), strOr(m["default_color"], "#ebe5d8") });
+            }
+        }
     };
-    mFloorMats = {
-        { "floorboards", "Wood Floorboards", "#b58b60" },
-        { "flagstones", "Stone Flagstones", "#a8a49c" },
-        { "concrete", "Polished Concrete", "#bcbec0" },
-        { "render", "Tinted Terrazzo / Tile", "#e2ded5" },
-        { "stone_ashlar", "Smooth Limestone", "#cfc7b8" },
-        { "wood_light", "Pale Timber Deck", "#c9a87c" },
-        { "wood_dark", "Dark Oak Deck", "#75553b" },
-        { "plaster_in", "Bright Interior Ceiling", "#f4f1ea" },
-        { "metal_brushed", "Brushed Steel Deckplate", "#9aa2ab" },
-        { "zinc", "Station Deck Grating", "#7c858f" },
-        { "wood_chestnut", "Auditorium Parquet", "#8d5b3c" }
-    };
-    mRoofMats = {
-        { "slate", "Slate Shingles", "#5d6873" },
-        { "clay_tile", "Terracotta Clay Tile", "#b86446" },
-        { "pantile", "Curved Pantile", "#c26c48" },
-        { "wood_shingle", "Cedar Wood Shingles", "#8c6d50" },
-        { "stone_slate", "Heavy Stone Slate", "#7a7d80" },
-        { "thatch", "Traditional Thatch", "#b59d6b" },
-        { "zinc", "Standing-Seam Zinc", "#8a949e" },
-        { "copper", "Patina Copper", "#6fa193" },
-        { "corrugated_iron", "Corrugated Metal", "#878d94" },
-        { "lead", "Flat Lead Seam", "#7d828a" },
-        { "felt", "Flat Bitumen / Membrane", "#55585c" }
-    };
-    mTrimMats = {
-        { "paint", "Painted Wood Trim", "#ece9e2" },
-        { "oak_frame", "Oak Timber Frame", "#7d5939" },
-        { "wood_dark", "Dark Wood", "#543d2a" },
-        { "wood_light", "Light Wood", "#c6a278" },
-        { "dressed_stone", "Dressed Stone", "#d4cec2" },
-        { "iron", "Wrought Iron", "#3d4045" },
-        { "metal_brushed", "Brushed Aluminium", "#bcc2c9" },
-        { "door_panelled", "Panelled Door Wood", "#6e4e35" },
-        { "door_plank", "Rustic Plank Door", "#7c5838" },
-        { "door_glazed", "Glazed Panel Door", "#6e4e35" }
-    };
-    mOpeningSpecs = {
-        { "single_door", "Single Door", "door", 1.1f, 2.4f, 0.0f },
-        { "double_door", "Double Door", "door", 1.8f, 2.5f, 0.0f },
-        { "french_door", "French Doors", "door", 1.6f, 2.4f, 0.0f },
-        { "grand_door", "Grand Entrance Door", "door", 2.1f, 2.8f, 0.0f },
-        { "shopfront_door", "Shopfront Door", "door", 2.8f, 2.8f, 0.0f },
-        { "industrial_door", "Industrial Steel Door", "door", 1.3f, 2.4f, 0.0f },
-        { "castle_door", "Castle Timber Door", "door", 1.8f, 2.6f, 0.0f },
-        { "portcullis_gate", "Portcullis Gatehouse", "door", 3.0f, 3.4f, 0.0f },
-        { "sliding_glass_door", "Sliding Glass Door", "door", 2.4f, 2.5f, 0.0f },
-        { "archway", "Open Archway", "door", 1.5f, 2.5f, 0.0f },
-        { "garage_door", "Garage Door", "door", 3.0f, 2.6f, 0.0f },
-        { "roller_shutter", "Roller Shutter", "door", 4.2f, 3.6f, 0.0f },
-        { "hangar_door", "Hangar Blast Door", "door", 6.0f, 4.4f, 0.0f },
-        { "stage_arch", "Stage Proscenium", "door", 7.0f, 4.6f, 0.0f },
-        { "casement_window", "Casement Window", "window", 1.2f, 1.4f, 0.95f },
-        { "sash_window", "Double-Hung Sash", "window", 1.2f, 1.7f, 0.85f },
-        { "picture_window", "Picture Window", "window", 2.2f, 1.6f, 0.85f },
-        { "french_window", "French Window", "window", 1.6f, 2.2f, 0.15f },
-        { "bay_window", "Bay Window", "window", 2.2f, 1.6f, 0.85f },
-        { "arch_window", "Arched Window", "window", 1.4f, 1.8f, 0.85f },
-        { "gothic_window", "Gothic Lancet Window", "window", 1.3f, 2.2f, 0.85f },
-        { "leaded_window", "Leaded Diamond Window", "window", 1.5f, 1.5f, 0.90f },
-        { "shutter_window", "Shuttered Window", "window", 1.2f, 1.5f, 0.90f },
-        { "round_window", "Round Rose Window", "window", 1.4f, 1.4f, 1.20f },
-        { "arrow_slit", "Castle Arrow Slit", "window", 0.65f, 1.7f, 1.05f },
-        { "loft_window", "Industrial Loft Window", "window", 2.1f, 1.7f, 0.85f },
-        { "curtain_wall", "Curtain-Wall Glazing", "window", 4.8f, 2.8f, 0.15f },
-        { "viewport_window", "Orbital Viewport", "window", 2.6f, 1.6f, 1.0f }
-    };
-    mStairSpecs = {
-        { "straight_stair", "Straight Stairs", 1.30f, 5.0f },
-        { "l_stair", "L-Turn Stairs", 1.35f, 4.0f },
-        { "u_stair", "U-Turn Stairs", 2.50f, 3.6f },
-        { "spiral_stair", "Spiral Stairs", 1.35f, 2.8f }
-    };
-    mRoofStyles = {
-        { "gable", "Gable" }, { "hip", "Hip" }, { "flat_parapet", "Flat Parapet" },
-        { "mansard", "Mansard" }, { "shed", "Shed / Lean-to" }, { "gambrel", "Gambrel" },
-        { "pagoda", "Swept Pagoda" }, { "dome", "Dome" },
-        { "sawtooth", "Industrial Sawtooth" }, { "barrel_vault", "Barrel Vault" },
-        { "space_hull", "Orbital Hull Deck" }, { "crenellated", "Castle Battlements" }
-    };
-    mComponentTypes = {
-        { "fireplace", "Fireplace" }, { "column", "Column" },
-        { "ceiling_light", "Ceiling Light" }, { "exterior_lantern", "Exterior Lantern" },
-        { "stage_platform", "Stage Platform" }, { "seating_tier", "Auditorium Seating" },
-        { "desk_cluster", "Office Desk Pod" }, { "meeting_table", "Boardroom Table" },
-        { "machinery_unit", "Factory Machinery" }, { "storage_rack", "Cargo Rack" },
-        { "console_bank", "Command Console" }, { "reactor_core", "Power Core" },
-        { "feature_wall", "Sculpted Wall Panel" }, { "lounge_set", "Sofa & Lounge Set" },
-        { "dining_set", "Dining Table & Chairs" }, { "cabinet_shelf", "Cabinet & Bookcase" },
-        { "round_turret", "Round Battlement Turret" }, { "spire_turret", "Conical Spire Turret" },
-        { "fort_curtain", "Fortified Curtain Wall" },
-        { "floor_teleporter", "Teleporter Switch" }
-    };
-    mRailingStyles = { "wood", "iron", "glass", "stone", "none" };
-    mThemes = {
-        { "cottage", "Stone Cottage", "stone_rubble", "#cfc6b6", "gable", "clay_tile", "#b86446", "oak_frame", "#7d5939", "floorboards", "#b88e60" },
-        { "brick", "Red Brick Home", "brick_red", "#c97a63", "hip", "slate", "#5d6873", "paint", "#ece9e2", "floorboards", "#b48a5c" },
-        { "modern", "Modern Glass Villa", "concrete", "#dcdad4", "flat_parapet", "felt", "#55585c", "metal_brushed", "#454a52", "stone_ashlar", "#d8d2c6" },
-        { "cabin", "Timber Log Cabin", "log", "#8f6742", "gable", "wood_shingle", "#7a5c42", "wood_dark", "#543d2a", "wood_dark", "#7d5b3e" },
-        { "townhouse", "Townhouse", "brick_brown", "#9a745d", "mansard", "slate", "#58626e", "dressed_stone", "#d4cec2", "flagstones", "#a8a49c" },
-        { "med", "Mediterranean Villa", "adobe", "#ead9be", "hip", "pantile", "#c46c44", "paint", "#f2eee6", "render", "#dfd2be" },
-        { "theatre", "Grand Theatre", "stone_rusticated", "#c4bba8", "barrel_vault", "copper", "#6fa193", "dressed_stone", "#d4cec2", "wood_chestnut", "#7b4338" },
-        { "office", "Corporate Glass Office", "glass_curtain", "#7fa4be", "flat_parapet", "felt", "#55585c", "metal_brushed", "#454a52", "concrete", "#c6c9ce" },
-        { "factory", "Industrial Factory", "corrugated_iron", "#7d858e", "sawtooth", "corrugated_iron", "#747c85", "iron", "#3d4045", "concrete", "#9fa3a8" },
-        { "station", "Orbital Space Station", "zinc", "#7d8894", "space_hull", "zinc", "#6c7682", "metal_brushed", "#8e9aa6", "zinc", "#6f7a86" },
-        { "castle", "Medieval Castle", "stone_grey", "#9d9a93", "crenellated", "stone_slate", "#6d7178", "dressed_stone", "#c8c1b4", "flagstones", "#9c968c" }
-    };
+    readMats(cat["wall_materials"], mWallMats);
+    readMats(cat["floor_materials"], mFloorMats);
+    readMats(cat["roof_materials"], mRoofMats);
+    readMats(cat["trim_materials"], mTrimMats);
+    if (cat["opening_types"].isArray())
+    {
+        for (const LLSD& o : llsd::inArray(cat["opening_types"]))
+        {
+            if (!o.isMap() || o["id"].asString().empty()) continue;
+            mOpeningSpecs.push_back({ o["id"].asString(), strOr(o["title"], o["id"].asString()),
+                                      strOr(o["category"], "door"), realOr(o["width_m"], 1.1f),
+                                      realOr(o["height_m"], 2.4f), realOr(o["sill_m"], 0.0f) });
+        }
+    }
+    if (cat["stair_types"].isArray())
+    {
+        for (const LLSD& s : llsd::inArray(cat["stair_types"]))
+        {
+            if (!s.isMap() || s["id"].asString().empty()) continue;
+            mStairSpecs.push_back({ s["id"].asString(), strOr(s["title"], s["id"].asString()),
+                                    realOr(s["width_m"], 1.25f), realOr(s["length_m"], 4.5f) });
+        }
+    }
+    if (cat["roof_styles"].isArray())
+    {
+        for (const LLSD& r : llsd::inArray(cat["roof_styles"]))
+        {
+            if (r.isMap() && !r["id"].asString().empty())
+                mRoofStyles.emplace_back(r["id"].asString(), strOr(r["title"], r["id"].asString()));
+        }
+    }
+    if (cat["component_types"].isArray())
+    {
+        auto& titles = fpCompTitleCache();
+        for (const LLSD& c : llsd::inArray(cat["component_types"]))
+        {
+            if (c.isMap() && !c["id"].asString().empty())
+            {
+                const std::string id = c["id"].asString();
+                const std::string title = strOr(c["title"], id);
+                mComponentTypes.emplace_back(id, title);
+                titles[id] = title;
+            }
+        }
+    }
+    if (cat["railing_styles"].isArray())
+    {
+        for (const LLSD& r : llsd::inArray(cat["railing_styles"]))
+        {
+            if (!r.asString().empty()) mRailingStyles.push_back(r.asString());
+        }
+    }
+    if (cat["themes"].isArray())
+    {
+        for (const LLSD& t : llsd::inArray(cat["themes"]))
+        {
+            if (!t.isMap() || t["id"].asString().empty()) continue;
+            mThemes.push_back({
+                t["id"].asString(),
+                strOr(t["title"], t["id"].asString()),
+                strOr(t["ext_mat"], "render"),
+                strOr(t["ext_color"], "#ebe5d8"),
+                strOr(t["roof_style"], "gable"),
+                strOr(t["roof_mat"], "slate"),
+                strOr(t["roof_color"], "#5d6873"),
+                strOr(t["trim_mat"], "paint"),
+                strOr(t["trim_color"], "#ece9e2"),
+                strOr(t["floor_mat"], "floorboards"),
+                strOr(t["floor_color"], "#b88e60")
+            });
+        }
+    }
     rebuildPaletteCards();
 }
 
@@ -752,447 +815,53 @@ void WolfFloorPlanCanvas::setCatalogue(const LLSD& cat)
 
 std::vector<std::string> WolfFloorPlanCanvas::templateTitles() const
 {
-    return {
-        "Cozy Cottage",
-        "Two-Storey Family House",
-        "Modern Courtyard Villa",
-        "Townhouse Shop & Flat",
-        "Grand Playhouse Theatre",
-        "Glass Curtain-Wall Office",
-        "Industrial Factory & Warehouse",
-        "Orbital Space Station Hub",
-        "Medieval Castle Keep"
-    };
+    std::vector<std::string> titles;
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->template_count || !fp->template_title_at) return titles;
+    const uint32_t cnt = fp->template_count();
+    titles.reserve(cnt);
+    for (uint32_t i = 0; i < cnt; ++i)
+    {
+        std::string t;
+        if (fpQueryString([&](char* buf, size_t cap) { return fp->template_title_at(i, buf, cap); }, t))
+        {
+            titles.push_back(std::move(t));
+        }
+    }
+    return titles;
 }
 
-void WolfFloorPlanCanvas::loadStarterCottage()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Cozy Cottage";
-    mPlan.extMat = "stone_rubble";
-    mPlan.extColor = "#cfc6b6";
-    mPlan.roof = { "gable", 32.0f, 0.55f, "clay_tile", "#b86446", "oak_frame", "#7d5939" };
-    StudioFloor f;
-    f.level = 0; f.heightM = 4.2f; f.slabThicknessM = 0.28f;
-    f.rooms = {
-        { "b0", "room", "Living Room", -6.0f, -4.5f, 1.5f, 4.5f, "", "floorboards", "#b88e60", "plaster_in", "#f2ece0", "plaster_in", "#f4f0e8", "wood" },
-        { "b1", "room", "Kitchen",      1.5f, -4.5f, 6.0f, 4.5f, "", "flagstones",  "#b0aba0", "plaster_in", "#f4f1ea", "plaster_in", "#f4f0e8", "wood" },
-        { "b2", "deck", "Front Porch", -5.0f, -7.0f, 5.0f, -4.5f, "", "wood_light", "#c9a67a", "plaster_in", "#f2ece0", "plaster_in", "#f4f0e8", "wood" }
-    };
-    f.openings = {
-        { "o0", "single_door", -1.95f, -4.5f, 1.1f, 2.4f, 0.0f, "in_left", "door_plank", "#7c5838" },
-        { "o1", "casement_window", -4.35f, -4.5f, 1.2f, 1.4f, 0.95f, "in_left", "paint", "#f0ece4" },
-        { "o2", "casement_window", 3.75f, -4.5f, 1.2f, 1.4f, 0.95f, "in_left", "paint", "#f0ece4" },
-        { "o3", "bay_window", -2.25f, 4.5f, 2.2f, 1.6f, 0.85f, "in_left", "paint", "#f0ece4" },
-        { "o4", "archway", 1.5f, 0.0f, 1.6f, 2.5f, 0.0f, "in_left", "oak_frame", "#7d5939" }
-    };
-    f.components = {
-        { "c0", "fireplace", -5.45f, 0.0f, 0.f, 0.f, 0.f, "stone_rubble", "#9e9688" },
-        { "c1", "ceiling_light", -2.25f, 0.0f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c2", "ceiling_light", 3.75f, 0.0f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c3", "exterior_lantern", -0.8f, -4.85f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c4", "lounge_set", -2.25f, 1.8f, 90.f, 0.f, 0.f, "wood_dark", "#8c4c3c" },
-        { "c5", "dining_set", 4.25f, 1.7f, 0.f, 0.f, 0.f, "wood_dark", "#7a5234" }
-    };
-    mPlan.floors.push_back(std::move(f));
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterFamily()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Two-Storey Family House";
-    mPlan.extMat = "brick_red";
-    mPlan.extColor = "#c97a63";
-    mPlan.roof = { "hip", 28.0f, 0.6f, "slate", "#5d6873", "paint", "#ece9e2" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 4.0f; f0.slabThicknessM = 0.28f;
-    f0.rooms = {
-        { "b0", "room", "Living Hall",     -7.5f, -5.5f, 0.0f, 5.5f, "", "floorboards", "#b48a5c", "plaster_in", "#f0ece4", "plaster_in", "#f4f1ea", "wood" },
-        { "b1", "room", "Garage & Utility", 0.0f, -5.5f, 7.5f, 5.5f, "", "concrete",    "#b6b9bd", "plaster_in", "#f0ece4", "plaster_in", "#f4f1ea", "wood" },
-        { "b2", "deck", "Front Porch",     -6.0f, -8.0f, -0.5f, -5.5f, "", "wood_light", "#c4a176", "plaster_in", "#f0ece4", "plaster_in", "#f4f1ea", "wood" }
-    };
-    f0.openings = {
-        { "o0", "double_door", -3.6f, -5.5f, 1.8f, 2.5f, 0.0f, "in_left", "door_panelled", "#543c2c" },
-        { "o1", "garage_door", 3.9f, -5.5f, 3.2f, 2.6f, 0.0f, "in_left", "paint", "#e2dfd7" },
-        { "o2", "sliding_glass_door", -3.75f, 5.5f, 2.4f, 2.5f, 0.0f, "in_left", "paint", "#ece9e2" },
-        { "o3", "picture_window", -7.5f, 0.0f, 2.4f, 1.6f, 0.85f, "in_left", "paint", "#ece9e2" },
-        { "o4", "single_door", 0.0f, -1.87f, 1.1f, 2.4f, 0.0f, "in_right", "door_panelled", "#7a583e" }
-    };
-    f0.components = {
-        { "c0", "ceiling_light", -3.75f, -1.8f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c1", "ceiling_light", 3.75f, 0.0f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c2", "exterior_lantern", -2.0f, -5.85f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c3", "lounge_set", -4.2f, -1.8f, 0.f, 0.f, 0.f, "wood_dark", "#8c4c3c" },
-        { "c4", "cabinet_shelf", 6.4f, 2.8f, -90.f, 0.f, 0.f, "wood_dark", "#6e4e35" },
-        { "c5", "floor_teleporter", -1.30f, -5.32f, 0.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f1;
-    f1.level = 1; f1.heightM = 3.8f; f1.slabThicknessM = 0.25f;
-    f1.rooms = {
-        { "b0", "room", "Landing & Lounge", -7.5f, -5.5f, 0.0f, 5.5f, "", "floorboards", "#b48a5c", "plaster_in", "#f0ece4", "plaster_in", "#f4f1ea", "wood" },
-        { "b1", "room", "Main Bedroom",      0.0f, -5.5f, 7.5f, 5.5f, "", "floorboards", "#c0996d", "plaster_in", "#f0ece4", "plaster_in", "#f4f1ea", "wood" },
-        { "b2", "deck", "Balcony",          -6.0f, -7.5f, -0.5f, -5.5f, "", "wood_light", "#c6a278", "plaster_in", "#f0ece4", "plaster_in", "#f4f1ea", "glass" }
-    };
-    f1.openings = {
-        { "o0", "sliding_glass_door", -3.75f, -5.5f, 1.8f, 2.4f, 0.0f, "in_left", "paint", "#ece9e2" },
-        { "o1", "casement_window", 3.75f, -5.5f, 1.6f, 1.4f, 0.95f, "in_left", "paint", "#ece9e2" },
-        { "o2", "arch_window", 3.75f, 5.5f, 1.6f, 1.8f, 0.85f, "in_left", "paint", "#ece9e2" },
-        { "o3", "single_door", 0.0f, -1.87f, 1.1f, 2.4f, 0.0f, "in_left", "door_panelled", "#7a583e" }
-    };
-    f1.components = {
-        { "c0", "ceiling_light", -3.75f, -2.2f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c1", "ceiling_light", 3.75f, 0.0f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c2", "floor_teleporter", -1.30f, -5.32f, 0.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    mPlan.floors = { std::move(f0), std::move(f1) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterVilla()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Modern Courtyard Villa";
-    mPlan.extMat = "concrete";
-    mPlan.extColor = "#dcdad4";
-    mPlan.roof = { "flat_parapet", 10.0f, 0.6f, "felt", "#55585c", "metal_brushed", "#454a52" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 4.2f; f0.slabThicknessM = 0.28f;
-    f0.rooms = {
-        { "b0", "room", "Great Room",    -8.5f, -6.0f, 8.5f, 1.5f, "g0", "stone_ashlar", "#d8d2c6", "plaster_in", "#f5f4f0", "plaster_in", "#f6f5f2", "glass" },
-        { "b1", "room", "Dining Wing",   -8.5f,  1.5f, 1.5f, 7.5f, "g0", "stone_ashlar", "#d8d2c6", "plaster_in", "#f5f4f0", "plaster_in", "#f6f5f2", "glass" },
-        { "b2", "deck", "Courtyard Deck", 1.5f,  1.5f, 8.5f, 7.5f, "",   "wood_light",   "#c9a67a", "plaster_in", "#f5f4f0", "plaster_in", "#f6f5f2", "none" }
-    };
-    f0.openings = {
-        { "o0", "sliding_glass_door", -0.85f, -6.0f, 3.2f, 2.5f, 0.0f, "in_left", "metal_brushed", "#454a52" },
-        { "o1", "picture_window", 5.0f, 1.5f, 3.2f, 2.1f, 0.4f, "in_left", "metal_brushed", "#454a52" },
-        { "o2", "sliding_glass_door", 1.5f, 4.5f, 2.4f, 2.5f, 0.0f, "in_left", "metal_brushed", "#454a52" },
-        { "o3", "picture_window", -8.5f, 0.0f, 3.4f, 1.9f, 0.5f, "in_left", "metal_brushed", "#454a52" }
-    };
-    f0.components = {
-        { "c1", "ceiling_light", -2.5f, -2.5f, 0.f, 0.f, 0.f, "metal_brushed", "#b0b6bd" },
-        { "c2", "exterior_lantern", 2.5f, 1.9f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c3", "lounge_set", -4.6f, -2.6f, 0.f, 0.f, 0.f, "wood_dark", "#8c4c3c" },
-        { "c4", "dining_set",  4.2f, -2.4f, 0.f, 0.f, 0.f, "wood_dark", "#7a5234" },
-        { "c5", "floor_teleporter", -6.80f, -5.82f, 0.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f1;
-    f1.level = 1; f1.heightM = 3.8f; f1.slabThicknessM = 0.25f;
-    f1.rooms = {
-        { "b0", "room", "Upper Suite",  -8.5f, -6.0f, 1.5f, 7.5f, "", "floorboards", "#b08a60", "plaster_in", "#f2eee6", "plaster_in", "#f5f2eb", "glass" },
-        { "b1", "deck", "Roof Terrace",  1.5f, -6.0f, 8.5f, 1.5f, "", "flagstones",  "#c8c4bc", "plaster_in", "#f2eee6", "plaster_in", "#f5f2eb", "glass" }
-    };
-    f1.openings = {
-        { "o0", "sliding_glass_door", 1.5f, -2.25f, 2.4f, 2.5f, 0.0f, "in_left", "metal_brushed", "#454a52" },
-        { "o1", "picture_window", -3.5f, -6.0f, 3.6f, 1.8f, 0.6f, "in_left", "metal_brushed", "#454a52" }
-    };
-    f1.components = {
-        { "c0", "floor_teleporter", -6.80f, -5.82f, 0.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    mPlan.floors = { std::move(f0), std::move(f1) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterTownhouse()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Townhouse Shop & Flat";
-    mPlan.extMat = "brick_brown";
-    mPlan.extColor = "#9a745d";
-    mPlan.roof = { "mansard", 42.0f, 0.45f, "slate", "#58626e", "dressed_stone", "#d4cec2" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 4.4f; f0.slabThicknessM = 0.25f;
-    f0.rooms = { { "b0", "room", "Corner Shop", -4.5f, -7.0f, 4.5f, 7.0f, "", "flagstones", "#a8a49c", "plaster_in", "#f2eee6", "plaster_in", "#f5f2eb", "iron" } };
-    f0.openings = {
-        { "o0", "double_door", -1.8f, -7.0f, 1.6f, 2.5f, 0.0f, "in_left", "door_panelled", "#3d4c42" },
-        { "o1", "picture_window", 1.98f, -7.0f, 2.8f, 2.2f, 0.45f, "in_left", "paint", "#3d4c42" },
-        { "o2", "single_door", 0.0f, 7.0f, 1.1f, 2.4f, 0.0f, "in_left", "door_panelled", "#543c2c" }
-    };
-    f0.components = {
-        { "c0", "ceiling_light", 0.0f, -1.8f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c1", "exterior_lantern", 0.0f, -7.4f, 0.f, 0.f, 0.f, "iron", "#3d4045" },
-        { "c2", "cabinet_shelf", -3.5f, 0.2f, 90.f, 0.f, 0.f, "wood_dark", "#6e4e35" },
-        { "c3", "floor_teleporter", 4.32f, -3.50f, 90.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f1;
-    f1.level = 1; f1.heightM = 3.8f; f1.slabThicknessM = 0.25f;
-    f1.rooms = { { "b0", "room", "First-Floor Flat", -4.5f, -7.0f, 4.5f, 7.0f, "", "floorboards", "#b88e60", "plaster_in", "#f2eee6", "plaster_in", "#f5f2eb", "iron" } };
-    f1.openings = {
-        { "o0", "arch_window", -1.62f, -7.0f, 1.4f, 1.8f, 0.85f, "in_left", "paint", "#ece9e2" },
-        { "o1", "arch_window",  1.62f, -7.0f, 1.4f, 1.8f, 0.85f, "in_left", "paint", "#ece9e2" }
-    };
-    f1.components = {
-        { "c0", "floor_teleporter", 4.32f, -3.50f, 90.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f2;
-    f2.level = 2; f2.heightM = 3.6f; f2.slabThicknessM = 0.25f;
-    f2.rooms = { { "b0", "room", "Attic Studio", -4.5f, -7.0f, 4.5f, 7.0f, "", "floorboards", "#b88e60", "plaster_in", "#f2eee6", "plaster_in", "#f5f2eb", "iron" } };
-    f2.openings = { { "o0", "casement_window", 0.0f, -7.0f, 1.8f, 1.4f, 0.8f, "in_left", "paint", "#ece9e2" } };
-    f2.components = {
-        { "c0", "floor_teleporter", 4.32f, -3.50f, 90.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    mPlan.floors = { std::move(f0), std::move(f1), std::move(f2) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterTheatre()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Grand Playhouse Theatre";
-    mPlan.extMat = "stone_rusticated";
-    mPlan.extColor = "#c4bba8";
-    mPlan.roof = { "barrel_vault", 28.0f, 0.6f, "copper", "#6fa193", "dressed_stone", "#d4cec2" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 8.0f; f0.slabThicknessM = 0.32f;
-    f0.rooms = {
-        { "b0", "room", "Foyer & Box Office",  -10.0f, -17.0f, 10.0f, -10.0f, "", "stone_ashlar",  "#dad2c4", "render", "#efe6d6", "render", "#f4ede0", "stone" },
-        { "b1", "room", "Auditorium",          -10.0f, -10.0f, 10.0f,   7.5f, "", "wood_chestnut", "#7b4338", "render", "#efe6d6", "render", "#f4ede0", "wood" },
-        { "b2", "room", "Stage House",         -10.0f,   7.5f, 10.0f,  16.0f, "", "wood_dark",     "#4f3a2c", "render", "#2e2a2d", "render", "#2b272a", "wood" },
-        { "b3", "deck", "Dress Circle Balcony",-10.0f, -10.0f, 10.0f,  -5.0f, "", "wood_chestnut", "#7b4338", "render", "#efe6d6", "render", "#f4ede0", "wood" }
-    };
-    f0.openings = {
-        { "o0", "grand_door",   0.0f, -17.0f,  2.6f, 3.2f, 0.0f, "in_left", "door_panelled", "#5e2b2b" },
-        { "o1", "arch_window", -6.0f, -17.0f,  2.2f, 3.4f, 1.0f, "in_left", "dressed_stone", "#e2d9c8" },
-        { "o2", "arch_window",  6.0f, -17.0f,  2.2f, 3.4f, 1.0f, "in_left", "dressed_stone", "#e2d9c8" },
-        { "o3", "double_door",  0.0f, -10.0f,  2.4f, 2.6f, 0.0f, "in_left", "door_panelled", "#5e2b2b" },
-        { "o4", "stage_arch",   0.0f,   7.5f, 11.0f, 5.8f, 0.0f, "in_left", "oak_frame",     "#8f6939" }
-    };
-    f0.components = {
-        { "c0", "stage_platform", 0.0f,  11.6f, 0.f, 11.0f, 4.6f, "wood_chestnut", "#8d5b3c" },
-        { "c1", "seating_tier",  -4.3f,   3.2f, 0.f,  6.4f, 3.4f, "wood_chestnut", "#7e2c32" },
-        { "c2", "seating_tier",   4.3f,   3.2f, 0.f,  6.4f, 3.4f, "wood_chestnut", "#7e2c32" },
-        { "c3", "seating_tier",  -4.3f,  -1.5f, 0.f,  6.4f, 3.4f, "wood_chestnut", "#7e2c32" },
-        { "c4", "seating_tier",   4.3f,  -1.5f, 0.f,  6.4f, 3.4f, "wood_chestnut", "#7e2c32" },
-        { "c5", "seating_tier",  -5.0f,  -7.6f, 0.f,  6.4f, 3.2f, "wood_chestnut", "#7e2c32" },
-        { "c6", "seating_tier",   5.0f,  -7.6f, 0.f,  6.4f, 3.2f, "wood_chestnut", "#7e2c32" },
-        { "c7", "ceiling_light",  0.0f, -13.5f, 0.f,  0.f,  0.f,  "iron",          "#3d4045" },
-        { "c8", "ceiling_light",  0.0f,   0.8f, 0.f,  0.f,  0.f,  "iron",          "#3d4045" }
-    };
-    mPlan.floors = { std::move(f0) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterOffice()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Glass Curtain-Wall Office";
-    mPlan.extMat = "glass_curtain";
-    mPlan.extColor = "#7fa4be";
-    mPlan.roof = { "flat_parapet", 8.0f, 0.5f, "felt", "#55585c", "metal_brushed", "#454a52" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 4.6f; f0.slabThicknessM = 0.25f;
-    f0.rooms = { { "b0", "room", "Reception Lobby", -12.5f, -8.5f, 12.5f, 8.5f, "", "stone_ashlar", "#d6d8dc", "plaster_in", "#f2f3f5", "plaster_in", "#f4f5f7", "glass" } };
-    f0.openings = {
-        { "o0", "double_door", 0.0f, -8.5f, 2.4f, 2.6f, 0.0f, "in_left", "metal_brushed", "#454a52" },
-        { "o1", "curtain_wall", -8.0f, -8.5f, 6.4f, 3.4f, 0.2f, "in_left", "metal_brushed", "#454a52" },
-        { "o2", "curtain_wall",  8.0f, -8.5f, 6.4f, 3.4f, 0.2f, "in_left", "metal_brushed", "#454a52" },
-        { "o3", "curtain_wall", 12.5f, 0.0f, 10.0f, 3.4f, 0.2f, "in_left", "metal_brushed", "#454a52" },
-        { "o4", "curtain_wall", -12.5f, 0.0f, 10.0f, 3.4f, 0.2f, "in_left", "metal_brushed", "#454a52" }
-    };
-    f0.components = {
-        { "c0", "desk_cluster", -5.0f, -1.5f, 0.f, 0.f, 0.f, "wood_light", "#c9a87c" },
-        { "c1", "ceiling_light", 0.0f, 0.0f, 0.f, 0.f, 0.f, "metal_brushed", "#b0b6bd" },
-        { "c2", "lounge_set", 5.2f, -2.8f, 0.f, 0.f, 0.f, "wood_dark", "#5e6a76" },
-        { "c3", "floor_teleporter", 9.50f, 8.32f, 180.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f1;
-    f1.level = 1; f1.heightM = 4.2f; f1.slabThicknessM = 0.25f;
-    f1.rooms = { { "b0", "room", "Open-Plan Offices", -12.5f, -8.5f, 12.5f, 8.5f, "", "concrete", "#c6c9ce", "plaster_in", "#f2f3f5", "plaster_in", "#f4f5f7", "glass" } };
-    f1.openings = {
-        { "o0", "curtain_wall", -5.5f, -8.5f, 9.0f, 3.0f, 0.25f, "in_left", "metal_brushed", "#454a52" },
-        { "o1", "curtain_wall",  5.5f, -8.5f, 9.0f, 3.0f, 0.25f, "in_left", "metal_brushed", "#454a52" },
-        { "o2", "curtain_wall",  0.0f,  8.5f, 12.0f, 3.0f, 0.25f, "in_left", "metal_brushed", "#454a52" }
-    };
-    f1.components = {
-        { "c0", "desk_cluster", -6.2f, -2.5f, 0.f, 0.f, 0.f, "wood_light", "#c9a87c" },
-        { "c1", "desk_cluster", -6.2f,  3.0f, 0.f, 0.f, 0.f, "wood_light", "#c9a87c" },
-        { "c2", "desk_cluster",  1.2f, -2.5f, 0.f, 0.f, 0.f, "wood_light", "#c9a87c" },
-        { "c3", "floor_teleporter", 9.50f, 8.32f, 180.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f2;
-    f2.level = 2; f2.heightM = 4.2f; f2.slabThicknessM = 0.25f;
-    f2.rooms = { { "b0", "room", "Executive Boardroom", -12.5f, -8.5f, 12.5f, 8.5f, "", "floorboards", "#b08b63", "plaster_in", "#f2f3f5", "plaster_in", "#f4f5f7", "glass" } };
-    f2.openings = {
-        { "o0", "curtain_wall", 0.0f, -8.5f, 13.0f, 3.0f, 0.25f, "in_left", "metal_brushed", "#454a52" },
-        { "o1", "curtain_wall", 0.0f,  8.5f, 13.0f, 3.0f, 0.25f, "in_left", "metal_brushed", "#454a52" }
-    };
-    f2.components = {
-        { "c0", "meeting_table", -2.5f, 0.0f, 0.f, 0.f, 0.f, "wood_dark", "#5d432e" },
-        { "c1", "meeting_table",  2.0f,  3.5f, 90.f, 0.f, 0.f, "wood_dark", "#5d432e" },
-        { "c2", "floor_teleporter", 9.50f, 8.32f, 180.f, 0.f, 0.f, "metal_brushed", "#38bce0" }
-    };
-    mPlan.floors = { std::move(f0), std::move(f1), std::move(f2) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterFactory()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Industrial Factory & Warehouse";
-    mPlan.extMat = "corrugated_iron";
-    mPlan.extColor = "#7d858e";
-    mPlan.roof = { "sawtooth", 28.0f, 0.5f, "corrugated_iron", "#747c85", "iron", "#3d4045" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 7.0f; f0.slabThicknessM = 0.32f;
-    f0.rooms = {
-        { "b0", "room", "Factory Floor", -18.5f, -8.5f, 6.0f, 8.5f, "", "concrete", "#9fa3a8", "concrete", "#b5b8bc", "lead", "#626770", "iron" },
-        { "b1", "room", "Loading Bay",     6.0f, -8.5f, 18.5f, 1.5f, "", "concrete", "#90949a", "concrete", "#b5b8bc", "lead", "#626770", "iron" }
-    };
-    f0.openings = {
-        { "o0", "roller_shutter", -11.15f, -8.5f, 4.6f, 4.0f, 0.0f, "up", "corrugated_iron", "#5f6870" },
-        { "o1", "roller_shutter",  12.25f, -8.5f, 4.6f, 4.0f, 0.0f, "up", "corrugated_iron", "#5f6870" },
-        { "o2", "single_door",      2.33f, -8.5f, 1.1f, 2.2f, 0.0f, "in_left", "iron", "#454a52" },
-        { "o3", "loft_window",    -12.38f,  8.5f, 4.4f, 2.2f, 2.8f, "in_left", "iron", "#3d4045" },
-        { "o4", "loft_window",     -0.12f,  8.5f, 4.4f, 2.2f, 2.8f, "in_left", "iron", "#3d4045" },
-        { "o5", "roller_shutter",   6.0f,  -3.5f, 4.2f, 4.0f, 0.0f, "up", "corrugated_iron", "#5f6870" }
-    };
-    f0.components = {
-        { "c0", "machinery_unit", -13.0f, 2.8f, 0.f, 0.f, 0.f, "iron", "#4f5c68" },
-        { "c1", "machinery_unit",  -6.2f, 2.8f, 0.f, 0.f, 0.f, "iron", "#4f5c68" },
-        { "c2", "storage_rack",    12.5f, -0.5f, 0.f, 0.f, 0.f, "metal_brushed", "#6a7480" },
-        { "c3", "storage_rack",   -11.8f, -5.0f, 0.f, 0.f, 0.f, "metal_brushed", "#6a7480" },
-        { "c4", "ceiling_light",   -6.2f, -1.0f, 0.f, 0.f, 0.f, "iron", "#3d4045" }
-    };
-    mPlan.floors = { std::move(f0) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterStation()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Orbital Space Station Hub";
-    mPlan.extMat = "zinc";
-    mPlan.extColor = "#7d8894";
-    mPlan.roof = { "space_hull", 18.0f, 0.5f, "zinc", "#6c7682", "metal_brushed", "#8e9aa6" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 6.5f; f0.slabThicknessM = 0.35f;
-    f0.rooms = {
-        { "b0", "room", "Command Bridge",  -6.0f,  -6.0f,  6.0f,  6.0f, "", "zinc", "#6f7a86", "metal_brushed", "#b4bec8", "lead", "#505760", "glass" },
-        { "b1", "room", "Habitat Wing",   -16.0f,  -3.5f, -6.0f,  3.5f, "", "metal_brushed", "#9ca6b0", "metal_brushed", "#c0cad2", "metal_brushed", "#b4bec8", "glass" },
-        { "b2", "room", "Hangar Bay",       6.0f,  -7.5f, 23.5f,  7.5f, "", "zinc", "#5c646e", "zinc", "#84909c", "lead", "#485058", "iron" },
-        { "b3", "room", "Docking Airlock", -3.5f, -11.0f,  3.5f, -6.0f, "", "metal_brushed", "#7e8690", "lead", "#6e7680", "lead", "#4e5660", "iron" }
-    };
-    f0.openings = {
-        { "o0", "hangar_door",     23.5f,   0.0f, 9.0f, 4.8f, 0.0f, "slide", "metal_brushed", "#58626c" },
-        { "o1", "viewport_window",  0.0f,   6.0f, 4.6f, 2.0f, 1.2f, "in_left", "metal_brushed", "#4e5864" },
-        { "o2", "viewport_window",-16.0f,   0.0f, 3.4f, 1.6f, 1.1f, "in_left", "metal_brushed", "#4e5864" },
-        { "o3", "double_door",      0.0f, -11.0f, 2.0f, 2.4f, 0.0f, "in_left", "metal_brushed", "#454a52" },
-        { "o4", "double_door",      0.0f,  -6.0f, 2.0f, 2.4f, 0.0f, "in_left", "metal_brushed", "#454a52" },
-        { "o5", "hangar_door",      6.0f,   0.0f, 5.0f, 3.6f, 0.0f, "slide", "metal_brushed", "#58626c" },
-        { "o6", "double_door",     -6.0f,   0.0f, 2.0f, 2.4f, 0.0f, "in_left", "metal_brushed", "#454a52" }
-    };
-    f0.components = {
-        { "c0", "reactor_core",  0.0f, 0.0f, 0.f, 0.f, 0.f, "metal_brushed", "#90b8d8" },
-        { "c1", "console_bank",  0.0f, 4.2f, 0.f, 0.f, 0.f, "metal_brushed", "#5e6a76" },
-        { "c2", "console_bank", -3.4f, 2.6f, 90.f, 0.f, 0.f, "metal_brushed", "#5e6a76" },
-        { "c3", "storage_rack", 14.5f, 5.2f, 0.f, 0.f, 0.f, "metal_brushed", "#6a7480" },
-        { "c4", "dining_set",  -11.2f, 0.0f, 0.f, 0.f, 0.f, "metal_brushed", "#7a8694" }
-    };
-    mPlan.floors = { std::move(f0) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
-
-void WolfFloorPlanCanvas::loadStarterCastle()
-{
-    mPlan = StudioPlan();
-    mPlan.title = "Medieval Castle Keep";
-    mPlan.extMat = "stone_grey";
-    mPlan.extColor = "#9d9a93";
-    mPlan.roof = { "crenellated", 10.0f, 0.45f, "stone_slate", "#6d7178", "dressed_stone", "#c8c1b4" };
-    StudioFloor f0;
-    f0.level = 0; f0.heightM = 5.2f; f0.slabThicknessM = 0.36f;
-    f0.rooms = {
-        { "b0", "room", "Great Hall",      -8.5f, -5.0f,  8.5f,  6.5f, "", "flagstones", "#9c968c", "render", "#dfd7c8", "wood_dark", "#58422f", "stone" },
-        { "b1", "room", "SW Guard Tower", -11.0f, -8.0f, -5.0f, -5.0f, "", "flagstones", "#8f8a82", "render", "#d8d0c0", "wood_dark", "#58422f", "stone" },
-        { "b2", "room", "SE Guard Tower",   5.0f, -8.0f, 11.0f, -5.0f, "", "flagstones", "#8f8a82", "render", "#d8d0c0", "wood_dark", "#58422f", "stone" },
-        { "b3", "deck", "Porch / Deck",    -5.0f, -8.0f,  5.0f, -5.0f, "", "flagstones", "#948f87", "render", "#dfd7c8", "wood_dark", "#58422f", "stone" }
-    };
-    f0.openings = {
-        { "o0", "portcullis_gate",  0.0f, -5.0f,  3.0f,  3.4f, 0.0f, "slide",   "dressed_stone", "#c8c1b4" },
-        { "o1", "arch_window",     -8.0f, -8.0f,  1.2f,  1.9f, 1.2f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o2", "arch_window",      8.0f, -8.0f,  1.2f,  1.9f, 1.2f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o3", "arrow_slit",     -11.0f, -6.5f,  0.65f, 1.7f, 1.1f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o4", "arrow_slit",      11.0f, -6.5f,  0.65f, 1.7f, 1.1f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o5", "arch_window",     -8.5f,  0.75f, 1.3f,  2.1f, 1.2f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o6", "arch_window",      8.5f,  0.75f, 1.3f,  2.1f, 1.2f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o7", "arch_window",     -4.4f,  6.5f,  1.4f,  2.2f, 1.2f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o8", "arch_window",      4.4f,  6.5f,  1.4f,  2.2f, 1.2f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o9", "archway",         -6.75f,-5.0f,  1.5f,  2.5f, 0.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o10","archway",          6.75f,-5.0f,  1.5f,  2.5f, 0.0f, "in_left", "dressed_stone", "#c8c1b4" }
-    };
-    f0.components = {
-        { "c0", "fireplace",         0.0f,  5.75f, -90.f, 1.15f, 2.6f,  "dressed_stone", "#9e988e" },
-        { "c1", "dining_set",        0.0f, -0.2f,    0.f, 4.2f,  2.4f,  "wood_dark",     "#5e4028" },
-        { "c2", "cabinet_shelf",     6.0f,  5.5f,  180.f, 2.2f,  0.85f, "wood_dark",     "#4f3622" },
-        { "c3", "column",           -4.6f, -1.8f,    0.f, 0.65f, 0.65f, "dressed_stone", "#bfb8ac" },
-        { "c4", "column",            4.6f, -1.8f,    0.f, 0.65f, 0.65f, "dressed_stone", "#bfb8ac" },
-        { "c5", "ceiling_light",     0.0f,  0.5f,    0.f, 0.f,   0.f,   "iron",          "#3d4045" },
-        { "c6", "exterior_lantern", -2.2f, -5.4f,    0.f, 0.f,   0.f,   "iron",          "#3d4045" },
-        { "c7", "exterior_lantern",  2.2f, -5.4f,    0.f, 0.f,   0.f,   "iron",          "#3d4045" },
-        { "c8", "round_turret",    -11.1f, -8.1f,    0.f, 3.6f,  3.6f,  "dressed_stone", "#9d9a93" },
-        { "c9", "round_turret",     11.1f, -8.1f,    0.f, 3.6f,  3.6f,  "dressed_stone", "#9d9a93" },
-        { "c10","spire_turret",     -8.6f,  6.6f,    0.f, 3.4f,  3.4f,  "dressed_stone", "#9d9a93" },
-        { "c11","spire_turret",      8.6f,  6.6f,    0.f, 3.4f,  3.4f,  "dressed_stone", "#9d9a93" },
-        { "c12","floor_teleporter", -8.32f,  4.20f,  -90.f, 0.f,   0.f,   "metal_brushed", "#38bce0" }
-    };
-    StudioFloor f1;
-    f1.level = 1; f1.heightM = 4.4f; f1.slabThicknessM = 0.30f;
-    f1.rooms = {
-        { "b0", "room", "Lord's Solar",    -8.5f, -5.0f,  8.5f,  6.5f, "", "floorboards", "#9a7450", "render", "#e2dacb", "wood_dark", "#58422f", "stone" },
-        { "b1", "room", "SW Watch Tower", -11.0f, -8.0f, -5.0f, -5.0f, "", "flagstones",  "#8f8a82", "render", "#d8d0c0", "wood_dark", "#58422f", "stone" },
-        { "b2", "room", "SE Watch Tower",   5.0f, -8.0f, 11.0f, -5.0f, "", "flagstones",  "#8f8a82", "render", "#d8d0c0", "wood_dark", "#58422f", "stone" },
-        { "b3", "deck", "Balcony",         -5.0f, -7.5f,  5.0f, -5.0f, "", "flagstones",  "#948f87", "render", "#dfd7c8", "wood_dark", "#58422f", "stone" }
-    };
-    f1.openings = {
-        { "o0", "castle_door",  0.0f, -5.0f,  1.8f,  2.6f, 0.0f, "in_left", "door_plank",    "#5c3f28" },
-        { "o1", "arch_window", -8.0f, -8.0f,  1.2f,  1.7f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o2", "arch_window",  8.0f, -8.0f,  1.2f,  1.7f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o3", "arrow_slit", -11.0f, -6.5f,  0.65f, 1.7f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o4", "arrow_slit",  11.0f, -6.5f,  0.65f, 1.7f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o5", "arch_window", -8.5f,  0.75f, 1.3f,  1.9f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o6", "arch_window",  8.5f,  0.75f, 1.3f,  1.9f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o7", "arch_window", -4.4f,  6.5f,  1.4f,  1.9f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o8", "arch_window",  4.4f,  6.5f,  1.4f,  1.9f, 1.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o9", "archway",     -6.75f,-5.0f,  1.5f,  2.4f, 0.0f, "in_left", "dressed_stone", "#c8c1b4" },
-        { "o10","archway",      6.75f,-5.0f,  1.5f,  2.4f, 0.0f, "in_left", "dressed_stone", "#c8c1b4" }
-    };
-    f1.components = {
-        { "c0", "lounge_set",        3.5f, 0.5f, 0.f, 3.4f, 2.3f, "wood_dark",     "#7a3030" },
-        { "c1", "ceiling_light",     3.0f, 0.5f, 0.f, 0.f,  0.f,  "iron",          "#3d4045" },
-        { "c2", "floor_teleporter", -8.32f, 4.20f, -90.f, 0.f,  0.f,  "metal_brushed", "#38bce0" }
-    };
-    mPlan.floors = { std::move(f0), std::move(f1) };
-    mFloorIdx = 0;
-    mSel = Selection();
-    recomputeCompiled();
-}
+void WolfFloorPlanCanvas::loadStarterCottage()   { loadTemplate(0); }
+void WolfFloorPlanCanvas::loadStarterFamily()    { loadTemplate(1); }
+void WolfFloorPlanCanvas::loadStarterVilla()     { loadTemplate(2); }
+void WolfFloorPlanCanvas::loadStarterTownhouse() { loadTemplate(3); }
+void WolfFloorPlanCanvas::loadStarterTheatre()   { loadTemplate(4); }
+void WolfFloorPlanCanvas::loadStarterOffice()    { loadTemplate(5); }
+void WolfFloorPlanCanvas::loadStarterFactory()   { loadTemplate(6); }
+void WolfFloorPlanCanvas::loadStarterStation()   { loadTemplate(7); }
+void WolfFloorPlanCanvas::loadStarterCastle()    { loadTemplate(8); }
 
 void WolfFloorPlanCanvas::loadBlankPlan()
 {
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (fp && fp->template_plan_json)
+    {
+        std::string js;
+        if (fpQueryString([&](char* buf, size_t cap) { return fp->template_plan_json(-1, buf, cap); }, js) &&
+            studioFromLLSD(fpJsonToLLSD(js)))
+        {
+            mFloorIdx = 0;
+            mSel = Selection();
+            recomputeCompiled();
+            return;
+        }
+    }
     mPlan = StudioPlan();
     mPlan.title = "My Custom House";
-    mPlan.extMat = "render";
-    mPlan.extColor = "#ebe5d8";
-    mPlan.roof = { "gable", 30.0f, 0.55f, "slate", "#5d6873", "paint", "#ece9e2" };
+    mPlan.floors.clear();
     StudioFloor f;
-    f.level = 0; f.heightM = 4.0f; f.slabThicknessM = 0.28f;
-    mPlan.floors = { std::move(f) };
+    f.level = 0;
+    mPlan.floors.push_back(std::move(f));
     mFloorIdx = 0;
     mSel = Selection();
     recomputeCompiled();
@@ -1200,18 +869,29 @@ void WolfFloorPlanCanvas::loadBlankPlan()
 
 bool WolfFloorPlanCanvas::loadTemplate(S32 idx)
 {
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->template_plan_json)
+    {
+        emitStatus("Building Studio requires the WolfCore runtime library (libwolfcore).", true);
+        return false;
+    }
+    if (idx < -1 || (fp->template_count && idx >= static_cast<S32>(fp->template_count())))
+    {
+        return false;
+    }
+    std::string js;
+    if (!fpQueryString([&](char* buf, size_t cap) { return fp->template_plan_json(idx, buf, cap); }, js))
+    {
+        emitStatus("Building Studio failed to load template from WolfCore.", true);
+        return false;
+    }
+    const LLSD doc = fpJsonToLLSD(js);
+    if (!doc.isMap()) return false;
     pushUndoSnapshot();
-    if (idx == -1) loadBlankPlan();
-    else if (idx == 0) loadStarterCottage();
-    else if (idx == 1) loadStarterFamily();
-    else if (idx == 2) loadStarterVilla();
-    else if (idx == 3) loadStarterTownhouse();
-    else if (idx == 4) loadStarterTheatre();
-    else if (idx == 5) loadStarterOffice();
-    else if (idx == 6) loadStarterFactory();
-    else if (idx == 7) loadStarterStation();
-    else if (idx == 8) loadStarterCastle();
-    else return false;
+    if (!studioFromLLSD(doc)) return false;
+    mFloorIdx = 0;
+    mSel = Selection();
+    recomputeCompiled();
     fitView();
     emitStatus("Loaded \"" + mPlan.title + "\".");
     notifyChanged(true);
@@ -1263,269 +943,79 @@ WolfFloorPlanCanvas::CompiledFloor WolfFloorPlanCanvas::compileFloor(const Studi
     out.heightM = sf.heightM;
     out.slabThicknessM = sf.slabThicknessM;
 
-    struct BoxCm { const RoomBlock* src; S32 x0, y0, x1, y1; };
-    std::vector<BoxCm> boxes;
-    std::vector<S32> xs, ys;
-    for (const auto& r : sf.rooms)
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->compile_floor_json) return out;
+
+    const std::string fjson = boost::json::serialize(LlsdToJson(fpFloorToLLSD(sf)));
+    std::string outJson;
+    if (!fpQueryString([&](char* buf, size_t cap) {
+            return fp->compile_floor_json(fjson.c_str(), mPlan.extMat.c_str(), mPlan.extColor.c_str(), buf, cap);
+        }, outJson))
     {
-        if (r.kind != "room") continue;
-        BoxCm b{ &r, cm(llmin(r.x0, r.x1)), cm(llmin(r.y0, r.y1)), cm(llmax(r.x0, r.x1)), cm(llmax(r.y0, r.y1)) };
-        if (b.x1 - b.x0 < 20 || b.y1 - b.y0 < 20) continue;
-        xs.push_back(b.x0); xs.push_back(b.x1);
-        ys.push_back(b.y0); ys.push_back(b.y1);
-        boxes.push_back(b);
+        return out;
     }
-    // Cluster-snap slightly misaligned adjacent room coordinates (<= 18 cm) so walls weld crisply
-    auto clusterCoords = [](std::vector<S32>& vals, S32 tolCm) -> std::map<S32, S32> {
-        std::sort(vals.begin(), vals.end());
-        vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
-        std::map<S32, S32> cmap;
-        std::vector<S32> cluster;
-        auto flush = [&]() {
-            if (cluster.empty()) return;
-            const S32 canon = cluster.front();
-            for (S32 v : cluster) cmap[v] = canon;
-            cluster.clear();
-        };
-        for (S32 v : vals)
-        {
-            if (cluster.empty() || v - cluster.back() <= tolCm) cluster.push_back(v);
-            else { flush(); cluster.push_back(v); }
-        }
-        flush();
-        return cmap;
-    };
-    const auto xMap = clusterCoords(xs, 18);
-    const auto yMap = clusterCoords(ys, 18);
-    xs.clear(); ys.clear();
-    for (auto& b : boxes)
-    {
-        const S32 nx0 = xMap.at(b.x0), nx1 = xMap.at(b.x1);
-        const S32 ny0 = yMap.at(b.y0), ny1 = yMap.at(b.y1);
-        if (nx1 - nx0 >= 20) { b.x0 = nx0; b.x1 = nx1; }
-        if (ny1 - ny0 >= 20) { b.y0 = ny0; b.y1 = ny1; }
-        xs.push_back(b.x0); xs.push_back(b.x1);
-        ys.push_back(b.y0); ys.push_back(b.y1);
-    }
-    std::sort(xs.begin(), xs.end());
-    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
-    std::sort(ys.begin(), ys.end());
-    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+    const LLSD d = fpJsonToLLSD(outJson);
+    if (!d.isMap()) return out;
 
-    auto roomAt = [&](F32 cx, F32 cy) -> const BoxCm* {
-        for (S32 i = (S32)boxes.size() - 1; i >= 0; --i)
-        {
-            const BoxCm& b = boxes[i];
-            if (cx > (F32)b.x0 && cx < (F32)b.x1 && cy > (F32)b.y0 && cy < (F32)b.y1) return &b;
-        }
-        return nullptr;
-    };
-    auto sameSpace = [](const BoxCm* a, const BoxCm* b) -> bool {
-        if (!a || !b) return false;
-        return a->src->id == b->src->id || (!a->src->mergeGroup.empty() && a->src->mergeGroup == b->src->mergeGroup);
-    };
-
-    struct RawSeg
+    out.level = d["level"].asInteger();
+    out.heightM = realOr(d["heightM"], sf.heightM);
+    out.slabThicknessM = realOr(d["slabThicknessM"], sf.slabThicknessM);
+    if (d["vertices"].isArray())
     {
-        S32 ax, ay, bx, by;
-        char dir;
-        bool ext;
-        F32 thick;
-        std::string ma, ca, mb, cb;
-    };
-    std::vector<RawSeg> segs;
-
-    // CCW exterior perimeter: +ey (LEFT of v0->v1) is interior (mat_a), -ey (RIGHT) is exterior (mat_b)
-    for (S32 y : ys)
-    {
-        for (size_t i = 0; i + 1 < xs.size(); ++i)
+        for (const LLSD& v : llsd::inArray(d["vertices"]))
         {
-            const S32 xa = xs[i], xb = xs[i + 1];
-            if (xb <= xa) continue;
-            const F32 mx = 0.5f * (F32)(xa + xb);
-            const BoxCm* rN = roomAt(mx, (F32)y + 1.f);
-            const BoxCm* rS = roomAt(mx, (F32)y - 1.f);
-            if ((!rN && !rS) || sameSpace(rN, rS)) continue;
-            if (rN && !rS)
-                segs.push_back({ xa, y, xb, y, 'E', true, 0.28f, rN->src->wallMat, rN->src->wallColor, mPlan.extMat, mPlan.extColor });
-            else if (!rN && rS)
-                segs.push_back({ xb, y, xa, y, 'W', true, 0.28f, rS->src->wallMat, rS->src->wallColor, mPlan.extMat, mPlan.extColor });
-            else
-                segs.push_back({ xa, y, xb, y, 'E', false, 0.16f, rN->src->wallMat, rN->src->wallColor, rS->src->wallMat, rS->src->wallColor });
+            if (v.isArray() && v.size() >= 2)
+                out.vertices.emplace_back((F32)v[0].asReal(), (F32)v[1].asReal());
         }
     }
-    for (S32 x : xs)
+    if (d["wallV0"].isArray())
+        for (const LLSD& v : llsd::inArray(d["wallV0"])) out.wallV0.push_back(v.asInteger());
+    if (d["wallV1"].isArray())
+        for (const LLSD& v : llsd::inArray(d["wallV1"])) out.wallV1.push_back(v.asInteger());
+    if (d["walls"].isArray())
     {
-        for (size_t j = 0; j + 1 < ys.size(); ++j)
+        for (const LLSD& w : llsd::inArray(d["walls"]))
         {
-            const S32 ya = ys[j], yb = ys[j + 1];
-            if (yb <= ya) continue;
-            const F32 my = 0.5f * (F32)(ya + yb);
-            const BoxCm* rE = roomAt((F32)x + 1.f, my);
-            const BoxCm* rW = roomAt((F32)x - 1.f, my);
-            if ((!rE && !rW) || sameSpace(rE, rW)) continue;
-            if (rE && !rW)
-                segs.push_back({ x, yb, x, ya, 'S', true, 0.28f, rE->src->wallMat, rE->src->wallColor, mPlan.extMat, mPlan.extColor });
-            else if (!rE && rW)
-                segs.push_back({ x, ya, x, yb, 'N', true, 0.28f, rW->src->wallMat, rW->src->wallColor, mPlan.extMat, mPlan.extColor });
-            else
-                segs.push_back({ x, ya, x, yb, 'N', false, 0.16f, rW->src->wallMat, rW->src->wallColor, rE->src->wallMat, rE->src->wallColor });
-        }
-    }
-
-    // Coalesce collinear segments ONLY across degree-2 vertices (preserves T-junctions)
-    bool merged = true;
-    while (merged)
-    {
-        merged = false;
-        std::map<std::pair<S32, S32>, S32> deg;
-        for (const auto& s : segs)
-        {
-            deg[{ s.ax, s.ay }]++;
-            deg[{ s.bx, s.by }]++;
-        }
-        for (size_t i = 0; i < segs.size() && !merged; ++i)
-        {
-            if (deg[{ segs[i].bx, segs[i].by }] != 2) continue;
-            for (size_t j = 0; j < segs.size(); ++j)
-            {
-                if (i == j) continue;
-                const RawSeg& a = segs[i];
-                const RawSeg& b = segs[j];
-                if (b.ax == a.bx && b.ay == a.by && b.dir == a.dir && b.ext == a.ext &&
-                    std::fabs(b.thick - a.thick) < 0.001f &&
-                    b.ma == a.ma && b.ca == a.ca && b.mb == a.mb && b.cb == a.cb)
-                {
-                    segs[i].bx = b.bx;
-                    segs[i].by = b.by;
-                    segs.erase(segs.begin() + (ptrdiff_t)j);
-                    merged = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    std::map<std::pair<S32, S32>, S32> vertIdx;
-    auto getV = [&](S32 xcm, S32 ycm) -> S32 {
-        auto it = vertIdx.find({ xcm, ycm });
-        if (it != vertIdx.end()) return it->second;
-        const S32 id = (S32)out.vertices.size();
-        out.vertices.emplace_back(r2((F32)xcm / 100.f), r2((F32)ycm / 100.f));
-        vertIdx[{ xcm, ycm }] = id;
-        return id;
-    };
-
-    for (size_t i = 0; i < segs.size(); ++i)
-    {
-        const RawSeg& s = segs[i];
-        const S32 v0 = getV(s.ax, s.ay);
-        const S32 v1 = getV(s.bx, s.by);
-        out.wallV0.push_back(v0);
-        out.wallV1.push_back(v1);
-        out.walls.push_back({
-            "w" + std::to_string(i),
-            out.vertices[v0].mV[0], out.vertices[v0].mV[1],
-            out.vertices[v1].mV[0], out.vertices[v1].mV[1],
-            s.thick, s.ext, s.ma, s.ca, s.mb, s.cb
-        });
-    }
-
-    auto snapV = [&](F32 xm, F32 ym) -> S32 {
-        for (size_t i = 0; i < out.vertices.size(); ++i)
-        {
-            if (std::hypot(out.vertices[i].mV[0] - xm, out.vertices[i].mV[1] - ym) <= 0.12f) return (S32)i;
-        }
-        // Split host wall segment at T-junction when a divider endpoint lands on its interior
-        for (size_t wi = 0; wi < out.walls.size(); ++wi)
-        {
-            const CompiledWall w = out.walls[wi];
-            const F32 L = std::hypot(w.x1 - w.x0, w.y1 - w.y0);
-            if (L < 0.25f) continue;
-            const SegDist d = distToSeg(xm, ym, w.x0, w.y0, w.x1, w.y1);
-            if (d.dist <= 0.12f && d.t * L > 0.08f && d.t * L < L - 0.08f)
-            {
-                const F32 px = w.x0 + (w.x1 - w.x0) * d.t;
-                const F32 py = w.y0 + (w.y1 - w.y0) * d.t;
-                const S32 vSplit = getV(cm(px), cm(py));
-                const S32 oldV1 = out.wallV1[wi];
-                if (vSplit != out.wallV0[wi] && vSplit != oldV1)
-                {
-                    out.wallV1[wi] = vSplit;
-                    out.walls[wi].x1 = out.vertices[vSplit].mV[0];
-                    out.walls[wi].y1 = out.vertices[vSplit].mV[1];
-                    out.wallV0.push_back(vSplit);
-                    out.wallV1.push_back(oldV1);
-                    out.walls.push_back({
-                        "w" + std::to_string(out.walls.size()),
-                        out.vertices[vSplit].mV[0], out.vertices[vSplit].mV[1],
-                        out.vertices[oldV1].mV[0], out.vertices[oldV1].mV[1],
-                        w.thicknessM, w.exterior, w.matA, w.colorA, w.matB, w.colorB
-                    });
-                }
-                return vSplit;
-            }
-        }
-        return getV(cm(xm), cm(ym));
-    };
-
-    for (const auto& dv : sf.dividers)
-    {
-        if (std::hypot(dv.x1 - dv.x0, dv.y1 - dv.y0) < 0.3f) continue;
-        const S32 v0 = snapV(dv.x0, dv.y0);
-        const S32 v1 = snapV(dv.x1, dv.y1);
-        out.wallV0.push_back(v0);
-        out.wallV1.push_back(v1);
-        out.walls.push_back({
-            "w" + std::to_string(out.walls.size()),
-            out.vertices[v0].mV[0], out.vertices[v0].mV[1],
-            out.vertices[v1].mV[0], out.vertices[v1].mV[1],
-            dv.thicknessM, false, dv.mat, dv.color, dv.mat, dv.color
-        });
-    }
-
-    // Project openings onto nearest valid compiled wall
-    for (const auto& op : sf.openings)
-    {
-        S32 bestWall = -1;
-        F32 bestT = 0.5f;
-        F32 bestDist = 0.55f;
-        for (size_t wi = 0; wi < out.walls.size(); ++wi)
-        {
-            const CompiledWall& w = out.walls[wi];
-            const F32 L = std::hypot(w.x1 - w.x0, w.y1 - w.y0);
-            if (L < op.widthM + 0.12f) continue;
-            const SegDist d = distToSeg(op.x, op.y, w.x0, w.y0, w.x1, w.y1);
-            if (d.dist < bestDist)
-            {
-                bestDist = d.dist;
-                const F32 halfT = clampf((op.widthM * 0.5f) / L + 0.03f, 0.05f, 0.48f);
-                bestWall = (S32)wi;
-                bestT = clampf(d.t, halfT, 1.f - halfT);
-            }
-        }
-        if (bestWall >= 0)
-        {
-            out.openings.push_back({
-                "o" + std::to_string(out.openings.size()), bestWall, op.kind, r2(bestT),
-                r2(op.widthM), r2(op.heightM), r2(op.sillM), op.swing, op.mat, op.color
+            out.walls.push_back({
+                w["id"].asString(),
+                realOr(w["x0"], 0.f), realOr(w["y0"], 0.f),
+                realOr(w["x1"], 0.f), realOr(w["y1"], 0.f),
+                realOr(w["thicknessM"], 0.28f),
+                w["exterior"].asBoolean(),
+                w["matA"].asString(), w["colorA"].asString(),
+                w["matB"].asString(), w["colorB"].asString()
             });
         }
     }
-
-    // One room pin per distinct room or merge group
-    std::set<std::string> seen;
-    for (const auto& b : boxes)
+    if (d["openings"].isArray())
     {
-        const std::string key = b.src->mergeGroup.empty() ? ("r:" + b.src->id) : ("g:" + b.src->mergeGroup);
-        if (!seen.insert(key).second) continue;
-        out.pins.push_back({
-            b.src->label,
-            r2((F32)(b.x0 + b.x1) * 0.005f),
-            r2((F32)(b.y0 + b.y1) * 0.005f),
-            b.src->floorMat, b.src->floorColor,
-            b.src->ceilingMat, b.src->ceilingColor
-        });
+        for (const LLSD& o : llsd::inArray(d["openings"]))
+        {
+            out.openings.push_back({
+                o["id"].asString(),
+                o["wallIdx"].asInteger(),
+                o["kind"].asString(),
+                realOr(o["t"], 0.5f),
+                realOr(o["widthM"], 1.1f),
+                realOr(o["heightM"], 2.4f),
+                realOr(o["sillM"], 0.f),
+                strOr(o["swing"], "in_left"),
+                o["mat"].asString(),
+                o["color"].asString()
+            });
+        }
+    }
+    if (d["pins"].isArray())
+    {
+        for (const LLSD& p : llsd::inArray(d["pins"]))
+        {
+            out.pins.push_back({
+                p["label"].asString(),
+                realOr(p["x"], 0.f), realOr(p["y"], 0.f),
+                p["floorMat"].asString(), p["floorColor"].asString(),
+                p["ceilingMat"].asString(), p["ceilingColor"].asString()
+            });
+        }
     }
     return out;
 }
@@ -1549,923 +1039,8 @@ void WolfFloorPlanCanvas::rebuild3DMesh()
     mMesh3D.clear();
     mDirty3D = false;
 
-    auto addTri = [&](const LLVector3& a, const LLVector3& b, const LLVector3& c,
-                      const LLColor4& col, F32 alpha = 1.f, bool twoSided = false) {
-        mMesh3D.push_back({ a, b, c, col, alpha, twoSided });
-    };
-    auto addSubdividedQuad = [&](LLVector3 p0, LLVector3 p1, LLVector3 p2, LLVector3 p3,
-                                 const LLColor4& col, F32 maxStepM = 1.2f,
-                                 bool twoSided = false,
-                                 const LLVector3& expectedOutward = LLVector3::zero,
-                                 F32 alpha = 1.f) {
-        if (expectedOutward.lengthSquared() > 1e-6f)
-        {
-            const LLVector3 n = (p1 - p0) % (p2 - p0);
-            if (n * expectedOutward < 0.f) std::swap(p1, p3);
-        }
-        const F32 lenU = llmax((p1 - p0).length(), (p2 - p3).length());
-        const F32 lenV = llmax((p3 - p0).length(), (p2 - p1).length());
-        const F32 step = llmax(0.25f, maxStepM);
-        const S32 nu = llclamp((S32)std::ceil(lenU / step), 1, 24);
-        const S32 nv = llclamp((S32)std::ceil(lenV / step), 1, 16);
-        auto bilerp = [&](F32 u, F32 v) -> LLVector3 {
-            const LLVector3 b0 = p0 + (p1 - p0) * u;
-            const LLVector3 b1 = p3 + (p2 - p3) * u;
-            return b0 + (b1 - b0) * v;
-        };
-        for (S32 iv = 0; iv < nv; ++iv)
-        {
-            const F32 v0 = (F32)iv / (F32)nv;
-            const F32 v1 = (F32)(iv + 1) / (F32)nv;
-            for (S32 iu = 0; iu < nu; ++iu)
-            {
-                const F32 u0 = (F32)iu / (F32)nu;
-                const F32 u1 = (F32)(iu + 1) / (F32)nu;
-                const LLVector3 q00 = bilerp(u0, v0);
-                const LLVector3 q10 = bilerp(u1, v0);
-                const LLVector3 q11 = bilerp(u1, v1);
-                const LLVector3 q01 = bilerp(u0, v1);
-                addTri(q00, q10, q11, col, alpha, twoSided);
-                addTri(q00, q11, q01, col, alpha, twoSided);
-            }
-        }
-    };
-    auto addBox = [&](F32 x0, F32 y0, F32 z0, F32 x1, F32 y1, F32 z1,
-                      const LLColor4& col, F32 alpha = 1.f, F32 maxStepM = 1.6f) {
-        if (x1 < x0) std::swap(x0, x1);
-        if (y1 < y0) std::swap(y0, y1);
-        if (z1 < z0) std::swap(z0, z1);
-        const LLVector3 p000(x0,y0,z0), p100(x1,y0,z0), p110(x1,y1,z0), p010(x0,y1,z0);
-        const LLVector3 p001(x0,y0,z1), p101(x1,y0,z1), p111(x1,y1,z1), p011(x0,y1,z1);
-        addSubdividedQuad(p001, p101, p111, p011, col, maxStepM, false, LLVector3( 0.f,  0.f,  1.f), alpha); // top
-        addSubdividedQuad(p000, p010, p110, p100, col, maxStepM, false, LLVector3( 0.f,  0.f, -1.f), alpha); // bottom
-        addSubdividedQuad(p000, p100, p101, p001, col, maxStepM, false, LLVector3( 0.f, -1.f,  0.f), alpha); // south
-        addSubdividedQuad(p110, p010, p011, p111, col, maxStepM, false, LLVector3( 0.f,  1.f,  0.f), alpha); // north
-        addSubdividedQuad(p100, p110, p111, p101, col, maxStepM, false, LLVector3( 1.f,  0.f,  0.f), alpha); // east
-        addSubdividedQuad(p010, p000, p001, p011, col, maxStepM, false, LLVector3(-1.f,  0.f,  0.f), alpha); // west
-    };
-    auto addWallPrism = [&](F32 ax, F32 ay, F32 bx, F32 by, F32 z0, F32 z1, F32 thick,
-                            const LLColor4& colA, const LLColor4& colB,
-                            F32 alpha = 1.f, bool twoSided = false) {
-        const F32 dx = bx - ax, dy = by - ay;
-        const F32 L = std::hypot(dx, dy);
-        if (L < 0.02f || z1 <= z0 + 0.01f) return;
-        const F32 tx = dx / L, ty = dy / L;
-        const F32 ux = -ty, uy = tx; // LEFT (+ey = interior = mat_a)
-        const F32 nx = ux * thick * 0.5f, ny = uy * thick * 0.5f;
-        const LLVector3 l00(ax + nx, ay + ny, z0), l10(bx + nx, by + ny, z0), l11(bx + nx, by + ny, z1), l01(ax + nx, ay + ny, z1);
-        const LLVector3 r00(ax - nx, ay - ny, z0), r10(bx - nx, by - ny, z0), r11(bx - nx, by - ny, z1), r01(ax - nx, ay - ny, z1);
-        const LLVector3 nLeft(ux, uy, 0.f), nRight(-ux, -uy, 0.f), nTop(0.f, 0.f, 1.f), nEnd0(-tx, -ty, 0.f), nEnd1(tx, ty, 0.f);
-        addSubdividedQuad(l00, l10, l11, l01, colA, 1.2f, twoSided, nLeft,  alpha); // left (+ey = mat_a)
-        addSubdividedQuad(r10, r00, r01, r11, colB, 1.2f, twoSided, nRight, alpha); // right (-ey = mat_b)
-        addSubdividedQuad(l01, l11, r11, r01, colB, 1.2f, twoSided, nTop,   alpha); // top cap
-        addSubdividedQuad(r00, l00, l01, r01, colB, 1.2f, twoSided, nEnd0,  alpha); // end 0
-        addSubdividedQuad(l10, r10, r11, l11, colB, 1.2f, twoSided, nEnd1,  alpha); // end 1
-    };
-
-    LLVector3 lo(F32_MAX, F32_MAX, 0.f), hi(-F32_MAX, -F32_MAX, 3.f);
-    auto expand = [&](F32 x, F32 y, F32 z) {
-        lo.mV[0] = llmin(lo.mV[0], x); lo.mV[1] = llmin(lo.mV[1], y); lo.mV[2] = llmin(lo.mV[2], z);
-        hi.mV[0] = llmax(hi.mV[0], x); hi.mV[1] = llmax(hi.mV[1], y); hi.mV[2] = llmax(hi.mV[2], z);
-    };
-
-    bool anyGeom = false;
-    F32 zBase = 0.f;
-    F32 topLoX = F32_MAX, topLoY = F32_MAX, topHiX = -F32_MAX, topHiY = -F32_MAX;
-    bool hasTopRooms = false;
-
-    for (size_t fi = 0; fi < mPlan.floors.size(); ++fi)
-    {
-        const StudioFloor& sf = mPlan.floors[fi];
-        const CompiledFloor& cf = mCompiled[fi];
-        const bool isTop = (fi + 1 == mPlan.floors.size());
-        const F32 wallH = (mDollhouse && isTop) ? (sf.heightM * 0.72f) : sf.heightM;
-
-        // Rooms & Decks (no grass/ground lawn slab: building sits directly on region terrain)
-        auto edgeAgainstWall = [&](F32 ax, F32 ay, F32 bx, F32 by) -> bool {
-            if (cf.walls.empty()) return false;
-            S32 hits = 0;
-            for (S32 k = 0; k < 5; ++k)
-            {
-                const F32 t = 0.1f + 0.2f * (F32)k;
-                const F32 px = ax + (bx - ax) * t;
-                const F32 py = ay + (by - ay) * t;
-                for (const auto& w : cf.walls)
-                {
-                    if (distToSeg(px, py, w.x0, w.y0, w.x1, w.y1).dist <= 0.34f) { hits++; break; }
-                }
-            }
-            return hits >= 3;
-        };
-        auto ptNearWall = [&](F32 px, F32 py) -> bool {
-            for (const auto& w : cf.walls)
-            {
-                if (distToSeg(px, py, w.x0, w.y0, w.x1, w.y1).dist <= 0.36f) return true;
-            }
-            return false;
-        };
-        struct StairHole3D { F32 x0, y0, x1, y1, cx, cy, hx, hy, exitYawDeg; };
-        std::vector<StairHole3D> stairHoles3D;
-        if (fi > 0)
-        {
-            const StudioFloor& prevFl = mPlan.floors[fi - 1];
-            for (const auto& pst : prevFl.stairs)
-            {
-                // Skip stairs that only serve a lower-floor mezzanine deck
-                bool nearLowerMezz = false;
-                for (const auto& dk : prevFl.rooms)
-                {
-                    if (!isInteriorMezzanineDeck(prevFl, (S32)(fi - 1), dk)) continue;
-                    const F32 dx0 = llmin(dk.x0, dk.x1), dx1 = llmax(dk.x0, dk.x1);
-                    const F32 dy0 = llmin(dk.y0, dk.y1), dy1 = llmax(dk.y0, dk.y1);
-                    if (pst.x >= dx0 - 1.2f && pst.x <= dx1 + 1.2f && pst.y >= dy0 - 1.2f && pst.y <= dy1 + 1.2f)
-                    { nearLowerMezz = true; break; }
-                }
-                if (nearLowerMezz) continue;
-                const StairGeom2D sg = stairBodyBoxesAndSamples(pst.kind, pst.x, pst.y, pst.widthM, pst.lengthM, pst.yawDeg, 0.f);
-                const F32 rad = pst.yawDeg * DEG_TO_RAD;
-                const F32 ca = std::fabs(std::cos(rad)), sa = std::fabs(std::sin(rad));
-                const F32 ahx = (pst.kind == "spiral_stair" ? sg.selHX : (sg.selHX * ca + sg.selHY * sa)) + 0.05f;
-                const F32 ahy = (pst.kind == "spiral_stair" ? sg.selHY : (sg.selHX * sa + sg.selHY * ca)) + 0.05f;
-                const F32 exitYaw = (pst.kind == "l_stair") ? (pst.yawDeg + 90.f)
-                                  : (pst.kind == "u_stair") ? (pst.yawDeg + 180.f) : pst.yawDeg;
-                stairHoles3D.push_back({ pst.x - ahx, pst.y - ahy, pst.x + ahx, pst.y + ahy, pst.x, pst.y, ahx, ahy, exitYaw });
-            }
-        }
-        auto addSplitSlab = [&](F32 sx0, F32 sy0, F32 sx1, F32 sy1, F32 sz0, F32 sz1, const LLColor4& col) {
-            struct Rect2 { F32 x0, y0, x1, y1; };
-            std::vector<Rect2> rects = { { sx0, sy0, sx1, sy1 } };
-            for (const auto& h : stairHoles3D)
-            {
-                std::vector<Rect2> next;
-                for (const auto& r : rects)
-                {
-                    const F32 ix0 = llmax(r.x0, h.x0), ix1 = llmin(r.x1, h.x1);
-                    const F32 iy0 = llmax(r.y0, h.y0), iy1 = llmin(r.y1, h.y1);
-                    if (ix1 <= ix0 + 0.05f || iy1 <= iy0 + 0.05f) { next.push_back(r); continue; }
-                    if (iy0 > r.y0 + 0.05f) next.push_back({ r.x0, r.y0, r.x1, iy0 });
-                    if (iy1 < r.y1 - 0.05f) next.push_back({ r.x0, iy1, r.x1, r.y1 });
-                    if (ix0 > r.x0 + 0.05f) next.push_back({ r.x0, iy0, ix0, iy1 });
-                    if (ix1 < r.x1 - 0.05f) next.push_back({ ix1, iy0, r.x1, iy1 });
-                }
-                rects.swap(next);
-            }
-            for (const auto& r : rects)
-            {
-                addBox(r.x0, r.y0, sz0, r.x1, r.y1, sz1, col, 1.f, 1.8f);
-            }
-        };
-        // 3-sided guardrail rim around upper-floor stairwell cutouts (open on the +localX stair arrival landing)
-        const LLColor4 railCol = rgb(198, 162, 120);
-        for (const auto& h : stairHoles3D)
-        {
-            const F32 rad = h.exitYawDeg * DEG_TO_RAD;
-            const F32 ca = std::cos(rad), sa = std::sin(rad);
-            // Determine which axis-aligned cutout side faces closest to stair arrival (+localX = (ca, sa))
-            const bool openE = (std::fabs(ca) >= std::fabs(sa) && ca >= 0.f);
-            const bool openW = (std::fabs(ca) >= std::fabs(sa) && ca < 0.f);
-            const bool openN = (std::fabs(sa) >  std::fabs(ca) && sa >= 0.f);
-            const bool openS = (std::fabs(sa) >  std::fabs(ca) && sa < 0.f);
-            if (!openS) addBox(h.x0, h.y0, zBase, h.x1, h.y0 + 0.07f, zBase + 0.95f, railCol, 1.f, 1.8f);
-            if (!openN) addBox(h.x0, h.y1 - 0.07f, zBase, h.x1, h.y1, zBase + 0.95f, railCol, 1.f, 1.8f);
-            if (!openW) addBox(h.x0, h.y0, zBase, h.x0 + 0.07f, h.y1, zBase + 0.95f, railCol, 1.f, 1.8f);
-            if (!openE) addBox(h.x1 - 0.07f, h.y0, zBase, h.x1, h.y1, zBase + 0.95f, railCol, 1.f, 1.8f);
-        }
-        for (const auto& rb : sf.rooms)
-        {
-            const F32 x0 = llmin(rb.x0, rb.x1), x1 = llmax(rb.x0, rb.x1);
-            const F32 y0 = llmin(rb.y0, rb.y1), y1 = llmax(rb.y0, rb.y1);
-            const bool isMezz = (rb.kind == "deck") && isInteriorMezzanineDeck(sf, (S32)fi, rb);
-            const F32 rbZ = isMezz ? (zBase + llmin(mezzanineRiseM(sf.heightM), llmax(0.5f, wallH - 0.6f))) : zBase;
-            const LLColor4 fc = hexToColor(rb.floorColor, rgb(184, 142, 96));
-            anyGeom = true;
-            if (!isMezz && !stairHoles3D.empty() && rb.kind == "room")
-                addSplitSlab(x0, y0, x1, y1, rbZ - 0.14f, rbZ, fc);
-            else
-                addBox(x0, y0, rbZ - (isMezz ? 0.18f : 0.14f), x1, y1, rbZ, fc, 1.f, 1.8f);
-            expand(x0, y0, zBase); expand(x1, y1, zBase + wallH);
-            if (rb.kind == "room" && isTop)
-            {
-                hasTopRooms = true;
-                topLoX = llmin(topLoX, x0); topLoY = llmin(topLoY, y0);
-                topHiX = llmax(topHiX, x1); topHiY = llmax(topHiY, y1);
-            }
-            if (rb.kind == "deck")
-            {
-                const F32 edges[4][4] = {
-                    { x0, y0, x1, y0 }, { x1, y0, x1, y1 },
-                    { x1, y1, x0, y1 }, { x0, y1, x0, y0 }
-                };
-                if (rb.railing != "none")
-                {
-                    const LLColor4 rc = (rb.railing == "iron") ? rgb(56, 62, 70) :
-                                        (rb.railing == "stone") ? rgb(190, 184, 174) :
-                                        (rb.railing == "glass") ? rgb(148, 198, 224) :
-                                        hexToColor(mPlan.roof.trimColor, rgb(125, 89, 57));
-                    const F32 rh = 0.95f;
-                    const F32 al = (rb.railing == "glass") ? 0.45f : 1.f;
-                    const bool ts = (rb.railing == "glass");
-                    for (int ei = 0; ei < 4; ++ei)
-                    {
-                        const F32 ex0 = edges[ei][0], ey0 = edges[ei][1], ex1 = edges[ei][2], ey1 = edges[ei][3];
-                        if (isMezz && edgeAgainstWall(ex0, ey0, ex1, ey1)) continue;
-                        if (!isMezz && ei == 2 && edgeAgainstWall(ex0, ey0, ex1, ey1)) continue;
-                        if (rb.railing == "glass" || rb.railing == "stone")
-                        {
-                            addWallPrism(ex0, ey0, ex1, ey1, rbZ, rbZ + rh, 0.08f, rc, rc, al, ts);
-                            addWallPrism(ex0, ey0, ex1, ey1, rbZ + rh - 0.06f, rbZ + rh, 0.09f, rgb(86, 94, 104), rgb(86, 94, 104), 1.f, false);
-                        }
-                        else
-                        {
-                            addWallPrism(ex0, ey0, ex1, ey1, rbZ + rh - 0.09f, rbZ + rh, 0.10f, rc, rc);
-                            addBox(ex0 - 0.06f, ey0 - 0.06f, rbZ, ex0 + 0.06f, ey0 + 0.06f, rbZ + rh, rc);
-                            addBox(ex1 - 0.06f, ey1 - 0.06f, rbZ, ex1 + 0.06f, ey1 + 0.06f, rbZ + rh, rc);
-                        }
-                    }
-                }
-                if (isMezz)
-                {
-                    const LLColor4 colC = hexToColor(mPlan.roof.trimColor, rgb(186, 178, 166));
-                    for (int ei = 0; ei < 4; ++ei)
-                    {
-                        const F32 ex0 = edges[ei][0], ey0 = edges[ei][1], ex1 = edges[ei][2], ey1 = edges[ei][3];
-                        if (edgeAgainstWall(ex0, ey0, ex1, ey1)) continue;
-                        const F32 flen = std::hypot(ex1 - ex0, ey1 - ey0);
-                        const S32 nSp = llmax(1, (S32)std::ceil(flen / 6.5f));
-                        for (S32 k = 0; k <= nSp; ++k)
-                        {
-                            const F32 t = (F32)k / (F32)nSp;
-                            const F32 px = ex0 + (ex1 - ex0) * t;
-                            const F32 py = ey0 + (ey1 - ey0) * t;
-                            if (!ptNearWall(px, py))
-                                addBox(px - 0.10f, py - 0.10f, zBase, px + 0.10f, py + 0.10f, rbZ - 0.18f, colC);
-                        }
-                    }
-                    // Preview access stair when no user stair exists on this floor
-                    if (sf.stairs.empty())
-                    {
-                        for (int ei = 0; ei < 4; ++ei)
-                        {
-                            const F32 ex0 = edges[ei][0], ey0 = edges[ei][1], ex1 = edges[ei][2], ey1 = edges[ei][3];
-                            if (edgeAgainstWall(ex0, ey0, ex1, ey1)) continue;
-                            const F32 flen = std::hypot(ex1 - ex0, ey1 - ey0);
-                            if (flen < 1.6f) continue;
-                            const F32 tx = (ex1 - ex0) / flen, ty = (ey1 - ey0) / flen;
-                            F32 nx = -ty, ny = tx;
-                            const F32 mx = 0.5f * (ex0 + ex1), my = 0.5f * (ey0 + ey1);
-                            if (mx + nx * 0.4f > x0 && mx + nx * 0.4f < x1 && my + ny * 0.4f > y0 && my + ny * 0.4f < y1)
-                            { nx = -nx; ny = -ny; }
-                            const F32 run = clampf((rbZ - zBase) * 1.05f, 2.2f, 3.8f);
-                            const F32 sx0 = ex0 + tx * 0.72f + nx * run;
-                            const F32 sy0 = ey0 + ty * 0.72f + ny * run;
-                            const F32 sx1 = ex0 + tx * 0.72f;
-                            const F32 sy1 = ey0 + ty * 0.72f;
-                            const LLColor4 sc = rgb(198, 162, 120);
-                            for (S32 si = 0; si < 8; ++si)
-                            {
-                                const F32 u0 = (F32)si / 8.f, u1 = (F32)(si + 1) / 8.f;
-                                const F32 paX = sx0 + (sx1 - sx0) * u0, paY = sy0 + (sy1 - sy0) * u0;
-                                const F32 pbX = sx0 + (sx1 - sx0) * u1, pbY = sy0 + (sy1 - sy0) * u1;
-                                addWallPrism(paX, paY, pbX, pbY, zBase + (rbZ - zBase) * u0, zBase + (rbZ - zBase) * u1, 1.1f, sc, sc);
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Walls cut cleanly around openings
-        const LLColor4 glassCol = rgb(140, 198, 232);
-        for (size_t wi = 0; wi < cf.walls.size(); ++wi)
-        {
-            const CompiledWall& w = cf.walls[wi];
-            const F32 L = std::hypot(w.x1 - w.x0, w.y1 - w.y0);
-            if (L < 0.05f) continue;
-            const LLColor4 colA = hexToColor(w.colorA, rgb(238, 232, 220));
-            const LLColor4 colB = hexToColor(w.colorB, rgb(206, 198, 182));
-
-            std::vector<const CompiledOpening*> ops;
-            for (const auto& op : cf.openings)
-            {
-                if (op.wallIdx == (S32)wi) ops.push_back(&op);
-            }
-            std::sort(ops.begin(), ops.end(), [](const CompiledOpening* a, const CompiledOpening* b) { return a->t < b->t; });
-
-            F32 cursor = 0.f;
-            for (const CompiledOpening* op : ops)
-            {
-                const F32 s0 = clampf(op->t * L - op->widthM * 0.5f, cursor, L);
-                const F32 s1 = clampf(op->t * L + op->widthM * 0.5f, s0, L);
-                if (s0 > cursor + 0.04f)
-                {
-                    const F32 f0 = cursor / L, f1 = s0 / L;
-                    addWallPrism(w.x0 + (w.x1 - w.x0) * f0, w.y0 + (w.y1 - w.y0) * f0,
-                                 w.x0 + (w.x1 - w.x0) * f1, w.y0 + (w.y1 - w.y0) * f1,
-                                 zBase, zBase + wallH, w.thicknessM, colA, colB);
-                }
-                const F32 fs0 = s0 / L, fs1 = s1 / L;
-                const F32 ox0 = w.x0 + (w.x1 - w.x0) * fs0, oy0 = w.y0 + (w.y1 - w.y0) * fs0;
-                const F32 ox1 = w.x0 + (w.x1 - w.x0) * fs1, oy1 = w.y0 + (w.y1 - w.y0) * fs1;
-                const F32 sill = llmin(op->sillM, wallH);
-                const F32 head = llmin(op->sillM + op->heightM, wallH);
-                if (sill > 0.05f)
-                    addWallPrism(ox0, oy0, ox1, oy1, zBase, zBase + sill, w.thicknessM, colA, colB);
-                if (wallH > head + 0.05f)
-                    addWallPrism(ox0, oy0, ox1, oy1, zBase + head, zBase + wallH, w.thicknessM, colA, colB);
-                if (op->kind == "sliding_glass_door")
-                {
-                    // Closed 2-panel framed glass patio door with center interlock stile & top track
-                    const F32 dx = ox1 - ox0, dy = oy1 - oy0;
-                    const F32 opLen = std::hypot(dx, dy);
-                    if (opLen > 0.2f)
-                    {
-                        const F32 ux = dx / opLen, uy = dy / opLen;
-                        const F32 nx = -uy * 0.025f, ny = ux * 0.025f;
-                        const F32 leafW = opLen * 0.50f;
-                        const F32 midX = ox0 + ux * leafW, midY = oy0 + uy * leafW;
-                        addWallPrism(ox0 - nx, oy0 - ny, midX - nx, midY - ny, zBase + sill, zBase + head, 0.05f, glassCol, glassCol, 0.62f, true);
-                        addWallPrism(midX + nx, midY + ny, ox1 + nx, oy1 + ny, zBase + sill, zBase + head, 0.05f, glassCol, glassCol, 0.68f, true);
-                        const LLColor4 frameC = hexToColor(op->color, rgb(210, 214, 220));
-                        addWallPrism(midX - ux * 0.035f, midY - uy * 0.035f, midX + ux * 0.035f, midY + uy * 0.035f, zBase + sill, zBase + head, 0.08f, frameC, frameC, 1.f, false);
-                        addWallPrism(ox0, oy0, ox1, oy1, llmax(zBase + sill, zBase + head - 0.07f), zBase + head, 0.11f, frameC, frameC, 1.f, false);
-                    }
-                }
-                else if (op->kind == "portcullis_gate")
-                {
-                    const F32 dx = ox1 - ox0, dy = oy1 - oy0;
-                    const F32 opLen = std::hypot(dx, dy);
-                    if (opLen > 0.2f)
-                    {
-                        const F32 ux = dx / opLen, uy = dy / opLen;
-                        const LLColor4 stoneC = rgb(192, 184, 170);
-                        const LLColor4 ironC = rgb(48, 52, 58);
-                        addWallPrism(ox0, oy0, ox1, oy1, llmax(zBase + sill, zBase + head - 0.28f), zBase + head + 0.12f, w.thicknessM + 0.22f, stoneC, stoneC, 1.f, false);
-                        const S32 nBars = llmax(4, (S32)std::round(opLen / 0.34f));
-                        for (S32 bi = 0; bi <= nBars; ++bi)
-                        {
-                            const F32 s = opLen * ((F32)bi / (F32)nBars);
-                            addWallPrism(ox0 + ux * (s - 0.03f), oy0 + uy * (s - 0.03f), ox0 + ux * (s + 0.03f), oy0 + uy * (s + 0.03f), zBase + sill, zBase + head, 0.09f, ironC, ironC, 1.f, false);
-                        }
-                        for (F32 rz = zBase + sill + 0.45f; rz < zBase + head - 0.2f; rz += 0.55f)
-                            addWallPrism(ox0, oy0, ox1, oy1, rz, rz + 0.06f, 0.10f, ironC, ironC, 1.f, false);
-                    }
-                }
-                else if (op->kind == "arrow_slit")
-                {
-                    const F32 dx = ox1 - ox0, dy = oy1 - oy0;
-                    const F32 opLen = std::hypot(dx, dy);
-                    const LLColor4 stoneC = rgb(188, 182, 170);
-                    addWallPrism(ox0, oy0, ox1, oy1, zBase + sill, zBase + head, w.thicknessM + 0.04f, stoneC, stoneC, 1.f, false);
-                    if (opLen > 0.1f)
-                    {
-                        const F32 mx = 0.5f * (ox0 + ox1), my = 0.5f * (oy0 + oy1);
-                        const F32 ux = dx / opLen, uy = dy / opLen;
-                        addWallPrism(mx - ux * 0.06f, my - uy * 0.06f, mx + ux * 0.06f, my + uy * 0.06f, zBase + sill + 0.14f, zBase + head - 0.14f, w.thicknessM + 0.07f, rgb(28, 30, 36), rgb(28, 30, 36), 1.f, false);
-                    }
-                }
-                else if (op->kind != "archway" && op->kind != "stage_arch")
-                {
-                    const bool isGlass = (op->kind == "curtain_wall" ||
-                                          op->kind == "viewport_window" ||
-                                          !openingIsDoor(op->kind));
-                    const LLColor4 fillC = isGlass
-                        ? (op->kind == "viewport_window" ? rgb(104, 182, 232) : glassCol)
-                        : hexToColor(op->color, rgb(120, 86, 56));
-                    addWallPrism(ox0, oy0, ox1, oy1, zBase + sill, zBase + head,
-                                 isGlass ? 0.06f : 0.10f, fillC, fillC, isGlass ? 0.58f : 1.f, isGlass);
-                }
-                cursor = s1;
-            }
-            if (cursor < L - 0.04f)
-            {
-                const F32 f0 = cursor / L;
-                addWallPrism(w.x0 + (w.x1 - w.x0) * f0, w.y0 + (w.y1 - w.y0) * f0,
-                             w.x1, w.y1, zBase, zBase + wallH, w.thicknessM, colA, colB);
-            }
-        }
-
-        // Helper: add a yaw-rotated vertical box with outward CCW normals (for rotated stairs/furniture/equipment)
-        auto addRotBox = [&](F32 cx, F32 cy, F32 z0, F32 z1, F32 hx, F32 hy, F32 yawDeg,
-                             const LLColor4& col, F32 alpha = 1.f, F32 maxStepM = 1.6f) {
-            if (z1 <= z0 + 0.01f) return;
-            const F32 rad = yawDeg * DEG_TO_RAD;
-            const F32 c = std::cos(rad), s = std::sin(rad);
-            auto pt = [&](F32 lx, F32 ly, F32 z) { return LLVector3(cx + lx * c - ly * s, cy + lx * s + ly * c, z); };
-            auto nrm = [&](F32 nx, F32 ny, F32 nz) { return LLVector3(nx * c - ny * s, nx * s + ny * c, nz); };
-            const LLVector3 p000 = pt(-hx, -hy, z0), p100 = pt(hx, -hy, z0), p110 = pt(hx, hy, z0), p010 = pt(-hx, hy, z0);
-            const LLVector3 p001 = pt(-hx, -hy, z1), p101 = pt(hx, -hy, z1), p111 = pt(hx, hy, z1), p011 = pt(-hx, hy, z1);
-            addSubdividedQuad(p001, p101, p111, p011, col, maxStepM, false, LLVector3(0.f, 0.f, 1.f), alpha);
-            addSubdividedQuad(p000, p010, p110, p100, col, maxStepM, false, LLVector3(0.f, 0.f, -1.f), alpha);
-            addSubdividedQuad(p000, p100, p101, p001, col, maxStepM, false, nrm(0.f, -1.f, 0.f), alpha);
-            addSubdividedQuad(p110, p010, p011, p111, col, maxStepM, false, nrm(0.f, 1.f, 0.f), alpha);
-            addSubdividedQuad(p100, p110, p111, p101, col, maxStepM, false, nrm(1.f, 0.f, 0.f), alpha);
-            addSubdividedQuad(p010, p000, p001, p011, col, maxStepM, false, nrm(-1.f, 0.f, 0.f), alpha);
-        };
-
-        // Stairs (true geometry: 360° spiral around pole, 2-flight L/U stairs, straight flight)
-        for (const auto& st : sf.stairs)
-        {
-            const LLColor4 sc = hexToColor(st.color, rgb(198, 162, 120));
-            const F32 hM = llmin(wallH, sf.heightM);
-            const F32 rad = st.yawDeg * DEG_TO_RAD;
-            const F32 ca = std::cos(rad), sa = std::sin(rad);
-            auto off = [&](F32 lx, F32 ly) { return LLVector2(st.x + lx * ca - ly * sa, st.y + lx * sa + ly * ca); };
-            if (st.kind == "spiral_stair")
-            {
-                const F32 rSp = llmax(1.30f, st.widthM * 1.15f);
-                addRotBox(st.x, st.y, zBase, zBase + hM, 0.12f, 0.12f, 0.f, rgb(90, 74, 60), 1.f, 2.0f);
-                const S32 n = 12;
-                for (S32 i = 0; i < n; ++i)
-                {
-                    const F32 aDeg = st.yawDeg + 360.f * ((F32)i + 0.5f) / (F32)n;
-                    const F32 aRad = aDeg * DEG_TO_RAD;
-                    const F32 stepX = st.x + std::cos(aRad) * rSp * 0.52f;
-                    const F32 stepY = st.y + std::sin(aRad) * rSp * 0.52f;
-                    const F32 tz = zBase + hM * ((F32)(i + 1) / (F32)n);
-                    addRotBox(stepX, stepY, tz - 0.12f, tz, rSp * 0.44f, llmax(0.16f, rSp * 0.25f), aDeg, sc, 1.f, 2.0f);
-                }
-            }
-            else if (st.kind == "l_stair")
-            {
-                const F32 w = st.widthM, L = st.lengthM, hl = L * 0.5f, hw = w * 0.5f;
-                const F32 run = llmax(0.4f, L - w);
-                for (S32 i = 0; i < 5; ++i)
-                {
-                    const F32 f1 = ((F32)i + 0.5f) / 5.f;
-                    const LLVector2 p = off(-hl + run * f1, -hl + hw);
-                    const F32 tz = zBase + hM * 0.5f * f1;
-                    addRotBox(p.mV[0], p.mV[1], tz - 0.16f, tz, run * 0.105f, hw, st.yawDeg, sc, 1.f, 2.0f);
-                }
-                const LLVector2 ld = off(hl - hw, -hl + hw);
-                const F32 ltz = zBase + hM * 0.5f;
-                addRotBox(ld.mV[0], ld.mV[1], ltz - 0.20f, ltz, hw, hw, st.yawDeg, sc, 1.f, 2.0f);
-                for (S32 i = 0; i < 5; ++i)
-                {
-                    const F32 f2 = ((F32)i + 0.5f) / 5.f;
-                    const LLVector2 p = off(hl - hw, -hl + w + run * f2);
-                    const F32 tz = zBase + hM * (0.5f + 0.5f * f2);
-                    addRotBox(p.mV[0], p.mV[1], tz - 0.16f, tz, hw, llmax(0.125f, run * 0.105f), st.yawDeg, sc, 1.f, 2.0f);
-                }
-            }
-            else if (st.kind == "u_stair")
-            {
-                const F32 w = st.widthM, L = st.lengthM, hw = w * 0.27f;
-                const F32 ld_ = llmin(0.85f, w * 0.38f);
-                const F32 fLen = llmax(0.4f, L - ld_);
-                for (S32 i = 0; i < 5; ++i)
-                {
-                    const F32 f1 = ((F32)i + 0.5f) / 5.f;
-                    const LLVector2 p = off(-L * 0.5f + fLen * f1, -hw);
-                    const F32 tz = zBase + hM * 0.5f * f1;
-                    addRotBox(p.mV[0], p.mV[1], tz - 0.16f, tz, fLen * 0.105f, w * 0.24f, st.yawDeg, sc, 1.f, 2.0f);
-                }
-                const LLVector2 ld = off(L * 0.5f - ld_ * 0.5f, 0.f);
-                const F32 ltz = zBase + hM * 0.5f;
-                addRotBox(ld.mV[0], ld.mV[1], ltz - 0.20f, ltz, ld_ * 0.5f, w * 0.52f, st.yawDeg, sc, 1.f, 2.0f);
-                for (S32 i = 0; i < 5; ++i)
-                {
-                    const F32 f2 = ((F32)i + 0.5f) / 5.f;
-                    const LLVector2 p = off(L * 0.5f - ld_ - fLen * f2, hw);
-                    const F32 tz = zBase + hM * (0.5f + 0.5f * f2);
-                    addRotBox(p.mV[0], p.mV[1], tz - 0.16f, tz, fLen * 0.105f, w * 0.24f, st.yawDeg, sc, 1.f, 2.0f);
-                }
-            }
-            else
-            {
-                const S32 steps = 8;
-                const F32 stepLen = st.lengthM / (F32)steps;
-                for (S32 i = 0; i < steps; ++i)
-                {
-                    const F32 f = (F32)i / (F32)steps;
-                    const F32 localX = -st.lengthM * 0.5f + st.lengthM * (f + 0.5f / (F32)steps);
-                    const F32 cx = st.x + ca * localX, cy = st.y + sa * localX;
-                    const F32 tz = zBase + (f + 1.f / (F32)steps) * hM;
-                    addRotBox(cx, cy, zBase, tz, stepLen * 0.52f, st.widthM * 0.48f, st.yawDeg, sc, 1.f, 2.0f);
-                }
-            }
-        }
-
-    // Components (original + Theatre / Office / Factory / Space Station equipment, respecting yawDeg, stretched widthM/depthM & mezzanine elevation)
-        const F32 savedZBase = zBase;
-        const F32 savedWallH = wallH;
-        for (const auto& c : sf.components)
-        {
-            const F32 mezzOff = (c.kind == "ceiling_light" || isExteriorOkComp(c.kind)) ? 0.f
-                : llmin(componentFloorOffsetZ(sf, (S32)fi, c.x, c.y), llmax(0.f, savedWallH - 0.8f));
-            const F32 zBase = savedZBase + mezzOff;
-            const F32 wallH = llmax(1.0f, savedWallH - mezzOff);
-            const LLColor4 cc = hexToColor(c.color, rgb(156, 148, 136));
-            const F32 yaw = c.yawDeg;
-            const F32 rad = yaw * DEG_TO_RAD;
-            const F32 cyr = std::cos(rad), syr = std::sin(rad);
-            auto off = [&](F32 lx, F32 ly) { return LLVector2(c.x + lx * cyr - ly * syr, c.y + lx * syr + ly * cyr); };
-            F32 hx = 0.6f, hy = 0.6f, ch = 1.4f;
-            componentInstanceHalfExtents(c, hx, hy, ch);
-            const F32 cw = hx * 2.f, cd = hy * 2.f;
-            if (c.kind == "fireplace")
-            {
-                addRotBox(c.x, c.y, zBase, zBase + llmin(wallH, 2.2f), hx, hy, yaw, cc);
-                addRotBox(c.x, c.y, zBase + llmin(wallH, 1.32f), zBase + llmin(wallH, 1.46f), hx + 0.05f, hy + 0.08f, yaw, rgb(198, 188, 174));
-            }
-            else if (c.kind == "column")
-                addRotBox(c.x, c.y, zBase, zBase + wallH, hx * 0.85f, hy * 0.85f, yaw, cc);
-            else if (c.kind == "ceiling_light")
-                addBox(c.x - 0.22f, c.y - 0.22f, zBase + wallH - 0.14f, c.x + 0.22f, c.y + 0.22f, zBase + wallH, rgb(252, 232, 148));
-            else if (c.kind == "exterior_lantern")
-                addBox(c.x - 0.12f, c.y - 0.12f, zBase + 1.6f, c.x + 0.12f, c.y + 0.12f, zBase + 2.0f, rgb(246, 198, 92));
-            else if (c.kind == "stage_platform")
-            {
-                addRotBox(c.x, c.y, zBase, zBase + llmin(wallH, 0.85f), hx, hy, yaw, cc);
-                const LLVector2 ap = off(0.f, -(hy + 0.16f));
-                addRotBox(ap.mV[0], ap.mV[1], zBase, zBase + llmin(wallH, 0.85f), hx * 0.78f, 0.18f, yaw, cc);
-                const F32 stepHX = llmin(hx * 0.65f, llmax(0.8f, hx * 0.43f));
-                const LLVector2 stp = off(0.f, -(hy + 0.45f));
-                addRotBox(stp.mV[0], stp.mV[1], zBase, zBase + llmin(wallH, 0.40f), stepHX, 0.25f, yaw, rgb(192, 166, 134));
-            }
-            else if (c.kind == "seating_tier")
-            {
-                // yaw = 0 faces +Y (toward stage): row 0 (lowest) at +Y, row n-1 (highest) at -Y, individual armchairs
-                const S32 nRows = llclamp((S32)std::round(cd / 0.86f), 2, 12);
-                const F32 rowStep = cd / (F32)nRows;
-                const F32 maxH = llmax(0.8f, wallH - 0.2f);
-                const F32 riseStep = clampf((maxH - 0.25f) / (F32)llmax(1, nRows - 1), 0.08f, 0.22f);
-                const S32 nSeats = llclamp((S32)std::round(cw / 0.78f), 2, 14);
-                const F32 seatStep = (cw - 0.18f) / (F32)nSeats;
-                const LLColor4 riserCol = rgb(74, 53, 37);
-                const LLColor4 armCol = rgb(62, 44, 32);
-                const LLColor4 backCol(cc.mV[0] * 0.84f, cc.mV[1] * 0.84f, cc.mV[2] * 0.84f, 1.f);
-                for (S32 row = 0; row < nRows; ++row)
-                {
-                    const F32 ly = hy - ((F32)row + 0.5f) * rowStep;
-                    const LLVector2 rc = off(0.f, ly);
-                    const F32 rh = llmin(wallH - 0.35f, 0.18f + (F32)row * riseStep);
-                    addRotBox(rc.mV[0], rc.mV[1], zBase, zBase + rh, hx, rowStep * 0.48f, yaw, riserCol);
-                    for (S32 si = 0; si < nSeats; ++si)
-                    {
-                        const F32 lx = -(cw - 0.18f) * 0.5f + ((F32)si + 0.5f) * seatStep;
-                        const LLVector2 sc = off(lx, ly + rowStep * 0.04f);
-                        addRotBox(sc.mV[0], sc.mV[1], zBase + rh, zBase + llmin(wallH, rh + 0.28f), seatStep * 0.38f, llmin(0.25f, rowStep * 0.29f), yaw, cc);
-                        const LLVector2 bc = off(lx, ly - rowStep * 0.24f);
-                        addRotBox(bc.mV[0], bc.mV[1], zBase + rh + 0.22f, zBase + llmin(wallH, rh + 0.76f), seatStep * 0.37f, 0.06f, yaw, backCol);
-                        const LLVector2 ac = off(lx - seatStep * 0.38f, ly + rowStep * 0.02f);
-                        addRotBox(ac.mV[0], ac.mV[1], zBase + rh + 0.16f, zBase + llmin(wallH, rh + 0.42f), 0.035f, llmin(0.23f, rowStep * 0.27f), yaw, armCol);
-                    }
-                }
-            }
-            else if (c.kind == "lounge_set")
-            {
-                const LLVector2 sf_c = off(0.f, -hy * 0.56f);
-                addRotBox(sf_c.mV[0], sf_c.mV[1], zBase, zBase + 0.72f, llmin(1.1f, hx * 0.68f), 0.42f, yaw, cc);
-                const LLVector2 tb_c = off(0.f, hy * 0.44f);
-                addRotBox(tb_c.mV[0], tb_c.mV[1], zBase, zBase + 0.50f, llmin(0.8f, hx * 0.48f), 0.32f, yaw, rgb(141, 100, 66));
-                if (cw >= 2.6f)
-                {
-                    for (F32 side : { -1.f, 1.f })
-                    {
-                        const LLVector2 ac = off(side * hx * 0.76f, hy * 0.32f);
-                        addRotBox(ac.mV[0], ac.mV[1], zBase, zBase + 0.78f, 0.39f, 0.38f, yaw, cc);
-                    }
-                }
-            }
-            else if (c.kind == "dining_set")
-            {
-                addRotBox(c.x, c.y, zBase, zBase + 0.78f, hx * 0.76f, hy * 0.52f, yaw, cc);
-                const S32 nCh = llclamp((S32)std::round(cw / 0.85f), 2, 8);
-                for (S32 ci = 0; ci < nCh; ++ci)
-                {
-                    const F32 lx = -hx * 0.68f + (hx * 1.36f) * (((F32)ci + 0.5f) / (F32)nCh);
-                    for (F32 sy : { -1.f, 1.f })
-                    {
-                        const LLVector2 cp = off(lx, sy * hy * 0.76f);
-                        addRotBox(cp.mV[0], cp.mV[1], zBase, zBase + 0.82f, 0.24f, 0.23f, yaw, rgb(90, 63, 45));
-                    }
-                }
-            }
-            else if (c.kind == "cabinet_shelf")
-                addRotBox(c.x, c.y, zBase, zBase + llmin(wallH, 2.5f), hx, hy, yaw, cc);
-            else if (c.kind == "feature_wall")
-                addRotBox(c.x, c.y, zBase, zBase + llmin(wallH, 3.0f), hx, hy, yaw, cc);
-            else if (c.kind == "desk_cluster")
-            {
-                addRotBox(c.x, c.y, zBase, zBase + 0.78f, hx, hy, yaw, cc);
-                addRotBox(c.x, c.y, zBase + 0.78f, zBase + 1.05f, llmax(0.3f, hx - 0.05f), 0.06f, yaw, rgb(120, 142, 162));
-            }
-            else if (c.kind == "meeting_table")
-            {
-                const F32 pedHX = llmax(0.30f, hx * 0.35f);
-                const F32 pedHY = llmin(0.48f, llmax(0.18f, hy * 0.62f));
-                addRotBox(c.x, c.y, zBase, zBase + 0.70f, pedHX, pedHY, yaw, rgb(70, 76, 84));
-                addRotBox(c.x, c.y, zBase + 0.70f, zBase + 0.82f, hx, hy, yaw, cc);
-            }
-            else if (c.kind == "machinery_unit")
-            {
-                addRotBox(c.x, c.y, zBase, zBase + llmin(wallH, 2.2f), hx, hy, yaw, cc);
-                const LLVector2 sc = off(hx * 0.55f, 0.f);
-                const F32 dR = clampf(llmin(cw, cd) * 0.13f, 0.16f, 0.55f);
-                addRotBox(sc.mV[0], sc.mV[1], zBase + llmin(wallH, 2.2f), zBase + llmin(wallH, 3.1f), dR, dR, yaw, rgb(92, 102, 114));
-            }
-            else if (c.kind == "storage_rack")
-            {
-                const F32 h = llmin(wallH, 2.7f);
-                const F32 uxOff = llmax(0.25f, hx - 0.08f);
-                const LLVector2 u0 = off(-uxOff, 0.f), u1 = off(uxOff, 0.f);
-                addRotBox(u0.mV[0], u0.mV[1], zBase, zBase + h, 0.06f, hy, yaw, rgb(78, 86, 96));
-                addRotBox(u1.mV[0], u1.mV[1], zBase, zBase + h, 0.06f, hy, yaw, rgb(78, 86, 96));
-                for (S32 lv = 1; lv <= 3; ++lv)
-                {
-                    const F32 sz = zBase + h * ((F32)lv / 3.6f);
-                    addRotBox(c.x, c.y, sz, sz + 0.12f, llmax(0.25f, hx - 0.04f), llmax(0.18f, hy - 0.03f), yaw, cc);
-                }
-            }
-            else if (c.kind == "console_bank")
-            {
-                addRotBox(c.x, c.y, zBase, zBase + 1.0f, hx, hy, yaw, cc);
-                const LLVector2 sc = off(0.f, -hy * 0.14f);
-                addRotBox(sc.mV[0], sc.mV[1], zBase + 1.0f, zBase + 1.3f, llmax(0.35f, hx - 0.18f), 0.12f, yaw, rgb(92, 198, 240));
-            }
-            else if (c.kind == "round_turret" || c.kind == "spire_turret")
-            {
-                const F32 rT = llmax(0.95f, llmin(cw, cd) * 0.48f);
-                F32 totalH = 0.f;
-                for (const auto& fl_ : mPlan.floors) totalH += fl_.heightM;
-                const F32 tH = llmax(wallH + 1.2f, (totalH - savedZBase) + (c.kind == "round_turret" ? 1.8f : 1.4f));
-                const F32 zTop = savedZBase + tH;
-                const S32 seg = 12;
-                const LLColor4 capCol = rgb(200, 193, 180);
-                for (S32 k = 0; k < seg; ++k)
-                {
-                    const F32 a0 = (F_TWO_PI * k) / (F32)seg;
-                    const F32 a1 = (F_TWO_PI * (k + 1)) / (F32)seg;
-                    const F32 am = 0.5f * (a0 + a1);
-                    const LLVector3 p00(c.x + std::cos(a0) * rT, c.y + std::sin(a0) * rT, savedZBase);
-                    const LLVector3 p10(c.x + std::cos(a1) * rT, c.y + std::sin(a1) * rT, savedZBase);
-                    const LLVector3 p11(c.x + std::cos(a1) * rT, c.y + std::sin(a1) * rT, zTop);
-                    const LLVector3 p01(c.x + std::cos(a0) * rT, c.y + std::sin(a0) * rT, zTop);
-                    addSubdividedQuad(p00, p10, p11, p01, cc, 2.0f, false, LLVector3(std::cos(am), std::sin(am), 0.f), 1.f);
-                    const LLVector3 cTop(c.x, c.y, zTop);
-                    addSubdividedQuad(cTop, LLVector3(c.x + std::cos(a0) * (rT + 0.16f), c.y + std::sin(a0) * (rT + 0.16f), zTop),
-                                      LLVector3(c.x + std::cos(a1) * (rT + 0.16f), c.y + std::sin(a1) * (rT + 0.16f), zTop), cTop,
-                                      capCol, 2.0f, false, LLVector3(0.f, 0.f, 1.f), 1.f);
-                    if (c.kind == "spire_turret")
-                    {
-                        const F32 spH = llmax(2.4f, rT * 2.1f);
-                        const LLColor4 roofC = hexToColor(mPlan.roof.color, rgb(109, 113, 120));
-                        const LLVector3 r0(c.x + std::cos(a0) * (rT + 0.34f), c.y + std::sin(a0) * (rT + 0.34f), zTop + 0.08f);
-                        const LLVector3 r1(c.x + std::cos(a1) * (rT + 0.34f), c.y + std::sin(a1) * (rT + 0.34f), zTop + 0.08f);
-                        const LLVector3 apex(c.x, c.y, zTop + 0.08f + spH);
-                        LLVector3 nrm(std::cos(am), std::sin(am), (rT + 0.34f) / spH);
-                        nrm.normalize();
-                        addSubdividedQuad(r0, r1, apex, apex, roofC, 2.0f, false, nrm, 1.f);
-                    }
-                }
-                if (c.kind == "round_turret")
-                {
-                    for (S32 mi = 0; mi < 10; ++mi)
-                    {
-                        const F32 ma = (F_TWO_PI * (mi + 0.5f)) / 10.f;
-                        addRotBox(c.x + std::cos(ma) * (rT + 0.02f), c.y + std::sin(ma) * (rT + 0.02f), zTop, zTop + 0.90f, 0.28f, 0.16f, ma * RAD_TO_DEG + 90.f, cc);
-                    }
-                }
-            }
-            else if (c.kind == "fort_curtain")
-            {
-                const F32 wH = llmax(3.4f, wallH * 0.86f);
-                addRotBox(c.x, c.y, savedZBase, savedZBase + wH, hx, hy, yaw, cc);
-                const S32 nM = llmax(1, (S32)(cw / 1.9f));
-                const F32 mw = llmin(1.1f, (cw / (F32)nM) * 0.60f) * 0.5f;
-                for (S32 mi = 0; mi < nM; ++mi)
-                {
-                    const F32 lx = -cw * 0.5f + (cw * ((F32)mi + 0.5f)) / (F32)nM;
-                    const LLVector2 mp = off(lx, -hy + 0.18f);
-                    addRotBox(mp.mV[0], mp.mV[1], savedZBase + wH, savedZBase + wH + 1.05f, mw, 0.17f, yaw, cc);
-                }
-            }
-            else if (c.kind == "floor_teleporter")
-            {
-                const F32 zSw = zBase + 1.35f;
-                addRotBox(c.x, c.y, zSw - 0.19f, zSw + 0.19f, 0.13f, 0.025f, yaw, rgb(52, 66, 78));
-                const LLVector2 bp = off(0.f, 0.025f);
-                const bool hasUp = (fi + 1 < mPlan.floors.size());
-                const bool hasDn = (fi > 0);
-                if (hasUp && hasDn)
-                {
-                    addRotBox(bp.mV[0], bp.mV[1], zSw + 0.02f, zSw + 0.14f, 0.08f, 0.02f, yaw, rgb(56, 188, 224));
-                    addRotBox(bp.mV[0], bp.mV[1], zSw - 0.14f, zSw - 0.02f, 0.08f, 0.02f, yaw, rgb(232, 160, 56));
-                }
-                else
-                {
-                    const bool isUp = hasUp || !hasDn;
-                    addRotBox(bp.mV[0], bp.mV[1], zSw - 0.10f, zSw + 0.10f, 0.08f, 0.02f, yaw,
-                              isUp ? rgb(56, 188, 224) : rgb(232, 160, 56));
-                }
-            }
-            else if (c.kind == "reactor_core")
-            {
-                const F32 h = llmin(wallH, 3.6f);
-                const F32 chx = hx * 0.65f, chy = hy * 0.65f;
-                addRotBox(c.x, c.y, zBase, zBase + 0.65f, hx, hy, yaw, rgb(72, 82, 92));
-                addRotBox(c.x, c.y, zBase + 0.65f, zBase + h - 0.5f, chx, chy, yaw, rgb(120, 214, 250));
-                addRotBox(c.x, c.y, zBase + h - 0.5f, zBase + h, hx, hy, yaw, rgb(72, 82, 92));
-            }
-        }
-
-        zBase += sf.heightM;
-    }
-
-    // Roof (Full Roof mode only, footprint-aware on non-rectangular layouts)
-    if (!mDollhouse && hasTopRooms)
-    {
-        const F32 ov = llmax(0.1f, mPlan.roof.overhangM);
-        const LLColor4 rc = hexToColor(mPlan.roof.color, rgb(184, 100, 70));
-        const LLColor4 gc = hexToColor(mPlan.extColor, rgb(206, 198, 182));
-        const LLColor4 tc = hexToColor(mPlan.roof.trimColor, rgb(120, 130, 142));
-        const std::string& st = mPlan.roof.style;
-
-        auto drawWingRoof = [&](F32 rLoX, F32 rLoY, F32 rHiX, F32 rHiY) {
-            const F32 x0 = rLoX - ov, x1 = rHiX + ov;
-            const F32 y0 = rLoY - ov, y1 = rHiY + ov;
-            const F32 mx = 0.5f * (x0 + x1), my = 0.5f * (y0 + y1);
-            const F32 span = llmin(x1 - x0, y1 - y0);
-            const F32 rise = clampf(std::tan(clampf(mPlan.roof.pitchDeg, 6.f, 58.f) * DEG_TO_RAD) * span * 0.5f, 0.45f, 5.2f);
-            const LLVector3 p00(x0,y0,zBase), p10(x1,y0,zBase), p11(x1,y1,zBase), p01(x0,y1,zBase);
-
-            if (st == "flat_parapet")
-            {
-                addBox(x0 + 0.15f, y0 + 0.15f, zBase, x1 - 0.15f, y1 - 0.15f, zBase + 0.25f, rc);
-                addWallPrism(x0, y0, x1, y0, zBase, zBase + 0.55f, 0.22f, gc, gc);
-                addWallPrism(x1, y0, x1, y1, zBase, zBase + 0.55f, 0.22f, gc, gc);
-                addWallPrism(x1, y1, x0, y1, zBase, zBase + 0.55f, 0.22f, gc, gc);
-                addWallPrism(x0, y1, x0, y0, zBase, zBase + 0.55f, 0.22f, gc, gc);
-                expand(x0, y0, zBase + 0.6f); expand(x1, y1, zBase + 0.6f);
-            }
-            else if (st == "crenellated")
-            {
-                const F32 zDeck = zBase + 0.30f;
-                const F32 pt = 0.34f, bh = 0.56f, mh = 0.60f;
-                addBox(x0, y0, zBase, x1, y1, zDeck, rc);
-                addWallPrism(x0, y0, x1, y0, zDeck, zDeck + bh, pt, tc, tc);
-                addWallPrism(x1, y0, x1, y1, zDeck, zDeck + bh, pt, tc, tc);
-                addWallPrism(x1, y1, x0, y1, zDeck, zDeck + bh, pt, tc, tc);
-                addWallPrism(x0, y1, x0, y0, zDeck, zDeck + bh, pt, tc, tc);
-                const F32 rw = x1 - x0, rd = y1 - y0;
-                const S32 nX = llmax(2, (S32)std::floor(rw / 1.9f));
-                for (S32 i = 0; i < nX; ++i)
-                {
-                    const F32 mcx = x0 + rw * (((F32)i + 0.5f) / (F32)nX);
-                    const F32 mhw = llmin(0.55f, (rw / (F32)nX) * 0.29f);
-                    addBox(mcx - mhw, y0, zDeck + bh, mcx + mhw, y0 + pt, zDeck + bh + mh, tc);
-                    addBox(mcx - mhw, y1 - pt, zDeck + bh, mcx + mhw, y1, zDeck + bh + mh, tc);
-                }
-                const S32 nY = llmax(2, (S32)std::floor(rd / 1.9f));
-                for (S32 j = 0; j < nY; ++j)
-                {
-                    const F32 mcy = y0 + rd * (((F32)j + 0.5f) / (F32)nY);
-                    const F32 mhd = llmin(0.55f, (rd / (F32)nY) * 0.29f);
-                    addBox(x0, mcy - mhd, zDeck + bh, x0 + pt, mcy + mhd, zDeck + bh + mh, tc);
-                    addBox(x1 - pt, mcy - mhd, zDeck + bh, x1, mcy + mhd, zDeck + bh + mh, tc);
-                }
-                for (F32 sx : { x0, x1 - 0.82f })
-                    for (F32 sy : { y0, y1 - 0.82f })
-                        addBox(sx, sy, zDeck, sx + 0.82f, sy + 0.82f, zDeck + 1.85f, tc);
-                expand(x0, y0, zDeck + 1.9f); expand(x1, y1, zDeck + 1.9f);
-            }
-            else if (st == "sawtooth")
-            {
-                const S32 bays = llclamp((S32)std::round((x1 - x0) / 7.5f), 2, 5);
-                const F32 bw = (x1 - x0) / (F32)bays;
-                const F32 sh = clampf(rise * 0.7f, 1.2f, 2.8f);
-                for (S32 i = 0; i < bays; ++i)
-                {
-                    const F32 bx0 = x0 + (F32)i * bw;
-                    const F32 bx1 = bx0 + bw;
-                    const LLVector3 s00(bx0, y0, zBase), s10(bx1, y0, zBase), s11(bx1, y1, zBase), s01(bx0, y1, zBase);
-                    const LLVector3 t0(bx1, y0, zBase + sh), t1(bx1, y1, zBase + sh);
-                    addSubdividedQuad(s00, t0, t1, s01, rc, 1.6f, true, LLVector3(-sh, 0.f, bw));
-                    addSubdividedQuad(s10, s11, t1, t0, rgb(148, 204, 236), 1.6f, true, LLVector3(1.f, 0.f, 0.f), 0.72f);
-                    addTri(s00, s10, t0, gc, 1.f, true);
-                    addTri(s11, s01, t1, gc, 1.f, true);
-                }
-                expand(x1, y1, zBase + sh);
-            }
-            else if (st == "barrel_vault")
-            {
-                const S32 segs = 12;
-                const bool alongX = ((x1 - x0) >= (y1 - y0));
-                const F32 rArch = (alongX ? (y1 - y0) : (x1 - x0)) * 0.5f;
-                const F32 vh = clampf(rArch * 0.65f, 1.5f, 5.5f);
-                for (S32 i = 0; i < segs; ++i)
-                {
-                    const F32 a0 = F_PI * (F32)i / (F32)segs;
-                    const F32 a1 = F_PI * (F32)(i + 1) / (F32)segs;
-                    if (alongX)
-                    {
-                        const F32 ay0 = my - std::cos(a0) * rArch, az0 = zBase + std::sin(a0) * vh;
-                        const F32 ay1 = my - std::cos(a1) * rArch, az1 = zBase + std::sin(a1) * vh;
-                        const LLVector3 q0(x0, ay0, az0), q1(x1, ay0, az0), q2(x1, ay1, az1), q3(x0, ay1, az1);
-                        const LLVector3 outN(0.f, -std::cos(0.5f * (a0 + a1)), std::sin(0.5f * (a0 + a1)));
-                        addSubdividedQuad(q0, q1, q2, q3, rc, 2.0f, true, outN);
-                        addTri(LLVector3(x0, my, zBase), q3, q0, gc, 1.f, true);
-                        addTri(LLVector3(x1, my, zBase), q1, q2, gc, 1.f, true);
-                    }
-                    else
-                    {
-                        const F32 ax0 = mx - std::cos(a0) * rArch, az0 = zBase + std::sin(a0) * vh;
-                        const F32 ax1 = mx - std::cos(a1) * rArch, az1 = zBase + std::sin(a1) * vh;
-                        const LLVector3 q0(ax0, y0, az0), q1(ax1, y0, az1), q2(ax1, y1, az1), q3(ax0, y1, az0);
-                        const LLVector3 outN(-std::cos(0.5f * (a0 + a1)), 0.f, std::sin(0.5f * (a0 + a1)));
-                        addSubdividedQuad(q0, q1, q2, q3, rc, 2.0f, true, outN);
-                        addTri(LLVector3(mx, y0, zBase), q0, q1, gc, 1.f, true);
-                        addTri(LLVector3(mx, y1, zBase), q2, q3, gc, 1.f, true);
-                    }
-                }
-                expand(mx, my, zBase + vh);
-            }
-            else if (st == "space_hull")
-            {
-                const F32 inset = clampf(span * 0.14f, 0.8f, 2.4f);
-                const F32 deckH = clampf(rise * 0.45f, 0.8f, 1.8f);
-                const LLVector3 q00(x0 + inset, y0 + inset, zBase + deckH), q10(x1 - inset, y0 + inset, zBase + deckH);
-                const LLVector3 q11(x1 - inset, y1 - inset, zBase + deckH), q01(x0 + inset, y1 - inset, zBase + deckH);
-                addSubdividedQuad(p00, p10, q10, q00, rc, 2.0f, true, LLVector3(0.f, -1.f, 0.7f));
-                addSubdividedQuad(p10, p11, q11, q10, rc, 2.0f, true, LLVector3(1.f, 0.f, 0.7f));
-                addSubdividedQuad(p11, p01, q01, q11, rc, 2.0f, true, LLVector3(0.f, 1.f, 0.7f));
-                addSubdividedQuad(p01, p00, q00, q01, rc, 2.0f, true, LLVector3(-1.f, 0.f, 0.7f));
-                addSubdividedQuad(q00, q10, q11, q01, tc, 2.0f, true, LLVector3(0.f, 0.f, 1.f));
-                addBox(x0 + inset * 0.9f, my - 0.55f, zBase + deckH, x1 - inset * 0.9f, my + 0.55f, zBase + deckH + 0.45f, rgb(86, 98, 112));
-                addBox(x0 + inset * 1.1f, my - 0.12f, zBase + deckH + 0.45f, x1 - inset * 1.1f, my + 0.12f, zBase + deckH + 0.56f, rgb(110, 210, 250));
-                expand(mx, my, zBase + deckH + 0.6f);
-            }
-            else if (st == "shed")
-            {
-                const LLVector3 t0(x0, y1, zBase + rise), t1(x1, y1, zBase + rise);
-                addSubdividedQuad(p00, p10, t1, t0, rc, 1.8f, true, LLVector3(0.f, -rise, y1 - y0));
-                addTri(p00, t0, p01, gc, 1.f, true);
-                addTri(p10, p11, t1, gc, 1.f, true);
-                addSubdividedQuad(p11, p01, t0, t1, gc, 1.8f, true, LLVector3(0.f, 1.f, 0.f));
-                expand(mx, my, zBase + rise);
-            }
-            else if (st == "hip" || st == "mansard" || st == "pagoda" || st == "dome")
-            {
-                const F32 inset = (st == "mansard") ? span * 0.22f :
-                                  (st == "dome") ? span * 0.34f : span * 0.42f;
-                const F32 topZ = zBase + (st == "mansard" ? rise * 0.72f : rise);
-                const LLVector3 q00(x0 + inset, y0 + inset, topZ), q10(x1 - inset, y0 + inset, topZ);
-                const LLVector3 q11(x1 - inset, y1 - inset, topZ), q01(x0 + inset, y1 - inset, topZ);
-                addSubdividedQuad(p00, p10, q10, q00, rc, 1.8f, true, LLVector3(0.f, -1.f, 0.7f));
-                addSubdividedQuad(p10, p11, q11, q10, rc, 1.8f, true, LLVector3(1.f, 0.f, 0.7f));
-                addSubdividedQuad(p11, p01, q01, q11, rc, 1.8f, true, LLVector3(0.f, 1.f, 0.7f));
-                addSubdividedQuad(p01, p00, q00, q01, rc, 1.8f, true, LLVector3(-1.f, 0.f, 0.7f));
-                addSubdividedQuad(q00, q10, q11, q01, st == "mansard" ? rgb(92, 98, 106) : rc, 1.8f, true, LLVector3(0.f, 0.f, 1.f));
-                if (st == "dome")
-                {
-                    const F32 dIn = inset * 0.5f;
-                    const F32 dTop = topZ + rise * 0.4f;
-                    addBox(q00.mV[0] + dIn * 0.3f, q00.mV[1] + dIn * 0.3f, topZ,
-                           q11.mV[0] - dIn * 0.3f, q11.mV[1] - dIn * 0.3f, dTop, rc, 1.f, 1.8f);
-                    expand(mx, my, dTop);
-                }
-                else
-                {
-                    expand(mx, my, topZ);
-                }
-            }
-            else
-            {
-                const LLVector3 r0(x0, my, zBase + rise), r1(x1, my, zBase + rise);
-                addSubdividedQuad(p00, p10, r1, r0, rc, 1.8f, true, LLVector3(0.f, -rise, my - y0));
-                addSubdividedQuad(p11, p01, r0, r1, rc, 1.8f, true, LLVector3(0.f,  rise, my - y0));
-                addTri(p00, r0, p01, gc, 1.f, true);
-                addTri(p10, p11, r1, gc, 1.f, true);
-                expand(mx, my, zBase + rise);
-            }
-        };
-
-        const StudioFloor& topFl = mPlan.floors.back();
-        F32 roomAreaSum = 0.f;
-        S32 topRoomCount = 0;
-        for (const auto& rb : topFl.rooms)
-        {
-            if (rb.kind != "room") continue;
-            roomAreaSum += std::fabs(rb.x1 - rb.x0) * std::fabs(rb.y1 - rb.y0);
-            topRoomCount++;
-        }
-        const F32 bboxArea = llmax(1.f, (topHiX - topLoX) * (topHiY - topLoY));
-        if (topRoomCount >= 2 && roomAreaSum < 0.88f * bboxArea)
-        {
-            for (const auto& rb : topFl.rooms)
-            {
-                if (rb.kind != "room") continue;
-                drawWingRoof(llmin(rb.x0, rb.x1), llmin(rb.y0, rb.y1), llmax(rb.x0, rb.x1), llmax(rb.y0, rb.y1));
-            }
-        }
-        else
-        {
-            drawWingRoof(topLoX, topLoY, topHiX, topHiY);
-        }
-    }
-
-    if (!anyGeom)
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->build_3d_mesh_json)
     {
         if (!mDragIn3D || mRadius3D <= 0.1f)
         {
@@ -2475,11 +1050,55 @@ void WolfFloorPlanCanvas::rebuild3DMesh()
         return;
     }
 
+    struct MeshSinkCtx
+    {
+        std::vector<Tri3D>* mesh = nullptr;
+        WolfCoreFpBounds bounds{};
+        bool has_bounds = false;
+    } ctx{ &mMesh3D };
+
+    auto sink = [](const WolfCoreFpVert* verts, uint32_t vert_count, const WolfCoreFpBounds* bounds, void* user)
+    {
+        auto* c = static_cast<MeshSinkCtx*>(user);
+        if (bounds)
+        {
+            c->bounds = *bounds;
+            c->has_bounds = true;
+        }
+        if (!verts || vert_count < 3u) return;
+        const uint32_t ntri = vert_count / 3u;
+        c->mesh->reserve(ntri);
+        for (uint32_t i = 0; i < ntri; ++i)
+        {
+            const WolfCoreFpVert& v0 = verts[i * 3u + 0u];
+            const WolfCoreFpVert& v1 = verts[i * 3u + 1u];
+            const WolfCoreFpVert& v2 = verts[i * 3u + 2u];
+            c->mesh->push_back({
+                LLVector3(v0.px, v0.py, v0.pz),
+                LLVector3(v1.px, v1.py, v1.pz),
+                LLVector3(v2.px, v2.py, v2.pz),
+                LLColor4(v0.r, v0.g, v0.b, 1.f),
+                v0.a,
+                false
+            });
+        }
+    };
+
+    const std::string pjson = boost::json::serialize(LlsdToJson(studioToLLSD()));
+    fp->build_3d_mesh_json(pjson.c_str(), mDollhouse ? 1u : 0u, mFloorIdx, sink, &ctx);
+
     if (!mDragIn3D || mRadius3D <= 0.1f)
     {
-        mCenter3D = (lo + hi) * 0.5f;
-        const LLVector3 ext = hi - lo;
-        mRadius3D = llmax(0.55f * std::hypot(ext.mV[0], ext.mV[1]), 0.6f * ext.mV[2], 3.f);
+        if (ctx.has_bounds)
+        {
+            mCenter3D.set(ctx.bounds.cx, ctx.bounds.cy, ctx.bounds.cz);
+            mRadius3D = llmax(ctx.bounds.radius, 3.f);
+        }
+        else
+        {
+            mCenter3D.set(0.f, 0.f, 1.5f);
+            mRadius3D = 8.f;
+        }
     }
 }
 
@@ -2537,27 +1156,17 @@ F32 WolfFloorPlanCanvas::floorBaseZ(S32 floorIdx) const
 // static
 WolfFloorPlanCanvas::CompSpec WolfFloorPlanCanvas::componentSpec(const std::string& kind)
 {
-    if (kind == "stage_platform")   return { kind, "Stage Platform",      5.60f, 3.40f, 2.00f, 28.0f, 1.50f, 20.0f, 0.85f, true };
-    if (kind == "seating_tier")     return { kind, "Auditorium Seating",  4.20f, 2.20f, 1.60f, 24.0f, 1.40f, 16.0f, 1.00f, true };
-    if (kind == "desk_cluster")     return { kind, "Office Desk Pod",     3.00f, 1.80f, 1.20f, 16.0f, 0.80f, 10.0f, 1.05f, true };
-    if (kind == "meeting_table")    return { kind, "Boardroom Table",     4.00f, 1.50f, 1.40f, 18.0f, 0.90f, 8.0f,  0.82f, true };
-    if (kind == "machinery_unit")   return { kind, "Factory Machinery",   3.20f, 1.80f, 1.20f, 18.0f, 1.00f, 12.0f, 2.20f, true };
-    if (kind == "storage_rack")     return { kind, "Cargo Rack",          3.40f, 1.10f, 1.20f, 20.0f, 0.60f, 6.0f,  2.70f, true };
-    if (kind == "console_bank")     return { kind, "Command Console",     2.80f, 1.10f, 1.00f, 16.0f, 0.60f, 6.0f,  1.30f, true };
-    if (kind == "fireplace")        return { kind, "Fireplace",           0.76f, 1.46f, 0.50f, 4.0f,  0.80f, 6.0f,  2.20f, true };
-    if (kind == "column")           return { kind, "Column",              0.44f, 0.44f, 0.30f, 4.0f,  0.30f, 4.0f,  3.00f, true };
-    if (kind == "reactor_core")     return { kind, "Power Core",          2.00f, 2.00f, 1.00f, 12.0f, 1.00f, 12.0f, 3.60f, true };
-    if (kind == "ceiling_light")    return { kind, "Ceiling Light",       0.44f, 0.44f, 0.44f, 0.44f, 0.44f, 0.44f, 0.25f, false };
-    if (kind == "exterior_lantern") return { kind, "Exterior Lantern",    0.44f, 0.44f, 0.44f, 0.44f, 0.44f, 0.44f, 0.50f, false };
-    if (kind == "feature_wall")     return { kind, "Sculpted Wall Panel", 3.00f, 0.35f, 1.50f, 18.0f, 0.20f, 0.80f, 3.00f, true };
-    if (kind == "lounge_set")       return { kind, "Sofa & Lounge Set",   3.20f, 2.20f, 2.00f, 8.0f,  1.40f, 5.0f,  0.95f, true };
-    if (kind == "dining_set")       return { kind, "Dining Table & Chairs", 2.60f, 1.80f, 1.60f, 8.0f, 1.30f, 3.5f, 0.95f, true };
-    if (kind == "cabinet_shelf")    return { kind, "Cabinet & Bookcase",  1.80f, 0.85f, 1.00f, 8.0f,  0.50f, 1.4f,  2.60f, true };
-    if (kind == "round_turret")     return { kind, "Round Battlement Turret", 3.40f, 3.40f, 2.00f, 9.0f, 2.00f, 9.0f, 7.50f, true };
-    if (kind == "spire_turret")     return { kind, "Conical Spire Turret",    3.20f, 3.20f, 2.00f, 9.0f, 2.00f, 9.0f, 9.00f, true };
-    if (kind == "fort_curtain")     return { kind, "Fortified Curtain Wall",  6.00f, 1.60f, 2.40f, 22.0f, 1.00f, 3.6f, 4.80f, true };
-    if (kind == "floor_teleporter") return { kind, "Teleporter Switch",       0.36f, 0.08f, 0.36f, 0.36f, 0.08f, 0.08f, 0.38f, false };
-    return { kind, kind, 1.20f, 1.20f, 0.50f, 12.0f, 0.50f, 12.0f, 1.40f, true };
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->component_spec)
+    {
+        return { kind, kind, 1.20f, 1.20f, 0.50f, 12.0f, 0.50f, 12.0f, 1.40f, true };
+    }
+    WolfCoreFpCompSpec sp{};
+    fp->component_spec(kind.c_str(), &sp);
+    const auto& titles = fpCompTitleCache();
+    auto it = titles.find(kind);
+    const std::string title = (it != titles.end()) ? it->second : kind;
+    return { kind, title, sp.def_w, sp.def_d, sp.min_w, sp.max_w, sp.min_d, sp.max_d, sp.height_m, sp.resizable != 0u };
 }
 
 // static
@@ -2569,10 +1178,13 @@ bool WolfFloorPlanCanvas::componentIsResizable(const std::string& kind)
 // static
 void WolfFloorPlanCanvas::componentHalfExtents(const std::string& kind, F32& outHX, F32& outHY, F32& outH)
 {
-    const CompSpec cs = componentSpec(kind);
-    outHX = cs.defW * 0.5f;
-    outHY = cs.defD * 0.5f;
-    outH = cs.heightM;
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (fp && fp->component_half_extents)
+    {
+        fp->component_half_extents(kind.c_str(), &outHX, &outHY, &outH);
+        return;
+    }
+    outHX = 0.60f; outHY = 0.60f; outH = 1.40f;
 }
 
 // static
@@ -2589,52 +1201,26 @@ void WolfFloorPlanCanvas::componentInstanceHalfExtents(const CompItem& c, F32& o
 // static
 void WolfFloorPlanCanvas::stairHalfExtents(const std::string& kind, F32 widthM, F32 lengthM, S32 zone, F32& outHX, F32& outHY)
 {
-    // zone: 0 = body, 1 = apron (placement check against doors/upper holes), 2 = upper_keep (hole on floor above)
-    if (kind == "spiral_stair")
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (fp && fp->stair_half_extents)
     {
-        const F32 rad = llmax(1.30f, widthM * 1.15f);
-        const F32 r = (zone == 2) ? (rad + 0.35f) :
-                      (zone == 1) ? (rad + 0.25f) : rad;
-        outHX = r; outHY = r;
+        fp->stair_half_extents(kind.c_str(), widthM, lengthM, zone, &outHX, &outHY);
         return;
     }
-    if (kind == "l_stair")
-    {
-        if (zone == 2)      { outHX = lengthM * 0.5f + 0.55f; outHY = lengthM * 0.5f + 0.55f; }
-        else if (zone == 1) { outHX = lengthM * 0.5f + 0.45f; outHY = lengthM * 0.5f + 0.45f; }
-        else                { outHX = lengthM * 0.5f;         outHY = lengthM * 0.5f; }
-        return;
-    }
-    if (kind == "u_stair")
-    {
-        if (zone == 2)      { outHX = lengthM * 0.5f + 0.55f; outHY = widthM * 0.55f + 0.25f; }
-        else if (zone == 1) { outHX = lengthM * 0.5f + 0.45f; outHY = widthM * 0.55f + 0.15f; }
-        else                { outHX = lengthM * 0.5f;         outHY = widthM * 0.55f; }
-        return;
-    }
-    if (zone == 2)      { outHX = lengthM * 0.5f + 0.55f; outHY = widthM * 0.5f + 0.25f; }
-    else if (zone == 1) { outHX = lengthM * 0.5f + 0.45f; outHY = widthM * 0.5f + 0.15f; }
-    else                { outHX = lengthM * 0.5f;         outHY = widthM * 0.5f; }
+    outHX = lengthM * 0.5f;
+    outHY = widthM * 0.5f;
 }
 
 // static
 bool WolfFloorPlanCanvas::obbOverlap2D(F32 cx0, F32 cy0, F32 hx0, F32 hy0, F32 deg0,
                                        F32 cx1, F32 cy1, F32 hx1, F32 hy1, F32 deg1)
 {
-    const F32 a0 = deg0 * DEG_TO_RAD, a1 = deg1 * DEG_TO_RAD;
-    const F32 c0 = std::cos(a0), s0 = std::sin(a0);
-    const F32 c1 = std::cos(a1), s1 = std::sin(a1);
-    const F32 dx = cx1 - cx0, dy = cy1 - cy0;
-    const F32 axes[4][2] = { { c0, s0 }, { -s0, c0 }, { c1, s1 }, { -s1, c1 } };
-    for (int i = 0; i < 4; ++i)
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (fp && fp->obb_overlap_2d)
     {
-        const F32 ax = axes[i][0], ay = axes[i][1];
-        const F32 dist = std::fabs(dx * ax + dy * ay);
-        const F32 r0 = hx0 * std::fabs(c0 * ax + s0 * ay) + hy0 * std::fabs(-s0 * ax + c0 * ay);
-        const F32 r1 = hx1 * std::fabs(c1 * ax + s1 * ay) + hy1 * std::fabs(-s1 * ax + c1 * ay);
-        if (dist >= r0 + r1) return false;
+        return fp->obb_overlap_2d(cx0, cy0, hx0, hy0, deg0, cx1, cy1, hx1, hy1, deg1) != 0u;
     }
-    return true;
+    return false;
 }
 
 void WolfFloorPlanCanvas::collectKeepClearZones(S32 floorIdx, std::vector<KeepClearZone>& out) const
@@ -2673,233 +1259,27 @@ bool WolfFloorPlanCanvas::isPoseBlockedByPassages(S32 floorIdx, F32 cx, F32 cy, 
                                                   bool tightDoors,
                                                   const RoomBlock* reqUpRoom) const
 {
-    const bool isNew = (excludeStairId == "__new__");
-    const StairItem* foundSt = nullptr;
-    std::string skind;
-    F32 sw = 1.25f, sL = 4.5f;
-    if (!excludeStairId.empty() && floorIdx >= 0 && floorIdx < (S32)mPlan.floors.size())
-    {
-        if (!isNew)
-        {
-            for (const auto& s : mPlan.floors[floorIdx].stairs) { if (s.id == excludeStairId) { foundSt = &s; break; } }
-        }
-        skind = !stairKind.empty() ? stairKind : (foundSt ? foundSt->kind : std::string("straight_stair"));
-        sw = (stairWidthM > 0.f) ? stairWidthM : (foundSt ? foundSt->widthM : 1.25f);
-        sL = (stairLengthM > 0.f) ? stairLengthM : (foundSt ? foundSt->lengthM : 4.5f);
-    }
-    const bool useTight = (tightDoors && !excludeStairId.empty() && skind == "straight_stair");
-    std::vector<KeepClearZone> zones;
-    collectKeepClearZones(floorIdx, zones);
-    for (const auto& z : zones)
-    {
-        if (useTight && z.isDoor) continue;
-        const F32 zhx = (z.isDoor && mouthOnly) ? z.mhx : z.hx;
-        const F32 zhy = (z.isDoor && mouthOnly) ? z.mhy : z.hy;
-        if (obbOverlap2D(cx, cy, hx, hy, yawDeg, z.cx, z.cy, zhx, zhy, z.yawDeg))
-        {
-            if (outReason) *outReason = z.isDoor ? "doorway" : "stairwell";
-            return true;
-        }
-    }
-    if (floorIdx < 0 || floorIdx >= (S32)mPlan.floors.size()) return false;
-    const StudioFloor& fl = mPlan.floors[floorIdx];
-    if (!excludeStairId.empty())
-    {
-        const StairGeom2D cand = stairBodyBoxesAndSamples(skind, cx, cy, sw, sL, yawDeg, 0.05f);
-        if (useTight)
-        {
-            const F32 rad = yawDeg * DEG_TO_RAD;
-            const F32 lcx = cx - std::cos(rad) * 0.24f * sL;
-            const F32 lcy = cy - std::sin(rad) * 0.24f * sL;
-            for (const auto& z : zones)
-            {
-                if (!z.isDoor) continue;
-                if (obbOverlap2D(lcx, lcy, 0.26f * sL, sw * 0.5f, yawDeg, z.cx, z.cy, z.hx, z.hy, z.yawDeg) ||
-                    obbOverlap2D(cx, cy, sL * 0.5f, sw * 0.5f, yawDeg, z.cx, z.cy, z.mhx, 0.20f, z.yawDeg))
-                {
-                    if (outReason) *outReason = "doorway";
-                    return true;
-                }
-            }
-        }
-        // Other stairs on starting floor
-        for (const auto& st : fl.stairs)
-        {
-            if (!isNew && st.id == excludeStairId) continue;
-            const StairGeom2D other = stairBodyBoxesAndSamples(st.kind, st.x, st.y, st.widthM, st.lengthM, st.yawDeg, 0.05f);
-            for (const auto& b0 : cand.boxes)
-            {
-                for (const auto& b1 : other.boxes)
-                {
-                    if (obbOverlap2D(b0.cx, b0.cy, b0.hx, b0.hy, b0.yawDeg, b1.cx, b1.cy, b1.hx, b1.hy, b1.yawDeg))
-                    {
-                        if (outReason) *outReason = "stair";
-                        return true;
-                    }
-                }
-            }
-        }
-        // Walls on starting floor
-        if (floorIdx < (S32)mCompiled.size())
-        {
-            for (const auto& b : cand.boxes)
-            {
-                for (const auto& w : mCompiled[floorIdx].walls)
-                {
-                    const F32 dx = w.x1 - w.x0, dy = w.y1 - w.y0, Lw = std::hypot(dx, dy);
-                    if (Lw < 0.1f) continue;
-                    const F32 ang = std::atan2(dy, dx) * RAD_TO_DEG;
-                    if (obbOverlap2D(b.cx, b.cy, b.hx, b.hy, b.yawDeg,
-                                     0.5f * (w.x0 + w.x1), 0.5f * (w.y0 + w.y1),
-                                     Lw * 0.5f, w.thicknessM * 0.5f, ang))
-                    {
-                        if (outReason) *outReason = "wall";
-                        return true;
-                    }
-                }
-            }
-        }
-        // Fixed structural components on starting floor
-        for (const auto& fc : fl.components)
-        {
-            if (fc.kind != "fireplace" && fc.kind != "column" && fc.kind != "round_turret" && fc.kind != "spire_turret" && fc.kind != "fort_curtain") continue;
-            F32 fhx = 0.6f, fhy = 0.6f, fh = 1.4f;
-            componentInstanceHalfExtents(fc, fhx, fhy, fh);
-            if (fc.kind == "round_turret" || fc.kind == "spire_turret") { fhx *= 0.65f; fhy *= 0.65f; }
-            for (const auto& b : cand.boxes)
-            {
-                if (obbOverlap2D(b.cx, b.cy, b.hx, b.hy, b.yawDeg, fc.x, fc.y, fhx, fhy, fc.yawDeg))
-                {
-                    if (outReason) *outReason = fc.kind;
-                    return true;
-                }
-            }
-        }
-        // Bottom-entry landing clearance against starting-floor walls
-        if (cand.hasEntryBox && floorIdx < (S32)mCompiled.size())
-        {
-            for (const auto& w : mCompiled[floorIdx].walls)
-            {
-                const F32 dx = w.x1 - w.x0, dy = w.y1 - w.y0, Lw = std::hypot(dx, dy);
-                if (Lw < 0.1f) continue;
-                const F32 ang = std::atan2(dy, dx) * RAD_TO_DEG;
-                if (obbOverlap2D(cand.entryBox.cx, cand.entryBox.cy, cand.entryBox.hx, cand.entryBox.hy, cand.entryBox.yawDeg,
-                                 0.5f * (w.x0 + w.x1), 0.5f * (w.y0 + w.y1),
-                                 Lw * 0.5f, w.thicknessM * 0.5f, ang))
-                {
-                    if (outReason) *outReason = "stair entry wall";
-                    return true;
-                }
-            }
-        }
-        // Room containment on starting floor (including bottom entry landing pad)
-        std::vector<RoomBlock> curRooms;
-        for (const auto& r : fl.rooms) { if (r.kind == "room") curRooms.push_back(r); }
-        if (!curRooms.empty())
-        {
-            for (const auto& pt : cand.samples)
-            {
-                if (!pointInRoomBlocks(pt.mV[0], pt.mV[1], curRooms, 0.05f))
-                {
-                    if (outReason) *outReason = "outside room";
-                    return true;
-                }
-            }
-            if (cand.hasEntryBox && !pointInRoomBlocks(cand.entryPt.mV[0], cand.entryPt.mV[1], curRooms, 0.05f))
-            {
-                if (outReason) *outReason = "stair entry outside room";
-                return true;
-            }
-        }
-        // Upper arrival floor walls, containment (incl. exit landing), and doorways
-        bool nearCurMezz = false;
-        for (const auto& r : fl.rooms)
-        {
-            if (!isInteriorMezzanineDeck(fl, floorIdx, r)) continue;
-            const F32 x0 = llmin(r.x0, r.x1) - 1.2f, x1 = llmax(r.x0, r.x1) + 1.2f;
-            const F32 y0 = llmin(r.y0, r.y1) - 1.2f, y1 = llmax(r.y0, r.y1) + 1.2f;
-            if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) { nearCurMezz = true; break; }
-        }
-        if (floorIdx + 1 < (S32)mPlan.floors.size() && !nearCurMezz)
-        {
-            const StudioFloor& nextFl = mPlan.floors[floorIdx + 1];
-            if (floorIdx + 1 < (S32)mCompiled.size())
-            {
-                for (const auto& b : cand.boxes)
-                {
-                    for (const auto& w : mCompiled[floorIdx + 1].walls)
-                    {
-                        const F32 dx = w.x1 - w.x0, dy = w.y1 - w.y0, Lw = std::hypot(dx, dy);
-                        if (Lw < 0.1f) continue;
-                        const F32 ang = std::atan2(dy, dx) * RAD_TO_DEG;
-                        if (obbOverlap2D(b.cx, b.cy, b.hx, b.hy, b.yawDeg,
-                                         0.5f * (w.x0 + w.x1), 0.5f * (w.y0 + w.y1),
-                                         Lw * 0.5f, w.thicknessM * 0.5f, ang))
-                        {
-                            if (outReason) *outReason = "upper wall";
-                            return true;
-                        }
-                    }
-                }
-            }
-            std::vector<RoomBlock> nextRooms;
-            if (reqUpRoom)
-            {
-                nextRooms.push_back(*reqUpRoom);
-            }
-            else
-            {
-                for (const auto& r : nextFl.rooms)
-                {
-                    if (r.kind == "room" || isInteriorMezzanineDeck(nextFl, floorIdx + 1, r))
-                        nextRooms.push_back(r);
-                }
-            }
-            if (!nextRooms.empty())
-            {
-                for (const auto& pt : cand.samples)
-                {
-                    if (!pointInRoomBlocks(pt.mV[0], pt.mV[1], nextRooms, 0.05f))
-                    {
-                        if (outReason) *outReason = "outside upper floor";
-                        return true;
-                    }
-                }
-                if (!pointInRoomBlocks(cand.exitPt.mV[0], cand.exitPt.mV[1], nextRooms, 0.05f))
-                {
-                    if (outReason) *outReason = "upper landing";
-                    return true;
-                }
-            }
-            std::vector<KeepClearZone> nextZones;
-            collectKeepClearZones(floorIdx + 1, nextZones);
-            for (const auto& dz : nextZones)
-            {
-                if (!dz.isDoor) continue;
-                if (obbOverlap2D(cx, cy, hx, hy, yawDeg, dz.cx, dz.cy, dz.hx, dz.hy, dz.yawDeg))
-                {
-                    if (outReason) *outReason = "upper doorway";
-                    return true;
-                }
-            }
-        }
-    }
-    else if (!mouthOnly && !ignoreFloorStairs)
-    {
-        for (const auto& st : fl.stairs)
-        {
-            const StairGeom2D sb = stairBodyBoxesAndSamples(st.kind, st.x, st.y, st.widthM, st.lengthM, st.yawDeg, 0.05f);
-            for (const auto& b : sb.boxes)
-            {
-                if (obbOverlap2D(cx, cy, hx, hy, yawDeg, b.cx, b.cy, b.hx, b.hy, b.yawDeg))
-                {
-                    if (outReason) *outReason = "stair";
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->check_pose_blocked_json) return false;
+    LLSD req = LLSD::emptyMap();
+    req["plan"] = studioToLLSD();
+    req["floor_idx"] = floorIdx;
+    req["cx"] = cx; req["cy"] = cy;
+    req["hx"] = hx; req["hy"] = hy;
+    req["yaw_deg"] = yawDeg;
+    req["mouth_only"] = mouthOnly;
+    if (!excludeStairId.empty()) req["exclude_stair_id"] = excludeStairId;
+    if (!stairKind.empty()) req["stair_kind"] = stairKind;
+    if (stairWidthM > 0.f) req["stair_width_m"] = stairWidthM;
+    if (stairLengthM > 0.f) req["stair_length_m"] = stairLengthM;
+    req["ignore_floor_stairs"] = ignoreFloorStairs;
+    req["tight_doors"] = tightDoors;
+    if (reqUpRoom) req["req_up_room"] = fpRoomToLLSD(*reqUpRoom);
+    const std::string rjson = boost::json::serialize(LlsdToJson(req));
+    char reason[256] = {};
+    const int32_t rc = fp->check_pose_blocked_json(rjson.c_str(), reason, sizeof(reason));
+    if (rc == 1 && outReason) *outReason = reason;
+    return rc == 1;
 }
 
 bool WolfFloorPlanCanvas::resolveClearPose(S32 floorIdx, F32 reqX, F32 reqY, F32 hx, F32 hy, F32 bodyHX, F32 bodyHY,
@@ -2911,241 +1291,43 @@ bool WolfFloorPlanCanvas::resolveClearPose(S32 floorIdx, F32 reqX, F32 reqY, F32
 {
     outX = reqX; outY = reqY; outNudged = false;
     if (outYawDeg) *outYawDeg = yawDeg;
-    if (!isPoseBlockedByPassages(floorIdx, reqX, reqY, hx, hy, yawDeg, mouthOnly, excludeStairId, nullptr, stairKind, stairWidthM, stairLengthM, false))
-        return true;
-
-    F32 fminx = F32_MAX, fmaxx = -F32_MAX, fminy = F32_MAX, fmaxy = -F32_MAX;
-    bool hasBounds = false;
-    if (floorIdx >= 0 && floorIdx < (S32)mPlan.floors.size())
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->resolve_clear_pose_json) return false;
+    LLSD req = LLSD::emptyMap();
+    req["plan"] = studioToLLSD();
+    req["floor_idx"] = floorIdx;
+    req["req_x"] = reqX; req["req_y"] = reqY;
+    req["hx"] = hx; req["hy"] = hy;
+    req["body_hx"] = bodyHX; req["body_hy"] = bodyHY;
+    req["yaw_deg"] = yawDeg;
+    req["mouth_only"] = mouthOnly;
+    req["clamp_inside"] = clampInside;
+    if (!excludeStairId.empty()) req["exclude_stair_id"] = excludeStairId;
+    if (!stairKind.empty()) req["stair_kind"] = stairKind;
+    if (stairWidthM > 0.f) req["stair_width_m"] = stairWidthM;
+    if (stairLengthM > 0.f) req["stair_length_m"] = stairLengthM;
+    const std::string rjson = boost::json::serialize(LlsdToJson(req));
+    std::string resJson;
+    if (!fpQueryString([&](char* buf, size_t cap) { return fp->resolve_clear_pose_json(rjson.c_str(), buf, cap); }, resJson))
     {
-        for (const auto& rb : mPlan.floors[floorIdx].rooms)
-        {
-            if (rb.kind != "room") continue;
-            fminx = llmin(fminx, llmin(rb.x0, rb.x1)); fmaxx = llmax(fmaxx, llmax(rb.x0, rb.x1));
-            fminy = llmin(fminy, llmin(rb.y0, rb.y1)); fmaxy = llmax(fmaxy, llmax(rb.y0, rb.y1));
-            hasBounds = true;
-        }
-    }
-    const F32 a = yawDeg * DEG_TO_RAD;
-    const F32 ca = std::fabs(std::cos(a)), sa = std::fabs(std::sin(a));
-    const F32 ax = bodyHX * ca + bodyHY * sa, ay = bodyHX * sa + bodyHY * ca;
-    const F32 loX = fminx + ax + 0.2f, hiX = fmaxx - ax - 0.2f;
-    const F32 loY = fminy + ay + 0.2f, hiY = fmaxy - ay - 0.2f;
-    // For stairs, exact per-room containment & wall checks guide placement across L-shapes and cantilevers
-    const bool canClamp = excludeStairId.empty() && clampInside && hasBounds && (loX <= hiX) && (loY <= hiY);
-
-    constexpr F32 STEP = 0.25f;
-    constexpr S32 MAX_RING = 44; // 11.0 m
-    auto searchRings = [&](bool skipFloorStairs, const std::vector<F32>& candYaws, bool tightDoors, const RoomBlock* reqUpRoom) -> bool {
-        for (S32 ring = 1; ring <= MAX_RING; ++ring)
-        {
-            bool found = false;
-            F32 bestD2 = F32_MAX, bestX = reqX, bestY = reqY, bestYaw = yawDeg;
-            for (S32 gx = -ring; gx <= ring; ++gx)
-            {
-                for (S32 gy = -ring; gy <= ring; ++gy)
-                {
-                    if (llmax(std::abs(gx), std::abs(gy)) != ring) continue;
-                    const F32 nx = reqX + (F32)gx * STEP;
-                    const F32 ny = reqY + (F32)gy * STEP;
-                    if (canClamp && (nx < loX || nx > hiX || ny < loY || ny > hiY)) continue;
-                    if (std::fabs(nx) > MAX_COORD_M || std::fabs(ny) > MAX_COORD_M) continue;
-                    const F32 d2 = (nx - reqX) * (nx - reqX) + (ny - reqY) * (ny - reqY);
-                    if (d2 >= bestD2) continue;
-                    for (F32 tryYaw : candYaws)
-                    {
-                        if (!isPoseBlockedByPassages(floorIdx, nx, ny, hx, hy, tryYaw, mouthOnly, excludeStairId, nullptr, stairKind, stairWidthM, stairLengthM, skipFloorStairs, tightDoors, reqUpRoom))
-                        {
-                            bestD2 = d2; bestX = nx; bestY = ny; bestYaw = tryYaw; found = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (found)
-            {
-                outX = r2(bestX); outY = r2(bestY); outNudged = true;
-                if (outYawDeg) *outYawDeg = bestYaw;
-                return true;
-            }
-        }
-        return false;
-    };
-    if (!excludeStairId.empty())
-    {
-        auto norm360 = [](F32 d) { F32 r = std::fmod(d, 360.f); return (r < 0.f) ? (r + 360.f) : r; };
-        std::vector<F32> altYaws;
-        if (outYawDeg && stairKind != "spiral_stair")
-            altYaws = { norm360(yawDeg + 90.f), norm360(yawDeg + 270.f), norm360(yawDeg + 180.f) };
-        auto tryPass = [&](bool tightDoors, const RoomBlock* reqUpRoom) -> bool {
-            if (!isPoseBlockedByPassages(floorIdx, reqX, reqY, hx, hy, yawDeg, mouthOnly, excludeStairId, nullptr, stairKind, stairWidthM, stairLengthM, false, tightDoors, reqUpRoom))
-            {
-                outX = reqX; outY = reqY; outNudged = true;
-                if (outYawDeg) *outYawDeg = yawDeg;
-                return true;
-            }
-            if (searchRings(false, { yawDeg }, tightDoors, reqUpRoom)) return true;
-            if (!altYaws.empty())
-            {
-                for (F32 ayaw : altYaws)
-                {
-                    if (!isPoseBlockedByPassages(floorIdx, reqX, reqY, hx, hy, ayaw, mouthOnly, excludeStairId, nullptr, stairKind, stairWidthM, stairLengthM, false, tightDoors, reqUpRoom))
-                    {
-                        outX = reqX; outY = reqY; outNudged = true;
-                        if (outYawDeg) *outYawDeg = ayaw;
-                        return true;
-                    }
-                }
-                if (searchRings(false, altYaws, tightDoors, reqUpRoom)) return true;
-            }
-            return false;
-        };
-        const RoomBlock* origUpRoom = nullptr;
-        if (floorIdx >= 0 && floorIdx + 1 < (S32)mPlan.floors.size())
-        {
-            const StudioFloor& nextFl = mPlan.floors[floorIdx + 1];
-            for (const auto& r : nextFl.rooms)
-            {
-                if (r.kind != "room" && !isInteriorMezzanineDeck(nextFl, floorIdx + 1, r)) continue;
-                const F32 rx0 = llmin(r.x0, r.x1) - 0.05f, rx1 = llmax(r.x0, r.x1) + 0.05f;
-                const F32 ry0 = llmin(r.y0, r.y1) - 0.05f, ry1 = llmax(r.y0, r.y1) + 0.05f;
-                if (reqX >= rx0 && reqX <= rx1 && reqY >= ry0 && reqY <= ry1) { origUpRoom = &r; break; }
-            }
-        }
-        if (origUpRoom)
-        {
-            const bool isNarrowHall = llmin(std::fabs(origUpRoom->x1 - origUpRoom->x0), std::fabs(origUpRoom->y1 - origUpRoom->y0)) <= 2.6f;
-            if (tryPass(false, origUpRoom)) return true;
-            if (isNarrowHall && tryPass(true, origUpRoom)) return true;
-        }
-        if (tryPass(false, nullptr)) return true;
         return false;
     }
-    if (searchRings(false, { yawDeg }, false, nullptr)) return true;
-    // Option A fallback: oversized movable interior components never remain stuck blocking a doorway/upper stairwell
-    if (!mouthOnly && floorIdx >= 0 && floorIdx < (S32)mPlan.floors.size() &&
-        !mPlan.floors[floorIdx].stairs.empty() &&
-        isPoseBlockedByPassages(floorIdx, reqX, reqY, hx, hy, yawDeg, mouthOnly, std::string(), nullptr, std::string(), 0.f, 0.f, true))
-    {
-        if (searchRings(true, { yawDeg }, false, nullptr)) return true;
-    }
-    return false;
+    const LLSD res = fpJsonToLLSD(resJson);
+    if (!res.isMap()) return false;
+    outX = realOr(res["x"], reqX);
+    outY = realOr(res["y"], reqY);
+    outNudged = res["nudged"].asBoolean();
+    if (outYawDeg) *outYawDeg = realOr(res["yaw_deg"], yawDeg);
+    return res["ok"].asBoolean();
 }
 
 bool WolfFloorPlanCanvas::snapTeleporterToWall(S32 floorIdx, F32 reqX, F32 reqY, F32& outX, F32& outY, F32& outYawDeg) const
 {
     outX = r2(reqX); outY = r2(reqY); outYawDeg = 0.f;
-    if (floorIdx < 0 || floorIdx >= (S32)mPlan.floors.size()) return false;
-    const StudioFloor& fl = mPlan.floors[floorIdx];
-    const CompiledFloor cf = compileFloor(fl);
-    if (cf.walls.empty()) return false;
-
-    std::vector<RoomBlock> rooms;
-    for (const auto& r : fl.rooms) if (r.kind == "room") rooms.push_back(r);
-
-    auto subtractIntervals = [](F32 baseLo, F32 baseHi, const std::vector<std::pair<F32, F32>>& forb) {
-        std::vector<std::pair<F32, F32>> free = { { baseLo, baseHi } };
-        for (const auto& iv : forb)
-        {
-            std::vector<std::pair<F32, F32>> nxt;
-            for (const auto& cur : free)
-            {
-                if (iv.second <= cur.first || iv.first >= cur.second)
-                {
-                    nxt.push_back(cur);
-                }
-                else
-                {
-                    if (iv.first > cur.first) nxt.push_back({ cur.first, iv.first });
-                    if (iv.second < cur.second) nxt.push_back({ iv.second, cur.second });
-                }
-            }
-            free.swap(nxt);
-        }
-        std::vector<std::pair<F32, F32>> out;
-        for (const auto& cur : free) if (cur.second >= cur.first) out.push_back(cur);
-        return out;
-    };
-
-    for (S32 passIdx = 0; passIdx < 2; ++passIdx)
-    {
-        bool found = false;
-        F32 bestScore = F32_MAX;
-        for (S32 wi = 0; wi < (S32)cf.walls.size(); ++wi)
-        {
-            const CompiledWall& wl = cf.walls[wi];
-            const F32 dx = wl.x1 - wl.x0, dy = wl.y1 - wl.y0;
-            const F32 L = std::hypot(dx, dy);
-            if (L < 0.70f) continue;
-            const F32 exX = dx / L, exY = dy / L;
-            const F32 eyX = -exY, eyY = exX;
-            const F32 tw = wl.thicknessM > 0.f ? wl.thicknessM : 0.28f;
-            const F32 midX = 0.5f * (wl.x0 + wl.x1), midY = 0.5f * (wl.y0 + wl.y1);
-            std::vector<F32> sgns;
-            if (wl.exterior)
-            {
-                F32 sgn = 1.f;
-                if (!rooms.empty() &&
-                    !pointInRoomBlocks(midX + eyX * 0.30f, midY + eyY * 0.30f, rooms, 0.02f) &&
-                    pointInRoomBlocks(midX - eyX * 0.30f, midY - eyY * 0.30f, rooms, 0.02f))
-                {
-                    sgn = -1.f;
-                }
-                sgns.push_back(sgn);
-            }
-            else
-            {
-                if (!rooms.empty())
-                {
-                    for (F32 s : { 1.f, -1.f })
-                        if (pointInRoomBlocks(midX + s * eyX * 0.25f, midY + s * eyY * 0.25f, rooms, 0.02f))
-                            sgns.push_back(s);
-                }
-                if (sgns.empty()) { sgns.push_back(1.f); sgns.push_back(-1.f); }
-            }
-
-            std::vector<std::pair<F32, F32>> forb;
-            for (const auto& op : cf.openings)
-            {
-                if (op.wallIdx != wi) continue;
-                const F32 sOp = op.t * L;
-                const F32 hw = op.widthM * 0.5f;
-                const F32 pad = (passIdx == 0) ? (openingIsDoor(op.kind) ? 0.56f : 0.30f) : 0.26f;
-                forb.push_back({ sOp - hw - pad, sOp + hw + pad });
-            }
-            const F32 endM = llmin(0.42f, L * 0.35f);
-            const auto free = subtractIntervals(endM, L - endM, forb);
-            if (free.empty()) continue;
-
-            const F32 sProj = (reqX - wl.x0) * exX + (reqY - wl.y0) * exY;
-            F32 sClamped = free[0].first, bestSd = F32_MAX;
-            for (const auto& iv : free)
-            {
-                const F32 sc = clampf(sProj, iv.first, iv.second);
-                const F32 sd = std::fabs(sc - sProj);
-                if (sd < bestSd) { bestSd = sd; sClamped = sc; }
-            }
-            const F32 pwX = wl.x0 + exX * sClamped, pwY = wl.y0 + exY * sClamped;
-            for (F32 sgn : sgns)
-            {
-                const F32 nx = sgn * eyX, ny = sgn * eyY;
-                const F32 fx = pwX + nx * (tw * 0.5f), fy = pwY + ny * (tw * 0.5f);
-                const F32 sx = fx + nx * 0.04f, sy = fy + ny * 0.04f;
-                F32 d2 = (reqX - sx) * (reqX - sx) + (reqY - sy) * (reqY - sy);
-                if (!wl.exterior && ((reqX - pwX) * nx + (reqY - pwY) * ny) < 0.f) d2 += 0.08f;
-                if (d2 < bestScore)
-                {
-                    bestScore = d2;
-                    outX = r2(sx);
-                    outY = r2(sy);
-                    outYawDeg = std::round(std::atan2(-nx, ny) * RAD_TO_DEG * 10.f) * 0.1f;
-                    found = true;
-                }
-            }
-        }
-        if (found) return true;
-    }
-    return false;
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->snap_teleporter_json) return false;
+    const std::string pjson = boost::json::serialize(LlsdToJson(studioToLLSD()));
+    return fp->snap_teleporter_json(pjson.c_str(), floorIdx, reqX, reqY, &outX, &outY, &outYawDeg) != 0u;
 }
 
 S32 WolfFloorPlanCanvas::deconflictFloorObstacles(S32 floorIdx)
@@ -4892,8 +3074,11 @@ void WolfFloorPlanCanvas::draw3DStage(const LLRect& vp)
     }
     else
     {
+        const std::string emptyMsg = WolfCoreLoader::floorPlanApi()
+            ? std::string("Drop rooms here or on 2D plan")
+            : std::string("Building Studio requires the WolfCore runtime library (libwolfcore).");
         LLFontGL::getFontSansSerif()->renderUTF8(
-            std::string("Drop rooms here or on 2D plan"), 0, (F32)vp.getCenterX(), (F32)vp.getCenterY(),
+            emptyMsg, 0, (F32)vp.getCenterX(), (F32)vp.getCenterY(),
             rgb(40, 52, 68), LLFontGL::HCENTER, LLFontGL::VCENTER, LLFontGL::NORMAL, LLFontGL::NO_SHADOW);
     }
 
@@ -6607,47 +4792,20 @@ bool WolfFloorPlanCanvas::setSelectedOpeningKind(const std::string& newKind)
 
 void WolfFloorPlanCanvas::ensureFloorTeleporters()
 {
-    F32 ax = 0.f, ay = 0.f;
-    bool foundTp = false;
-    for (const auto& fl : mPlan.floors)
+    const WolfCoreFloorPlanApi* fp = WolfCoreLoader::floorPlanApi();
+    if (!fp || !fp->ensure_teleporters_json) return;
+    const std::string pjson = boost::json::serialize(LlsdToJson(studioToLLSD()));
+    std::string outJson;
+    if (!fpQueryString([&](char* buf, size_t cap) { return fp->ensure_teleporters_json(pjson.c_str(), buf, cap); }, outJson))
     {
-        for (const auto& c : fl.components)
-        {
-            if (c.kind == "floor_teleporter") { ax = c.x; ay = c.y; foundTp = true; break; }
-        }
-        if (foundTp) break;
+        return;
     }
-    if (!foundTp && !mPlan.floors.empty())
+    const LLSD doc = fpJsonToLLSD(outJson);
+    if (doc.isMap())
     {
-        for (const auto& r : mPlan.floors[0].rooms)
-        {
-            if (r.kind == "room") { ax = r2(llmin(r.x0, r.x1) + 1.5f); ay = r2(llmin(r.y0, r.y1) + 0.2f); break; }
-        }
-    }
-    const CompSpec csTp = componentSpec("floor_teleporter");
-    for (S32 fi = 0; fi < (S32)mPlan.floors.size(); ++fi)
-    {
-        auto& fl = mPlan.floors[fi];
-        bool hasRoom = false;
-        for (const auto& r : fl.rooms)
-        {
-            if (r.kind == "room") { hasRoom = true; break; }
-        }
-        if (!hasRoom) continue;
-        bool hasTp = false;
-        for (const auto& c : fl.components)
-        {
-            if (c.kind == "floor_teleporter") { hasTp = true; break; }
-        }
-        if (!hasTp)
-        {
-            F32 px = ax, py = ay, pyaw = 0.f;
-            if (snapTeleporterToWall(fi, ax, ay, px, py, pyaw) && fi == 0 && !foundTp)
-            {
-                ax = px; ay = py;
-            }
-            fl.components.push_back({ nextId("c"), "floor_teleporter", px, py, pyaw, csTp.defW, csTp.defD, "metal_brushed", "#38bce0" });
-        }
+        const S32 keepFloor = mFloorIdx;
+        studioFromLLSD(doc);
+        mFloorIdx = llclamp(keepFloor, 0, llmax(0, (S32)mPlan.floors.size() - 1));
     }
 }
 

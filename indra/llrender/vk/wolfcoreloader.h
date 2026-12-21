@@ -50,6 +50,21 @@ namespace WolfCoreLoader
 
     /** Planetary & orbital world map C ABI table (WolfCore v1.5.0+); returns nullptr when unavailable. */
     const WolfCoreMapApi* mapApi();
+
+    /** Smart terraforming & terrain cap C ABI table (WolfCore v1.6.0+); returns nullptr when unavailable. */
+    const WolfCoreTerraformApi* terraformApi();
+
+    /** Roads, bridges, tunnels & space roads C ABI table (WolfCore v1.6.0+); returns nullptr when unavailable. */
+    const WolfCoreRoadsApi* roadsApi();
+
+    /** Building Generator 2D/3D Floor Plan Studio C ABI table (WolfCore v1.6.0+); returns nullptr when unavailable. */
+    const WolfCoreFloorPlanApi* floorPlanApi();
+
+    /** Railway track & cable lift route solver C ABI table (WolfCore v1.6.0+); returns nullptr when unavailable. */
+    const WolfCoreTransitApi* transitApi();
+
+    /** World meshes, water ribbons, foliage & space builder C ABI table (WolfCore v1.6.0+); returns nullptr when unavailable. */
+    const WolfCoreWorldMeshApi* worldMeshApi();
 }
 
 #endif // WOLF_CORELOADER_H

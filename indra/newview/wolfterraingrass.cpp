@@ -45,6 +45,7 @@
 #include "llvoavatar.h"
 #include "llwind.h"
 #include "llworld.h"
+#include "vk/wolfcoreloader.h"
 #include "wolfdryvolumes.h"
 #include "wolfgrid.h"
 #include "wolfhurricane.h"
@@ -53,7 +54,6 @@
 
 namespace
 {
-    constexpr F32 TAU = 6.2831853f;
     constexpr U32 BATCH_MAX_VERTS = 58000;
 
     inline F32 smoothstepf(F32 a, F32 b, F32 x)
@@ -62,7 +62,7 @@ namespace
         return t * t * (3.f - 2.f * t);
     }
 
-    // Splitmix64 finalizer matching wolfundersea.cpp & terrain_paint_grass.js
+    // Splitmix64 finalizer matching chunk key hash
     inline U64 mix64(U64 x)
     {
         x += 0x9E3779B97F4A7C15ULL;
@@ -76,84 +76,8 @@ namespace
         return mix64((U64)a ^ mix64((U64)b ^ mix64(salt)));
     }
 
-    inline F32 unit(U64 h)
-    {
-        return (F32)((h >> 40) & 0xFFFFFFULL) / 16777216.f;
-    }
-
-    inline F32 value_noise2(F32 x, F32 y, U64 salt)
-    {
-        const F32 fx = floorf(x), fy = floorf(y);
-        const S64 ix = (S64)fx, iy = (S64)fy;
-        F32 tx = x - fx, ty = y - fy;
-        tx = tx * tx * (3.f - 2.f * tx);
-        ty = ty * ty * (3.f - 2.f * ty);
-        const F32 v00 = unit(hash2(ix,     iy,     salt));
-        const F32 v10 = unit(hash2(ix + 1, iy,     salt));
-        const F32 v01 = unit(hash2(ix,     iy + 1, salt));
-        const F32 v11 = unit(hash2(ix + 1, iy + 1, salt));
-        const F32 nx0 = v00 + (v10 - v00) * tx;
-        const F32 nx1 = v01 + (v11 - v01) * tx;
-        return nx0 + (nx1 - nx0) * ty;
-    }
-
-    struct Rng
-    {
-        U64 mS = 0;
-        explicit Rng(U64 seed) : mS(seed) {}
-        F32 next() { mS = mix64(mS); return unit(mS); }
-        F32 range(F32 lo, F32 hi) { return lo + (hi - lo) * next(); }
-        S32 irange(S32 lo, S32 hi) { return lo + llmin(hi - lo, (S32)(next() * (F32)(hi - lo + 1))); }
-    };
-
-    inline F32 point_seg_d2(F32 x, F32 y, F32 sx, F32 sy, F32 ex, F32 ey)
-    {
-        const F32 vx = ex - sx, vy = ey - sy, l2 = vx * vx + vy * vy;
-        F32 t = l2 > 1e-9f ? ((x - sx) * vx + (y - sy) * vy) / l2 : 0.f;
-        t = llclamp(t, 0.f, 1.f);
-        const F32 qx = x - (sx + t * vx), qy = y - (sy + t * vy);
-        return qx * qx + qy * qy;
-    }
-
-    inline F32 square_seg_dist(F32 rx, F32 ry, F32 dx, F32 dy)
-    {
-        auto at = [&](F32 t) { return llmax(fabsf(rx - t * dx), fabsf(ry - t * dy)); };
-        F32 best = llmin(at(0.f), at(1.f));
-        auto consider = [&](F32 num, F32 den)
-        {
-            if (fabsf(den) <= 1e-9f) return;
-            const F32 t = num / den;
-            if (t > 0.f && t < 1.f) best = llmin(best, at(t));
-        };
-        consider(rx, dx);
-        consider(ry, dy);
-        consider(rx - ry, dx - dy);
-        consider(rx + ry, dx + dy);
-        return best;
-    }
-
-    /** Distance from region point (x,y) to a stroke polyline, matching WolfTerrainPaint raster rules. */
-    F32 stroke_dist(const WolfTerrainPaint::Stroke& s, F32 x, F32 y, bool force_round)
-    {
-        const size_t n = s.mPoints.size();
-        if (n < 2) return 1e9f;
-        const bool sq = !force_round && s.mSquare;
-        if (n == 2)
-        {
-            const F32 rx = x - s.mPoints[0], ry = y - s.mPoints[1];
-            return sq ? llmax(fabsf(rx), fabsf(ry)) : sqrtf(rx * rx + ry * ry);
-        }
-        F32 best = 1e9f;
-        for (size_t k = 2; k + 1 < n; k += 2)
-        {
-            const F32 x0 = s.mPoints[k - 2], y0 = s.mPoints[k - 1];
-            const F32 x1 = s.mPoints[k],     y1 = s.mPoints[k + 1];
-            const F32 d = sq ? square_seg_dist(x - x0, y - y0, x1 - x0, y1 - y0)
-                             : sqrtf(point_seg_d2(x, y, x0, y0, x1, y1));
-            if (d < best) best = d;
-        }
-        return best;
-    }
+    static_assert(sizeof(WolfTerrainGrass::ProtoVert) == sizeof(WolfCoreWmGrassProtoVert),
+                  "WolfTerrainGrass::ProtoVert layout must match WolfCoreWmGrassProtoVert");
 
     bool read_file_bytes(const std::string& path, std::vector<U8>& out)
     {
@@ -207,153 +131,18 @@ namespace
         LLColor4U mC;
     };
 
-    inline LLColor4U to_col(F32 r, F32 g, F32 b, U8 a)
-    {
-        return LLColor4U((U8)(llclamp(r, 0.f, 1.f) * 255.f),
-                         (U8)(llclamp(g, 0.f, 1.f) * 255.f),
-                         (U8)(llclamp(b, 0.f, 1.f) * 255.f),
-                         a);
-    }
-
-    inline LLVector2 encode_sway(F32 flex_m, F32 tip01, F32 phase01)
-    {
-        const S32 pct = llclamp((S32)roundf(tip01 * 100.f), 0, 100);
-        return LLVector2(llmax(0.f, flex_m), (F32)pct + llclamp(phase01, 0.f, 0.995f));
-    }
-
-    // Multiplicative tints over calibrated Poly Haven photographic diffuse textures
-    struct PresetVis
-    {
-        F32 mBase[3];
-        F32 mTip[3];
-        S32 mMaxClumpsPerSqM;
-        F32 mXyScale;
-        F32 mTurfThresh;
-        F32 mSwayScale;
-        U8 mGloss;
-    };
-
-    const PresetVis PRESET_VIS[WolfTerrainPaint::GRASS_PRESETS] = {
-        // 0: Lawn — stationary manicured Grass005 turf core + dense upright 3D mowed blade fringe
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 10, 1.00f, 0.30f, 0.0f,   56 },
-        // 1: Meadow — dense interlocking 3D green tufts + whisper-gentle breeze (no flat carpet edges)
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 22, 1.35f, 2.00f, 0.012f, 52 },
-        // 2: Tall Wild — mixed green/dry 3D tufts + gentle sway (no flat carpet edges)
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 18, 0.95f, 2.00f, 0.020f, 48 },
-        // 3: Wildflowers (Mixed) — lush 3D meadow tufts + multi-species wildflowers
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 20, 1.25f, 2.00f, 0.012f, 54 },
-        // 4: Dry Reeds — bare earth + tall sunlit golden dry tufts & stalks
-        { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 16, 0.80f, 2.00f, 0.024f, 40 },
-        // 5: Dandelions & Puffballs
-        { {1.02f, 1.06f, 0.98f}, {1.14f, 1.16f, 1.12f}, 12, 1.32f, 2.00f, 0.014f, 54 },
-        // 6: Flame Gazanias
-        { {1.04f, 1.02f, 0.98f}, {1.16f, 1.12f, 1.08f}, 12, 1.34f, 2.00f, 0.012f, 56 },
-        // 7: Periwinkle & Bluebells
-        { {1.00f, 1.04f, 1.06f}, {1.10f, 1.14f, 1.20f}, 12, 1.36f, 2.00f, 0.014f, 58 },
-        // 8: Lavender & Heather
-        { {1.02f, 1.02f, 1.06f}, {1.12f, 1.10f, 1.18f}, 12, 1.28f, 2.00f, 0.016f, 52 },
-        // 9: Poppies & Daisies
-        { {1.04f, 1.02f, 1.02f}, {1.18f, 1.12f, 1.12f}, 12, 1.30f, 2.00f, 0.018f, 54 },
-        // 10: Roses & Garden Blooms
-        { {1.04f, 1.04f, 1.04f}, {1.16f, 1.14f, 1.16f}, 12, 1.30f, 2.00f, 0.012f, 58 },
-        // 11: Spring Tulips & Lilies
-        { {1.04f, 1.04f, 1.04f}, {1.18f, 1.16f, 1.16f}, 12, 1.28f, 2.00f, 0.013f, 58 },
-        // 12: Tall Sunflowers
-        { {1.04f, 1.04f, 0.98f}, {1.18f, 1.16f, 1.08f}, 9,  1.05f, 2.00f, 0.022f, 52 },
-    };
-
-    struct StrokeBox
-    {
-        const WolfTerrainPaint::Stroke* mS = nullptr;
-        F32 mMinX = 0.f, mMinY = 0.f, mMaxX = 0.f, mMaxY = 0.f;
-    };
-
-    /** Evaluate chronological paint/erase coverage and active grass preset at region (px, py). */
-    void eval_paint_at(F32 px, F32 py, const std::vector<StrokeBox>& local,
-                       F32& cov, S32& preset, F32& height_m, F32& density, std::string& tint)
-    {
-        cov = 0.f;
-        preset = 1;
-        height_m = 0.42f;
-        density = 0.75f;
-        tint.clear();
-
-        for (const auto& sb : local)
-        {
-            if (px < sb.mMinX || px > sb.mMaxX || py < sb.mMinY || py > sb.mMaxY) continue;
-            const WolfTerrainPaint::Stroke& s = *sb.mS;
-            const F32 R = WolfTerrainPaint::clampWidth(s.mWidth) * 0.5f;
-            const F32 fe = llclamp(R * 0.20f, 0.25f, 1.5f);
-            const F32 d = stroke_dist(s, px, py, s.mSlot == -2);
-            if (d >= R) continue;
-            const F32 f = smoothstepf(R, R - fe, d);
-
-            if (s.mSlot == -3)
-            {
-                preset = WolfTerrainPaint::clampGrassPreset(s.mGrassPreset);
-                height_m = WolfTerrainPaint::clampGrassHeight(s.mGrassHeight);
-                density = WolfTerrainPaint::clampOpacity(s.mOpacity);
-                tint = s.mGrassTint;
-                cov = llmax(cov * (1.f - f), f);
-            }
-            else if (s.mSlot == -1)
-            {
-                cov *= (1.f - f * WolfTerrainPaint::clampOpacity(s.mOpacity));
-            }
-            else if (s.mSlot == -2)
-            {
-                if (d <= R - 0.1f) cov = 0.f;
-            }
-            else if (s.mSlot == -4)
-            {
-                continue;   // painted trees live in their own layer and do not cut grass underneath
-            }
-            else
-            {
-                const F32 cut = f * WolfTerrainPaint::clampOpacity(s.mOpacity);
-                if (cut > 0.35f) cov *= (1.f - cut);
-            }
-        }
-    }
-
-    StrokeBox make_stroke_box(const WolfTerrainPaint::Stroke& s)
-    {
-        StrokeBox sb;
-        sb.mS = &s;
-        const F32 pad = WolfTerrainPaint::clampWidth(s.mWidth) * 0.5f + 0.5f;
-        F32 x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-        for (size_t k = 0; k + 1 < s.mPoints.size(); k += 2)
-        {
-            x0 = llmin(x0, s.mPoints[k]);     x1 = llmax(x1, s.mPoints[k]);
-            y0 = llmin(y0, s.mPoints[k + 1]); y1 = llmax(y1, s.mPoints[k + 1]);
-        }
-        sb.mMinX = x0 - pad; sb.mMinY = y0 - pad;
-        sb.mMaxX = x1 + pad; sb.mMaxY = y1 + pad;
-        return sb;
-    }
-
     struct MeshBatchData
     {
         std::vector<GV> mVerts;
         std::vector<U16> mIndices;
     };
 
-    /** Stamp a real Z-up photogrammetry clump prototype into a batch with slope alignment, Root AO & tangents. */
-    void stamp_proto(std::vector<MeshBatchData>& batches,
+    void stamp_proto(const WolfCoreWorldMeshApi* wm,
+                     std::vector<MeshBatchData>& batches,
                      const WolfTerrainGrass::MeshProto& proto,
-                     const LLVector3& root,
-                     F32 yaw,
-                     F32 xy_scale,
-                     F32 z_scale,
-                     const LLVector3& surf_normal,
-                     F32 phase,
-                     const F32 base_rgb[3],
-                     const F32 tip_rgb[3],
-                     F32 shade_var,
-                     F32 sway_scale,
-                     U8 gloss_u8)
+                     const WolfCoreWmGrassPlacement& pl)
     {
-        if (proto.mVerts.empty() || proto.mIndices.empty()) return;
+        if (!wm || !wm->grass_transform_proto || proto.mVerts.empty() || proto.mIndices.empty()) return;
         if (batches.empty() || (batches.back().mVerts.size() + proto.mVerts.size()) > BATCH_MAX_VERTS)
         {
             batches.emplace_back();
@@ -362,54 +151,22 @@ namespace
         }
         MeshBatchData& b = batches.back();
         const U32 vbase = (U32)b.mVerts.size();
-
-        // Terrain-blended clump basis (right-handed: fwd = X, right = up x fwd = Y, up = Z)
-        LLVector3 up(surf_normal.mV[VX] * 0.35f, surf_normal.mV[VY] * 0.35f, surf_normal.mV[VZ] * 0.35f + 0.65f);
-        up.normVec();
-        LLVector3 fwd(cosf(yaw), sinf(yaw), 0.f);
-        fwd = fwd - up * (fwd * up);
-        if (fwd.lengthSquared() < 1e-4f) fwd.set(1.f, 0.f, 0.f);
-        fwd.normVec();
-        const LLVector3 right = up % fwd;
-
-        const F32 inv_xy = 1.f / llmax(xy_scale, 0.05f);
-        const F32 inv_z  = 1.f / llmax(z_scale, 0.05f);
-
-        for (const auto& pv : proto.mVerts)
+        const uint32_t vc = static_cast<uint32_t>(proto.mVerts.size());
+        std::vector<WolfCoreWmTreeOutVert> out_v(vc);
+        wm->grass_transform_proto(
+            reinterpret_cast<const WolfCoreWmGrassProtoVert*>(proto.mVerts.data()),
+            vc, &pl, out_v.data());
+        for (uint32_t i = 0; i < vc; ++i)
         {
-            const F32 px = pv.mPx * xy_scale;
-            const F32 py = pv.mPy * xy_scale;
-            const F32 pz = pv.mPz * z_scale;
-            const LLVector3 wp = root + fwd * px + right * py + up * pz;
-
-            // Normal transforms by inverse-transpose of anisotropic scale
-            LLVector3 wn = fwd * (pv.mNx * inv_xy) + right * (pv.mNy * inv_xy) + up * (pv.mNz * inv_z);
-            if (wn.lengthSquared() > 1e-6f) wn.normVec();
-            else wn = up;
-
-            // Tangent transforms directly, then Gram-Schmidt orthogonalized to wn
-            LLVector3 wt = fwd * (pv.mTx * xy_scale) + right * (pv.mTy * xy_scale) + up * (pv.mTz * z_scale);
-            wt = wt - wn * (wn * wt);
-            if (wt.lengthSquared() > 1e-6f) wt.normVec();
-            else
-            {
-                wt = (fabsf(wn.mV[VX]) < 0.8f ? LLVector3::x_axis : LLVector3::y_axis) % wn;
-                wt.normVec();
-            }
-            LLVector4a tan4;
-            tan4.set(wt.mV[VX], wt.mV[VY], wt.mV[VZ], pv.mTw);
-
-            const F32 tip01 = llclamp(pv.mPz, 0.f, 1.f);
-            // Gentle Root AO grounds clumps without crushing brightness
-            const F32 ao = (0.72f + 0.32f * smoothstepf(0.f, 0.35f, tip01)) * shade_var;
-            const LLColor4U col = to_col(
-                (base_rgb[0] + (tip_rgb[0] - base_rgb[0]) * tip01) * ao,
-                (base_rgb[1] + (tip_rgb[1] - base_rgb[1]) * tip01) * ao,
-                (base_rgb[2] + (tip_rgb[2] - base_rgb[2]) * tip01) * ao,
-                gloss_u8);
-
-            const F32 flex_m = pz * tip01 * sway_scale;
-            b.mVerts.push_back({ wp, wn, tan4, LLVector2(pv.mU, pv.mV), encode_sway(flex_m, tip01, phase), col });
+            const WolfCoreWmTreeOutVert& ov = out_v[i];
+            b.mVerts.push_back({
+                LLVector3(ov.px, ov.py, ov.pz),
+                LLVector3(ov.nx, ov.ny, ov.nz),
+                LLVector4a(ov.tx, ov.ty, ov.tz, ov.tw),
+                LLVector2(ov.u, ov.v),
+                LLVector2(ov.s0, ov.s1),
+                LLColor4U(ov.r, ov.g, ov.b, ov.a)
+            });
         }
         for (U16 idx : proto.mIndices)
         {
@@ -697,23 +454,36 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
     c.mBatches.clear();
     c.mTotalVerts = 0;
 
+    const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+    if (!wm || !wm->grass_build_turf_chunk || !wm->grass_scatter_chunk || !wm->grass_transform_proto || !mAssetsReady)
+    {
+        return true;
+    }
+
     const F32 rx0 = (F32)c.mCx * CHUNK_M;
     const F32 ry0 = (F32)c.mCy * CHUNK_M;
     const F32 rsize = rgn->getWidth();
-    const F32 rx1 = llmin(rx0 + CHUNK_M, rsize);
-    const F32 ry1 = llmin(ry0 + CHUNK_M, rsize);
 
-    std::vector<StrokeBox> local;
+    std::vector<WolfCoreWmGrassStroke> wstrokes;
+    wstrokes.reserve(rs.mStrokes.size());
     bool has_grass = false;
     for (const auto& s : rs.mStrokes)
     {
-        StrokeBox sb = make_stroke_box(s);
-        if (sb.mMaxX < rx0 || sb.mMinX > rx1 || sb.mMaxY < ry0 || sb.mMinY > ry1) continue;
+        if (s.mPoints.size() < 2) continue;
+        WolfCoreWmGrassStroke ws{};
+        ws.pts_xy = s.mPoints.data();
+        ws.pt_count = static_cast<uint32_t>(s.mPoints.size() / 2);
+        ws.width_m = WolfTerrainPaint::clampWidth(s.mWidth);
+        ws.opacity = WolfTerrainPaint::clampOpacity(s.mOpacity);
+        ws.height_m = WolfTerrainPaint::clampGrassHeight(s.mGrassHeight);
+        ws.density = ws.opacity;
+        ws.slot = s.mSlot;
+        ws.preset = WolfTerrainPaint::clampGrassPreset(s.mGrassPreset);
+        ws.is_square = s.mSquare ? 1u : 0u;
         if (s.mSlot == -3) has_grass = true;
-        local.push_back(sb);
+        wstrokes.push_back(ws);
     }
-
-    if (!has_grass || !mAssetsReady) return true;
+    if (!has_grass || wstrokes.empty()) return true;
 
     const LLSurface& land = rgn->getLand();
     const F32 water_h = rgn->getWaterHeight();
@@ -727,311 +497,133 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
 
     std::vector<MeshBatchData> batches;
     S32 total_verts = 0;
-    bool incomplete = false;
+    uint8_t incomplete_turf = 0u, incomplete_scatter = 0u;
 
-    const S32 x_start = (S32)floorf(rx0);
-    const S32 y_start = (S32)floorf(ry0);
-    const S32 x_end = (S32)ceilf(rx1);
-    const S32 y_end = (S32)ceilf(ry1);
-
-    auto pick_proto = [&](U32 grp, Rng& rng, S32 sub_lo = 0, S32 sub_hi = 99) -> const MeshProto*
+    struct SampleCtx
     {
-        const auto& list = mGroupProtos[llclamp((S32)grp, 0, GROUP_COUNT - 1)];
+        const LLSurface* land;
+        LLVector3d rgn_orig_g;
+        LLVector3 rgn_orig_a;
+    } sctx { &land, rgn_orig_g, rgn_orig_a };
+
+    auto sample_cb = [](float x, float y, float* out_z, float out_n[3], uint8_t* out_dry, void* user) -> uint8_t
+    {
+        const auto* ctx = static_cast<const SampleCtx*>(user);
+        const LLSurfacePatch* patch = ctx->land->getPatchesPerEdge() > 0
+            ? ctx->land->resolvePatchRegion(LLVector3(x, y, 0.f)) : nullptr;
+        if (!patch || !patch->getHasReceivedData()) return 0u;
+        const F32 gz = ctx->land->resolveHeightRegion(x, y);
+        *out_z = gz;
+        if (std::isfinite(gz))
+        {
+            const LLVector3 sn = ctx->land->resolveNormalGlobal(
+                LLVector3d(ctx->rgn_orig_g.mdV[VX] + x, ctx->rgn_orig_g.mdV[VY] + y, gz));
+            out_n[0] = sn.mV[VX];
+            out_n[1] = sn.mV[VY];
+            out_n[2] = sn.mV[VZ];
+            *out_dry = WolfDryVolumes::instance().contains(ctx->rgn_orig_a + LLVector3(x, y, gz)) ? 1u : 0u;
+        }
+        else
+        {
+            out_n[0] = 0.f;
+            out_n[1] = 0.f;
+            out_n[2] = 0.f;
+            *out_dry = 0u;
+        }
+        return 1u;
+    };
+
+    struct TurfSinkCtx
+    {
+        std::vector<MeshBatchData>* batches;
+        S32* total_verts;
+        F32* zmin;
+        F32* zmax;
+    } turf_ctx { &batches, &total_verts, &zmin, &zmax };
+
+    auto turf_cb = [](const WolfCoreWmTreeOutVert* verts, uint32_t vcount,
+                      const uint16_t* idxs, uint32_t icount, void* user)
+    {
+        if (!verts || !idxs || vcount == 0 || icount == 0) return;
+        auto* ctx = static_cast<TurfSinkCtx*>(user);
+        for (uint32_t off = 0; off + 3 < vcount && *ctx->total_verts < MAX_CHUNK_VERTS; off += 4)
+        {
+            const uint32_t ioff = (off / 4u) * 6u;
+            if (ioff + 5 >= icount) break;
+            if (ctx->batches->empty() || (ctx->batches->back().mVerts.size() + 4) > BATCH_MAX_VERTS)
+            {
+                ctx->batches->emplace_back();
+                ctx->batches->back().mVerts.reserve(16384);
+                ctx->batches->back().mIndices.reserve(24576);
+            }
+            MeshBatchData& mb = ctx->batches->back();
+            const U32 vbase = (U32)mb.mVerts.size();
+            for (uint32_t ci = 0; ci < 4; ++ci)
+            {
+                const WolfCoreWmTreeOutVert& ov = verts[off + ci];
+                mb.mVerts.push_back({
+                    LLVector3(ov.px, ov.py, ov.pz),
+                    LLVector3(ov.nx, ov.ny, ov.nz),
+                    LLVector4a(ov.tx, ov.ty, ov.tz, ov.tw),
+                    LLVector2(ov.u, ov.v),
+                    LLVector2(ov.s0, ov.s1),
+                    LLColor4U(ov.r, ov.g, ov.b, ov.a)
+                });
+                *ctx->zmin = llmin(*ctx->zmin, ov.pz);
+                *ctx->zmax = llmax(*ctx->zmax, ov.pz + 0.05f);
+            }
+            mb.mIndices.push_back((U16)(vbase + 0));
+            mb.mIndices.push_back((U16)(vbase + 1));
+            mb.mIndices.push_back((U16)(vbase + 2));
+            mb.mIndices.push_back((U16)(vbase + 0));
+            mb.mIndices.push_back((U16)(vbase + 2));
+            mb.mIndices.push_back((U16)(vbase + 3));
+            *ctx->total_verts += 4;
+        }
+    };
+
+    // Pass 1: Ground-conforming feathered turf carpet
+    wm->grass_build_turf_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
+                               wstrokes.data(), static_cast<uint32_t>(wstrokes.size()),
+                               sample_cb, &sctx, turf_cb, &turf_ctx, &incomplete_turf);
+
+    // Pass 2: Dense interlocking photographed tufts & 3D hero flora
+    std::vector<WolfCoreWmGrassPlacement> placements;
+    auto scatter_cb = [](const WolfCoreWmGrassPlacement* items, uint32_t count, void* user)
+    {
+        if (!items || count == 0) return;
+        auto* dst = static_cast<std::vector<WolfCoreWmGrassPlacement>*>(user);
+        dst->assign(items, items + count);
+    };
+
+    wm->grass_scatter_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
+                            wstrokes.data(), static_cast<uint32_t>(wstrokes.size()),
+                            sample_cb, &sctx, scatter_cb, &placements, &incomplete_scatter);
+
+    auto pick_proto = [&](S32 grp, F32 proto_u, S32 sub_lo, S32 sub_hi) -> const MeshProto*
+    {
+        const auto& list = mGroupProtos[llclamp(grp, 0, GROUP_COUNT - 1)];
         if (list.empty()) return mProtos.empty() ? nullptr : &mProtos[0];
         const S32 lo = llclamp(sub_lo, 0, (S32)list.size() - 1);
         const S32 hi = llclamp(sub_hi, lo, (S32)list.size() - 1);
-        return &mProtos[list[rng.irange(lo, hi)]];
+        const S32 pick = llclamp(lo + (S32)floorf(proto_u * (F32)(hi - lo + 1)), lo, hi);
+        return &mProtos[list[pick]];
     };
 
-    // Pass 1: Ground-conforming feathered turf carpet (0.5 m grid) beneath lawns and meadows
+    for (const WolfCoreWmGrassPlacement& pl : placements)
     {
-        struct TurfCorner
+        if (total_verts >= MAX_CHUNK_VERTS) break;
+        const MeshProto* mp = pick_proto(pl.group_id, pl.proto_u, pl.variant_lo, pl.variant_hi);
+        if (mp && (total_verts + (S32)mp->mVerts.size()) <= MAX_CHUNK_VERTS)
         {
-            bool mOk = false;
-            F32 mPx = 0.f, mPy = 0.f, mZ = 0.f, mCov = 0.f;
-            S32 mPreset = 1;
-            LLVector3 mN;
-            LLColor4U mCol;
-        };
-        constexpr S32 GN = 33;
-        std::vector<TurfCorner> grid(GN * GN);
-        const F32 step = 0.5f;
-
-        for (S32 iy = 0; iy < GN; ++iy)
-        {
-            const F32 py = ry0 + (F32)iy * step;
-            for (S32 ix = 0; ix < GN; ++ix)
-            {
-                const F32 px = rx0 + (F32)ix * step;
-                TurfCorner& tc = grid[iy * GN + ix];
-                if (px < 0.f || py < 0.f || px > rsize || py > rsize) continue;
-                const F32 sx = llmin(px, rsize - 0.05f), sy = llmin(py, rsize - 0.05f);
-                const LLSurfacePatch* patch = land.getPatchesPerEdge() > 0
-                    ? land.resolvePatchRegion(LLVector3(sx, sy, 0.f)) : nullptr;
-                if (!patch || !patch->getHasReceivedData()) { incomplete = true; continue; }
-
-                F32 cov = 0.f, hm = 0.42f, dens = 0.75f;
-                S32 preset = 1;
-                std::string tint;
-                eval_paint_at(px, py, local, cov, preset, hm, dens, tint);
-
-                const F32 gz = land.resolveHeightRegion(sx, sy);
-                if (!std::isfinite(gz)) continue;
-                const F32 min_z = (preset == 4) ? (water_h - 0.45f) : (water_h - 0.08f);
-                if (gz < min_z && !WolfDryVolumes::instance().contains(rgn_orig_a + LLVector3(px, py, gz))) continue;
-
-                const LLVector3 sn = land.resolveNormalGlobal(
-                    LLVector3d(rgn_orig_g.mdV[VX] + sx, rgn_orig_g.mdV[VY] + sy, gz));
-                if (sn.mV[VZ] < 0.42f) continue;
-
-                tc.mOk = true;
-                tc.mPx = px;
-                tc.mPy = py;
-                tc.mZ = gz;
-                tc.mCov = cov;
-                tc.mPreset = preset;
-                tc.mN = sn;
-
-                const F32 macro_patch = value_noise2(px * 0.14f, py * 0.14f, 0xB07A41CULL) - 0.5f;
-                const F32 w_mod = 1.12f * (1.f + 0.08f * macro_patch);
-                tc.mCol = to_col(w_mod, w_mod, w_mod, 28);
-            }
+            stamp_proto(wm, batches, *mp, pl);
+            total_verts += (S32)mp->mVerts.size();
         }
-
-        auto pingpong_q2 = [](F32 coord) -> F32
-        {
-            F32 t = fmodf(fabsf(coord) * 0.55f, 2.f);
-            if (t > 1.f) t = 2.f - t;
-            return 0.02f + t * 0.46f;
-        };
-
-        for (S32 iy = 0; iy < GN - 1 && total_verts < MAX_CHUNK_VERTS; ++iy)
-        {
-            for (S32 ix = 0; ix < GN - 1 && total_verts < MAX_CHUNK_VERTS; ++ix)
-            {
-                const TurfCorner& c00 = grid[iy * GN + ix];
-                const TurfCorner& c10 = grid[iy * GN + ix + 1];
-                const TurfCorner& c01 = grid[(iy + 1) * GN + ix];
-                const TurfCorner& c11 = grid[(iy + 1) * GN + ix + 1];
-                if (!c00.mOk || !c10.mOk || !c01.mOk || !c11.mOk) continue;
-
-                const TurfCorner* corners[4] = { &c00, &c10, &c11, &c01 };
-                const TurfCorner* dom = corners[0];
-                F32 avg_cov = 0.f;
-                for (S32 ci = 0; ci < 4; ++ci)
-                {
-                    avg_cov += corners[ci]->mCov;
-                    if (corners[ci]->mCov > dom->mCov) dom = corners[ci];
-                }
-                avg_cov *= 0.25f;
-                const F32 thresh = PRESET_VIS[dom->mPreset].mTurfThresh;
-                S32 inside_corners = 0;
-                for (S32 ci = 0; ci < 4; ++ci)
-                {
-                    if (corners[ci]->mCov >= thresh * 0.55f) ++inside_corners;
-                }
-                if (avg_cov < thresh || inside_corners < 3) continue;
-
-                if (batches.empty() || (batches.back().mVerts.size() + 4) > BATCH_MAX_VERTS)
-                {
-                    batches.emplace_back();
-                    batches.back().mVerts.reserve(16384);
-                    batches.back().mIndices.reserve(24576);
-                }
-                MeshBatchData& mb = batches.back();
-                const U32 vbase = (U32)mb.mVerts.size();
-                const LLVector4a turf_tan(1.f, 0.f, 0.f, 1.f);
-                const LLVector2 turf_sway = encode_sway(0.f, 0.25f, 0.f);
-
-                for (S32 ci = 0; ci < 4; ++ci)
-                {
-                    const TurfCorner& tc = *corners[ci];
-                    const F32 feather = smoothstepf(thresh * 0.5f, 0.68f, tc.mCov);
-                    const F32 undul = (value_noise2(tc.mPx * 3.5f, tc.mPy * 3.5f, 0x7E12F1ULL) - 0.5f) * 0.016f;
-                    const F32 z_off = -0.085f + 0.100f * feather + undul * (1.f - 0.6f * feather);
-                    const LLVector3 p(tc.mPx - rx0, tc.mPy - ry0, tc.mZ - c.mZBase + z_off);
-                    const LLVector2 uv(pingpong_q2(tc.mPx), pingpong_q2(tc.mPy));
-                    mb.mVerts.push_back({ p, tc.mN, turf_tan, uv, turf_sway, tc.mCol });
-                    zmin = llmin(zmin, p.mV[VZ]);
-                    zmax = llmax(zmax, p.mV[VZ] + 0.05f);
-                }
-                mb.mIndices.push_back((U16)(vbase + 0));
-                mb.mIndices.push_back((U16)(vbase + 1));
-                mb.mIndices.push_back((U16)(vbase + 2));
-                mb.mIndices.push_back((U16)(vbase + 0));
-                mb.mIndices.push_back((U16)(vbase + 2));
-                mb.mIndices.push_back((U16)(vbase + 3));
-                total_verts += 4;
-            }
-        }
+        zmin = llmin(zmin, pl.pz);
+        zmax = llmax(zmax, pl.pz + pl.draw_h * 1.45f);
     }
 
-    // Pass 2: Dense interlocking photographed tufts & 3D hero flora
-    for (S32 gy = y_start; gy < y_end && total_verts < MAX_CHUNK_VERTS; ++gy)
-    {
-        for (S32 gx = x_start; gx < x_end && total_verts < MAX_CHUNK_VERTS; ++gx)
-        {
-            if (gx < 0 || gy < 0 || (F32)gx >= rsize || (F32)gy >= rsize) continue;
-            const F32 cx = (F32)gx + 0.5f;
-            const F32 cy = (F32)gy + 0.5f;
-            const LLSurfacePatch* patch = land.getPatchesPerEdge() > 0
-                ? land.resolvePatchRegion(LLVector3(cx, cy, 0.f)) : nullptr;
-            if (!patch || !patch->getHasReceivedData())
-            {
-                incomplete = true;
-                continue;
-            }
-
-            bool cell_touched = false;
-            for (const auto& sb : local)
-            {
-                if (sb.mS->mSlot != -3) continue;
-                if (cx + 0.8f >= sb.mMinX && cx - 0.8f <= sb.mMaxX && cy + 0.8f >= sb.mMinY && cy - 0.8f <= sb.mMaxY)
-                {
-                    cell_touched = true;
-                    break;
-                }
-            }
-            if (!cell_touched) continue;
-
-            Rng cell_rng(hash2((S64)gx, (S64)gy, 0x67A55EEDULL));
-            const S32 max_slots = 24;
-            for (S32 k = 0; k < max_slots && total_verts < MAX_CHUNK_VERTS; ++k)
-            {
-                const F32 px = (F32)gx + cell_rng.range(0.03f, 0.97f);
-                const F32 py = (F32)gy + cell_rng.range(0.03f, 0.97f);
-                const F32 phase = cell_rng.next();
-                const F32 h_raw = cell_rng.next();
-                const F32 c_jitter = cell_rng.range(0.88f, 1.12f);
-                const F32 dens_roll = cell_rng.next();
-
-                F32 cov = 0.f, height_m = 0.42f, density = 0.75f;
-                S32 preset = 1;
-                std::string tint;
-                eval_paint_at(px, py, local, cov, preset, height_m, density, tint);
-
-                const F32 min_cov = (preset == 0) ? 0.06f : 0.08f;
-                if (cov < min_cov) continue;
-
-                const PresetVis& pv = PRESET_VIS[preset];
-                if (k >= pv.mMaxClumpsPerSqM) continue;
-                const F32 eff_cov = (preset == 0) ? smoothstepf(0.05f, 0.36f, cov) : cov;
-                const F32 spawn_prob = llclamp(density * eff_cov * 1.18f, 0.f, 1.f);
-                if (dens_roll > spawn_prob) continue;
-
-                const F32 gz = land.resolveHeightRegion(px, py);
-                if (!std::isfinite(gz)) continue;
-                const F32 min_z = (preset == 4) ? (water_h - 0.45f) : (water_h - 0.08f);
-                if (gz < min_z && !WolfDryVolumes::instance().contains(rgn_orig_a + LLVector3(px, py, gz))) continue;
-
-                const LLVector3 surf_n = land.resolveNormalGlobal(
-                    LLVector3d(rgn_orig_g.mdV[VX] + px, rgn_orig_g.mdV[VY] + py, gz));
-                if (surf_n.mV[VZ] < 0.42f) continue;
-
-                const LLVector3 clump_root(px - rx0, py - ry0, gz - c.mZBase - 0.020f);
-                const F32 h_jitter = (preset == 0) ? (0.88f + 0.24f * h_raw) : (0.76f + 0.48f * h_raw);
-                const F32 edge_scale = 0.68f + 0.32f * cov;
-                const F32 macro_h = (preset == 0)
-                    ? (0.90f + 0.20f * value_noise2(px * 0.22f, py * 0.22f, 0xA11CE5EEDULL))
-                    : (0.78f + 0.46f * value_noise2(px * 0.22f, py * 0.22f, 0xA11CE5EEDULL));
-                const F32 clump_h = llmax(0.06f, height_m * h_jitter * edge_scale * macro_h);
-
-                const F32 macro_patch = value_noise2(px * 0.14f, py * 0.14f, 0xB07A41CULL) - 0.5f;
-                const F32 mod = 1.f + 0.08f * macro_patch;
-                const F32 base_rgb[3] = { pv.mBase[0] * mod, pv.mBase[1] * mod, pv.mBase[2] * mod };
-                const F32 tip_rgb[3]  = { pv.mTip[0]  * mod, pv.mTip[1]  * mod, pv.mTip[2]  * mod };
-
-                const F32 mix_roll = cell_rng.next();
-                const MeshProto* gp = nullptr;
-                bool is_hero_blade = false;
-                F32 draw_h = clump_h;
-                F32 xy_scale = 0.f;
-                if (preset == 0)
-                {
-                    gp = pick_proto(2, cell_rng, 4, 6);
-                    draw_h = llclamp(clump_h * 0.56f, 0.055f, 0.13f);
-                    xy_scale = cell_rng.range(0.56f, 0.68f);
-                }
-                else if (preset == 1)
-                {
-                    is_hero_blade = (mix_roll < 0.14f);
-                    gp = is_hero_blade ? pick_proto(2, cell_rng, 0, 2) : pick_proto(0, cell_rng);
-                }
-                else if (preset == 2)
-                {
-                    if (mix_roll < 0.18f) { gp = pick_proto(2, cell_rng, 0, 3); is_hero_blade = true; }
-                    else if (mix_roll < 0.53f) gp = pick_proto(1, cell_rng);
-                    else gp = pick_proto(0, cell_rng);
-                }
-                else if (preset == 3)
-                {
-                    gp = pick_proto(0, cell_rng);
-                }
-                else if (preset == 4)
-                {
-                    if (mix_roll < 0.18f) { gp = pick_proto(2, cell_rng, 3, 3); is_hero_blade = true; }
-                    else gp = pick_proto(1, cell_rng);
-                }
-                else
-                {
-                    // Presets 5..12 pair lush 3D grass base tufts with their distinct flower species group (4..11)
-                    gp = pick_proto(0, cell_rng);
-                }
-
-                const F32 yaw = cell_rng.range(0.f, TAU);
-                if (preset != 0)
-                {
-                    const F32 xy_base = is_hero_blade ? llmax(0.75f, pv.mXyScale * 0.85f) : pv.mXyScale;
-                    xy_scale = draw_h * xy_base * cell_rng.range(0.90f, 1.15f);
-                }
-                if (gp && (total_verts + (S32)gp->mVerts.size()) <= MAX_CHUNK_VERTS)
-                {
-                    stamp_proto(batches, *gp, clump_root, yaw, xy_scale, draw_h, surf_n,
-                                phase, base_rgb, tip_rgb, c_jitter, pv.mSwayScale, pv.mGloss);
-                    total_verts += (S32)gp->mVerts.size();
-                }
-
-                // Wildflowers (3) & dedicated CC0 3D flower presets (5..12)
-                if (preset == 3 && cell_rng.next() < 0.50f)
-                {
-                    const MeshProto* fp = pick_proto(3, cell_rng, 0, 3);
-                    const F32 fl_base[3] = { 0.98f, 1.00f, 0.96f };
-                    const F32 fl_tip[3]  = { 1.14f, 1.14f, 1.12f };
-                    if (fp && (total_verts + (S32)fp->mVerts.size()) <= MAX_CHUNK_VERTS)
-                    {
-                        const F32 fyaw = cell_rng.range(0.f, TAU);
-                        const F32 fh = clump_h * cell_rng.range(1.12f, 1.38f);
-                        stamp_proto(batches, *fp, clump_root, fyaw, fh * 0.90f, fh, surf_n,
-                                    fmodf(phase + 0.31f, 1.f), fl_base, fl_tip, c_jitter,
-                                    pv.mSwayScale * 1.05f, 60);
-                        total_verts += (S32)fp->mVerts.size();
-                    }
-                }
-                else if (preset >= 5 && cell_rng.next() < (preset == 12 ? 0.52f : 0.68f))
-                {
-                    const S32 f_grp = llclamp(preset - 1, 4, GROUP_COUNT - 1);
-                    const MeshProto* fp = pick_proto(f_grp, cell_rng, 0, 3);
-                    const F32 fl_base[3] = { 0.96f, 0.98f, 0.96f };
-                    const F32 fl_tip[3]  = { 1.12f, 1.12f, 1.10f };
-                    if (fp && (total_verts + (S32)fp->mVerts.size()) <= MAX_CHUNK_VERTS)
-                    {
-                        const F32 fyaw = cell_rng.range(0.f, TAU);
-                        const F32 fh = clump_h * cell_rng.range(preset == 12 ? 0.95f : 1.06f, preset == 12 ? 1.28f : 1.32f);
-                        const F32 f_xy = fh * (preset == 12 ? 0.78f : 0.94f);
-                        stamp_proto(batches, *fp, clump_root, fyaw, f_xy, fh, surf_n,
-                                    fmodf(phase + 0.27f, 1.f), fl_base, fl_tip, c_jitter,
-                                    pv.mSwayScale * 1.04f, 60);
-                        total_verts += (S32)fp->mVerts.size();
-                    }
-                }
-
-                zmin = llmin(zmin, clump_root.mV[VZ]);
-                zmax = llmax(zmax, clump_root.mV[VZ] + clump_h * 1.45f);
-            }
-        }
-    }
-
-    if (incomplete) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
+    if (incomplete_turf || incomplete_scatter) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
     if (batches.empty()) return true;
 
     c.mZMin = zmin;

@@ -111,7 +111,7 @@ Dummy Name replaced at run time
        word_wrap="true">
 WolfViewer — Copyright (C) 2026 IntelligentWolf Ltd. All rights reserved.
 
-ONLY the upstream Second Life / Firestorm derived host viewer code (and thin LGPL-2.1 host bridges) is licensed under the GNU Lesser General Public License version 2.1 only. WolfCore (native Vulkan RHI, protected shader vault, 12 game engines, ocean/surf solvers, Planetary 3D Relief/Bathymetry/Weather/Orbital Map Engine), WolfStorm, Wolf Territories Grid live APIs and telemetry feeds, trademarks, logos, and standalone original artwork are PROPRIETARY to IntelligentWolf Ltd — All Rights Reserved. See COPYRIGHT.txt and NOTICE.txt for full terms. https://wolf.uk.com
+ONLY the upstream Second Life / Firestorm derived host viewer code (and thin LGPL-2.1 host bridges) is licensed under the GNU Lesser General Public License version 2.1 only. WolfCore (native Vulkan RHI, protected shader vault, 12 game engines, ocean/surf solvers, Planetary 3D Relief/Bathymetry/Weather/Orbital Map Engine, Smart Terraforming, Roads/Bridges/Tunnels/Space Roads, House &amp; Building Floor Plan Studio v2, Railway/Cable-Lift route solvers, and procedural water/woodland/flower/orbital starbase engines), WolfStorm, Wolf Territories Grid live APIs and telemetry feeds, trademarks, logos, and standalone original artwork are PROPRIETARY to IntelligentWolf Ltd — All Rights Reserved. Unauthorised use of anything in WolfCore will result in immediate DMCA takedown notices (17 U.S.C. § 512) and copyright enforcement. See COPYRIGHT.txt and NOTICE.txt for full terms. https://wolf.uk.com
 
 WolfViewer is based on the Firestorm viewer, Copyright (C) 2010-2026 The Phoenix Firestorm Project, Inc., used under the GNU Lesser General Public License version 2.1.
 

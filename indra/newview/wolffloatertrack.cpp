@@ -16,6 +16,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "wolffloatertrack.h"
+#include "vk/wolfcoreloader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -692,20 +693,8 @@ S32 WolfFloaterTrack::usableLines() const
 
 bool WolfFloaterTrack::onALine(const GP& p, F64 within, GP& snapped, S32 exclude_line) const
 {
-    F64 best = within;
-    bool found = false;
-    auto seg = [&](F64 ax, F64 ay, F64 bx, F64 by)
-    {
-        const F64 vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
-        const F64 u = l2 > 1e-9 ? llclamp(((p.x - ax) * vx + (p.y - ay) * vy) / l2, 0.0, 1.0) : 0.0;
-        const F64 qx = ax + vx * u, qy = ay + vy * u;
-        const F64 d = sqrt((qx - p.x) * (qx - p.x) + (qy - p.y) * (qy - p.y));
-        if (d <= best) { best = d; snapped.x = qx; snapped.y = qy; found = true; }
-    };
-    // the plan's own line first: its curves are not where the clicks' corners are (tracktool/geom.py fits each corner a curve
-    // of up to 1000 m radius, so the track can be tens of metres inside the corner) and the planner measures from it
-    // (tracktool/layout.py:108-116 nearest_line projects onto ln.XY). Its lines are "L1", "L2"... in the order of the request's
-    // lines (tracktool/plan.py:119 lid = "L%d" % (i + 1)), and the request leaves out lines with too few clicks (buildRequest).
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->track_on_line) return false;
     std::string exclude_id;
     if (exclude_line >= 0 && (size_t)exclude_line < mLines.size())
     {
@@ -717,48 +706,73 @@ bool WolfFloaterTrack::onALine(const GP& p, F64 within, GP& snapped, S32 exclude
             exclude_id = llformat("L%d", n + 1);
         }
     }
-    // a plan of an older drawing (the drawing changed since it was asked for) is not used: its line numbers may have moved
     const bool plan_current = !mPlanDirty && !mPlanInFlight;
-    for (size_t li = 0; plan_current && li < mPlan.mLines.size(); ++li)
+    if (plan_current && !mPlan.mLines.empty())
     {
-        if (!exclude_id.empty() && mPlan.mLines[li].mId == exclude_id) continue;
-        const std::vector<LLVector3d>& P = mPlan.mLines[li].mP;
-        for (size_t k = 1; k < P.size(); ++k) seg(P[k - 1].mdV[VX], P[k - 1].mdV[VY], P[k].mdV[VX], P[k].mdV[VY]);
+        std::vector<WolfCoreTrPt2> allPts;
+        std::vector<WolfCoreTrLineRef> refs;
+        for (const auto& pl : mPlan.mLines)
+        {
+            if (!exclude_id.empty() && pl.mId == exclude_id) continue;
+            if (pl.mP.size() < 2) continue;
+            refs.push_back({ (uint32_t)allPts.size(), (uint32_t)pl.mP.size(), 0u, {} });
+            for (const auto& v : pl.mP) allPts.push_back({ v.mdV[VX], v.mdV[VY] });
+        }
+        int32_t li = -1; double ox = 0.0, oy = 0.0, ch = 0.0;
+        if (!refs.empty() && tr->track_on_line(allPts.data(), refs.data(), (uint32_t)refs.size(), p.x, p.y, within, &li, &ox, &oy, &ch))
+        {
+            snapped.x = ox; snapped.y = oy;
+            return true;
+        }
     }
-    if (found) return true;
-    // no plan yet (or it is not near): the drawn lines
+    std::vector<WolfCoreTrPt2> allPts;
+    std::vector<WolfCoreTrLineRef> refs;
     for (size_t li = 0; li < mLines.size(); ++li)
     {
         if ((S32)li == exclude_line) continue;
         const Line& l = mLines[li];
-        std::vector<GP> pts;
-        if (l.mBranch) pts.push_back(l.mStart);
-        pts.insert(pts.end(), l.mClicks.begin(), l.mClicks.end());
-        for (size_t k = 1; k < pts.size(); ++k) seg(pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y);
-        if (l.mClosed && pts.size() >= 3) seg(pts.back().x, pts.back().y, pts.front().x, pts.front().y);
+        const uint32_t off = (uint32_t)allPts.size();
+        if (l.mBranch) allPts.push_back({ l.mStart.x, l.mStart.y });
+        for (const GP& pt : l.mClicks) allPts.push_back({ pt.x, pt.y });
+        const uint32_t cnt = (uint32_t)allPts.size() - off;
+        if (cnt >= 2) refs.push_back({ off, cnt, static_cast<uint8_t>((l.mClosed && cnt >= 3) ? 1 : 0), {} });
     }
-    return found;
+    int32_t li = -1; double ox = 0.0, oy = 0.0, ch = 0.0;
+    if (!refs.empty() && tr->track_on_line(allPts.data(), refs.data(), (uint32_t)refs.size(), p.x, p.y, within, &li, &ox, &oy, &ch))
+    {
+        snapped.x = ox; snapped.y = oy;
+        return true;
+    }
+    return false;
 }
 
 bool WolfFloaterTrack::lineEnd(const GP& p, F64 within, GP& end) const
 {
-    // tracktool/layout.py add_turntable: a main line's or branch's end that is not a loop (its first or last click; a
-    // branch's first end is its points, so only its last); the planner then checks that the end has a buffer stop
-    F64 best = within;
-    bool found = false;
-    auto consider = [&](const GP& e)
-    {
-        const F64 d = sqrt((e.x - p.x) * (e.x - p.x) + (e.y - p.y) * (e.y - p.y));
-        if (d <= best) { best = d; end = e; found = true; }
-    };
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->track_line_end) return false;
+    std::vector<WolfCoreTrPt2> allPts;
+    std::vector<WolfCoreTrLineRef> refs;
     for (const Line& l : mLines)
     {
         if (l.mClosed || l.mClicks.empty()) continue;
-        if (!l.mBranch) consider(l.mClicks.front());
-        if (!l.mJoins) consider(l.mClicks.back());   // a branch that joins a line has no end there
+        // Pack only selectable open endpoints: skip branch start / joining end via 1-pt refs
+        if (!l.mBranch)
+        {
+            refs.push_back({ (uint32_t)allPts.size(), 1u, 0u, {} });
+            allPts.push_back({ l.mClicks.front().x, l.mClicks.front().y });
+        }
+        if (!l.mJoins)
+        {
+            refs.push_back({ (uint32_t)allPts.size(), 1u, 0u, {} });
+            allPts.push_back({ l.mClicks.back().x, l.mClicks.back().y });
+        }
     }
-    // the end is taken exactly, so "at" is well within the planner's 6 m of it (tracktool/layout.py add_turntable d <= 6.0)
-    return found;
+    if (refs.empty()) return false;
+    int32_t li = -1; uint8_t atEnd = 0u; double ox = 0.0, oy = 0.0;
+    if (!tr->track_line_end(allPts.data(), refs.data(), (uint32_t)refs.size(), p.x, p.y, within, &li, &atEnd, &ox, &oy))
+        return false;
+    end.x = ox; end.y = oy;
+    return true;
 }
 
 void WolfFloaterTrack::onTurntableControls()
@@ -1272,27 +1286,39 @@ void WolfFloaterTrack::removeClick(S32 k)
 void WolfFloaterTrack::insertClickNear(F32 x, F32 y)
 {
     if (busy()) return;
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->track_insert_click_near)
+    {
+        setStatus("Track route solver requires the WolfCore runtime library (libwolfcore).", true);
+        return;
+    }
     const GP q = toGrid(x, y);
-    F64 best_d = 6.0;   // wolffloaterlifts.cpp:569 the same 6 m
+    F64 best_d = 6.0;
     S32 best_line = -1;
     size_t best_at = 0;
     for (size_t li = 0; li < mLines.size(); ++li)
     {
         const Line& l = mLines[li];
-        std::vector<GP> pts;
-        if (l.mBranch) pts.push_back(l.mStart);
-        pts.insert(pts.end(), l.mClicks.begin(), l.mClicks.end());
-        const size_t off = l.mBranch ? 1 : 0;
-        const size_t n = pts.size();
-        const size_t segs = l.mClosed ? n : (n ? n - 1 : 0);
-        for (size_t i = 0; i < segs; ++i)
+        std::vector<WolfCoreTrPt2> pts;
+        if (l.mBranch) pts.push_back({ l.mStart.x, l.mStart.y });
+        for (const GP& pt : l.mClicks) pts.push_back({ pt.x, pt.y });
+        if (pts.size() < 2) continue;
+        const int32_t ins = tr->track_insert_click_near(pts.data(), (uint32_t)pts.size(), l.mClosed ? 1u : 0u, q.x, q.y, best_d, 0.0);
+        if (ins >= 0)
         {
-            const GP& a = pts[i];
-            const GP& b = pts[(i + 1) % n];
+            const size_t n = pts.size();
+            const size_t i = (ins > 0) ? (size_t)(ins - 1) : 0;
+            const auto& a = pts[i % n];
+            const auto& b = pts[(i + 1) % n];
             const F64 vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy;
             const F64 u = l2 > 1e-9 ? llclamp(((q.x - a.x) * vx + (q.y - a.y) * vy) / l2, 0.0, 1.0) : 0.0;
-            const F64 d = sqrt((a.x + vx * u - q.x) * (a.x + vx * u - q.x) + (a.y + vy * u - q.y) * (a.y + vy * u - q.y));
-            if (d < best_d) { best_d = d; best_line = (S32)li; best_at = i + 1 - off; }
+            const F64 d = hypot(a.x + vx * u - q.x, a.y + vy * u - q.y);
+            if (d < best_d)
+            {
+                best_d = d;
+                best_line = (S32)li;
+                best_at = (size_t)ins - (l.mBranch ? 1u : 0u);
+            }
         }
     }
     if (best_line < 0) { setStatus("Ctrl+click on a line to put a bend there.", true); return; }
@@ -1830,25 +1856,22 @@ bool WolfFloaterTrack::buildRequest(LLSD& req, std::string& why) const
         grow(c.mB);
     }
 
-    // the ground box (DESIGN.md 10 "Ground box"; the planner's own test requests: test/fixtures.py request())
-    F64 step = 4.0;
-    F64 gx0 = 0.0, gy0 = 0.0;
-    S32 nx = 0, ny = 0;
-    for (S32 pass = 0; pass < 2; ++pass)
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->track_choose_ground_box || !tr->track_encode_ground_u16_le)
     {
-        gx0 = floor((x1 - GROUND_MARGIN_M) / step) * step;
-        gy0 = floor((y1 - GROUND_MARGIN_M) / step) * step;
-        nx = (S32)ceil((x2 + GROUND_MARGIN_M - gx0) / step) + 1;
-        ny = (S32)ceil((y2 + GROUND_MARGIN_M - gy0) / step) + 1;
-        if (nx <= GROUND_MAX && ny <= GROUND_MAX) break;
-        step = 8.0;
+        why = "Track route solver requires the WolfCore runtime library (libwolfcore).";
+        return false;
     }
-    if (nx > GROUND_MAX || ny > GROUND_MAX)
+    WolfCoreTrGroundBox gb{};
+    if (!tr->track_choose_ground_box(x1, y1, x2, y2, GROUND_MARGIN_M, GROUND_MAX, &gb))
     {
         why = "This railway is too big to plan in one go (more than 2 km across). Lay it as two layouts: draw and lay the first "
               "part, then draw the rest from its end.";
         return false;
     }
+    const F64 step = gb.step;
+    const F64 gx0 = gb.gx0, gy0 = gb.gy0;
+    const S32 nx = gb.nx, ny = gb.ny;
     const F64 gx1 = gx0 + (nx - 1) * step, gy1 = gy0 + (ny - 1) * step;
 
     // the regions the box touches: the ones a point is in first, then the nearest; at most MAX_REGIONS
@@ -1902,26 +1925,18 @@ bool WolfFloaterTrack::buildRequest(LLSD& req, std::string& why) const
     // the ground: uint16 little-endian centimetres above the lowest known height, row-major (y rows, x columns)
     std::vector<F32> z((size_t)nx * (size_t)ny, 0.f);
     std::vector<U8> known((size_t)nx * (size_t)ny, 0);
-    F32 base = 1e30f;
     for (S32 j = 0; j < ny; ++j)
     {
         for (S32 i = 0; i < nx; ++i)
         {
             F32 h;
             const size_t k = (size_t)j * (size_t)nx + (size_t)i;
-            if (landAt(gx0 + i * step, gy0 + j * step, h)) { z[k] = h; known[k] = 1; base = llmin(base, h); }
+            if (landAt(gx0 + i * step, gy0 + j * step, h)) { z[k] = h; known[k] = 1; }
         }
     }
-    if (base > 1e29f) base = 0.f;
-    base = floorf(base);   // test/fixtures.py ground_b64: base = floor(min)
+    F32 base = 0.f;
     std::vector<U8> raw((size_t)nx * (size_t)ny * 2);
-    for (size_t k = 0; k < z.size(); ++k)
-    {
-        U16 v = GROUND_UNKNOWN;
-        if (known[k]) v = (U16)llclamp(ll_round((z[k] - base) * 100.f), 0, 65534);   // test/fixtures.py: clip(cm, 0, 65534)
-        raw[2 * k] = (U8)(v & 0xFF);
-        raw[2 * k + 1] = (U8)(v >> 8);
-    }
+    tr->track_encode_ground_u16_le(z.data(), known.data(), (uint32_t)z.size(), &base, raw.data());
     LLSD ground;
     ground["x0"] = gx0;
     ground["y0"] = gy0;
@@ -3684,48 +3699,45 @@ void WolfFloaterTrack::onSuggestion(ESugChoice choice)
 
 bool WolfFloaterTrack::drawnChainage(const GP& p, S32& line, F64& s) const
 {
-    // the drawn lines (not the plan's, which may be of an older drawing): the nearest piece of any line, and the length along
-    // that line to there. Both ends of a mark are snapped onto the plan's line, which is near the drawn one (tracktool/geom.py
-    // fits a curve inside each corner), so the nearest drawn line is the one it is on
-    F64 best = 1e300;
-    bool found = false;
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->track_drawn_chainage || !tr->track_on_line) return false;
+    std::vector<WolfCoreTrPt2> allPts;
+    std::vector<WolfCoreTrLineRef> refs;
+    std::vector<S32> origIdx;
     for (size_t li = 0; li < mLines.size(); ++li)
     {
         const Line& l = mLines[li];
-        std::vector<GP> pts;
-        if (l.mBranch) pts.push_back(l.mStart);
-        pts.insert(pts.end(), l.mClicks.begin(), l.mClicks.end());
-        if (l.mClosed && pts.size() >= 3) pts.push_back(pts.front());
-        F64 run = 0.0;
-        for (size_t k = 1; k < pts.size(); ++k)
+        const uint32_t off = (uint32_t)allPts.size();
+        if (l.mBranch) allPts.push_back({ l.mStart.x, l.mStart.y });
+        for (const GP& pt : l.mClicks) allPts.push_back({ pt.x, pt.y });
+        const uint32_t cnt = (uint32_t)allPts.size() - off;
+        if (cnt >= 2)
         {
-            const GP& a = pts[k - 1];
-            const GP& b = pts[k];
-            const F64 vx = b.x - a.x, vy = b.y - a.y, len = sqrt(vx * vx + vy * vy);
-            const F64 u = len > 1e-9 ? llclamp(((p.x - a.x) * vx + (p.y - a.y) * vy) / (len * len), 0.0, 1.0) : 0.0;
-            const F64 qx = a.x + vx * u - p.x, qy = a.y + vy * u - p.y;
-            const F64 d = qx * qx + qy * qy;
-            if (d < best) { best = d; line = (S32)li; s = run + u * len; found = true; }
-            run += len;
+            refs.push_back({ off, cnt, static_cast<uint8_t>((l.mClosed && cnt >= 3) ? 1 : 0), {} });
+            origIdx.push_back((S32)li);
         }
     }
-    return found;
+    if (refs.empty()) return false;
+    int32_t foundIdx = -1; double ox = 0.0, oy = 0.0, ch = 0.0;
+    if (!tr->track_on_line(allPts.data(), refs.data(), (uint32_t)refs.size(), p.x, p.y, 1e12, &foundIdx, &ox, &oy, &ch) || foundIdx < 0)
+        return false;
+    line = origIdx[(size_t)foundIdx];
+    s = ch;
+    return true;
 }
 
 bool WolfFloaterTrack::stretchesOverlap(const Stretch& x, const Stretch& y) const
 {
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->track_stretches_overlap) return false;
     S32 lxa = -1, lxb = -1, lya = -1, lyb = -1;
     F64 sxa = 0.0, sxb = 0.0, sya = 0.0, syb = 0.0;
     if (!drawnChainage(x.mA, lxa, sxa) || !drawnChainage(x.mB, lxb, sxb) || !drawnChainage(y.mA, lya, sya) || !drawnChainage(y.mB, lyb, syb))
         return false;
-    if (lxa != lxb || lya != lyb || lxa != lya) return false;   // not on one line
-    const F64 x0 = llmin(sxa, sxb), x1 = llmax(sxa, sxb), y0 = llmin(sya, syb), y1 = llmax(sya, syb);
-    constexpr F64 POINT_M = 1e-3;
-    // a stretch of no length (a first click) overlaps when it lies inside the other; two stretches when they share some line.
-    // Ends that only meet (a cutting up to a tunnel's portal) do not overlap
-    if (x1 - x0 < POINT_M) return x0 > y0 && x0 < y1;
-    if (y1 - y0 < POINT_M) return y0 > x0 && y0 < x1;
-    return llmin(x1, y1) - llmax(x0, y0) > POINT_M;
+    if (lxa != lxb || lya != lyb) return false;
+    const WolfCoreTrStretch a{ lxa, sxa, sxb };
+    const WolfCoreTrStretch b{ lya, sya, syb };
+    return tr->track_stretches_overlap(&a, &b, 1e-3) != 0u;
 }
 
 std::string WolfFloaterTrack::overlapWords(const Stretch& s, bool is_cutting) const

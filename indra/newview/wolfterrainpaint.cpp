@@ -63,6 +63,7 @@
 #include "pipeline.h"
 #include "wolfcave.h"   // [WOLF CAVE 2026-10-12]
 #include "llfloaterreg.h"
+#include "vk/wolfcoreloader.h"
 #include "wolfgrid.h"
 #include "wolfnearbyregions.h"
 
@@ -298,48 +299,6 @@ namespace
         return std::isfinite(h) ? h : fallback_z;
     }
 
-    struct WaterCtrlPt
-    {
-        F32 x = 0.f, y = 0.f, z = 0.f, clear = 0.f;
-    };
-
-    struct WaterStation
-    {
-        LLVector3 pos;
-        F32 tx = 1.f, ty = 0.f;
-        F32 half_w = 1.f;
-        F32 along = 0.f;
-    };
-
-    inline LLVector3 catmull_rom_centripetal(const WaterCtrlPt& p0, const WaterCtrlPt& p1,
-                                             const WaterCtrlPt& p2, const WaterCtrlPt& p3, F32 f)
-    {
-        auto dt = [](const WaterCtrlPt& a, const WaterCtrlPt& b) -> F32
-        {
-            const F32 d = sqrtf((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
-            return llmax(powf(d, 0.5f), 1e-3f);
-        };
-        const F32 t0 = 0.f;
-        const F32 t1 = t0 + dt(p0, p1);
-        const F32 t2 = t1 + dt(p1, p2);
-        const F32 t3 = t2 + dt(p2, p3);
-        const F32 t = t1 + f * (t2 - t1);
-        auto lerp3 = [](const LLVector3& a, const LLVector3& b, F32 u) -> LLVector3
-        {
-            return a + (b - a) * u;
-        };
-        const LLVector3 v0(p0.x, p0.y, p0.z);
-        const LLVector3 v1(p1.x, p1.y, p1.z);
-        const LLVector3 v2(p2.x, p2.y, p2.z);
-        const LLVector3 v3(p3.x, p3.y, p3.z);
-        const LLVector3 A1 = lerp3(v0, v1, (t - t0) / (t1 - t0));
-        const LLVector3 A2 = lerp3(v1, v2, (t - t1) / (t2 - t1));
-        const LLVector3 A3 = lerp3(v2, v3, (t - t2) / (t3 - t2));
-        const LLVector3 B1 = lerp3(A1, A2, (t - t0) / (t2 - t0));
-        const LLVector3 B2 = lerp3(A2, A3, (t - t1) / (t3 - t1));
-        return lerp3(B1, B2, (t - t1) / (t2 - t1));
-    }
-
     void build_water_meshes(LLViewerRegion* regionp, const WolfTerrainPaint::Stroke& s, size_t stroke_idx,
                             std::vector<std::shared_ptr<LLVOWater::ConformingMesh>>& out_meshes, F32& out_flow)
     {
@@ -349,412 +308,57 @@ namespace
         const size_t n = s.mPoints.size() / 2;
         if (n == 0 || s.mZ.size() != n) return;
 
-        const LLSurface& land = regionp->getLand();
-        const F32 rsize = regionp->getWidth();
-        const F32 water_fallback = regionp->getWaterHeight();
-        const F32 mpg = llmax(0.25f, land.getMetersPerGrid());
-        const F32 w = WolfTerrainPaint::clampWidth(s.mWidth);
-        const F32 R = w * 0.5f;
-        const F32 z_bias = (F32)(stroke_idx % 16) * 0.0015f;
+        const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+        if (!wm || !wm->water_build_meshes)
+        {
+            return;
+        }
 
-        auto ground_at = [&](F32 x, F32 y) -> F32
+        struct WaterHeightCtx
         {
-            return safe_ground_z(land, water_fallback, x, y, rsize);
-        };
-        auto coarse_z = [&](F32 x, F32 y, S32 stride) -> F32
+            const LLSurface* land;
+            F32 fallback;
+            F32 rsize;
+        } hctx { &regionp->getLand(), regionp->getWaterHeight(), regionp->getWidth() };
+
+        auto height_cb = [](float x, float y, void* user) -> float
         {
-            const F32 step = mpg * (F32)stride;
-            const F32 gx = x / step, gy = y / step;
-            const F32 ix = floorf(gx), iy = floorf(gy);
-            const F32 fx = gx - ix, fy = gy - iy;
-            const F32 x0 = ix * step, y0 = iy * step;
-            const F32 x1 = x0 + step, y1 = y0 + step;
-            const F32 z00 = ground_at(x0, y0), z10 = ground_at(x1, y0);
-            const F32 z01 = ground_at(x0, y1), z11 = ground_at(x1, y1);
-            return (z00 + (z10 - z00) * fx) * (1.f - fy) + (z01 + (z11 - z01) * fx) * fy;
+            const auto* ctx = static_cast<const WaterHeightCtx*>(user);
+            return safe_ground_z(*ctx->land, ctx->fallback, x, y, ctx->rsize);
         };
 
-        // 1. Control point cleanup & z-bias
-        std::vector<WaterCtrlPt> ctrl;
-        ctrl.reserve(n);
-        for (size_t i = 0; i < n; ++i)
+        auto sink_cb = [](const WolfCoreWmWaterDesc* desc, const WolfCoreWmWaterVert* verts,
+                          const uint16_t* indices, void* user)
         {
-            const F32 px = s.mPoints[i * 2];
-            const F32 py = s.mPoints[i * 2 + 1];
-            const F32 pz = s.mZ[i] + z_bias;
-            if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) continue;
-            const F32 clr = llclamp(s.mZ[i] - ground_at(px, py), 0.f, 10.f);
-            if (!ctrl.empty())
-            {
-                const F32 dx = px - ctrl.back().x;
-                const F32 dy = py - ctrl.back().y;
-                if (dx * dx + dy * dy < 0.02f * 0.02f)
-                {
-                    if (i + 1 == n && ctrl.size() >= 2)
-                    {
-                        ctrl.back() = { px, py, pz, clr };
-                    }
-                    continue;
-                }
-            }
-            ctrl.push_back({ px, py, pz, clr });
-        }
-        if (ctrl.empty()) return;
-
-        F32 total_xy_arc = 0.f;
-        for (size_t i = 1; i < ctrl.size(); ++i)
-        {
-            total_xy_arc += hypotf(ctrl[i].x - ctrl[i - 1].x, ctrl[i].y - ctrl[i - 1].y);
-        }
-
-        // 2. Smooth resampled centerline with semicircular round endcaps (or circular pond dab)
-        constexpr S32 CAP_STEPS = 8;
-        constexpr S32 W = 9;
-        const F32 step_m = llclamp(w * 0.15f, 0.25f, 0.80f);
-        std::vector<WaterStation> stations;
-        bool is_pond = false;
-
-        if (ctrl.size() == 1 || total_xy_arc < 0.05f)
-        {
-            is_pond = true;
-            const WaterCtrlPt& P0 = ctrl[0];
-            const S32 count = 2 * CAP_STEPS + 1;
-            stations.reserve(count);
-            for (S32 k = 0; k < count; ++k)
-            {
-                const F32 phi = -F_PI_BY_TWO + F_PI * ((F32)k / (F32)(2 * CAP_STEPS));
-                const F32 sin_p = sinf(phi);
-                const F32 cos_p = llmax(cosf(phi), 0.02f);
-                WaterStation st;
-                st.pos.setVec(P0.x + R * sin_p, P0.y, P0.z);
-                st.tx = 1.f; st.ty = 0.f;
-                st.half_w = R * cos_p;
-                st.along = R * (1.f + sin_p);
-                stations.push_back(st);
-            }
-            out_flow = 0.18f;
-        }
-        else
-        {
-            const size_t m = ctrl.size();
-            const WaterCtrlPt ghost_start = {
-                2.f * ctrl[0].x - ctrl[1].x,
-                2.f * ctrl[0].y - ctrl[1].y,
-                2.f * ctrl[0].z - ctrl[1].z,
-                ctrl[0].clear
-            };
-            const WaterCtrlPt ghost_end = {
-                2.f * ctrl[m - 1].x - ctrl[m - 2].x,
-                2.f * ctrl[m - 1].y - ctrl[m - 2].y,
-                2.f * ctrl[m - 1].z - ctrl[m - 2].z,
-                ctrl[m - 1].clear
-            };
-            std::vector<LLVector3> body;
-            body.push_back(LLVector3(ctrl[0].x, ctrl[0].y, ctrl[0].z));
-            for (size_t i = 0; i + 1 < m; ++i)
-            {
-                const WaterCtrlPt& p0 = (i == 0) ? ghost_start : ctrl[i - 1];
-                const WaterCtrlPt& p1 = ctrl[i];
-                const WaterCtrlPt& p2 = ctrl[i + 1];
-                const WaterCtrlPt& p3 = (i + 2 < m) ? ctrl[i + 2] : ghost_end;
-                const F32 span_len = hypotf(p2.x - p1.x, p2.y - p1.y);
-                const S32 sub = llmax(1, (S32)ceilf(span_len / step_m));
-                const F32 zmin = llmin(p1.z, p2.z);
-                const F32 zmax = llmax(p1.z, p2.z);
-                for (S32 k = 1; k <= sub; ++k)
-                {
-                    const F32 f = (F32)k / (F32)sub;
-                    LLVector3 pt = catmull_rom_centripetal(p0, p1, p2, p3, f);
-                    const F32 z_sp = llclamp(pt.mV[VZ], zmin, zmax);
-                    const F32 clr_i = p1.clear + (p2.clear - p1.clear) * f;
-                    pt.mV[VZ] = llmax(z_sp, ground_at(pt.mV[VX], pt.mV[VY]) + clr_i * 0.85f + z_bias);
-                    if (!body.empty())
-                    {
-                        const F32 d2 = (pt.mV[VX] - body.back().mV[VX]) * (pt.mV[VX] - body.back().mV[VX])
-                                     + (pt.mV[VY] - body.back().mV[VY]) * (pt.mV[VY] - body.back().mV[VY]);
-                        if (d2 < 1e-4f) continue;
-                    }
-                    body.push_back(pt);
-                }
-            }
-            if (body.size() < 2)
-            {
-                body.push_back(LLVector3(ctrl.back().x, ctrl.back().y, ctrl.back().z));
-            }
-            const size_t nb = body.size();
-
-            // 1 interior pass of [0.25, 0.5, 0.25] smoothing on body_z
-            if (nb >= 3)
-            {
-                std::vector<F32> sz(nb);
-                sz[0] = body[0].mV[VZ];
-                sz[nb - 1] = body[nb - 1].mV[VZ];
-                for (size_t i = 1; i + 1 < nb; ++i)
-                {
-                    sz[i] = 0.25f * body[i - 1].mV[VZ] + 0.5f * body[i].mV[VZ] + 0.25f * body[i + 1].mV[VZ];
-                }
-                for (size_t i = 0; i < nb; ++i) body[i].mV[VZ] = sz[i];
-            }
-
-            std::vector<F32> body_arc(nb, 0.f);
-            for (size_t i = 1; i < nb; ++i)
-            {
-                body_arc[i] = body_arc[i - 1] + hypotf(body[i].mV[VX] - body[i - 1].mV[VX],
-                                                       body[i].mV[VY] - body[i - 1].mV[VY]);
-            }
-            const F32 total_body_arc = body_arc.back();
-
-            // Unit XY tangents via central differences + 2 interior smoothing passes
-            std::vector<LLVector2> tang(nb, LLVector2(1.f, 0.f));
-            for (size_t i = 0; i < nb; ++i)
-            {
-                const LLVector3& pa = body[i > 0 ? i - 1 : 0];
-                const LLVector3& pb = body[i + 1 < nb ? i + 1 : nb - 1];
-                F32 dx = pb.mV[VX] - pa.mV[VX];
-                F32 dy = pb.mV[VY] - pa.mV[VY];
-                const F32 len = hypotf(dx, dy);
-                if (len > 1e-5f) { dx /= len; dy /= len; }
-                else if (i > 0) { dx = tang[i - 1].mV[VX]; dy = tang[i - 1].mV[VY]; }
-                else { dx = 1.f; dy = 0.f; }
-                tang[i].setVec(dx, dy);
-            }
-            if (nb >= 3)
-            {
-                std::vector<LLVector2> tmp(nb);
-                for (S32 pass = 0; pass < 2; ++pass)
-                {
-                    tmp[0] = tang[0];
-                    tmp[nb - 1] = tang[nb - 1];
-                    for (size_t i = 1; i + 1 < nb; ++i)
-                    {
-                        F32 dx = 0.25f * tang[i - 1].mV[VX] + 0.5f * tang[i].mV[VX] + 0.25f * tang[i + 1].mV[VX];
-                        F32 dy = 0.25f * tang[i - 1].mV[VY] + 0.5f * tang[i].mV[VY] + 0.25f * tang[i + 1].mV[VY];
-                        const F32 len = hypotf(dx, dy);
-                        if (len > 1e-5f) tmp[i].setVec(dx / len, dy / len);
-                        else tmp[i] = tang[i];
-                    }
-                    tang.swap(tmp);
-                }
-            }
-
-            stations.reserve(CAP_STEPS + nb + CAP_STEPS);
-            // Prepend semicircular start cap
-            for (S32 k = 0; k < CAP_STEPS; ++k)
-            {
-                const F32 phi = F_PI_BY_TWO * (1.f - (F32)k / (F32)CAP_STEPS);
-                const F32 sin_p = sinf(phi);
-                const F32 cos_p = llmax(cosf(phi), 0.02f);
-                WaterStation st;
-                st.pos.setVec(body[0].mV[VX] - tang[0].mV[VX] * R * sin_p,
-                              body[0].mV[VY] - tang[0].mV[VY] * R * sin_p,
-                              body[0].mV[VZ]);
-                st.tx = tang[0].mV[VX]; st.ty = tang[0].mV[VY];
-                st.half_w = R * cos_p;
-                st.along = R * (1.f - sin_p);
-                stations.push_back(st);
-            }
-            // Body stations
-            for (size_t i = 0; i < nb; ++i)
-            {
-                WaterStation st;
-                st.pos = body[i];
-                st.tx = tang[i].mV[VX]; st.ty = tang[i].mV[VY];
-                st.half_w = R;
-                st.along = R + body_arc[i];
-                stations.push_back(st);
-            }
-            // Append semicircular end cap
-            for (S32 k = 1; k <= CAP_STEPS; ++k)
-            {
-                const F32 phi = F_PI_BY_TWO * ((F32)k / (F32)CAP_STEPS);
-                const F32 sin_p = sinf(phi);
-                const F32 cos_p = llmax(cosf(phi), 0.02f);
-                WaterStation st;
-                st.pos.setVec(body[nb - 1].mV[VX] + tang[nb - 1].mV[VX] * R * sin_p,
-                              body[nb - 1].mV[VY] + tang[nb - 1].mV[VY] * R * sin_p,
-                              body[nb - 1].mV[VZ]);
-                st.tx = tang[nb - 1].mV[VX]; st.ty = tang[nb - 1].mV[VY];
-                st.half_w = R * cos_p;
-                st.along = R + total_body_arc + R * sin_p;
-                stations.push_back(st);
-            }
-
-            const F32 drop = llmax(0.f, ctrl.front().z - ctrl.back().z);
-            const F32 mean_grade = total_body_arc > 0.1f ? (drop / total_body_arc) : 0.f;
-            out_flow = llclamp(0.18f + 2.2f * sqrtf(mean_grade), 0.18f, 2.4f);
-        }
-
-        const S32 rows = (S32)stations.size();
-        if (rows < 2) return;
-
-        // 3. Uniform cross-section (W = 9) with clean water edges (cThin = 0: no opaque sand border on overlap)
-        std::vector<LLVector3> all_verts((size_t)rows * W);
-        std::vector<LLVector2> all_uvs((size_t)rows * W);
-        std::vector<LLColor4U> all_cascade((size_t)rows * W);
-
-        auto unit_u8 = [](F32 v) -> U8 { return (U8)llclamp(ll_round(v * 255.f), 0, 255); };
-
-        F32 peak_z = stations[0].pos.mV[VZ];
-        for (S32 i = 0; i < rows; ++i)
-        {
-            const WaterStation& st = stations[i];
-            const F32 nx = st.ty, ny = -st.tx;   // right vector
-            const F32 lx = st.pos.mV[VX] - nx * st.half_w;
-            const F32 ly = st.pos.mV[VY] - ny * st.half_w;
-            const F32 rx = st.pos.mV[VX] + nx * st.half_w;
-            const F32 ry = st.pos.mV[VY] + ny * st.half_w;
-
-            if (st.pos.mV[VZ] > peak_z) peak_z = st.pos.mV[VZ];
-            const F32 drop_i = llmax(0.f, peak_z - st.pos.mV[VZ]);
-            F32 grade_i = 0.f;
-            if (!is_pond && i > 0)
-            {
-                const F32 ds = llmax(0.01f, st.along - stations[i - 1].along);
-                const F32 dz = stations[i - 1].pos.mV[VZ] - st.pos.mV[VZ];
-                if (dz > 0.f) grade_i = dz / ds;
-            }
-            const F32 c_white = grade_i > 0.35f ? llclamp((grade_i - 0.35f) * 0.6f, 0.f, 0.45f) : 0.f;
-            const F32 c_aer = drop_i > 0.40f ? (1.f - expf(-drop_i / 3.0f)) * 0.65f : 0.f;
-
-            for (S32 j = 0; j < W; ++j)
-            {
-                const F32 u = -1.f + 2.f * (F32)j / (F32)(W - 1);
-                const F32 frac = 0.5f * (u + 1.f);
-                const F32 vx = lx + (rx - lx) * frac;
-                const F32 vy = ly + (ry - ly) * frac;
-                const size_t idx = (size_t)i * W + (size_t)j;
-                all_verts[idx].setVec(vx, vy, st.pos.mV[VZ]);
-                all_uvs[idx].setVec(st.along, u * st.half_w);
-
-                all_cascade[idx] = LLColor4U(0, unit_u8(c_white), unit_u8(c_aer), 255);
-            }
-        }
-
-        // Slice to stay under LLFace U16 vertex ceiling (65535 / 9 = 7281 rows per mesh)
-        constexpr S32 MAX_STATIONS = 65535 / W;
-        for (S32 s0 = 0; s0 < rows - 1; s0 += MAX_STATIONS - 1)
-        {
-            const S32 s1 = llmin(rows, s0 + MAX_STATIONS);
-            const S32 count = s1 - s0;
-            if (count < 2) break;
-            const size_t nverts = (size_t)count * W;
-
+            if (!desc || !verts || !indices || desc->vert_count == 0 || desc->index_count == 0) return;
+            auto* dst_vec = static_cast<std::vector<std::shared_ptr<LLVOWater::ConformingMesh>>*>(user);
             auto mesh = std::make_shared<LLVOWater::ConformingMesh>();
-            mesh->mVerts.resize(nverts);
-            mesh->mNormals.resize(nverts);
-            mesh->mUVs.resize(nverts);
-            mesh->mLodLift.resize(nverts);
-            mesh->mCascade.resize(nverts);
-            mesh->mIndices.reserve((size_t)(count - 1) * (W - 1) * 6);
-            mesh->mMin.setVec(1e9f, 1e9f, 1e9f);
-            mesh->mMax.setVec(-1e9f, -1e9f, -1e9f);
-
-            std::vector<U8> hidden(nverts, 0);
-            for (S32 i = 0; i < count; ++i)
+            const size_t nv = desc->vert_count;
+            mesh->mVerts.resize(nv);
+            mesh->mNormals.resize(nv);
+            mesh->mUVs.resize(nv);
+            mesh->mLodLift.resize(nv);
+            mesh->mCascade.resize(nv);
+            mesh->mIndices.assign(indices, indices + desc->index_count);
+            mesh->mMin.setVec(desc->min_x, desc->min_y, desc->min_z);
+            mesh->mMax.setVec(desc->max_x, desc->max_y, desc->max_z);
+            for (size_t i = 0; i < nv; ++i)
             {
-                for (S32 j = 0; j < W; ++j)
-                {
-                    const size_t src = (size_t)(s0 + i) * W + (size_t)j;
-                    const size_t dst = (size_t)i * W + (size_t)j;
-                    const LLVector3& P = all_verts[src];
-                    mesh->mVerts[dst] = P;
-                    mesh->mUVs[dst] = all_uvs[src];
-                    mesh->mCascade[dst] = all_cascade[src];
-                    mesh->mMin.mV[VX] = llmin(mesh->mMin.mV[VX], P.mV[VX]);
-                    mesh->mMin.mV[VY] = llmin(mesh->mMin.mV[VY], P.mV[VY]);
-                    mesh->mMin.mV[VZ] = llmin(mesh->mMin.mV[VZ], P.mV[VZ]);
-                    mesh->mMax.mV[VX] = llmax(mesh->mMax.mV[VX], P.mV[VX]);
-                    mesh->mMax.mV[VY] = llmax(mesh->mMax.mV[VY], P.mV[VY]);
-                    mesh->mMax.mV[VZ] = llmax(mesh->mMax.mV[VZ], P.mV[VZ]);
-
-                    const F32 g1 = ground_at(P.mV[VX], P.mV[VY]);
-                    if (P.mV[VZ] < g1 - 0.1f)
-                    {
-                        mesh->mLodLift[dst].setVec(0.f, 0.f);
-                        hidden[dst] = 1;
-                    }
-                    else
-                    {
-                        mesh->mLodLift[dst].setVec(llmax(0.f, coarse_z(P.mV[VX], P.mV[VY], 4) + 0.03f - P.mV[VZ]),
-                                                   llmax(0.f, coarse_z(P.mV[VX], P.mV[VY], 16) + 0.03f - P.mV[VZ]));
-                    }
-                }
+                const WolfCoreWmWaterVert& v = verts[i];
+                mesh->mVerts[i].setVec(v.px, v.py, v.pz);
+                mesh->mNormals[i].setVec(v.nx, v.ny, v.nz);
+                mesh->mUVs[i].setVec(v.u, v.v);
+                mesh->mLodLift[i].setVec(v.lift4, v.lift16);
+                mesh->mCascade[i] = LLColor4U(v.cr, v.cg, v.cb, v.ca);
             }
+            dst_vec->push_back(std::move(mesh));
+        };
 
-            // Monotonic LOD lift envelope (flat max for circular pond, non-increasing downstream for stream)
-            if (is_pond)
-            {
-                LLVector2 flat(0.f, 0.f);
-                for (size_t i = 0; i < nverts; ++i)
-                {
-                    if (hidden[i]) continue;
-                    flat.mV[VX] = llmax(flat.mV[VX], mesh->mLodLift[i].mV[VX]);
-                    flat.mV[VY] = llmax(flat.mV[VY], mesh->mLodLift[i].mV[VY]);
-                }
-                flat.mV[VY] = llmax(flat.mV[VY], flat.mV[VX]);
-                for (size_t i = 0; i < nverts; ++i)
-                {
-                    if (!hidden[i]) mesh->mLodLift[i] = flat;
-                }
-            }
-            else
-            {
-                for (S32 j = 0; j < W; ++j)
-                {
-                    F32 level4 = -1e30f, level16 = -1e30f;
-                    for (S32 i = count - 1; i >= 0; --i)
-                    {
-                        const size_t dst = (size_t)i * W + (size_t)j;
-                        if (hidden[dst]) continue;
-                        const F32 zv = mesh->mVerts[dst].mV[VZ];
-                        LLVector2& lift = mesh->mLodLift[dst];
-                        const F32 l4 = llmax(zv + lift.mV[VX], level4);
-                        const F32 l16 = llmax(llmax(zv + lift.mV[VY], level16), l4);
-                        lift.setVec(l4 - zv, l16 - zv);
-                        level4 = l4;
-                        level16 = l16;
-                    }
-                }
-            }
-
-            // Central-difference normals: (r1 - r0) x (a1 - a0) points +Z for face-up ribbon
-            for (S32 i = 0; i < count; ++i)
-            {
-                for (S32 j = 0; j < W; ++j)
-                {
-                    const LLVector3& r0 = mesh->mVerts[(size_t)i * W + (size_t)llmax(j - 1, 0)];
-                    const LLVector3& r1 = mesh->mVerts[(size_t)i * W + (size_t)llmin(j + 1, W - 1)];
-                    const LLVector3& a0 = mesh->mVerts[(size_t)llmax(i - 1, 0) * W + (size_t)j];
-                    const LLVector3& a1 = mesh->mVerts[(size_t)llmin(i + 1, count - 1) * W + (size_t)j];
-                    LLVector3 nrm = (r1 - r0) % (a1 - a0);
-                    if (nrm.length() < 1e-6f || nrm.mV[VZ] < 0.f) nrm.setVec(0.f, 0.f, 1.f);
-                    nrm.normalize();
-                    mesh->mNormals[(size_t)i * W + (size_t)j] = nrm;
-                }
-            }
-
-            auto tri_up = [&](U16 ia, U16 ib, U16 ic) -> bool
-            {
-                const LLVector3& a = mesh->mVerts[ia];
-                const LLVector3& b = mesh->mVerts[ib];
-                const LLVector3& c = mesh->mVerts[ic];
-                return (b.mV[VX] - a.mV[VX]) * (c.mV[VY] - a.mV[VY])
-                     - (b.mV[VY] - a.mV[VY]) * (c.mV[VX] - a.mV[VX]) > 1e-6f;
-            };
-            for (S32 i = 0; i < count - 1; ++i)
-            {
-                for (S32 j = 0; j < W - 1; ++j)
-                {
-                    const U16 i0 = (U16)(i * W + j);
-                    const U16 i1 = (U16)(i0 + 1);
-                    const U16 i2 = (U16)(i0 + W);
-                    const U16 i3 = (U16)(i2 + 1);
-                    if (tri_up(i0, i1, i2)) { mesh->mIndices.push_back(i0); mesh->mIndices.push_back(i1); mesh->mIndices.push_back(i2); }
-                    if (tri_up(i1, i3, i2)) { mesh->mIndices.push_back(i1); mesh->mIndices.push_back(i3); mesh->mIndices.push_back(i2); }
-                }
-            }
-            if (!mesh->mIndices.empty()) out_meshes.push_back(std::move(mesh));
-        }
+        const F32 mpg = llmax(0.25f, regionp->getLand().getMetersPerGrid());
+        const F32 w = WolfTerrainPaint::clampWidth(s.mWidth);
+        const F32 z_bias = (F32)(stroke_idx % 16) * 0.0015f;
+        out_flow = wm->water_build_meshes(s.mPoints.data(), s.mZ.data(), static_cast<uint32_t>(n),
+                                          w, z_bias, mpg, height_cb, &hctx, sink_cb, &out_meshes);
     }
 }
 
@@ -762,37 +366,17 @@ void WolfTerrainPaint::simplifyWater(Stroke& s, F32 tol)
 {
     const size_t n = s.mPoints.size() / 2;
     if (n <= 2 || s.mZ.size() != n) return;
-    std::vector<U8> keep(n, 0);
-    keep[0] = keep[n - 1] = 1;
-    std::vector<std::pair<size_t, size_t>> stack;
-    stack.push_back({ 0, n - 1 });
-    const std::vector<F32>& p = s.mPoints;
-    const std::vector<F32>& z = s.mZ;
-    while (!stack.empty())
-    {
-        const auto ab = stack.back(); stack.pop_back();
-        const size_t a = ab.first, b = ab.second;
-        const F32 ax = p[a * 2], ay = p[a * 2 + 1], az = z[a];
-        const F32 bx = p[b * 2], by = p[b * 2 + 1], bz = z[b];
-        const F32 vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
-        size_t worst = 0; bool found = false; F32 worst_d = tol * tol;
-        for (size_t i = a + 1; i < b; ++i)
-        {
-            const F32 x = p[i * 2], y = p[i * 2 + 1], zi = z[i];
-            F32 t = 0.f;
-            if (l2 >= 1e-9f) t = llclamp(((x - ax) * vx + (y - ay) * vy) / l2, 0.f, 1.f);
-            const F32 dx = x - (ax + t * vx);
-            const F32 dy = y - (ay + t * vy);
-            const F32 dz = zi - (az + t * (bz - az));
-            const F32 d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 > worst_d) { worst_d = d2; worst = i; found = true; }
-        }
-        if (found) { keep[worst] = 1; stack.push_back({ a, worst }); stack.push_back({ worst, b }); }
-    }
-    std::vector<F32> op, oz;
-    for (size_t i = 0; i < n; ++i) if (keep[i]) { op.push_back(p[i * 2]); op.push_back(p[i * 2 + 1]); oz.push_back(z[i]); }
-    s.mPoints = op;
-    s.mZ = oz;
+    const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+    if (!wm || !wm->water_simplify_stroke) return;
+    std::vector<F32> op(n * 2), oz(n);
+    const uint32_t kept = wm->water_simplify_stroke(s.mPoints.data(), s.mZ.data(),
+                                                    static_cast<uint32_t>(n), tol,
+                                                    op.data(), oz.data(), static_cast<uint32_t>(n));
+    if (kept == 0 || kept > n) return;
+    op.resize(static_cast<size_t>(kept) * 2);
+    oz.resize(kept);
+    s.mPoints = std::move(op);
+    s.mZ = std::move(oz);
 }
 
 F64 WolfTerrainPaint::lastFetchAgeSecs() const

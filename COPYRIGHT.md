@@ -26,11 +26,23 @@ The following software components are **proprietary, closed-source works** owned
   - the native Vulkan rendering backend (RHI) and SPIR-V shader mirror;
   - the protected Wolf shader vault;
   - the 12 arcade and parlour game engines and audio synthesisers;
-  - the dynamic ocean, surf, eikonal, and waterline clearance physics solvers; and
-  - the Planetary 3D Relief, Coastal Bathymetry, Live Weather Front, and Orbital Space Map Engine.
+  - the dynamic ocean, surf, eikonal, and waterline clearance physics solvers;
+  - the Planetary 3D Relief, Coastal Bathymetry, Live Weather Front, and Orbital Space Map Engine;
+  - the Smart Terraforming & Terrain Cap Batching Engine;
+  - the Roads, Bridges, Mountain Tunnels & Elevated Space Roads Generator Engine;
+  - the House & Building Floor Plan Studio v2 Architectural Engine & Starter Templates;
+  - the Railway Track & Cable Car / Ski Lift Transit Route Solvers; and
+  - the Procedural World Mesh, Ribbon Stream & Pond Water, 3D Woodland/Tree, Wildflower/Grass & Modular Orbital Starbase / Space Engines.
 - **`WolfStorm`**: the browser-based 3D & VR client for Wolf Territories Grid and its server-side modules.
 
-Binary inclusion of `WolfCore` in official WolfViewer installers grants the end user a limited, non-exclusive, non-transferable, revocable licence solely to run `WolfCore` unmodified as part of an official WolfViewer distribution. Copying, extracting, redistributing, bundling into third-party viewers, modifying, porting, translating (by human or automated/AI means), or reverse engineering `WolfCore` — except to the minimum extent mandatorily permitted by applicable law for debugging modifications to the LGPL-2.1 host viewer itself — is strictly prohibited without prior written permission from IntelligentWolf Ltd.
+Binary inclusion of `WolfCore` in official WolfViewer installers grants the end user a limited, non-exclusive, non-transferable, revocable licence solely to run `WolfCore` unmodified as part of an official WolfViewer distribution. Copying, extracting, redistributing, bundling into third-party viewers, linking against, modifying, porting, translating (by human or automated/AI means), decompiling, or reverse engineering `WolfCore` — except to the minimum extent mandatorily permitted by applicable law for debugging modifications to the LGPL-2.1 host viewer itself — is strictly prohibited without prior written permission from IntelligentWolf Ltd.
+
+> [!CAUTION]
+> **DMCA Takedown & Copyright Enforcement Notice:** Anyone who copies, extracts, redistributes, bundles, links against, ports, translates (manually or using AI/automated tools), decompiles, or uses **anything** in `WolfCore` without written permission from IntelligentWolf Ltd **will immediately receive formal DMCA takedown notices (17 U.S.C. § 512)** and **UK Copyright, Designs and Patents Act 1988** enforcement action.
+
+### DMCA Takedown & Copyright Enforcement Warning
+
+IntelligentWolf Ltd actively monitors third-party viewers, forks, and repositories. Any person, project, or organisation that copies, extracts, redistributes, bundles, links against, ports, translates (manually or via automated/AI tools), decompiles, or uses anything in `WolfCore` without prior written permission from IntelligentWolf Ltd will be met with immediate formal **DMCA takedown notices (17 U.S.C. § 512)**, **UK Copyright, Designs and Patents Act 1988** enforcement notices, repository and hosting platform takedowns, and civil legal claims.
 
 ---
 

@@ -344,4 +344,99 @@ namespace WolfCoreLoader
         }();
         return sMapApi;
     }
+
+    const WolfCoreTerraformApi* terraformApi()
+    {
+        static const WolfCoreTerraformApi* sTfApi = []() -> const WolfCoreTerraformApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, terraform_api) + sizeof(wc->terraform_api) || !wc->terraform_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreTerraformApi* t = wc->terraform_api();
+            if (!t || t->abi_version != WOLFCORE_TERRAFORM_ABI_VERSION || t->struct_size < sizeof(WolfCoreTerraformApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore terraforming ABI mismatch; generator unavailable" << LL_ENDL;
+                return nullptr;
+            }
+            return t;
+        }();
+        return sTfApi;
+    }
+
+    const WolfCoreRoadsApi* roadsApi()
+    {
+        static const WolfCoreRoadsApi* sRdApi = []() -> const WolfCoreRoadsApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, roads_api) + sizeof(wc->roads_api) || !wc->roads_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreRoadsApi* r = wc->roads_api();
+            if (!r || r->abi_version != WOLFCORE_ROADS_ABI_VERSION || r->struct_size < sizeof(WolfCoreRoadsApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore roads ABI mismatch; generator unavailable" << LL_ENDL;
+                return nullptr;
+            }
+            return r;
+        }();
+        return sRdApi;
+    }
+
+    const WolfCoreFloorPlanApi* floorPlanApi()
+    {
+        static const WolfCoreFloorPlanApi* sFpApi = []() -> const WolfCoreFloorPlanApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, floorplan_api) + sizeof(wc->floorplan_api) || !wc->floorplan_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreFloorPlanApi* f = wc->floorplan_api();
+            if (!f || f->abi_version != WOLFCORE_FLOORPLAN_ABI_VERSION || f->struct_size < sizeof(WolfCoreFloorPlanApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore floor plan ABI mismatch; studio generator unavailable" << LL_ENDL;
+                return nullptr;
+            }
+            return f;
+        }();
+        return sFpApi;
+    }
+
+    const WolfCoreTransitApi* transitApi()
+    {
+        static const WolfCoreTransitApi* sTrApi = []() -> const WolfCoreTransitApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, transit_api) + sizeof(wc->transit_api) || !wc->transit_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreTransitApi* t = wc->transit_api();
+            if (!t || t->abi_version != WOLFCORE_TRANSIT_ABI_VERSION || t->struct_size < sizeof(WolfCoreTransitApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore transit ABI mismatch; route solvers unavailable" << LL_ENDL;
+                return nullptr;
+            }
+            return t;
+        }();
+        return sTrApi;
+    }
+
+    const WolfCoreWorldMeshApi* worldMeshApi()
+    {
+        static const WolfCoreWorldMeshApi* sWmApi = []() -> const WolfCoreWorldMeshApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, worldmesh_api) + sizeof(wc->worldmesh_api) || !wc->worldmesh_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreWorldMeshApi* w = wc->worldmesh_api();
+            if (!w || w->abi_version != WOLFCORE_WORLDMESH_ABI_VERSION || w->struct_size < sizeof(WolfCoreWorldMeshApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore world mesh ABI mismatch; procedural builders unavailable" << LL_ENDL;
+                return nullptr;
+            }
+            return w;
+        }();
+        return sWmApi;
+    }
 } // namespace WolfCoreLoader

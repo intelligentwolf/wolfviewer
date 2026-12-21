@@ -17,6 +17,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "wolfstarfold.h"
+#include "vk/wolfcoreloader.h"
 
 #include <algorithm>
 #include <cctype>
@@ -216,19 +217,30 @@ namespace
         static Planet p;
         if (p.mSeed == seed && p.mRadiusRad > 0.f) return p;
         p.mSeed = seed;
-        U32 x = seed ^ 0x5F3759DFu;
-        if (x == 0) x = 1;
-        const F32 az = (F32)(next(x) * 2.0 * F_PI);
-        const F32 el = (F32)((10.0 + 35.0 * next(x)) * DEG_TO_RAD);
-        p.mRadiusRad = (F32)((3.0 + 5.0 * next(x)) * DEG_TO_RAD);
-        p.mGas = next(x) >= 0.5;
-        p.mHue = (F32)next(x);
-        p.mRings = next(x) < 0.4;
-        p.mNebulaHue = (F32)next(x);
-        p.mDir.set(cosf(el) * cosf(az), cosf(el) * sinf(az), sinf(el));   // from east towards north, up
-        LL_INFOS("WolfStarfold") << "planet for seed " << seed << ": azimuth " << az * RAD_TO_DEG << " deg from east towards north, elevation "
-                                 << el * RAD_TO_DEG << " deg, radius " << p.mRadiusRad * RAD_TO_DEG << " deg, " << (p.mGas ? "gas" : "rocky")
-                                 << (p.mRings ? " with rings" : "") << LL_ENDL;
+        const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+        if (wm && wm->starfold_planet_of)
+        {
+            WolfCoreWmPlanet cp{};
+            wm->starfold_planet_of(seed, &cp);
+            p.mDir.set(cp.dir[0], cp.dir[1], cp.dir[2]);
+            p.mRadiusRad = cp.radius_rad;
+            p.mGas = cp.is_gas != 0u;
+            p.mRings = cp.has_rings != 0u;
+            p.mHue = cp.hue;
+            p.mNebulaHue = cp.nebula_hue;
+        }
+        else
+        {
+            p.mDir.set(1.f, 0.f, 0.25f);
+            p.mDir.normVec();
+            p.mRadiusRad = 5.f * DEG_TO_RAD;
+            p.mGas = false;
+            p.mRings = false;
+            p.mHue = 0.5f;
+            p.mNebulaHue = 0.5f;
+        }
+        LL_INFOS("WolfStarfold") << "planet for seed " << seed << ": radius " << p.mRadiusRad * RAD_TO_DEG << " deg, "
+                                 << (p.mGas ? "gas" : "rocky") << (p.mRings ? " with rings" : "") << LL_ENDL;
         return p;
     }
 
@@ -2346,51 +2358,7 @@ bool WolfStarfold::alienAt(const LLUUID& id, LLVector3& agent) const
 
 namespace
 {
-    // An icosahedron, unit radius (Source: the standard (0, +-1, +-phi) construction; e.g. Paul Bourke, "Platonic Solids")
-    void icosahedron(std::vector<LLVector3>& v, std::vector<S32>& tri)
-    {
-        const F32 t = (1.f + sqrtf(5.f)) * 0.5f;
-        const F32 p[12][3] = { { -1, t, 0 }, { 1, t, 0 }, { -1, -t, 0 }, { 1, -t, 0 }, { 0, -1, t }, { 0, 1, t },
-                               { 0, -1, -t }, { 0, 1, -t }, { t, 0, -1 }, { t, 0, 1 }, { -t, 0, -1 }, { -t, 0, 1 } };
-        for (const auto& q : p) { LLVector3 a(q[0], q[1], q[2]); a.normVec(); v.push_back(a); }
-        const S32 f[20][3] = { { 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 }, { 1, 5, 9 }, { 5, 11, 4 },
-                               { 11, 10, 2 }, { 10, 7, 6 }, { 7, 1, 8 }, { 3, 9, 4 }, { 3, 4, 2 }, { 3, 2, 6 }, { 3, 6, 8 },
-                               { 3, 8, 9 }, { 4, 9, 5 }, { 2, 4, 11 }, { 6, 2, 10 }, { 8, 6, 7 }, { 9, 8, 1 } };
-        for (const auto& q : f) { tri.push_back(q[0]); tri.push_back(q[1]); tri.push_back(q[2]); }
-    }
-
-    // Subdivided icosahedron templates: level 2 (320 tris) for far asteroids, level 3 (1,280 tris) for close.
-    const std::vector<LLVector3>& rockDirsLevel(S32 levels)
-    {
-        static std::vector<LLVector3> cache[4];
-        levels = llclamp(levels, 1, 3);
-        auto& tris = cache[levels];
-        if (!tris.empty()) return tris;
-        std::vector<LLVector3> v;
-        std::vector<S32> t;
-        icosahedron(v, t);
-        std::vector<LLVector3> cur;
-        cur.reserve(t.size());
-        for (size_t i = 0; i < t.size(); ++i) cur.push_back(v[(size_t)t[i]]);
-        for (S32 lv = 0; lv < levels; ++lv)
-        {
-            std::vector<LLVector3> nxt;
-            nxt.reserve(cur.size() * 4);
-            for (size_t i = 0; i < cur.size(); i += 3)
-            {
-                const LLVector3 a = cur[i], b = cur[i + 1], c = cur[i + 2];
-                LLVector3 ab = a + b, bc = b + c, ca = c + a;
-                ab.normVec(); bc.normVec(); ca.normVec();
-                const LLVector3 out[4][3] = { { a, ab, ca }, { b, bc, ab }, { c, ca, bc }, { ab, bc, ca } };
-                for (const auto& f : out) { nxt.push_back(f[0]); nxt.push_back(f[1]); nxt.push_back(f[2]); }
-            }
-            cur.swap(nxt);
-        }
-        tris.swap(cur);
-        return tris;
-    }
-
-    // Procedural 512x512 basalt/chondrite rock albedo textures (ore 0 basalt, ore 1 blue-slate + Lumen veins, normal/dim).
+    // Procedural 512x512 rock albedo textures via WolfCore.
     LLPointer<LLViewerTexture>& rockTex(S32 ore, bool dim)
     {
         static LLPointer<LLViewerTexture> sTex[2][2];
@@ -2399,43 +2367,17 @@ namespace
         const S32 S = 512;
         LLPointer<LLImageRaw> raw = new LLImageRaw(S, S, 4);
         U8* px = raw->getData();
-        auto hash2 = [](F32 x, F32 y) -> F32 {
-            F32 h = sinf(x * 127.1f + y * 311.7f) * 43758.5453f;
-            return h - floorf(h);
-        };
-        auto n2 = [&](F32 x, F32 y) -> F32 {
-            F32 ix = floorf(x), iy = floorf(y), fx = x - ix, fy = y - iy;
-            F32 ux = fx * fx * (3.f - 2.f * fx), uy = fy * fy * (3.f - 2.f * fy);
-            F32 a = hash2(ix, iy), b = hash2(ix + 1.f, iy), c = hash2(ix, iy + 1.f), d = hash2(ix + 1.f, iy + 1.f);
-            return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-        };
-        const F32 dimMul = dim ? 0.38f : 1.f;
-        for (S32 y = 0; y < S; ++y)
+        const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+        if (wm && wm->starfold_rock_tex_rgba && px)
         {
-            for (S32 x = 0; x < S; ++x)
+            wm->starfold_rock_tex_rgba(oi, di ? 1u : 0u, S, px);
+        }
+        else if (px)
+        {
+            const U8 v = di ? 48u : 112u;
+            for (S32 i = 0; i < S * S; ++i)
             {
-                const F32 u = (F32)x / S * 8.f, v = (F32)y / S * 8.f;
-                F32 f = 0.5f * n2(u, v) + 0.25f * n2(u * 2.f, v * 2.f) + 0.125f * n2(u * 4.f, v * 4.f) + 0.0625f * n2(u * 8.f, v * 8.f);
-                const F32 ridge = 1.f - fabsf(f * 2.f - 1.f);
-                const F32 h = 0.5f * ridge * ridge + 0.5f * f;
-                F32 r, g, b;
-                if (oi == 1)
-                {
-                    const F32 vein = llmax(0.f, 1.f - fabsf(ridge - 0.88f) / 0.10f);
-                    r = (92.f + 78.f * h + 38.f * vein) * dimMul;
-                    g = (104.f + 86.f * h + 115.f * vein) * dimMul;
-                    b = (118.f + 94.f * h + 140.f * vein) * dimMul;
-                }
-                else
-                {
-                    const F32 iron = (68.f + 90.f * h) * dimMul;
-                    r = iron * 1.08f; g = iron * 0.94f; b = iron * 0.82f;
-                }
-                const S32 idx = (y * S + x) * 4;
-                px[idx + 0] = (U8)llclamp(r, 12.f, 255.f);
-                px[idx + 1] = (U8)llclamp(g, 12.f, 255.f);
-                px[idx + 2] = (U8)llclamp(b, 12.f, 255.f);
-                px[idx + 3] = 255;
+                px[i * 4 + 0] = v; px[i * 4 + 1] = v; px[i * 4 + 2] = v; px[i * 4 + 3] = 255u;
             }
         }
         sTex[oi][di] = LLViewerTextureManager::getLocalTexture(raw.get(), true);
@@ -2443,18 +2385,23 @@ namespace
         return sTex[oi][di];
     }
 
-    // 8 shared ridged+cratered unit asteroid templates at close (1,280 tris) and far (320 tris) LOD.
-    // Drawing from shared templates lets every asteroid tumble smoothly around its own centre each frame.
+    // 8 shared ridged+cratered unit asteroid templates at close and far LOD via WolfCore.
     const S32 ROCK_VARIANTS = 8;
     LLPointer<LLVertexBuffer>& rockTemplateVB(S32 variant, bool closeLod)
     {
         static LLPointer<LLVertexBuffer> sVB[ROCK_VARIANTS][2];
         const S32 vi = llclamp(variant, 0, ROCK_VARIANTS - 1), li = closeLod ? 0 : 1;
         if (sVB[vi][li].notNull()) return sVB[vi][li];
-        const std::vector<LLVector3>& dirs = rockDirsLevel(closeLod ? 3 : 2);
+        const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+        if (!wm || !wm->starfold_rock_mesh) return sVB[vi][li];
+        const uint32_t vcount = wm->starfold_rock_mesh(vi, closeLod ? 1u : 0u, nullptr, 0u);
+        if (vcount == 0u) return sVB[vi][li];
+        std::vector<WolfCoreWmRockVert> rv(vcount);
+        const uint32_t got = wm->starfold_rock_mesh(vi, closeLod ? 1u : 0u, rv.data(), vcount);
+        if (got == 0u) return sVB[vi][li];
         LLPointer<LLVertexBuffer> vb = new LLVertexBuffer(LLVertexBuffer::MAP_VERTEX | LLVertexBuffer::MAP_NORMAL
                                                           | LLVertexBuffer::MAP_TEXCOORD0 | LLVertexBuffer::MAP_COLOR);
-        if (!vb->allocateBuffer((U32)dirs.size(), 0)) return sVB[vi][li];
+        if (!vb->allocateBuffer(got, 0)) return sVB[vi][li];
         LLStrider<LLVector3> pos, norm;
         LLStrider<LLVector2> uv;
         LLStrider<LLColor4U> col;
@@ -2463,68 +2410,12 @@ namespace
             vb->unmapBuffer();
             return sVB[vi][li];
         }
-        U32 s = 0xA511E9B3u ^ (U32)((vi + 1) * 0x9E3779B1u);
-        auto nextU = [&s]() -> F32 { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (F32)(s & 0xFFFFFFu) / (F32)0x1000000u; };
-        LLVector3 lump[4];
-        F32 freq[4], phase[4];
-        for (S32 k = 0; k < 4; ++k)
+        for (uint32_t i = 0u; i < got; ++i)
         {
-            lump[k].set(nextU() * 2.f - 1.f, nextU() * 2.f - 1.f, nextU() * 2.f - 1.f);
-            if (lump[k].normVec() < 1e-3f) lump[k].set(1.f, 0.f, 0.f);
-            freq[k] = 1.6f + 3.2f * nextU();
-            phase[k] = nextU() * F_TWO_PI;
-        }
-        struct Crater { LLVector3 dir; F32 rad, depth; };
-        Crater craters[6];
-        for (S32 k = 0; k < 6; ++k)
-        {
-            craters[k].dir.set(nextU() * 2.f - 1.f, nextU() * 2.f - 1.f, nextU() * 2.f - 1.f);
-            if (craters[k].dir.normVec() < 1e-3f) craters[k].dir.set(0.f, 0.f, 1.f);
-            craters[k].rad = 0.24f + 0.30f * nextU();
-            craters[k].depth = 0.08f + 0.14f * nextU();
-        }
-        auto surface = [&](const LLVector3& d)
-        {
-            F32 r = 1.f;
-            for (S32 k = 0; k < 4; ++k)
-            {
-                const F32 sn = sinf((d * lump[k]) * freq[k] + phase[k]);
-                const F32 ridge = 1.f - fabsf(sn);
-                r += (k == 0 ? 0.20f : 0.09f) * (ridge * ridge - 0.45f);
-            }
-            for (const Crater& cr : craters)
-            {
-                const F32 dot = llclamp(d * cr.dir, -1.f, 1.f);
-                const F32 ang = acosf(dot);
-                if (ang < cr.rad * 1.35f)
-                {
-                    const F32 t = ang / cr.rad;
-                    if (t < 1.f) r -= cr.depth * (1.f - t * t) * 0.9f;
-                    else { const F32 rim = 1.f - (t - 1.f) / 0.35f; r += cr.depth * 0.34f * rim * rim; }
-                }
-            }
-            return d * r;
-        };
-        auto dirUV = [](const LLVector3& d) {
-            return LLVector2(0.5f + atan2f(d.mV[1], d.mV[0]) / F_TWO_PI, 0.5f - asinf(llclamp(d.mV[2], -1.f, 1.f)) / F_PI);
-        };
-        const LLColor4U white(255, 255, 255, 255);
-        for (size_t f = 0; f < dirs.size(); f += 3)
-        {
-            const LLVector3 p0 = surface(dirs[f]), p1 = surface(dirs[f + 1]), p2 = surface(dirs[f + 2]);
-            LLVector3 fn = (p1 - p0) % (p2 - p0);
-            if (fn.normVec() < 1e-6f) fn = dirs[f];
-            if (fn * (p0 + p1 + p2) < 0.f) fn = -fn;
-            const LLVector3 tri[3] = { p0, p1, p2 };
-            const LLVector3 triD[3] = { dirs[f], dirs[f + 1], dirs[f + 2] };
-            for (S32 k = 0; k < 3; ++k)
-            {
-                *pos++ = tri[k];
-                LLVector3 sn = fn + triD[k] * 0.45f; sn.normVec();
-                *norm++ = sn;
-                *uv++ = dirUV(triD[k]);
-                *col++ = white;
-            }
+            *pos++  = LLVector3(rv[i].px, rv[i].py, rv[i].pz);
+            *norm++ = LLVector3(rv[i].nx, rv[i].ny, rv[i].nz);
+            *uv++   = LLVector2(rv[i].u, rv[i].v);
+            *col++  = LLColor4U(rv[i].r, rv[i].g, rv[i].b, rv[i].a);
         }
         vb->unmapBuffer();
         sVB[vi][li] = vb;

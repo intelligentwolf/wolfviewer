@@ -271,6 +271,11 @@ namespace WolfTerraform
             return plan;
         }
         if ((S32)clicks.size() < minClicks(tool)) return plan;   // not drawn yet: the window says what to click
+        if (!WolfCoreLoader::terraformApi())
+        {
+            plan.mError = "Smart Terraforming requires the WolfCore runtime library (libwolfcore).";
+            return plan;
+        }
 
         // the area the tool writes, and the ground it needs round it
         Box area{ 0, 0, -1, -1 };

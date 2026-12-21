@@ -16,6 +16,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "wolffloaterlifts.h"
+#include "vk/wolfcoreloader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -556,20 +557,17 @@ void WolfFloaterLifts::insertClickNear(F32 x, F32 y)
     if (mBuilding) return;
     if (mClicks.size() < 2) { clickAt(x, y); return; }
     if (mClicks.size() >= MAX_POINTS) { setStatus("That is the most bends one lift can have.", true); return; }
-    size_t best = 1;
-    F32 best_d = 1e30f;
-    const LLVector2 q(x, y);
-    for (size_t i = 1; i < mClicks.size(); ++i)
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->lift_insert_click_near)
     {
-        const LLVector2 a = mClicks[i - 1], v = mClicks[i] - mClicks[i - 1];
-        const F32 l2 = v.lengthSquared();
-        const F32 u = l2 > 1e-9f ? llclamp(((q - a) * v) / l2, 0.f, 1.f) : 0.f;
-        const F32 d = dist_vec(a + v * u, q);
-        if (d < best_d) { best_d = d; best = i; }
+        setStatus("Lift route solver requires the WolfCore runtime library (libwolfcore).", true);
+        return;
     }
-    if (best_d > 6.f) { setStatus("Ctrl+click on the line to put a bend there.", true); return; }
-    if (dist_vec(q, mClicks[best - 1]) < SAME_CLICK_M || dist_vec(q, mClicks[best]) < SAME_CLICK_M) return;
-    mClicks.insert(mClicks.begin() + best, q);
+    std::vector<float> xy(mClicks.size() * 2u);
+    for (size_t i = 0; i < mClicks.size(); ++i) { xy[i * 2u] = mClicks[i].mV[0]; xy[i * 2u + 1u] = mClicks[i].mV[1]; }
+    const int32_t ins = tr->lift_insert_click_near(xy.data(), (uint32_t)mClicks.size(), x, y, 6.0f, SAME_CLICK_M);
+    if (ins < 0) { setStatus("Ctrl+click on the line to put a bend there.", true); return; }
+    mClicks.insert(mClicks.begin() + ins, LLVector2(x, y));
     setStatus("A bend was put in - drag it where you want it.", false);
     changed();
 }
@@ -634,33 +632,33 @@ std::string WolfFloaterLifts::routeHint() const
 void WolfFloaterLifts::renderRouteExtras(LLViewerRegion* rgn)
 {
     if (!rgn || !getVisible() || isMinimized() || !mPlanOk || mPlanDirty || rgn->getRegionID() != mRegionAt || mPlan.size() < 2) return;
+    const WolfCoreTransitApi* tr = WolfCoreLoader::transitApi();
+    if (!tr || !tr->lift_build_wire_segs) return;
+    std::vector<float> cableXYZ(mPlan.size() * 3u), groundZ(mPlan.size());
+    std::vector<uint8_t> isTower(mPlan.size());
+    for (size_t i = 0; i < mPlan.size(); ++i)
+    {
+        cableXYZ[i * 3u + 0u] = mPlan[i].mCable.mV[VX];
+        cableXYZ[i * 3u + 1u] = mPlan[i].mCable.mV[VY];
+        cableXYZ[i * 3u + 2u] = mPlan[i].mCable.mV[VZ];
+        groundZ[i] = mPlan[i].mGround;
+        isTower[i] = mPlan[i].mTower ? 1u : 0u;
+    }
+    std::vector<WolfCoreTrSeg3> segs;
+    auto sink = +[](const WolfCoreTrSeg3* s, uint32_t count, void* user) {
+        static_cast<std::vector<WolfCoreTrSeg3>*>(user)->assign(s, s + count);
+    };
+    tr->lift_build_wire_segs(cableXYZ.data(), groundZ.data(), isTower.data(), (uint32_t)mPlan.size(), sink, &segs);
+    if (segs.empty()) return;
     auto A = [&](const LLVector3& p) { return rgn->getPosAgentFromRegion(p); };
     LLGLDepthTest depth(GL_FALSE);
-    // the cable, from support to support
     gGL.setLineWidth(3.f);
-    gGL.color4fv(PREVIEW_CABLE.mV);
     gGL.begin(LLRender::LINES);
-    for (size_t i = 1; i < mPlan.size(); ++i)
+    for (const auto& s : segs)
     {
-        gGL.vertex3fv(A(mPlan[i - 1].mCable).mV);
-        gGL.vertex3fv(A(mPlan[i].mCable).mV);
-    }
-    gGL.end();
-    // the towers (ground to cable) and the stations (a square on the ground and a post up to the cable)
-    gGL.setLineWidth(4.f);
-    gGL.begin(LLRender::LINES);
-    for (const Support& s : mPlan)
-    {
-        const LLVector3 foot(s.mCable.mV[VX], s.mCable.mV[VY], s.mGround);
-        gGL.color4fv((s.mTower ? PREVIEW_TOWER : PREVIEW_STATION).mV);
-        gGL.vertex3fv(A(foot).mV);
-        gGL.vertex3fv(A(s.mCable).mV);
-        if (!s.mTower)
-        {
-            const F32 h = 4.f;
-            const LLVector3 c[4] = { foot + LLVector3(-h, -h, 0.3f), foot + LLVector3(h, -h, 0.3f), foot + LLVector3(h, h, 0.3f), foot + LLVector3(-h, h, 0.3f) };
-            for (S32 k = 0; k < 4; ++k) { gGL.vertex3fv(A(c[k]).mV); gGL.vertex3fv(A(c[(k + 1) % 4]).mV); }
-        }
+        gGL.color4f(s.r, s.g, s.b, s.a);
+        gGL.vertex3fv(A(LLVector3(s.x0, s.y0, s.z0)).mV);
+        gGL.vertex3fv(A(LLVector3(s.x1, s.y1, s.z1)).mV);
     }
     gGL.end();
     gGL.setLineWidth(1.f);

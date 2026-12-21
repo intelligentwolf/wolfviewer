@@ -41,6 +41,7 @@
 #include "llviewertexturelist.h"
 #include "llwind.h"
 #include "llworld.h"
+#include "vk/wolfcoreloader.h"
 #include "wolfdryvolumes.h"
 #include "wolfgrid.h"
 #include "wolfhurricane.h"
@@ -49,7 +50,6 @@
 
 namespace
 {
-    constexpr F32 TAU = 6.2831853f;
     constexpr U32 BATCH_MAX_VERTS = 58000;
 
     const S32 PRESET_PROTOS[WolfTerrainPaint::TREE_PRESETS][3] = {
@@ -69,86 +69,8 @@ namespace
         return t * t * (3.f - 2.f * t);
     }
 
-    inline U32 mix32(U32 x)
-    {
-        x = (x ^ (x >> 16)) * 0x45d9f3bU;
-        x = (x ^ (x >> 16)) * 0x45d9f3bU;
-        return x ^ (x >> 16);
-    }
-
-    inline F32 point_seg_d2(F32 x, F32 y, F32 sx, F32 sy, F32 ex, F32 ey)
-    {
-        const F32 vx = ex - sx, vy = ey - sy, l2 = vx * vx + vy * vy;
-        F32 t = l2 > 1e-9f ? ((x - sx) * vx + (y - sy) * vy) / l2 : 0.f;
-        t = llclamp(t, 0.f, 1.f);
-        const F32 qx = x - (sx + t * vx), qy = y - (sy + t * vy);
-        return qx * qx + qy * qy;
-    }
-
-    inline F32 square_seg_dist(F32 rx, F32 ry, F32 dx, F32 dy)
-    {
-        auto at = [&](F32 t) { return llmax(fabsf(rx - t * dx), fabsf(ry - t * dy)); };
-        F32 best = llmin(at(0.f), at(1.f));
-        auto consider = [&](F32 num, F32 den)
-        {
-            if (fabsf(den) <= 1e-9f) return;
-            const F32 t = num / den;
-            if (t > 0.f && t < 1.f) best = llmin(best, at(t));
-        };
-        consider(rx, dx);
-        consider(ry, dy);
-        consider(rx - ry, dx - dy);
-        consider(rx + ry, dx + dy);
-        return best;
-    }
-
-    F32 stroke_len(const WolfTerrainPaint::Stroke& s)
-    {
-        F32 total = 0.f;
-        for (size_t k = 2; k + 1 < s.mPoints.size(); k += 2)
-        {
-            const F32 dx = s.mPoints[k] - s.mPoints[k - 2];
-            const F32 dy = s.mPoints[k + 1] - s.mPoints[k - 1];
-            total += sqrtf(dx * dx + dy * dy);
-        }
-        return total;
-    }
-
-    void stroke_mid(const WolfTerrainPaint::Stroke& s, F32& mx, F32& my)
-    {
-        F32 sx = 0.f, sy = 0.f;
-        S32 n = 0;
-        for (size_t k = 0; k + 1 < s.mPoints.size(); k += 2)
-        {
-            sx += s.mPoints[k];
-            sy += s.mPoints[k + 1];
-            ++n;
-        }
-        if (n > 0) { mx = sx / (F32)n; my = sy / (F32)n; }
-        else { mx = 0.f; my = 0.f; }
-    }
-
-    F32 stroke_dist(const WolfTerrainPaint::Stroke& s, F32 x, F32 y, bool force_round)
-    {
-        const size_t n = s.mPoints.size();
-        if (n < 2) return 1e9f;
-        const bool sq = !force_round && s.mSquare;
-        if (n == 2)
-        {
-            const F32 rx = x - s.mPoints[0], ry = y - s.mPoints[1];
-            return sq ? llmax(fabsf(rx), fabsf(ry)) : sqrtf(rx * rx + ry * ry);
-        }
-        F32 best = 1e9f;
-        for (size_t k = 2; k + 1 < n; k += 2)
-        {
-            const F32 x0 = s.mPoints[k - 2], y0 = s.mPoints[k - 1];
-            const F32 x1 = s.mPoints[k],     y1 = s.mPoints[k + 1];
-            const F32 d = sq ? square_seg_dist(x - x0, y - y0, x1 - x0, y1 - y0)
-                             : sqrtf(point_seg_d2(x, y, x0, y0, x1, y1));
-            if (d < best) best = d;
-        }
-        return best;
-    }
+    static_assert(sizeof(WolfTerrainTrees::ProtoVert) == sizeof(WolfCoreWmTreeProtoVert),
+                  "WolfTerrainTrees::ProtoVert layout must match WolfCoreWmTreeProtoVert");
 
     bool read_file_bytes(const std::string& path, std::vector<U8>& out)
     {
@@ -203,68 +125,18 @@ namespace
         LLColor4U mC;
     };
 
-    inline LLColor4U to_col(F32 r, F32 g, F32 b, U8 a)
-    {
-        return LLColor4U((U8)(llclamp(r, 0.f, 1.f) * 255.f),
-                         (U8)(llclamp(g, 0.f, 1.f) * 255.f),
-                         (U8)(llclamp(b, 0.f, 1.f) * 255.f),
-                         a);
-    }
-
-    inline LLVector2 encode_sway(F32 flex_m, F32 tip01, F32 phase01)
-    {
-        const S32 pct = llclamp((S32)roundf(tip01 * 100.f), 0, 100);
-        return LLVector2(llmax(0.f, flex_m), (F32)pct + llclamp(phase01, 0.f, 0.995f));
-    }
-
-    struct StrokeBox
-    {
-        size_t mIdx = 0;
-        const WolfTerrainPaint::Stroke* mS = nullptr;
-        F32 mHalf = 2.f;
-        F32 mMinX = 0.f, mMinY = 0.f, mMaxX = 0.f, mMaxY = 0.f;
-    };
-
-    StrokeBox make_stroke_box(size_t idx, const WolfTerrainPaint::Stroke& s)
-    {
-        StrokeBox sb;
-        sb.mIdx = idx;
-        sb.mS = &s;
-        sb.mHalf = WolfTerrainPaint::clampWidth(s.mWidth) * 0.5f;
-        F32 x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-        for (size_t k = 0; k + 1 < s.mPoints.size(); k += 2)
-        {
-            x0 = llmin(x0, s.mPoints[k]);     x1 = llmax(x1, s.mPoints[k]);
-            y0 = llmin(y0, s.mPoints[k + 1]); y1 = llmax(y1, s.mPoints[k + 1]);
-        }
-        sb.mMinX = x0 - sb.mHalf;
-        sb.mMinY = y0 - sb.mHalf;
-        sb.mMaxX = x1 + sb.mHalf;
-        sb.mMaxY = y1 + sb.mHalf;
-        return sb;
-    }
-
     struct BatchData
     {
         std::vector<TV> mVerts;
         std::vector<U16> mIndices;
     };
 
-    struct TreePlacement
-    {
-        F32 mX = 0.f, mY = 0.f, mZ = 0.f;
-        F32 mH = 11.5f;
-        F32 mYaw = 0.f;
-        F32 mPhase = 0.f;
-        F32 mShade = 1.f;
-        S32 mProtoId = 0;
-    };
-
-    void append_submesh(std::vector<BatchData>& batches, const WolfTerrainTrees::SubMesh& sm,
-                        const TreePlacement& pl, bool is_leaf, S32& total_verts,
+    void append_submesh(const WolfCoreWorldMeshApi* wm,
+                        std::vector<BatchData>& batches, const WolfTerrainTrees::SubMesh& sm,
+                        const WolfCoreWmTreePlacement& pl, bool is_leaf, S32& total_verts,
                         F32& zmin, F32& zmax)
     {
-        if (sm.mVerts.empty() || sm.mIndices.empty()) return;
+        if (!wm || !wm->tree_transform_submesh || sm.mVerts.empty() || sm.mIndices.empty()) return;
         if (total_verts + (S32)sm.mVerts.size() > WolfTerrainTrees::MAX_CHUNK_VERTS) return;
         if (batches.empty() || (batches.back().mVerts.size() + sm.mVerts.size()) > BATCH_MAX_VERTS)
         {
@@ -274,31 +146,23 @@ namespace
         }
         BatchData& bd = batches.back();
         const U32 vbase = (U32)bd.mVerts.size();
-        const F32 ca = cosf(pl.mYaw), sa = sinf(pl.mYaw);
-        const U8 gloss = is_leaf ? 38 : 18;
+        const uint32_t vc = static_cast<uint32_t>(sm.mVerts.size());
+        std::vector<WolfCoreWmTreeOutVert> out_v(vc);
+        wm->tree_transform_submesh(
+            reinterpret_cast<const WolfCoreWmTreeProtoVert*>(sm.mVerts.data()),
+            vc, &pl, is_leaf ? 1u : 0u, out_v.data(), &zmin, &zmax);
 
-        for (const WolfTerrainTrees::ProtoVert& pv : sm.mVerts)
+        for (uint32_t i = 0; i < vc; ++i)
         {
-            const F32 lx = pv.mPx * pl.mH;
-            const F32 ly = pv.mPy * pl.mH;
-            const F32 lz = pv.mPz * pl.mH;
-            const LLVector3 p(pl.mX + ca * lx - sa * ly,
-                              pl.mY + sa * lx + ca * ly,
-                              pl.mZ + lz);
-            const LLVector3 n(ca * pv.mNx - sa * pv.mNy,
-                              sa * pv.mNx + ca * pv.mNy,
-                              pv.mNz);
-            LLVector4a t(ca * pv.mTx - sa * pv.mTy,
-                         sa * pv.mTx + ca * pv.mTy,
-                         pv.mTz,
-                         pv.mTw);
-            const F32 flex_m = pv.mSway * pl.mH * 0.032f;
-            const F32 ao = is_leaf ? (0.86f + 0.16f * llclamp(pv.mPz, 0.f, 1.f))
-                                   : (0.78f + 0.24f * smoothstepf(0.f, 0.45f, pv.mPz));
-            const F32 sh = pl.mShade * ao;
-            bd.mVerts.push_back({ p, n, t, LLVector2(pv.mU, pv.mV), encode_sway(flex_m, pv.mTip, pl.mPhase), to_col(sh, sh, sh, gloss) });
-            zmin = llmin(zmin, p.mV[VZ]);
-            zmax = llmax(zmax, p.mV[VZ]);
+            const WolfCoreWmTreeOutVert& ov = out_v[i];
+            bd.mVerts.push_back({
+                LLVector3(ov.px, ov.py, ov.pz),
+                LLVector3(ov.nx, ov.ny, ov.nz),
+                LLVector4a(ov.tx, ov.ty, ov.tz, ov.tw),
+                LLVector2(ov.u, ov.v),
+                LLVector2(ov.s0, ov.s1),
+                LLColor4U(ov.r, ov.g, ov.b, ov.a)
+            });
         }
         for (U16 idx : sm.mIndices)
         {
@@ -627,43 +491,34 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
     c.mRetryAt = 0.0;
     c.mSig = rs.mSig;
 
+    const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+    if (!wm || !wm->tree_scatter_chunk || !wm->tree_transform_submesh || mProtos.empty())
+    {
+        return true;
+    }
+
     const F32 rx0 = (F32)c.mCx * CHUNK_M;
     const F32 ry0 = (F32)c.mCy * CHUNK_M;
-    const F32 rx1 = rx0 + CHUNK_M;
-    const F32 ry1 = ry0 + CHUNK_M;
     const F32 rsize = rgn->getWidth();
 
-    struct HeroTree { size_t mIdx; F32 mX; F32 mY; const WolfTerrainPaint::Stroke* mS; };
-    std::vector<HeroTree> heroes;
-    std::vector<StrokeBox> local;
-
-    for (size_t i = 0; i < rs.mStrokes.size(); ++i)
+    std::vector<WolfCoreWmTreeStroke> wstrokes;
+    wstrokes.reserve(rs.mStrokes.size());
+    for (const auto& s : rs.mStrokes)
     {
-        const WolfTerrainPaint::Stroke& s = rs.mStrokes[i];
         if (s.mPoints.size() < 2) continue;
-        if (s.mSlot == -4 && stroke_len(s) < 1.25f)
-        {
-            F32 mx = 0.f, my = 0.f;
-            stroke_mid(s, mx, my);
-            heroes.push_back({ i, mx, my, &s });
-        }
-        StrokeBox sb = make_stroke_box(i, s);
-        if (sb.mMaxX < rx0 - 10.f || sb.mMinX > rx1 + 10.f || sb.mMaxY < ry0 - 10.f || sb.mMinY > ry1 + 10.f) continue;
-        local.push_back(sb);
+        WolfCoreWmTreeStroke ws{};
+        ws.pts_xy = s.mPoints.data();
+        ws.pt_count = static_cast<uint32_t>(s.mPoints.size() / 2);
+        ws.width_m = WolfTerrainPaint::clampWidth(s.mWidth);
+        ws.opacity = WolfTerrainPaint::clampOpacity(s.mOpacity);
+        ws.height_m = WolfTerrainPaint::clampTreeHeight(s.mTreeHeight);
+        ws.slot = s.mSlot;
+        ws.preset = WolfTerrainPaint::clampTreePreset(s.mTreePreset);
+        ws.is_water = 0u;
+        ws.is_square = s.mSquare ? 1u : 0u;
+        wstrokes.push_back(ws);
     }
-    if (local.empty()) return true;
-
-    auto cleared_after = [&](F32 x, F32 y, size_t after_idx) -> bool
-    {
-        for (const StrokeBox& sb : local)
-        {
-            if (sb.mIdx <= after_idx || sb.mS->mSlot == -3 || sb.mS->mSlot == -4) continue;
-            if (x < sb.mMinX || x > sb.mMaxX || y < sb.mMinY || y > sb.mMaxY) continue;
-            const F32 d = stroke_dist(*sb.mS, x, y, sb.mS->mSlot == -2);
-            if (d <= sb.mHalf && (sb.mS->mSlot == -2 || sb.mS->mOpacity >= 0.45f)) return true;
-        }
-        return false;
-    };
+    if (wstrokes.empty()) return true;
 
     const LLSurface& land = rgn->getLand();
     const F32 water_h = rgn->getWaterHeight();
@@ -673,100 +528,61 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
                                                llclamp(ry0 + CHUNK_M * 0.5f, 0.f, rsize - 0.1f));
     c.mZBase = std::isfinite(mid_z) ? mid_z : 20.f;
 
-    bool incomplete = false;
-    std::vector<TreePlacement> placements;
-
-    auto add_tree = [&](F32 x, F32 y, S32 preset, F32 height_m, U32 seed)
+    struct SampleCtx
     {
-        if (x < rx0 || x >= rx1 || y < ry0 || y >= ry1 || x < 0.f || y < 0.f || x >= rsize || y >= rsize) return;
-        const LLSurfacePatch* patch = land.getPatchesPerEdge() > 0
-            ? land.resolvePatchRegion(LLVector3(x, y, 0.f)) : nullptr;
-        if (!patch || !patch->getHasReceivedData()) { incomplete = true; return; }
-        const F32 gz = land.resolveHeightRegion(x, y);
-        if (!std::isfinite(gz) || (gz < water_h - 0.08f && !WolfDryVolumes::instance().contains(rgn_orig_a + LLVector3(x, y, gz)))) return;
-        const LLVector3 sn = land.resolveNormalGlobal(
-            LLVector3d(rgn_orig_g.mdV[VX] + x, rgn_orig_g.mdV[VY] + y, gz));
-        if (sn.mV[VZ] < 0.42f) return;
+        const LLSurface* land;
+        LLVector3d rgn_orig_g;
+        LLVector3 rgn_orig_a;
+    } sctx { &land, rgn_orig_g, rgn_orig_a };
 
-        const S32 p_idx = WolfTerrainPaint::clampTreePreset(preset);
-        const U32 hA = mix32(seed);
-        const U32 hB = mix32(hA ^ 0x9e3779b9U);
-        const S32 proto_id = PRESET_PROTOS[p_idx][hA % 3U];
-        const F32 scale_jit = 0.84f + ((F32)(hB & 0xffffU) / 65535.f) * 0.34f;
-        const F32 h_final = llclamp(height_m * scale_jit, 1.8f, 30.f);
-        TreePlacement pl;
-        pl.mX = x - rx0;
-        pl.mY = y - ry0;
-        pl.mZ = gz - c.mZBase - h_final * 0.04f;
-        pl.mH = h_final;
-        pl.mYaw = ((F32)((hA >> 8) & 0xffffU) / 65535.f) * TAU;
-        pl.mPhase = (F32)((hB >> 16) & 0xffffU) / 65535.f;
-        pl.mShade = 0.90f + ((F32)(hB & 0xffU) / 255.f) * 0.18f;
-        pl.mProtoId = llclamp(proto_id, 0, (S32)mProtos.size() - 1);
-        placements.push_back(pl);
+    auto sample_cb = [](float x, float y, float* out_z, float out_n[3], uint8_t* out_dry, void* user) -> uint8_t
+    {
+        const auto* ctx = static_cast<const SampleCtx*>(user);
+        const LLSurfacePatch* patch = ctx->land->getPatchesPerEdge() > 0
+            ? ctx->land->resolvePatchRegion(LLVector3(x, y, 0.f)) : nullptr;
+        if (!patch || !patch->getHasReceivedData()) return 0u;
+        const F32 gz = ctx->land->resolveHeightRegion(x, y);
+        *out_z = gz;
+        if (std::isfinite(gz))
+        {
+            const LLVector3 sn = ctx->land->resolveNormalGlobal(
+                LLVector3d(ctx->rgn_orig_g.mdV[VX] + x, ctx->rgn_orig_g.mdV[VY] + y, gz));
+            out_n[0] = sn.mV[VX];
+            out_n[1] = sn.mV[VY];
+            out_n[2] = sn.mV[VZ];
+            *out_dry = WolfDryVolumes::instance().contains(ctx->rgn_orig_a + LLVector3(x, y, gz)) ? 1u : 0u;
+        }
+        else
+        {
+            out_n[0] = 0.f;
+            out_n[1] = 0.f;
+            out_n[2] = 0.f;
+            *out_dry = 0u;
+        }
+        return 1u;
     };
 
-    // 1. Click-planted hero trees
-    std::vector<HeroTree> kept_heroes;
-    for (const HeroTree& ht : heroes)
+    struct SinkCtx
     {
-        if (cleared_after(ht.mX, ht.mY, ht.mIdx)) continue;
-        kept_heroes.push_back(ht);
-        if (ht.mX >= rx0 && ht.mX < rx1 && ht.mY >= ry0 && ht.mY < ry1)
-        {
-            const U32 seed = (U32)(ht.mIdx + 1) * 2654435761U ^ (U32)(S32)(ht.mX * 13.f);
-            add_tree(ht.mX, ht.mY, ht.mS->mTreePreset, ht.mS->mTreeHeight, seed);
-        }
-    }
+        std::vector<WolfCoreWmTreePlacement> placements;
+        bool incomplete = false;
+    } sink_ctx;
 
-    // 2. Dragged woodland scatter (deterministic jittered grid)
-    constexpr F32 CELL = 4.5f;
-    const S32 gx0 = (S32)floorf(rx0 / CELL);
-    const S32 gx1 = (S32)ceilf(rx1 / CELL);
-    const S32 gy0 = (S32)floorf(ry0 / CELL);
-    const S32 gy1 = (S32)ceilf(ry1 / CELL);
-    for (S32 gy = gy0; gy < gy1; ++gy)
+    auto sink_cb = [](const WolfCoreWmTreePlacement* items, uint32_t count, uint8_t incomplete, void* user)
     {
-        for (S32 gx = gx0; gx < gx1; ++gx)
-        {
-            const U32 seed = mix32((U32)gx * 73856093U ^ (U32)gy * 19349663U ^ 0x51a3c9U);
-            const F32 r1 = (F32)(seed & 0xffffU) / 65535.f;
-            const F32 r2 = (F32)((seed >> 16) & 0xffffU) / 65535.f;
-            const F32 px = ((F32)gx + 0.18f + 0.64f * r1) * CELL;
-            const F32 py = ((F32)gy + 0.18f + 0.64f * r2) * CELL;
-            if (px < rx0 || px >= rx1 || py < ry0 || py >= ry1) continue;
+        auto* ctx = static_cast<SinkCtx*>(user);
+        if (incomplete) ctx->incomplete = true;
+        if (items && count > 0) ctx->placements.assign(items, items + count);
+    };
 
-            const StrokeBox* best = nullptr;
-            for (const StrokeBox& sb : local)
-            {
-                if (sb.mS->mSlot != -4) continue;
-                if (stroke_len(*sb.mS) < 1.25f) continue;
-                if (px < sb.mMinX || px > sb.mMaxX || py < sb.mMinY || py > sb.mMaxY) continue;
-                if (stroke_dist(*sb.mS, px, py, false) <= sb.mHalf) best = &sb;
-            }
-            if (!best || cleared_after(px, py, best->mIdx)) continue;
+    wm->tree_scatter_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
+                           wstrokes.data(), static_cast<uint32_t>(wstrokes.size()),
+                           &PRESET_PROTOS[0][0], WolfTerrainPaint::TREE_PRESETS,
+                           static_cast<uint32_t>(mProtos.size()),
+                           sample_cb, &sctx, sink_cb, &sink_ctx);
 
-            const F32 th = WolfTerrainPaint::clampTreeHeight(best->mS->mTreeHeight);
-            const F32 dens = WolfTerrainPaint::clampOpacity(best->mS->mOpacity);
-            const F32 spacing = llclamp((th * 0.42f) / sqrtf(dens), 3.2f, 15.0f);
-            const F32 prob = llmin(1.0f, (CELL * CELL) / (spacing * spacing));
-            const F32 roll = (F32)(mix32(seed ^ 0x27d4eb2dU) & 0xffffU) / 65535.f;
-            if (roll > prob) continue;
-
-            bool near_hero = false;
-            for (const HeroTree& ht : kept_heroes)
-            {
-                const F32 dx = px - ht.mX, dy = py - ht.mY;
-                const F32 hero_r = llmin(2.2f, spacing * 0.30f);
-                if (dx * dx + dy * dy < hero_r * hero_r) { near_hero = true; break; }
-            }
-            if (near_hero) continue;
-            add_tree(px, py, best->mS->mTreePreset, th, seed ^ 0x85ebca6bU);
-        }
-    }
-
-    if (incomplete) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
-    if (placements.empty()) return true;
+    if (sink_ctx.incomplete) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
+    if (sink_ctx.placements.empty()) return true;
 
     F32 zmin = 1e9f, zmax = -1e9f;
     for (S32 lod = 0; lod < 2; ++lod)
@@ -774,11 +590,12 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         std::vector<BatchData> wood_data[BARK_COUNT];
         std::vector<BatchData> leaf_data;
         S32 total_verts = 0;
-        for (const TreePlacement& pl : placements)
+        for (const WolfCoreWmTreePlacement& pl : sink_ctx.placements)
         {
-            const TreeProto& pr = mProtos[pl.mProtoId];
-            append_submesh(wood_data[pr.mBarkId], pr.mLod[lod].mWood, pl, false, total_verts, zmin, zmax);
-            append_submesh(leaf_data, pr.mLod[lod].mLeaf, pl, true, total_verts, zmin, zmax);
+            const S32 pid = llclamp(pl.proto_id, 0, (S32)mProtos.size() - 1);
+            const TreeProto& pr = mProtos[pid];
+            append_submesh(wm, wood_data[pr.mBarkId], pr.mLod[lod].mWood, pl, false, total_verts, zmin, zmax);
+            append_submesh(wm, leaf_data, pr.mLod[lod].mLeaf, pl, true, total_verts, zmin, zmax);
         }
         for (S32 b = 0; b < BARK_COUNT; ++b)
         {

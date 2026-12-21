@@ -1,6 +1,6 @@
 /**
  * @file wolfterraincapmath.h
- * @brief WolfViewer: how the terrain writer's points become WolfTerraform capability requests (pure, tested off-line).
+ * @brief WolfViewer: thin LGPL-2.1 adapter bridging terrain capability batching to optional WolfCore.
  *
  * $LicenseInfo:firstyear=2026&license=viewerlgpl$
  * WolfViewer — Wolf Territories Grid
@@ -16,102 +16,70 @@
 #ifndef WOLF_TERRAIN_CAP_MATH_H
 #define WOLF_TERRAIN_CAP_MATH_H
 
-#include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <limits>
-#include <map>
-#include <utility>
 #include <vector>
 
 #include "wolfterraformmath.h"
 
-/**
- * [WOLF TERRAFORM 2026-10-23] DESIGN.md 3.4 / 3.7 Phase 3. The region's WolfTerraform capability (WolfSim
- * OptionalModules/World/WolfTerraform/WolfTerraformModule.cs) takes a rectangle of heights per request:
- *   {op:"apply", x, y, w, h, heights: binary float32 little-endian, w*h row by row from y (NaN = leave alone), group, label}
- * and answers `cells`, one byte per cell (0 set, 1 left alone, 2 refused: no right to terraform there, 3 set but held at the
- * estate's limit). The region refuses a rectangle over 256 x 256 m or one touching more than 4 terrain tiles
- * (TerrainModule.WolfTerraform.cs WolfMaxApplySide, WolfMaxTilesPerRequest; tiles are 256 m, TerrainHeightmap.TileEdge).
- * Batches here are cut on that 256 m grid, so each request is one tile and never more.
- */
 namespace WolfTerrainCapMath
 {
-    // Source: TerrainModule.WolfTerraform.cs WolfMaxApplySide = 256; TerrainHeightmap.cs TileEdge = Constants.RegionSize = 256.
     constexpr int BLOCK = 256;
-    // Source: TerrainModule.WolfTerraform.cs WolfCellWritten / WolfCellLeft / WolfCellRights / WolfCellLimit.
     constexpr uint8_t CELL_SET = 0, CELL_LEFT = 1, CELL_RIGHTS = 2, CELL_LIMIT = 3;
 
-    /** One request: the tight rectangle round the points of one 256 m block. */
     struct Batch
     {
         int x0 = 0, y0 = 0, w = 0, h = 0;
-        std::vector<float> heights;               // w * h, row by row from y0; NaN where no point
-        std::vector<WolfTerraformMath::Point> pts; // the points in it, in the order given
-        float& at(int x, int y) { return heights[(size_t)(y - y0) * (size_t)w + (size_t)(x - x0)]; }
+        std::vector<float> heights;
+        std::vector<WolfTerraformMath::Point> pts;
+        float& at(int x, int y) { return heights[static_cast<size_t>(y - y0) * static_cast<size_t>(w) + static_cast<size_t>(x - x0)]; }
     };
 
-    /** Points to batches, one per 256 m block the points touch, row of blocks by row (a later point for the same cell wins). */
     inline std::vector<Batch> makeBatches(const std::vector<WolfTerraformMath::Point>& pts)
     {
-        std::map<std::pair<int, int>, std::vector<WolfTerraformMath::Point>> blocks;   // key (by, bx): south to north
-        for (const WolfTerraformMath::Point& p : pts)
-        {
-            if (p.x < 0 || p.y < 0 || !std::isfinite(p.z)) continue;   // never in a region; the region would refuse it
-            blocks[{ p.y / BLOCK, p.x / BLOCK }].push_back(p);
-        }
         std::vector<Batch> out;
-        for (auto& kv : blocks)
-        {
+        const auto* tf = WolfTerraformMath::api();
+        if (!tf || !tf->cap_make_batches || pts.empty()) return out;
+        std::vector<WolfCoreTfPoint> cp(pts.size());
+        for (size_t i = 0; i < pts.size(); ++i) cp[i] = { pts[i].x, pts[i].y, pts[i].z };
+        auto sink = +[](int32_t x0, int32_t y0, int32_t w, int32_t h, const float* heights,
+                        const WolfCoreTfPoint* bpts, uint32_t pc, void* user) {
+            auto* vec = static_cast<std::vector<Batch>*>(user);
             Batch b;
-            int x1 = std::numeric_limits<int>::min(), y1 = x1;
-            b.x0 = std::numeric_limits<int>::max(); b.y0 = b.x0;
-            for (const WolfTerraformMath::Point& p : kv.second)
-            {
-                b.x0 = std::min(b.x0, p.x); b.y0 = std::min(b.y0, p.y);
-                x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
-            }
-            b.w = x1 - b.x0 + 1;
-            b.h = y1 - b.y0 + 1;
-            b.heights.assign((size_t)b.w * (size_t)b.h, std::numeric_limits<float>::quiet_NaN());
-            for (const WolfTerraformMath::Point& p : kv.second) b.at(p.x, p.y) = p.z;
-            b.pts = std::move(kv.second);
-            out.push_back(std::move(b));
-        }
+            b.x0 = x0; b.y0 = y0; b.w = w; b.h = h;
+            if (heights && w > 0 && h > 0) b.heights.assign(heights, heights + static_cast<size_t>(w) * static_cast<size_t>(h));
+            b.pts.resize(pc);
+            for (uint32_t i = 0; i < pc; ++i) b.pts[i] = { bpts[i].x, bpts[i].y, bpts[i].z };
+            vec->push_back(std::move(b));
+        };
+        tf->cap_make_batches(cp.data(), static_cast<uint32_t>(cp.size()), sink, &out);
         return out;
     }
 
-    /** The heights as the region reads them: float32 little-endian (WolfTerraformModule.Apply, BinaryPrimitives.ReadSingleLittleEndian). */
     inline std::vector<uint8_t> encode(const std::vector<float>& heights)
     {
-        std::vector<uint8_t> out(heights.size() * 4);
-        for (size_t i = 0; i < heights.size(); ++i)
-        {
-            uint32_t u;
-            std::memcpy(&u, &heights[i], 4);
-            out[i * 4 + 0] = (uint8_t)(u & 0xff);
-            out[i * 4 + 1] = (uint8_t)((u >> 8) & 0xff);
-            out[i * 4 + 2] = (uint8_t)((u >> 16) & 0xff);
-            out[i * 4 + 3] = (uint8_t)((u >> 24) & 0xff);
-        }
+        std::vector<uint8_t> out(heights.size() * 4u, 0u);
+        const auto* tf = WolfTerraformMath::api();
+        if (!tf || !tf->cap_encode_f32_le || heights.empty()) return out;
+        tf->cap_encode_f32_le(heights.data(), static_cast<uint32_t>(heights.size()), out.data());
         return out;
     }
 
-    /** The batch's points the region did not set to their height (refused, or held at a limit), from its `cells` answer, with
-     *  each one's cell code in `codes`. No `cells` means the region set them all (it sends them only when something was
-     *  refused or held); an answer of another size counts every point as refused. */
     inline std::vector<WolfTerraformMath::Point> notSet(const Batch& b, const std::vector<uint8_t>& cells, std::vector<uint8_t>& codes)
     {
         std::vector<WolfTerraformMath::Point> out;
         codes.clear();
-        if (cells.empty()) return out;
-        const bool whole = cells.size() == (size_t)b.w * (size_t)b.h;
-        for (const WolfTerraformMath::Point& p : b.pts)
-        {
-            const uint8_t c = whole ? cells[(size_t)(p.y - b.y0) * (size_t)b.w + (size_t)(p.x - b.x0)] : CELL_RIGHTS;
-            if (c == CELL_RIGHTS || c == CELL_LIMIT) { out.push_back(p); codes.push_back(c); }
-        }
+        const auto* tf = WolfTerraformMath::api();
+        if (!tf || !tf->cap_not_set || b.pts.empty() || cells.empty()) return out;
+        std::vector<WolfCoreTfPoint> cp(b.pts.size());
+        for (size_t i = 0; i < b.pts.size(); ++i) cp[i] = { b.pts[i].x, b.pts[i].y, b.pts[i].z };
+        std::vector<WolfCoreTfPoint> ro(b.pts.size());
+        std::vector<uint8_t> rc(b.pts.size());
+        const uint32_t n = tf->cap_not_set(b.w, b.h, b.x0, b.y0, cp.data(), static_cast<uint32_t>(cp.size()),
+                                           cells.data(), static_cast<uint32_t>(cells.size()),
+                                           ro.data(), rc.data(), static_cast<uint32_t>(ro.size()));
+        out.resize(n);
+        codes.assign(rc.data(), rc.data() + n);
+        for (uint32_t i = 0; i < n; ++i) out[i] = { ro[i].x, ro[i].y, ro[i].z };
         return out;
     }
 }

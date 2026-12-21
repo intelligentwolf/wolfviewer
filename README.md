@@ -54,15 +54,18 @@ WolfViewer includes a built-in cryptographically signed updater so new releases 
 - **[Wolf Territories Discord](https://discord.gg/S3wj882aQH)** — Live help and community chat
 - **[Release Notes](https://github.com/intelligentwolf/wolfviewer/releases)** & **[Issue Tracker](https://github.com/intelligentwolf/wolfviewer/issues)** — Version history, bug reports, and feature requests
 
-## Copyright & Licence
+## Copyright, Proprietary WolfCore & DMCA Enforcement
 
 Only the upstream Second Life / Firestorm derived host viewer code in this repository (and thin LGPL-2.1 host integration bridges under `indra/`) is open-source software released under the **[GNU Lesser General Public License, version 2.1](LICENSE)**. The C ABI interface header `indra/llrender/vk/wolfcore_api.h` is dual-licensed under MIT or LGPL-2.1 so open-source builds compile cleanly without proprietary binaries.
 
 The following components are **proprietary, closed-source works owned exclusively by [IntelligentWolf Ltd](https://wolf.uk.com) — Copyright © 2026 IntelligentWolf Ltd, All Rights Reserved**, and are **not** licensed under LGPL-2.1:
 
-- **`WolfCore`** (`libwolfcore.so`, `wolfcore.dll`, `libwolfcore.dylib`) — native Vulkan RHI, protected shader vault, 12 arcade & parlour game engines, ocean/surf physics solvers, and the Planetary 3D Relief, Bathymetry, Weather Front & Orbital Space Map Engine.
+- **`WolfCore`** (`libwolfcore.so`, `wolfcore.dll`, `libwolfcore.dylib`) — native Vulkan RHI, protected shader vault, 12 arcade & parlour game engines, ocean/surf physics solvers, Planetary 3D Relief, Bathymetry, Weather Front & Orbital Space Map Engine, Smart Terraforming & Terrain Cap Batching Engine, Roads, Bridges, Mountain Tunnels & Elevated Space Roads Generator Engine, House & Building Floor Plan Studio v2 Architectural Engine & Starter Templates, Railway Track & Cable Car / Ski Lift Transit Route Solvers, and Procedural World Mesh, Ribbon Stream & Pond Water, 3D Woodland/Tree, Wildflower/Grass & Modular Orbital Starbase / Space Engines.
 - **`WolfStorm`** web client and backend modules.
 - **Wolf Territories Grid** online APIs, live planetary map telemetry feeds, and databases hosted on `wolf-grid.com`, `wolfterritories.org`, and `wolfstorm.app`.
 - **IntelligentWolf, WolfViewer, WolfStorm, and Wolf Territories** trademarks, logos, and standalone original artwork (`doc/wolfviewer_icon.png`, `skins/default/textures/wolfmap/*`, installer/splash art).
 
-Unauthorised extraction, redistribution, rebranding, porting, translation (human or automated), or bundling of proprietary IntelligentWolf components, artwork, or live telemetry feeds into competing third-party software is strictly prohibited. See **[COPYRIGHT.md](COPYRIGHT.md)** and **[NOTICE.md](NOTICE.md)** for full terms.
+> [!CAUTION]
+> **DMCA Takedown & Copyright Enforcement Warning:** IntelligentWolf Ltd actively monitors third-party viewers, forks, and repositories. Any unauthorised copying, extraction, redistribution, bundling, linking, porting, translation (manual or automated/AI-assisted), decompilation, or use of **anything** in `WolfCore` without prior written permission from IntelligentWolf Ltd **will immediately result in formal DMCA takedown notices (17 U.S.C. § 512)**, **UK Copyright, Designs and Patents Act 1988** enforcement notices, repository and hosting takedowns, and civil legal action.
+
+See **[COPYRIGHT.md](COPYRIGHT.md)** and **[NOTICE.md](NOTICE.md)** for full terms.

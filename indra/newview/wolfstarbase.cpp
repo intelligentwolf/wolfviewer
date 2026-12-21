@@ -16,6 +16,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "wolfstarbase.h"
+#include "vk/wolfcoreloader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,35 +106,6 @@ namespace
     }
     std::string cellStr(const S32 c[3]) { return llformat("%d,%d,%d", c[0], c[1], c[2]); }
     bool sameCell(const S32 a[3], const S32 b[3]) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]; }
-
-    // Source: wolf-space BaseRules.cs CellTurn: Axes (+X -X +Y -Y +Z -Z), UpOrder (+Z -Z +Y -Y +X -X); for each front f the ups
-    // at right angles to it are taken in UpOrder, spin 0..3, and the module's own Y goes to up x front (Build()).
-    struct Turn { S32 x[3], y[3], z[3]; };
-    const Turn* turns()
-    {
-        static Turn t[24];
-        static bool made = false;
-        if (made) return t;
-        const S32 axes[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
-        const S32 ups[6][3] = { { 0, 0, 1 }, { 0, 0, -1 }, { 0, 1, 0 }, { 0, -1, 0 }, { 1, 0, 0 }, { -1, 0, 0 } };
-        for (S32 f = 0; f < 6; ++f)
-        {
-            const S32* fx = axes[f];
-            S32 spin = 0;
-            for (const auto& up : ups)
-            {
-                if (up[0] * fx[0] + up[1] * fx[1] + up[2] * fx[2] != 0) continue;
-                Turn& r = t[4 * f + spin++];
-                for (S32 i = 0; i < 3; ++i) { r.x[i] = fx[i]; r.z[i] = up[i]; }
-                // y = up x front (CellTurn.Build: new(up.Y*fx.Z - up.Z*fx.Y, up.Z*fx.X - up.X*fx.Z, up.X*fx.Y - up.Y*fx.X))
-                r.y[0] = up[1] * fx[2] - up[2] * fx[1];
-                r.y[1] = up[2] * fx[0] - up[0] * fx[2];
-                r.y[2] = up[0] * fx[1] - up[1] * fx[0];
-            }
-        }
-        made = true;
-        return t;
-    }
 }
 
 WolfStarbase::WolfStarbase() {}
@@ -143,30 +115,40 @@ WolfStarbase::~WolfStarbase() {}
 
 void WolfStarbase::turn(S32 rot, const S32 in[3], S32 out[3])
 {
-    // Source: BaseRules.cs CellTurn.Apply: x * v.X + y * v.Y + z * v.Z
-    const Turn& t = turns()[llclamp(rot, 0, 23)];
-    for (S32 i = 0; i < 3; ++i) out[i] = t.x[i] * in[0] + t.y[i] * in[1] + t.z[i] * in[2];
+    const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+    if (wm && wm->starbase_turn)
+    {
+        wm->starbase_turn(rot, in, out);
+        return;
+    }
+    out[0] = in[0]; out[1] = in[1]; out[2] = in[2];
 }
 
 void WolfStarbase::front(S32 rot, S32 out[3])
 {
-    const Turn& t = turns()[llclamp(rot, 0, 23)];
-    for (S32 i = 0; i < 3; ++i) out[i] = t.x[i];
+    const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+    if (wm && wm->starbase_front)
+    {
+        wm->starbase_front(rot, out);
+        return;
+    }
+    out[0] = 1; out[1] = 0; out[2] = 0;
 }
 
 std::vector<std::vector<S32>> WolfStarbase::footprint(const S32 size[3], const S32 at[3], S32 rot)
 {
-    // Source: BasePlacement.cs Footprint: for i < SX, j < SY, l < SZ: at + CellTurn.Apply(rot, (i, j, l))
     std::vector<std::vector<S32>> cells;
-    for (S32 i = 0; i < llclamp(size[0], 0, 3); ++i)
-        for (S32 j = 0; j < llclamp(size[1], 0, 3); ++j)
-            for (S32 l = 0; l < llclamp(size[2], 0, 3); ++l)
-            {
-                const S32 v[3] = { i, j, l };
-                S32 o[3];
-                turn(rot, v, o);
-                cells.push_back({ at[0] + o[0], at[1] + o[1], at[2] + o[2] });
-            }
+    const WolfCoreWorldMeshApi* wm = WolfCoreLoader::worldMeshApi();
+    if (!wm || !wm->starbase_footprint) return cells;
+    const uint32_t needed = wm->starbase_footprint(size, at, rot, nullptr, 0u);
+    if (needed == 0u) return cells;
+    std::vector<int32_t> xyz(static_cast<size_t>(needed) * 3u);
+    const uint32_t got = wm->starbase_footprint(size, at, rot, xyz.data(), needed);
+    cells.reserve(got);
+    for (uint32_t i = 0u; i < got; ++i)
+    {
+        cells.push_back({ xyz[i * 3u + 0u], xyz[i * 3u + 1u], xyz[i * 3u + 2u] });
+    }
     return cells;
 }
 

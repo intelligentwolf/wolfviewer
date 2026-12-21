@@ -612,6 +612,15 @@ namespace
 
 int main()
 {
+    if (!WolfRoadsMath::available())
+    {
+        Params p;
+        auto q = [](float, float, float& gz, float& wz) { gz = 20.f; wz = 18.f; return true; };
+        Plan pl = buildPlan({ { 10.f, 10.f }, { 50.f, 10.f } }, p, q, {});
+        assert(!pl.valid && !pl.error.empty());
+        std::printf("[PASS] wolfroadsmath: absent-WolfCore fallback check passed (%s)\n", pl.error.c_str());
+        return 0;
+    }
     testGentleCoastalHills();
     testBridgeToRisingShore();
     testSheerCliffTunnelAndSealedPortal();

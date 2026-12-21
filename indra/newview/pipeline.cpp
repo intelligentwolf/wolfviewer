@@ -160,6 +160,7 @@
 #include "wolfkraken.h"      // [KRAKEN 2026-11-17/] ticket 823
 #include "wolfundersea.h"
 #include "wolfterraingrass.h"   // [UNDERSEA 2026-11-09/] ticket 652
+#include "wolfterraintrees.h"   // [PAINTED TREES 2026-12-21]
 #include "wolfswimbubbles.h" // [SWIM BUBBLES 2026-11-02/] ticket 346
 #include "wolfleaves.h"      // [FALLING LEAVES 2026-11-10/] ticket 718
 #include "wolffarterrain.h"   // <WolfViewer 2026-10-08/> elevation tiles beyond the terrain received
@@ -4687,7 +4688,8 @@ void LLPipeline::renderGeomDeferred(LLCamera& camera, bool do_occlusion)
             WolfSeaLife::instance().renderDeferred(); // [SEA LIFE 2026-11-03/] ticket 499: dolphins, whales and their spray
             WolfKraken::instance().renderDeferred();  // [KRAKEN 2026-11-17/] ticket 823: the Kraken, its foam and spray
             WolfUnderSea::instance().renderDeferred(); // [UNDERSEA 2026-11-09/] ticket 652: sea plants, fish and sharks
-            WolfTerrainGrass::instance().renderDeferred(); // [MESH GRASS 2026-12-10] 3D painted mesh grass
+            WolfTerrainGrass::instance().renderDeferred(); // [MESH GRASS 2026-12-10] 3D painted mesh grass & flowers
+            WolfTerrainTrees::instance().renderDeferred(); // [PAINTED TREES 2026-12-21] 3D painted CC0 trees
             WolfSwimBubbles::instance().renderDeferred();   // [SWIM BUBBLES 2026-11-02/] ticket 346: bubbles under the water
             WolfLeaves::instance().renderDeferred();   // [FALLING LEAVES 2026-11-10/] ticket 718: leaves from wolftree trees
             WolfStarfold::instance().renderDeferred();   // [STARFOLD 2026-11-24/] the belt's rocks, lit as the scene (wolfstarfold.h)
@@ -11866,6 +11868,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                     // texture coordinate and an alpha cut (deferred/treeShadowV.glsl, treeShadowF.glsl)
                     WolfFarProxy::instance().renderShadowAlphaCut(shadow_cam);
                     if (!gCubeSnapshot) WolfTerrainGrass::instance().renderShadow(shadow_cam);
+                    if (!gCubeSnapshot) WolfTerrainTrees::instance().renderShadow(shadow_cam);
                     LLGLSLShader::sCurBoundShaderPtr->setMinimumAlpha(ALPHA_BLEND_CUTOFF);
                 }
 

@@ -1404,4 +1404,37 @@ with the same filename but different name
 <texture name="WolfGame_Raven" file_name="wolfgame/wolfgame_raven.jpg" preload="false" />
 <texture name="WolfGame_Background" file_name="wolfgame/wolfgame_background.jpg" preload="false" />
 <texture name="WolfGame_Figure" file_name="wolfgame/wolfgame_figure.png" preload="false" />
+<!-- [PAINT FLOATER REDESIGN 2026-12-21] 32 illustrated icons & real 3D/CC0 preset thumbnails (scripts/build_wolfpaint_ui_assets.py) -->
+<texture name="WolfPaint_ToolTextures" file_name="wolfpaint/tool_textures.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ToolGrass" file_name="wolfpaint/tool_grass.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ToolFlowers" file_name="wolfpaint/tool_flowers.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ToolTrees" file_name="wolfpaint/tool_trees.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ToolWater" file_name="wolfpaint/tool_water.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ToolErase" file_name="wolfpaint/tool_erase.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ShapeRound" file_name="wolfpaint/shape_round.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ShapeSquare" file_name="wolfpaint/shape_square.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_TileGrid" file_name="wolfpaint/tile_grid.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_TilePath" file_name="wolfpaint/tile_path.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_BrushHero" file_name="wolfpaint/brush_hero.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Grass0" file_name="wolfpaint/grass_0.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Grass1" file_name="wolfpaint/grass_1.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Grass2" file_name="wolfpaint/grass_2.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Grass3" file_name="wolfpaint/grass_3.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Grass4" file_name="wolfpaint/grass_4.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower5" file_name="wolfpaint/flower_5.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower6" file_name="wolfpaint/flower_6.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower7" file_name="wolfpaint/flower_7.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower8" file_name="wolfpaint/flower_8.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower9" file_name="wolfpaint/flower_9.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower10" file_name="wolfpaint/flower_10.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower11" file_name="wolfpaint/flower_11.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Flower12" file_name="wolfpaint/flower_12.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree0" file_name="wolfpaint/tree_0.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree1" file_name="wolfpaint/tree_1.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree2" file_name="wolfpaint/tree_2.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree3" file_name="wolfpaint/tree_3.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree4" file_name="wolfpaint/tree_4.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree5" file_name="wolfpaint/tree_5.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree6" file_name="wolfpaint/tree_6.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_Tree7" file_name="wolfpaint/tree_7.png" preload="false" use_mips="true" />
 </textures>

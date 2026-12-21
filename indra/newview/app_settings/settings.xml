@@ -13740,6 +13740,39 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <string></string>
     </map>
+    <key>WolfTerrainPaintTreePreset</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: 3D painted tree/woodland preset index (0..7).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>S32</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>WolfTerrainPaintTreeHeight</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: average painted 3D tree height in metres (2.0..28.0).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>11.5</real>
+    </map>
+    <key>WolfTerrainPaintTreeDensity</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: painted 3D woodland density when dragging (0.05..1.0).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.65</real>
+    </map>
     <key>WolfMoveControlsButtons</key>
     <map>
       <key>Comment</key>

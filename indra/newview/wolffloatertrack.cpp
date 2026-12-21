@@ -4022,7 +4022,9 @@ std::string WolfFloaterTrack::finishTunnels(const LLSD& layout, const Item& item
             progress(llformat("Opening tunnel %d: part %d of %d...", n, ++k, (S32)vols.size()));
             LLSD answer;
             std::string err;
-            if (!WolfTunnels::capChange(LLSD().with("op", "add").with("tunnel", LLSD().with("c", v["c"]).with("s", v["s"]).with("yaw", v["yaw"])), answer, err))
+            LLSD add_tunnel = LLSD().with("c", v["c"]).with("s", v["s"]).with("yaw", v["yaw"]);
+            if (bore.notNull()) add_tunnel["obj"] = bore.asString();
+            if (!WolfTunnels::capChange(LLSD().with("op", "add").with("tunnel", add_tunnel), answer, err))
             {
                 drop();
                 return llformat("Tunnel %d could not be opened: ", n) + err + ".";

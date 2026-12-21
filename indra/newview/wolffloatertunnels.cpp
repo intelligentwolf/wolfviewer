@@ -167,6 +167,8 @@ namespace
     LLUUID s_touchesRegion;
     boost::signals2::connection s_capsConn;
     LLUUID s_fetching;
+    LLUUID s_reconciledRegion;
+    void maybeReconcileBindings(const LLSD& answer, const LLUUID& region, const std::string& cap);
 
     /** Is p (region metres) inside b? */
     bool inBox(const WolfTunnels::Box& b, const LLVector3& p, F32 grow = 0.f)
@@ -224,6 +226,7 @@ namespace
         }
         WolfTunnels::setFromAnswer(result, region);
         LL_INFOS("WolfTunnels") << rgn->getName() << ": " << s_boxes.size() << " tunnel box(es)" << LL_ENDL;
+        maybeReconcileBindings(result, region, url);
     }
 
     void fetchFor(LLViewerRegion* rgn)
@@ -250,6 +253,7 @@ namespace
             s_boxes.clear();
             s_touches.clear();
             s_boxesRegion.setNull();
+            s_reconciledRegion.setNull();
             s_selected = 0;
         }
         if (!rgn) return;
@@ -280,6 +284,7 @@ void WolfTunnels::setFromAnswer(const LLSD& answer, const LLUUID& region)
         b.mId = t["id"].asInteger();
         for (S32 i = 0; i < 3; ++i) { b.mCentre.mV[i] = (F32)t["c"][i].asReal(); b.mSize.mV[i] = (F32)t["s"][i].asReal(); }
         b.mYawDeg = (F32)t["yaw"].asReal();
+        if (t.has("obj")) b.mObjectId = t["obj"].asUUID();
         if (finite3(b.mCentre) && finite3(b.mSize) && std::isfinite(b.mYawDeg)) s_boxes.push_back(b);
     }
     s_touches.clear();
@@ -1222,18 +1227,44 @@ namespace
                 s_jobStatus = "Backfilling the old tunnel: taking its rock away...";
                 derez(obj);
             }
-            S32 n = 0;
-            for (const LLSD& id : llsd::inArray(rec.mBuilt["volumes"]))
+            const LLSD& vols = rec.mBuilt["volumes"];
+            if (vols.isArray() && vols.size() > 0)
             {
                 if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) { error = "you left the region while its walkable boxes were being removed."; return false; }
-                s_jobStatus = llformat("Backfilling the old tunnel: closing its holes, removing the walkable boxes (%d of %d)...", ++n, (S32)rec.mBuilt["volumes"].size());
-                s_jobProgress = (F32)n / (F32)llmax(1, (S32)rec.mBuilt["volumes"].size());
-                LLSD answer;
-                std::string err;
-                const bool ok = capPostRetry(cap, LLSD().with("op", "remove").with("id", id.asInteger()), answer, err);
-                // "that tunnel is not here any more" (WolfTunnelsModule.cs Apply remove): already gone, which is what we want.
-                if (!ok && err.find("not here any more") == std::string::npos) { error = "a walkable box could not be removed: " + err; return false; }
-                if (answer.has("tunnels")) WolfTunnels::setFromAnswer(answer, region);
+                LLSD ids_arr = LLSD::emptyArray();
+                for (const LLSD& id : llsd::inArray(vols)) ids_arr.append(id.asInteger());
+                LLSD batch_ans;
+                std::string batch_err;
+                s_jobStatus = llformat("Backfilling the old tunnel: closing its holes (%d walkable boxes)...", (S32)ids_arr.size());
+                s_jobProgress = 0.5f;
+                const bool batch_ok = capPostRetry(cap, LLSD().with("op", "remove_many").with("ids", ids_arr), batch_ans, batch_err);
+                if (batch_ok)
+                {
+                    if (batch_ans.has("tunnels")) WolfTunnels::setFromAnswer(batch_ans, region);
+                    s_jobProgress = 1.f;
+                }
+                else if (batch_err.find("unknown request") != std::string::npos)
+                {
+                    // Un-restarted region: fall back to per-box remove
+                    S32 n = 0;
+                    for (const LLSD& id : llsd::inArray(vols))
+                    {
+                        if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) { error = "you left the region while its walkable boxes were being removed."; return false; }
+                        s_jobStatus = llformat("Backfilling the old tunnel: closing its holes, removing the walkable boxes (%d of %d)...", ++n, (S32)vols.size());
+                        s_jobProgress = (F32)n / (F32)llmax(1, (S32)vols.size());
+                        LLSD answer;
+                        std::string err;
+                        const bool ok = capPostRetry(cap, LLSD().with("op", "remove").with("id", id.asInteger()), answer, err);
+                        // "that tunnel is not here any more" (WolfTunnelsModule.cs Apply remove): already gone, which is what we want.
+                        if (!ok && err.find("not here any more") == std::string::npos) { error = "a walkable box could not be removed: " + err; return false; }
+                        if (answer.has("tunnels")) WolfTunnels::setFromAnswer(answer, region);
+                    }
+                }
+                else
+                {
+                    error = "the walkable boxes could not be removed: " + batch_err;
+                    return false;
+                }
             }
         }
         // [WOLF CAVE LIGHTS 2026-10-23] Paul: deleting the cave or tunnel also deletes its lights (a rebuilt tunnel's lamps would
@@ -1386,7 +1417,9 @@ namespace
             s_jobStatus = llformat("Step 4 of 5: making it walkable (part %d of %d)...", ++n, want);
             s_jobProgress = 0.65f + 0.3f * (F32)n / (F32)llmax(1, want);
             LLSD answer;
-            if (!capPostRetry(cap, LLSD().with("op", "add").with("tunnel", LLSD().with("c", v["c"]).with("s", v["s"]).with("yaw", v["yaw"])), answer, err))
+            LLSD add_tunnel = LLSD().with("c", v["c"]).with("s", v["s"]).with("yaw", v["yaw"]);
+            if (object.notNull()) add_tunnel["obj"] = object.asString();
+            if (!capPostRetry(cap, LLSD().with("op", "add").with("tunnel", add_tunnel), answer, err))
             {
                 record("after a walkable part was refused");
                 stop(unfinished((S32)built["volumes"].size(), "the region said: " + err));
@@ -1535,22 +1568,192 @@ namespace
 
     void leftoversCoro(std::vector<S32> ids, std::string cap, LLUUID region)
     {
-        S32 n = 0;
-        for (S32 id : ids)
+        if (ids.empty()) { s_jobOk = true; s_jobBusy = false; ++s_jobSerial; return; }
+        if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region)
         {
-            if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) { jobFail("Stopped: you left the region."); break; }
-            s_jobStatus = llformat("Removing leftover walkable parts (%d of %d)...", ++n, (S32)ids.size());
-            s_jobProgress = (F32)n / (F32)llmax((size_t)1, ids.size());
-            LLSD answer;
-            std::string err;
-            const bool ok = capPostRetry(cap, LLSD().with("op", "remove").with("id", id), answer, err);
-            // "that tunnel is not here any more" (WolfTunnelsModule.cs Apply remove): already gone, which is what we want.
-            if (!ok && err.find("not here any more") == std::string::npos) { jobFail("A walkable part could not be removed: " + err); break; }
-            if (answer.has("tunnels")) WolfTunnels::setFromAnswer(answer, region);
+            jobFail("Stopped: you left the region.");
+            s_jobBusy = false;
+            ++s_jobSerial;
+            return;
+        }
+        LLSD ids_arr = LLSD::emptyArray();
+        for (S32 id : ids) ids_arr.append(id);
+        LLSD batch_ans;
+        std::string batch_err;
+        S32 n = 0;
+        if (capPostRetry(cap, LLSD().with("op", "remove_many").with("ids", ids_arr), batch_ans, batch_err))
+        {
+            if (batch_ans.has("tunnels")) WolfTunnels::setFromAnswer(batch_ans, region);
+            n = (S32)ids.size();
+        }
+        else if (batch_err.find("unknown request") != std::string::npos)
+        {
+            for (S32 id : ids)
+            {
+                if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) { jobFail("Stopped: you left the region."); break; }
+                s_jobStatus = llformat("Removing leftover walkable parts (%d of %d)...", ++n, (S32)ids.size());
+                s_jobProgress = (F32)n / (F32)llmax((size_t)1, ids.size());
+                LLSD answer;
+                std::string err;
+                const bool ok = capPostRetry(cap, LLSD().with("op", "remove").with("id", id), answer, err);
+                // "that tunnel is not here any more" (WolfTunnelsModule.cs Apply remove): already gone, which is what we want.
+                if (!ok && err.find("not here any more") == std::string::npos) { jobFail("A walkable part could not be removed: " + err); break; }
+                if (answer.has("tunnels")) WolfTunnels::setFromAnswer(answer, region);
+            }
+        }
+        else
+        {
+            jobFail("The leftover walkable parts could not be removed: " + batch_err);
         }
         if (s_jobErrors.empty()) { s_jobStatus = llformat("%d leftover walkable part(s) removed - the ground is whole again there.", n); s_jobOk = true; }
         s_jobBusy = false;
         ++s_jobSerial;
+    }
+
+    /** [T1429 2026-12-21] Delete php/tunnels.php records whose built volumes are all absent from `s_boxes`. */
+    void pruneRecordsWithoutBoxes(const LLSD& region_data, const std::string& region_uuid)
+    {
+        std::set<S32> live_ids;
+        for (const WolfTunnels::Box& b : s_boxes) live_ids.insert(b.mId);
+        bool deleted_any = false;
+        for (const LLSD& t : llsd::inArray(region_data["tunnels"]))
+        {
+            if (!t["built"].isMap() || !t["built"]["volumes"].isArray() || t["built"]["volumes"].size() == 0) continue;
+            bool any_live = false;
+            for (const LLSD& vid : llsd::inArray(t["built"]["volumes"]))
+            {
+                if (live_ids.count(vid.asInteger())) { any_live = true; break; }
+            }
+            if (any_live) continue;
+            const std::string tid = t["id"].asString();
+            if (tid.empty()) continue;
+            std::string err;
+            if (putRecord(LLSD().with("region", region_uuid).with("op", "delete").with("id", tid), err))
+            {
+                LL_INFOS("WolfTunnels") << "pruned stale tunnel record " << tid << " after its boxes were removed" << LL_ENDL;
+                deleted_any = true;
+            }
+        }
+        if (deleted_any && regionUuid() == region_uuid) fetchRecords();
+    }
+
+    /** [T1429 2026-12-21] Owner-side reconciliation: bind existing unlinked tunnel boxes to their rock UUIDs
+     *  so simulator-side OnObjectBeingRemovedFromScene / OnPrimsLoaded protect pre-existing tunnels too. */
+    void reconcileBindingsCoro(std::string cap, LLUUID region)
+    {
+        if (!WolfCaves::onWolf()) return;
+        std::string region_uuid = regionUuid();
+        for (S32 i = 0; i < 10 && region_uuid.empty(); ++i)
+        {
+            llcoro::suspendUntilTimeout(0.5f);
+            if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) return;
+            region_uuid = regionUuid();
+        }
+        if (region_uuid.empty())
+        {
+            if (s_reconciledRegion == region) s_reconciledRegion.setNull();
+            return;
+        }
+        LLSD result = WolfCaves::serviceRequest(std::string(TUNNELS_URL) + "?region=" + region_uuid, nullptr, 20.f);
+        LLSD reply;
+        std::string transport;
+        if (WolfCaves::serviceReply(result, reply, transport) != 200 || !reply["success"].asBoolean()) return;
+        if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) return;
+
+        LLSD bindings = LLSD::emptyArray();
+        for (const LLSD& t : llsd::inArray(reply["region"]["tunnels"]))
+        {
+            if (!t["built"].isMap() || !t["built"]["objects"].isArray() || !t["built"]["volumes"].isArray()) continue;
+            if (t["built"]["objects"].size() == 0 || t["built"]["volumes"].size() == 0) continue;
+            const std::string obj = t["built"]["objects"][0].asString();
+            if (obj.empty()) continue;
+            LLSD entry;
+            entry["object"] = obj;
+            entry["ids"] = t["built"]["volumes"];
+            bindings.append(entry);
+        }
+        if (bindings.size() == 0) return;
+
+        LLSD answer;
+        std::string err;
+        if (!capPostRetry(cap, LLSD().with("op", "bind").with("bindings", bindings), answer, err))
+        {
+            // Un-restarted region: ignore quietly.
+            return;
+        }
+        if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) return;
+        if (answer.has("tunnels")) WolfTunnels::setFromAnswer(answer, region);
+        pruneRecordsWithoutBoxes(reply["region"], region_uuid);
+    }
+
+    void maybeReconcileBindings(const LLSD& answer, const LLUUID& region, const std::string& cap)
+    {
+        if (!answer["edit"].asBoolean() || s_boxes.empty() || cap.empty() || region.isNull()) return;
+        if (s_reconciledRegion == region) return;
+        bool has_unlinked = false;
+        for (const WolfTunnels::Box& b : s_boxes)
+        {
+            if (b.mObjectId.isNull()) { has_unlinked = true; break; }
+        }
+        if (!has_unlinked) { s_reconciledRegion = region; return; }
+        s_reconciledRegion = region;
+        LLCoros::instance().launch("WolfTunnelsBind", [cap, region]() { reconcileBindingsCoro(cap, region); });
+    }
+
+    /** [T1429 2026-12-21] Watch for tunnel rocks deleted by ParcelReturnObjects (About Land > Return). */
+    void parcelReturnCheckCoro(std::set<LLUUID> roots_before, std::string cap, LLUUID region, std::string region_uuid)
+    {
+        LLSD result = WolfCaves::serviceRequest(std::string(TUNNELS_URL) + "?region=" + region_uuid, nullptr, 20.f);
+        LLSD reply;
+        std::string transport;
+        if (WolfCaves::serviceReply(result, reply, transport) != 200 || !reply["success"].asBoolean()) return;
+        if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) return;
+        const LLSD& list = reply["region"]["tunnels"];
+        if (!list.isArray() || list.size() == 0) return;
+
+        std::vector<LLUUID> tracked;
+        for (const LLSD& t : llsd::inArray(list))
+        {
+            if (!t["built"].isMap()) continue;
+            for (const LLSD& o : llsd::inArray(t["built"]["objects"]))
+            {
+                const LLUUID oid = o.asUUID();
+                if (oid.notNull() && roots_before.count(oid)) tracked.push_back(oid);
+            }
+        }
+
+        for (S32 step = 1; step <= 12; ++step)
+        {
+            llcoro::suspendUntilTimeout(0.5f);
+            if (!gAgent.getRegion() || gAgent.getRegion()->getRegionID() != region) return;
+            std::vector<std::string> gone;
+            for (const LLUUID& oid : tracked)
+            {
+                LLViewerObject* vo = gObjectList.findObject(oid);
+                if (!vo || vo->isDead()) gone.push_back(oid.asString());
+            }
+            if (!gone.empty())
+            {
+                objectsLeavingCoro(gone, cap, region, region_uuid);
+                return;
+            }
+            // At 2.0 s and 5.5 s also re-read the cap for out-of-view tunnel rocks pruned server-side.
+            if (step == 4 || step == 11)
+            {
+                auto adapter = std::make_shared<LLCoreHttpUtil::HttpCoroutineAdapter>("WolfTunnels", LLCore::HttpRequest::DEFAULT_POLICY_ID);
+                LLCore::HttpRequest::ptr_t request = std::make_shared<LLCore::HttpRequest>();
+                LLSD ans = adapter->getAndSuspend(request, cap);
+                LLCore::HttpStatus st = LLCoreHttpUtil::HttpCoroutineAdapter::getStatusFromLLSD(ans[LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS]);
+                if (st && gAgent.getRegion() && gAgent.getRegion()->getRegionID() == region && ans.has("tunnels"))
+                {
+                    if ((size_t)ans["tunnels"].size() != s_boxes.size())
+                    {
+                        WolfTunnels::setFromAnswer(ans, region);
+                        pruneRecordsWithoutBoxes(reply["region"], region_uuid);
+                    }
+                }
+            }
+        }
     }
 
     // ── [WOLF CAVE LIGHTS 2026-10-23] Light up / Remove lights ────────────────────────────────────────────────────────
@@ -4044,6 +4247,7 @@ void WolfFloaterTunnels::apply(const LLSD& answer, bool from_post)
     mEdit = answer["edit"].asBoolean();
     mMax = answer["max"].asInteger();
     WolfTunnels::setFromAnswer(answer, mRegionAtFetch);   // the same store the terrain and the camera read
+    if (!from_post) maybeReconcileBindings(answer, mRegionAtFetch, mCapUrl);
     fillBoxList();
     if (answer.has("message"))
         setStatus(answer["message"].asString(), true);
@@ -4899,4 +5103,23 @@ void WolfTunnels::objectsLeaving(const std::vector<LLUUID>& roots)
     const LLUUID region = rgn->getRegionID();
     LLCoros::instance().launch("WolfTunnelsObjectsLeaving", [gone, cap, region, region_uuid]()
                                { objectsLeavingCoro(gone, cap, region, region_uuid); });
+}
+
+void WolfTunnels::parcelObjectsReturning()
+{
+    LLViewerRegion* rgn = gAgent.getRegion();
+    if (!rgn || !WolfCaves::onWolf()) return;
+    if (s_boxes.empty() || s_boxesRegion != rgn->getRegionID()) return;
+    const std::string cap = rgn->getCapability(CAP);
+    const std::string region_uuid = regionUuid();
+    if (cap.empty() || region_uuid.empty()) return;
+    std::set<LLUUID> roots_before;
+    for (S32 i = 0, n = gObjectList.getNumObjects(); i < n; ++i)
+    {
+        LLViewerObject* o = gObjectList.getObject(i);
+        if (o && !o->isDead() && o->isRoot() && o->getRegion() == rgn) roots_before.insert(o->getID());
+    }
+    const LLUUID region = rgn->getRegionID();
+    LLCoros::instance().launch("WolfTunnelsParcelReturn", [roots_before, cap, region, region_uuid]()
+                               { parcelReturnCheckCoro(roots_before, cap, region, region_uuid); });
 }

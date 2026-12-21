@@ -45,6 +45,7 @@
 #include "llvoavatar.h"
 #include "llwind.h"
 #include "llworld.h"
+#include "wolfdryvolumes.h"
 #include "wolfgrid.h"
 #include "wolfhurricane.h"
 #include "wolfregionweather.h"
@@ -239,10 +240,26 @@ namespace
         { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 22, 1.35f, 2.00f, 0.012f, 52 },
         // 2: Tall Wild — mixed green/dry 3D tufts + gentle sway (no flat carpet edges)
         { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 18, 0.95f, 2.00f, 0.020f, 48 },
-        // 3: Wildflowers — lush 3D meadow tufts + tall multi-blossom wildflowers (no flat carpet edges)
+        // 3: Wildflowers (Mixed) — lush 3D meadow tufts + multi-species wildflowers
         { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 20, 1.25f, 2.00f, 0.012f, 54 },
         // 4: Dry Reeds — bare earth + tall sunlit golden dry tufts & stalks
         { {1.08f, 1.08f, 1.08f}, {1.26f, 1.26f, 1.26f}, 16, 0.80f, 2.00f, 0.024f, 40 },
+        // 5: Dandelions & Puffballs
+        { {1.02f, 1.06f, 0.98f}, {1.14f, 1.16f, 1.12f}, 12, 1.32f, 2.00f, 0.014f, 54 },
+        // 6: Flame Gazanias
+        { {1.04f, 1.02f, 0.98f}, {1.16f, 1.12f, 1.08f}, 12, 1.34f, 2.00f, 0.012f, 56 },
+        // 7: Periwinkle & Bluebells
+        { {1.00f, 1.04f, 1.06f}, {1.10f, 1.14f, 1.20f}, 12, 1.36f, 2.00f, 0.014f, 58 },
+        // 8: Lavender & Heather
+        { {1.02f, 1.02f, 1.06f}, {1.12f, 1.10f, 1.18f}, 12, 1.28f, 2.00f, 0.016f, 52 },
+        // 9: Poppies & Daisies
+        { {1.04f, 1.02f, 1.02f}, {1.18f, 1.12f, 1.12f}, 12, 1.30f, 2.00f, 0.018f, 54 },
+        // 10: Roses & Garden Blooms
+        { {1.04f, 1.04f, 1.04f}, {1.16f, 1.14f, 1.16f}, 12, 1.30f, 2.00f, 0.012f, 58 },
+        // 11: Spring Tulips & Lilies
+        { {1.04f, 1.04f, 1.04f}, {1.18f, 1.16f, 1.16f}, 12, 1.28f, 2.00f, 0.013f, 58 },
+        // 12: Tall Sunflowers
+        { {1.04f, 1.04f, 0.98f}, {1.18f, 1.16f, 1.08f}, 9,  1.05f, 2.00f, 0.022f, 52 },
     };
 
     struct StrokeBox
@@ -286,6 +303,10 @@ namespace
             else if (s.mSlot == -2)
             {
                 if (d <= R - 0.1f) cov = 0.f;
+            }
+            else if (s.mSlot == -4)
+            {
+                continue;   // painted trees live in their own layer and do not cut grass underneath
             }
             else
             {
@@ -488,7 +509,7 @@ bool WolfTerrainGrass::loadAssets()
         off += ibytes + pad;
 
         const U32 idx = (U32)mProtos.size();
-        if (mp.mGroup < 4) mGroupProtos[mp.mGroup].push_back(idx);
+        if (mp.mGroup < (U32)GROUP_COUNT) mGroupProtos[mp.mGroup].push_back(idx);
         mProtos.push_back(std::move(mp));
     }
 
@@ -697,6 +718,7 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
     const LLSurface& land = rgn->getLand();
     const F32 water_h = rgn->getWaterHeight();
     const LLVector3d rgn_orig_g = rgn->getOriginGlobal();
+    const LLVector3 rgn_orig_a = rgn->getOriginAgent();
 
     const F32 z_base = land.resolveHeightRegion(llclamp(rx0 + CHUNK_M * 0.5f, 0.f, rsize - 0.1f),
                                                 llclamp(ry0 + CHUNK_M * 0.5f, 0.f, rsize - 0.1f));
@@ -714,7 +736,7 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
 
     auto pick_proto = [&](U32 grp, Rng& rng, S32 sub_lo = 0, S32 sub_hi = 99) -> const MeshProto*
     {
-        const auto& list = mGroupProtos[llclamp((S32)grp, 0, 3)];
+        const auto& list = mGroupProtos[llclamp((S32)grp, 0, GROUP_COUNT - 1)];
         if (list.empty()) return mProtos.empty() ? nullptr : &mProtos[0];
         const S32 lo = llclamp(sub_lo, 0, (S32)list.size() - 1);
         const S32 hi = llclamp(sub_hi, lo, (S32)list.size() - 1);
@@ -755,12 +777,12 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
 
                 const F32 gz = land.resolveHeightRegion(sx, sy);
                 if (!std::isfinite(gz)) continue;
-                const F32 min_z = (preset == 4) ? (water_h - 0.35f) : (water_h + 0.04f);
-                if (gz < min_z) continue;
+                const F32 min_z = (preset == 4) ? (water_h - 0.45f) : (water_h - 0.08f);
+                if (gz < min_z && !WolfDryVolumes::instance().contains(rgn_orig_a + LLVector3(px, py, gz))) continue;
 
                 const LLVector3 sn = land.resolveNormalGlobal(
                     LLVector3d(rgn_orig_g.mdV[VX] + sx, rgn_orig_g.mdV[VY] + sy, gz));
-                if (sn.mV[VZ] < 0.65f) continue;
+                if (sn.mV[VZ] < 0.42f) continue;
 
                 tc.mOk = true;
                 tc.mPx = px;
@@ -899,12 +921,12 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
 
                 const F32 gz = land.resolveHeightRegion(px, py);
                 if (!std::isfinite(gz)) continue;
-                const F32 min_z = (preset == 4) ? (water_h - 0.35f) : (water_h + 0.04f);
-                if (gz < min_z) continue;
+                const F32 min_z = (preset == 4) ? (water_h - 0.45f) : (water_h - 0.08f);
+                if (gz < min_z && !WolfDryVolumes::instance().contains(rgn_orig_a + LLVector3(px, py, gz))) continue;
 
                 const LLVector3 surf_n = land.resolveNormalGlobal(
                     LLVector3d(rgn_orig_g.mdV[VX] + px, rgn_orig_g.mdV[VY] + py, gz));
-                if (surf_n.mV[VZ] < 0.65f) continue;
+                if (surf_n.mV[VZ] < 0.42f) continue;
 
                 const LLVector3 clump_root(px - rx0, py - ry0, gz - c.mZBase - 0.020f);
                 const F32 h_jitter = (preset == 0) ? (0.88f + 0.24f * h_raw) : (0.76f + 0.48f * h_raw);
@@ -945,10 +967,15 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
                 {
                     gp = pick_proto(0, cell_rng);
                 }
-                else
+                else if (preset == 4)
                 {
                     if (mix_roll < 0.18f) { gp = pick_proto(2, cell_rng, 3, 3); is_hero_blade = true; }
                     else gp = pick_proto(1, cell_rng);
+                }
+                else
+                {
+                    // Presets 5..12 pair lush 3D grass base tufts with their distinct flower species group (4..11)
+                    gp = pick_proto(0, cell_rng);
                 }
 
                 const F32 yaw = cell_rng.range(0.f, TAU);
@@ -964,46 +991,36 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
                     total_verts += (S32)gp->mVerts.size();
                 }
 
-                // Wildflowers preset (3): scatter tall multi-blossom 3D wildflower sprays rising above meadow grass
-                if (preset == 3 && cell_rng.next() < 0.46f)
+                // Wildflowers (3) & dedicated CC0 3D flower presets (5..12)
+                if (preset == 3 && cell_rng.next() < 0.50f)
                 {
-                    const F32 sp_roll = cell_rng.next();
-                    const MeshProto* fp = nullptr;
-                    F32 fl_base[3] = { 0.80f, 0.94f, 0.72f };
-                    F32 fl_tip[3]  = { 1.06f, 1.06f, 1.00f };
-                    if (sp_roll < 0.30f)
-                    {
-                        fp = pick_proto(3, cell_rng, 0, 0);
-                        fl_tip[0] = 1.08f; fl_tip[1] = 1.04f; fl_tip[2] = 0.96f;   // Golden Buttercup
-                    }
-                    else if (sp_roll < 0.56f)
-                    {
-                        fp = pick_proto(3, cell_rng, 1, 3);
-                        fl_tip[0] = 1.06f; fl_tip[1] = 1.06f; fl_tip[2] = 1.02f;   // Oxeye Daisy White
-                    }
-                    else if (sp_roll < 0.74f)
-                    {
-                        fp = pick_proto(3, cell_rng, 1, 3);
-                        fl_tip[0] = 1.08f; fl_tip[1] = 0.56f; fl_tip[2] = 0.68f;   // Wild Rose Pink
-                    }
-                    else if (sp_roll < 0.88f)
-                    {
-                        fp = pick_proto(3, cell_rng, 1, 3);
-                        fl_tip[0] = 0.74f; fl_tip[1] = 0.62f; fl_tip[2] = 1.08f;   // Wild Lavender
-                    }
-                    else
-                    {
-                        fp = pick_proto(3, cell_rng, 1, 3);
-                        fl_tip[0] = 0.54f; fl_tip[1] = 0.76f; fl_tip[2] = 1.10f;   // Cornflower Blue
-                    }
+                    const MeshProto* fp = pick_proto(3, cell_rng, 0, 3);
+                    const F32 fl_base[3] = { 0.98f, 1.00f, 0.96f };
+                    const F32 fl_tip[3]  = { 1.14f, 1.14f, 1.12f };
                     if (fp && (total_verts + (S32)fp->mVerts.size()) <= MAX_CHUNK_VERTS)
                     {
                         const F32 fyaw = cell_rng.range(0.f, TAU);
-                        const F32 fh = clump_h * cell_rng.range(1.14f, 1.38f);
-                        const F32 f_xy = fh * 0.85f;
-                        stamp_proto(batches, *fp, clump_root, fyaw, f_xy, fh, surf_n,
+                        const F32 fh = clump_h * cell_rng.range(1.12f, 1.38f);
+                        stamp_proto(batches, *fp, clump_root, fyaw, fh * 0.90f, fh, surf_n,
                                     fmodf(phase + 0.31f, 1.f), fl_base, fl_tip, c_jitter,
                                     pv.mSwayScale * 1.05f, 60);
+                        total_verts += (S32)fp->mVerts.size();
+                    }
+                }
+                else if (preset >= 5 && cell_rng.next() < (preset == 12 ? 0.52f : 0.68f))
+                {
+                    const S32 f_grp = llclamp(preset - 1, 4, GROUP_COUNT - 1);
+                    const MeshProto* fp = pick_proto(f_grp, cell_rng, 0, 3);
+                    const F32 fl_base[3] = { 0.96f, 0.98f, 0.96f };
+                    const F32 fl_tip[3]  = { 1.12f, 1.12f, 1.10f };
+                    if (fp && (total_verts + (S32)fp->mVerts.size()) <= MAX_CHUNK_VERTS)
+                    {
+                        const F32 fyaw = cell_rng.range(0.f, TAU);
+                        const F32 fh = clump_h * cell_rng.range(preset == 12 ? 0.95f : 1.06f, preset == 12 ? 1.28f : 1.32f);
+                        const F32 f_xy = fh * (preset == 12 ? 0.78f : 0.94f);
+                        stamp_proto(batches, *fp, clump_root, fyaw, f_xy, fh, surf_n,
+                                    fmodf(phase + 0.27f, 1.f), fl_base, fl_tip, c_jitter,
+                                    pv.mSwayScale * 1.04f, 60);
                         total_verts += (S32)fp->mVerts.size();
                     }
                 }

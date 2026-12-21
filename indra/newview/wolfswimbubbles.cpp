@@ -238,6 +238,10 @@ void WolfSwimBubbles::rebase(const LLVector3& delta)
 
 bool WolfSwimBubbles::surfaceOf(const Water& w, const LLVector3& p, F32& surface) const
 {
+    if (w.mPainted)
+    {
+        return WolfTerrainPaint::instanceExists() && WolfTerrainPaint::instance().waterAt(p, surface, false);
+    }
     if (w.mPlane.notNull())
     {
         // a pool's bubble: up through that plane's water, gone if it drifts out of its footprint (it met the pool's side)
@@ -269,6 +273,18 @@ bool WolfSwimBubbles::underWater(const LLVector3& p, F32& surface, Water& water)
         {
             surface = s;
             water.mPlane = w;
+            water.mPainted = false;
+            return true;
+        }
+    }
+    if (WolfTerrainPaint::instanceExists())
+    {
+        F32 s = 0.f;
+        if (WolfTerrainPaint::instance().waterAt(p, s, true))
+        {
+            surface = s;
+            water.mPlane = nullptr;
+            water.mPainted = true;
             return true;
         }
     }
@@ -452,7 +468,6 @@ void WolfSwimBubbles::idle()
     // this frame's builders' water planes
     mPlanes.clear();
     if (FSWolfWater::instanceExists()) FSWolfWater::instance().appendPlanes(mPlanes);
-    if (WolfTerrainPaint::instanceExists()) WolfTerrainPaint::instance().appendWaterPlanes(mPlanes);
     mPlaneCentre.resize(mPlanes.size());
     mPlaneRadius2.resize(mPlanes.size());
     for (size_t i = 0; i < mPlanes.size(); ++i)

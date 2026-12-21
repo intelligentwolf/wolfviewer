@@ -88,6 +88,7 @@
 #include "llpanelexperiencelisteditor.h"
 #include "llpanelexperiencepicker.h"
 #include "llpanelenvironment.h"
+#include "wolffloatertunnels.h"
 #include "llexperiencecache.h"
 
 #include "llgroupactions.h"
@@ -1599,6 +1600,7 @@ void send_return_objects_message(S32 parcel_local_id, S32 return_type,
     }
 
     msg->sendReliable(region->getHost());
+    WolfTunnels::parcelObjectsReturning();
 }
 
 bool LLPanelLandObjects::callbackReturnOwnerObjects(const LLSD& notification, const LLSD& response)

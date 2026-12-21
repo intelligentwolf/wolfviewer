@@ -1109,6 +1109,7 @@ set(viewer_SOURCE_FILES
     wolfairports.cpp
     wolflslcomplete.cpp
     wolfterraingrass.cpp
+    wolfterraintrees.cpp
     wolfterrainpaint.cpp
     wolfterrainlayers.cpp
     wolfcave.cpp
@@ -2221,6 +2222,7 @@ set(viewer_HEADER_FILES
     wolfairports.h
     wolflslcomplete.h
     wolfterraingrass.h
+    wolfterraintrees.h
     wolfterrainpaint.h
     wolfterrainlayers.h
     wolfcave.h

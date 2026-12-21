@@ -51,6 +51,7 @@
 #include "llviewerregion.h"
 #include "llviewerwindow.h"
 #include "llcorehttputil.h"
+#include "wolffloatertunnels.h"
 
 ///----------------------------------------------------------------------------
 /// LLFloaterScriptLimits
@@ -853,6 +854,7 @@ void LLPanelScriptLimitsRegionMemory::returnObjectsFromParcel(S32 local_id)
     std::vector<LLSD>::iterator id_itor;
 
     bool start_message = true;
+    std::vector<LLUUID> returned_ids;
 
     for (id_itor = mObjectListItems.begin(); id_itor != mObjectListItems.end(); ++id_itor)
     {
@@ -869,6 +871,7 @@ void LLPanelScriptLimitsRegionMemory::returnObjectsFromParcel(S32 local_id)
             continue;
         }
 
+        returned_ids.push_back(element["id"].asUUID());
         if (start_message)
         {
             msg->newMessageFast(_PREHASH_ParcelReturnObjects);
@@ -894,6 +897,10 @@ void LLPanelScriptLimitsRegionMemory::returnObjectsFromParcel(S32 local_id)
     if (!start_message)
     {
         msg->sendReliable(region->getHost());
+    }
+    if (!returned_ids.empty())
+    {
+        WolfTunnels::objectsLeaving(returned_ids);
     }
 }
 

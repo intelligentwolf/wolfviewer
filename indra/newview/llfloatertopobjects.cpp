@@ -47,6 +47,7 @@
 #include "lltracker.h"
 #include "llviewermessage.h"
 #include "wolffloaterlagdetector.h" // <WolfViewer/> [LAG DETECTOR 2026-09-29]
+#include "wolffloatertunnels.h"
 #include "llviewerparcelmgr.h"
 #include "llviewerregion.h"
 #include "lluictrlfactory.h"
@@ -389,6 +390,7 @@ void LLFloaterTopObjects::returnObjects(bool all)
     uuid_vec_t::iterator id_itor;
 
     bool start_message = true;
+    std::vector<LLUUID> returned_ids;
 
     for (id_itor = mObjectListIDs.begin(); id_itor != mObjectListIDs.end(); ++id_itor)
     {
@@ -398,6 +400,7 @@ void LLFloaterTopObjects::returnObjects(bool all)
             // Selected only
             continue;
         }
+        returned_ids.push_back(task_id);
         if (start_message)
         {
             msg->newMessageFast(_PREHASH_ParcelReturnObjects);
@@ -423,6 +426,10 @@ void LLFloaterTopObjects::returnObjects(bool all)
     if (!start_message)
     {
         msg->sendReliable(region->getHost());
+    }
+    if (!returned_ids.empty())
+    {
+        WolfTunnels::objectsLeaving(returned_ids);
     }
 }
 

@@ -1,26 +1,25 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
-<!-- [FLOATER SPLIT 2026-09-11] Ground painting, moved out of the build floater's Paint tab. The panel class is unchanged (wolf_panel_terrain_paint, wolfterrainpaint.cpp), so only its host moved. Wolf Territories only: the menu item is hidden elsewhere. -->
-<!-- [2026-09-11] min_height was 320 while this floater's contents run to y=404. Dragging it
-     smaller CLIPPED the controls past the new bottom edge, and LLUI draws children against the
-     SCREEN (llview.cpp:1310) but hit-tests them against their PARENT (llview.cpp:799-806) - so
-     the buttons stayed perfectly visible and silently stopped taking clicks. Same fault as
-     floater_wolf_ai.xml, found the same day; both floaters were split out of the build floater
-     on 09-11 and inherited a minimum far below what they need. -->
+<!--
+  WolfViewer: Paint the Ground Studio (wolf_panel_terrain_paint, wolfterrainpaint.cpp).
+  Redesigned 2026-12-21 with 6 illustrated tool modes (Textures, Grass, Flowers, Trees, Water, Erase),
+  real 3D/CC0 preset picture cards, progressive disclosure, quick brush chips, visual brush shape icons,
+  and Fitts's Law footer spacing. Wolf Territories only.
+  UX Story: A region or parcel owner wants to paint paths, grass, 3D flowers, woodland trees, or streams
+  onto their terrain (or erase a mistake) and save it for visitors in seconds.
+-->
 <floater
  can_close="true"
  can_minimize="true"
  can_resize="true"
- height="700"
- min_height="590"
- min_width="326"
+ height="712"
+ min_height="712"
+ min_width="528"
  layout="topleft"
  name="wolf_terrain_paint"
  save_rect="true"
  single_instance="true"
  title="Paint the Ground"
- width="430">
-<!-- The panel itself. Class wolf_panel_terrain_paint = WolfPanelTerrainPaint in
-     wolfterrainpaint.cpp; the brush is WolfToolTerrainPaint. -->
+ width="528">
 <panel
  border="false"
  follows="all"
@@ -31,108 +30,370 @@
  name="wolf_terrain_paint_panel"
  class="wolf_panel_terrain_paint"
  left="0"
- top="0"
- width="316"
- height="576">
-    <panel.string name="str_note_all">You hold [REGION]: paint anywhere ([STATE]). The brush lays straight segments and only turns a corner when you do. With Grid on (the default) a texture tiles like the ground textures; with it off it lays square tiles of Tile metres that follow your stroke. Water and 3D Grass follow the ground you draw over.</panel.string>
-    <panel.string name="str_note_parcel">You can paint on your own parcels in [REGION] ([STATE]); the brush stops at land that is not yours. The texture runs along your stroke.</panel.string>
-    <panel.string name="str_note_no_overlay">Parcel ownership is not known yet — the brush refuses until it is ([REGION], [STATE]).</panel.string>
+ top="22"
+ width="528"
+ height="690">
+    <panel.string name="str_note_all">[REGION] — Paint anywhere ([STATE]).</panel.string>
+    <panel.string name="str_note_parcel">[REGION] — Your parcels only ([STATE]).</panel.string>
+    <panel.string name="str_note_no_overlay">[REGION] — Waiting for parcel ownership ([STATE]).</panel.string>
     <panel.string name="str_off_grid">Ground painting is a Wolf Territories feature; this region is not on the grid.</panel.string>
     <panel.string name="str_fetching">Asking the grid for this region's ground paint…</panel.string>
-    <panel.string name="str_saving">Saving…</panel.string>
+    <panel.string name="str_saving">Saving to region…</panel.string>
     <panel.string name="str_saved">Saved — everyone in the region now sees this paint.</panel.string>
     <panel.string name="str_save_failed">Could not save:</panel.string>
-    <panel.string name="str_arm">Paint on the ground</panel.string>
-    <panel.string name="str_stop">Stop painting</panel.string>
-    <panel.string name="str_armed">Drag on the ground to paint. Esc or "Stop painting" to finish.</panel.string>
-    <text follows="left|top" layout="topleft" left="8" top="4" width="280" height="40" word_wrap="true" font="SansSerifSmall" name="paint_note">Ground paint</text>
-    <button follows="left|top" layout="topleft" left="8" top="54" width="40" height="20" name="paint_use_0" label="1" is_toggle="true" tool_tip="Paint with texture 1" />
-    <texture_picker follows="left|top" layout="topleft" left_pad="4" top_delta="-8" width="36" height="36" name="paint_tex_0" allow_no_texture="true" can_apply_immediately="false" tool_tip="Texture 1: click to choose from your inventory" />
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="10" width="26" height="16" name="paint_tile_lbl_0">Tile</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_scale_0" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the texture covers (along and across the stroke, or on the world grid)" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="12" height="16" name="paint_m_lbl_0">m</text>
-    <button follows="left|top" layout="topleft" left_pad="4" top_delta="-2" width="36" height="20" name="paint_mode_0" label="Grid" is_toggle="true" tool_tip="Off: square tiles that follow your stroke (a strip texture fits a brush as wide as its tile). On: tiles on the world grid like the ground textures." />
-    <button follows="left|top" layout="topleft" left_pad="4" width="22" height="20" name="paint_clear_0" label="x" tool_tip="Empty this texture slot" />
-    <button follows="left|top" layout="topleft" left="8" top="92" width="40" height="20" name="paint_use_1" label="2" is_toggle="true" tool_tip="Paint with texture 2" />
-    <texture_picker follows="left|top" layout="topleft" left_pad="4" top_delta="-8" width="36" height="36" name="paint_tex_1" allow_no_texture="true" can_apply_immediately="false" tool_tip="Texture 2: click to choose from your inventory" />
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="10" width="26" height="16" name="paint_tile_lbl_1">Tile</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_scale_1" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the texture covers (along and across the stroke, or on the world grid)" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="12" height="16" name="paint_m_lbl_1">m</text>
-    <button follows="left|top" layout="topleft" left_pad="4" top_delta="-2" width="36" height="20" name="paint_mode_1" label="Grid" is_toggle="true" tool_tip="Off: square tiles that follow your stroke (a strip texture fits a brush as wide as its tile). On: tiles on the world grid like the ground textures." />
-    <button follows="left|top" layout="topleft" left_pad="4" width="22" height="20" name="paint_clear_1" label="x" tool_tip="Empty this texture slot" />
-    <button follows="left|top" layout="topleft" left="8" top="130" width="40" height="20" name="paint_use_2" label="3" is_toggle="true" tool_tip="Paint with texture 3" />
-    <texture_picker follows="left|top" layout="topleft" left_pad="4" top_delta="-8" width="36" height="36" name="paint_tex_2" allow_no_texture="true" can_apply_immediately="false" tool_tip="Texture 3: click to choose from your inventory" />
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="10" width="26" height="16" name="paint_tile_lbl_2">Tile</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_scale_2" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the texture covers (along and across the stroke, or on the world grid)" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="12" height="16" name="paint_m_lbl_2">m</text>
-    <button follows="left|top" layout="topleft" left_pad="4" top_delta="-2" width="36" height="20" name="paint_mode_2" label="Grid" is_toggle="true" tool_tip="Off: square tiles that follow your stroke (a strip texture fits a brush as wide as its tile). On: tiles on the world grid like the ground textures." />
-    <button follows="left|top" layout="topleft" left_pad="4" width="22" height="20" name="paint_clear_2" label="x" tool_tip="Empty this texture slot" />
-    <button follows="left|top" layout="topleft" left="8" top="168" width="40" height="20" name="paint_use_3" label="4" is_toggle="true" tool_tip="Paint with texture 4" />
-    <texture_picker follows="left|top" layout="topleft" left_pad="4" top_delta="-8" width="36" height="36" name="paint_tex_3" allow_no_texture="true" can_apply_immediately="false" tool_tip="Texture 4: click to choose from your inventory" />
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="10" width="26" height="16" name="paint_tile_lbl_3">Tile</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_scale_3" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the texture covers (along and across the stroke, or on the world grid)" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="12" height="16" name="paint_m_lbl_3">m</text>
-    <button follows="left|top" layout="topleft" left_pad="4" top_delta="-2" width="36" height="20" name="paint_mode_3" label="Grid" is_toggle="true" tool_tip="Off: square tiles that follow your stroke (a strip texture fits a brush as wide as its tile). On: tiles on the world grid like the ground textures." />
-    <button follows="left|top" layout="topleft" left_pad="4" width="22" height="20" name="paint_clear_3" label="x" tool_tip="Empty this texture slot" />
-    <button follows="left|top" layout="topleft" left="8" top="206" width="40" height="20" name="paint_use_4" label="5" is_toggle="true" tool_tip="Paint with texture 5" />
-    <texture_picker follows="left|top" layout="topleft" left_pad="4" top_delta="-8" width="36" height="36" name="paint_tex_4" allow_no_texture="true" can_apply_immediately="false" tool_tip="Texture 5: click to choose from your inventory" />
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="10" width="26" height="16" name="paint_tile_lbl_4">Tile</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_scale_4" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the texture covers (along and across the stroke, or on the world grid)" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="12" height="16" name="paint_m_lbl_4">m</text>
-    <button follows="left|top" layout="topleft" left_pad="4" top_delta="-2" width="36" height="20" name="paint_mode_4" label="Grid" is_toggle="true" tool_tip="Off: square tiles that follow your stroke (a strip texture fits a brush as wide as its tile). On: tiles on the world grid like the ground textures." />
-    <button follows="left|top" layout="topleft" left_pad="4" width="22" height="20" name="paint_clear_4" label="x" tool_tip="Empty this texture slot" />
-    <button follows="left|top" layout="topleft" left="8" top="244" width="40" height="20" name="paint_use_5" label="6" is_toggle="true" tool_tip="Paint with texture 6" />
-    <texture_picker follows="left|top" layout="topleft" left_pad="4" top_delta="-8" width="36" height="36" name="paint_tex_5" allow_no_texture="true" can_apply_immediately="false" tool_tip="Texture 6: click to choose from your inventory" />
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="10" width="26" height="16" name="paint_tile_lbl_5">Tile</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_scale_5" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the texture covers (along and across the stroke, or on the world grid)" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="12" height="16" name="paint_m_lbl_5">m</text>
-    <button follows="left|top" layout="topleft" left_pad="4" top_delta="-2" width="36" height="20" name="paint_mode_5" label="Grid" is_toggle="true" tool_tip="Off: square tiles that follow your stroke (a strip texture fits a brush as wide as its tile). On: tiles on the world grid like the ground textures." />
-    <button follows="left|top" layout="topleft" left_pad="4" width="22" height="20" name="paint_clear_5" label="x" tool_tip="Empty this texture slot" />
-    <button follows="left|top" layout="topleft" left="8" top="276" width="66" height="20" name="paint_use_water" label="Water" is_toggle="true" tool_tip="Draw water: a surface the width of the brush that follows the ground you drag over" />
-    <text follows="left|top" layout="topleft" left_pad="6" top_delta="2" width="34" height="16" name="paint_water_level_lbl">Level</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_water_level" min_val="0" max_val="10" increment="0.1" initial_value="0.3" decimal_digits="1" tool_tip="Metres above the ground the water surface sits" />
-    <text follows="left|top" layout="topleft" left_pad="6" top_delta="2" width="36" height="16" name="paint_water_depth_lbl">Depth</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="60" height="20" name="paint_water_depth" min_val="0.05" max_val="20" increment="0.1" initial_value="1" decimal_digits="1" tool_tip="Depth of the water in metres (colour and fog)" />
-    <!-- [MESH GRASS 2026-12-10] Paint 3D swaying mesh grass: preset, height, and density -->
-    <button follows="left|top" layout="topleft" left="8" top="304" width="66" height="20" name="paint_use_grass" label="Grass" is_toggle="true" tool_tip="Paint 3D mesh grass over the terrain you drag over" />
-    <combo_box follows="left|top" layout="topleft" left_pad="6" top_delta="-1" width="216" height="22" name="paint_grass_preset" tool_tip="Choose a ready-made grass style">
-        <combo_box.item label="Lawn" value="0" />
-        <combo_box.item label="Meadow" value="1" />
-        <combo_box.item label="Tall Wild" value="2" />
-        <combo_box.item label="Wildflowers" value="3" />
-        <combo_box.item label="Dry Reeds" value="4" />
-    </combo_box>
-    <text follows="left|top" layout="topleft" left="8" top="334" width="42" height="16" name="paint_grass_height_lbl">Height</text>
-    <spinner follows="left|top" layout="topleft" left_pad="2" top_delta="-2" width="58" height="20" name="paint_grass_height" min_val="0.08" max_val="2.0" increment="0.05" initial_value="0.42" decimal_digits="2" tool_tip="Blade height in metres" />
-    <text follows="left|top" layout="topleft" left_pad="2" top_delta="2" width="14" height="16" name="paint_grass_m_lbl">m</text>
-    <text follows="left|top" layout="topleft" left_pad="8" top_delta="0" width="46" height="16" name="paint_grass_density_lbl">Density</text>
-    <slider follows="left|top" layout="topleft" left_pad="2" top_delta="1" width="126" height="16" name="paint_grass_density" min_val="0.05" max_val="1.0" increment="0.05" initial_value="0.75" decimal_digits="2" show_text="true" tool_tip="How thickly clumps grow across the painted area" />
-    <text follows="left|top" layout="topleft" left="8" top="364" width="100" height="14" name="paint_width_lbl">Width (m)</text>
-    <!-- [2026-10-29 ticket 355] "square would be nice option in painting". Round (every stroke before) or a
-         square on the region's grid, as wide as the brush; remembered (WolfTerrainPaintBrushShape). Water is always drawn
-         along its line. On the Width label's row, inside the panel's 316 px (a control past the panel's edge draws but
-         takes no clicks - see the min_height note at the top). -->
-    <text follows="left|top" layout="topleft" left="118" top="364" width="38" height="14" name="paint_shape_lbl">Shape</text>
-    <radio_group follows="left|top" layout="topleft" left="158" top="362" width="130" height="16" name="paint_shape"
-     tool_tip="Round: a circle as wide as the brush. Square: a square as wide as the brush, square to the region's grid (north up). Water is always drawn along your line.">
-        <radio_item layout="topleft" left="0" top="0" width="62" height="16" name="round" value="round" label="Round" />
-        <radio_item layout="topleft" left="64" top="0" width="66" height="16" name="square" value="square" label="Square" />
-    </radio_group>
-    <slider follows="left|top" layout="topleft" left="8" top_pad="1" width="280" height="16" name="paint_width" min_val="0.25" max_val="32" increment="0.25" initial_value="4" decimal_digits="2" show_text="true" tool_tip="Width of the brush in metres" />
-    <text follows="left|top" layout="topleft" left="8" top_pad="4" width="200" height="14" name="paint_transparency_lbl">Transparency (%, 0 = solid)</text>
-    <slider follows="left|top" layout="topleft" left="8" top_pad="1" width="280" height="16" name="paint_transparency" min_val="0" max_val="90" increment="5" initial_value="0" decimal_digits="0" show_text="true" tool_tip="How see-through a new stroke is" />
-    <check_box follows="left|top" layout="topleft" left="8" top_pad="6" width="70" height="16" name="paint_erase" label="Erase" tool_tip="Drag to remove paint, grass, and water it crosses instead of adding it" />
-    <button follows="left|top" layout="topleft" left="84" top_delta="-3" width="130" height="22" name="paint_arm" label="Paint on the ground" is_toggle="true" />
-    <text follows="left|top" layout="topleft" left_pad="6" top_delta="4" width="80" height="16" name="paint_count"></text>
-    <text follows="left|top" layout="topleft" left="8" top="462" width="296" height="24" word_wrap="true" font="SansSerifSmall" name="paint_status"></text>
-    <check_box follows="left|top" layout="topleft" left="8" top="488" width="296" height="16" name="paint_enabled" label="Use this paint (off = plain ground)" initial_value="true" />
-    <button follows="left|top" layout="topleft" left="8" top="508" width="60" height="22" name="paint_undo" label="Undo" />
-    <button follows="left|top" layout="topleft" left_pad="4" width="66" height="22" name="paint_clear" label="Clear all" />
-    <button follows="left|top" layout="topleft" left_pad="4" width="60" height="22" name="paint_revert" label="Revert" />
-    <button follows="left|top" layout="topleft" left_pad="4" width="60" height="22" name="paint_save" label="Save" />
-    <!-- [WOLF CAVE 2026-10-12] Paul: "make caves with terrain ... with the paint on terrain tool". The
-         Cave Builder (wolfcave.cpp); shown only on Wolf Territories (WolfPanelTerrainPaint::draw). -->
-    <button follows="left|top" layout="topleft" left="8" top="536" width="80" height="22" name="paint_caves" label="Caves..." tool_tip="Dig a walk-in cave into the hill: draw it on the ground, preview it, build it" />
-    <text follows="left|top" layout="topleft" left_pad="6" top_delta="4" width="190" height="16" font="SansSerifSmall" name="paint_caves_lbl">dig a cave into the hill</text>
+    <panel.string name="str_arm">Start Painting</panel.string>
+    <panel.string name="str_stop">Stop Painting</panel.string>
+    <panel.string name="str_armed">Drag on the ground to paint. Alt+drag orbits camera. Esc to stop.</panel.string>
+
+    <!-- 1. Compact Header -->
+    <text follows="left|top" layout="topleft" left="14" top="4" width="340" height="18" font="SansSerifBold" text_color="WolfHudKitText" use_ellipses="true" name="paint_region_hdr">Paint the Ground</text>
+    <text follows="right|top" layout="topleft" left="358" top="5" width="156" height="16" halign="right" font="SansSerifSmall" text_color="WolfHudKitAmber" name="paint_count" />
+    <text follows="left|right|top" layout="topleft" left="14" top="22" width="500" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" use_ellipses="true" name="paint_note">Loading region…</text>
+
+    <!-- 2. Six Illustrated Tool Mode Tiles -->
+    <button follows="left|top" layout="topleft" left="14" top="44" width="80" height="72" name="mode_btn_textures" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Paint roads, paths and ground textures (up to 6 slots)" />
+    <icon follows="left|top" layout="topleft" left="35" top="49" width="38" height="38" image_name="WolfPaint_ToolTextures" mouse_opaque="false" name="mode_ico_textures" />
+    <text follows="left|top" layout="topleft" left="16" top="88" width="76" height="14" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="mode_lbl_textures">Textures</text>
+    <text follows="left|top" layout="topleft" left="16" top="101" width="76" height="13" halign="center" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="mode_cnt_textures" />
+
+    <button follows="left|top" layout="topleft" left="98" top="44" width="80" height="72" name="mode_btn_grass" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Paint lush 3D swaying grass, meadows &amp; reeds (zero Land Impact)" />
+    <icon follows="left|top" layout="topleft" left="119" top="49" width="38" height="38" image_name="WolfPaint_ToolGrass" mouse_opaque="false" name="mode_ico_grass" />
+    <text follows="left|top" layout="topleft" left="100" top="88" width="76" height="14" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="mode_lbl_grass">Grass</text>
+    <text follows="left|top" layout="topleft" left="100" top="101" width="76" height="13" halign="center" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="mode_cnt_grass" />
+
+    <button follows="left|top" layout="topleft" left="182" top="44" width="80" height="72" name="mode_btn_flowers" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Paint 3D garden blooms &amp; wildflowers (zero Land Impact)" />
+    <icon follows="left|top" layout="topleft" left="203" top="49" width="38" height="38" image_name="WolfPaint_ToolFlowers" mouse_opaque="false" name="mode_ico_flowers" />
+    <text follows="left|top" layout="topleft" left="184" top="88" width="76" height="14" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="mode_lbl_flowers">Flowers</text>
+    <text follows="left|top" layout="topleft" left="184" top="101" width="76" height="13" halign="center" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="mode_cnt_flowers" />
+
+    <button follows="left|top" layout="topleft" left="266" top="44" width="80" height="72" name="mode_btn_trees" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Click once to plant a 3D tree, or drag for a woodland (zero Land Impact)" />
+    <icon follows="left|top" layout="topleft" left="287" top="49" width="38" height="38" image_name="WolfPaint_ToolTrees" mouse_opaque="false" name="mode_ico_trees" />
+    <text follows="left|top" layout="topleft" left="268" top="88" width="76" height="14" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="mode_lbl_trees">Trees</text>
+    <text follows="left|top" layout="topleft" left="268" top="101" width="76" height="13" halign="center" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="mode_cnt_trees" />
+
+    <button follows="left|top" layout="topleft" left="350" top="44" width="80" height="72" name="mode_btn_water" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Draw streams, rivers and ponds that follow the terrain" />
+    <icon follows="left|top" layout="topleft" left="371" top="49" width="38" height="38" image_name="WolfPaint_ToolWater" mouse_opaque="false" name="mode_ico_water" />
+    <text follows="left|top" layout="topleft" left="352" top="88" width="76" height="14" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="mode_lbl_water">Water</text>
+    <text follows="left|top" layout="topleft" left="352" top="101" width="76" height="13" halign="center" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="mode_cnt_water" />
+
+    <button follows="left|top" layout="topleft" left="434" top="44" width="80" height="72" name="mode_btn_erase" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Drag to erase textures, grass, flowers, trees, or water" />
+    <icon follows="left|top" layout="topleft" left="455" top="49" width="38" height="38" image_name="WolfPaint_ToolErase" mouse_opaque="false" name="mode_ico_erase" />
+    <text follows="left|top" layout="topleft" left="436" top="88" width="76" height="14" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="mode_lbl_erase">Erase</text>
+    <text follows="left|top" layout="topleft" left="436" top="101" width="76" height="13" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="mode_cnt_erase" />
+
+    <!-- 3. Recessed Context Studio Card -->
+    <icon follows="left|top" layout="topleft" left="10" top="122" width="508" height="286" image_name="WolfHudKit_Inlay" color="WolfHudKitInlay" mouse_opaque="false" name="studio_inlay" />
+
+    <!-- Mode Panel: TEXTURES -->
+    <panel follows="left|top" layout="topleft" left="14" top="126" width="500" height="278" background_visible="false" mouse_opaque="false" name="panel_mode_textures">
+        <text follows="left|top" layout="topleft" left="8" top="4" width="240" height="18" font="SansSerifBold" text_color="WolfHudKitText" name="tex_hdr">Ground &amp; Road Textures</text>
+        <text follows="left|top" layout="topleft" left="250" top="6" width="242" height="14" halign="right" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="tex_hint">Click a square to pick from Inventory</text>
+
+        <!-- Slot 1 -->
+        <button follows="left|top" layout="topleft" left="6" top="24" width="158" height="82" name="paint_use_0" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18" tool_tip="Select texture slot 1" />
+        <texture_picker follows="left|top" layout="topleft" left="14" top="38" width="54" height="54" name="paint_tex_0" allow_no_texture="true" can_apply_immediately="false" tool_tip="Slot 1: click to choose a texture from your inventory" />
+        <text follows="left|top" layout="topleft" left="74" top="38" width="58" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="slot_lbl_0">Slot 1</text>
+        <text follows="left|top" layout="topleft" left="74" top="58" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="slot_meta_0">Empty</text>
+        <text follows="left|top" layout="topleft" left="74" top="74" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="slot_used_0" />
+        <button follows="left|top" layout="topleft" left="136" top="30" width="22" height="20" name="paint_clear_0" label="x" tool_tip="Clear slot 1" />
+
+        <!-- Slot 2 -->
+        <button follows="left|top" layout="topleft" left="171" top="24" width="158" height="82" name="paint_use_1" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18" tool_tip="Select texture slot 2" />
+        <texture_picker follows="left|top" layout="topleft" left="179" top="38" width="54" height="54" name="paint_tex_1" allow_no_texture="true" can_apply_immediately="false" tool_tip="Slot 2: click to choose a texture from your inventory" />
+        <text follows="left|top" layout="topleft" left="239" top="38" width="58" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="slot_lbl_1">Slot 2</text>
+        <text follows="left|top" layout="topleft" left="239" top="58" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="slot_meta_1">Empty</text>
+        <text follows="left|top" layout="topleft" left="239" top="74" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="slot_used_1" />
+        <button follows="left|top" layout="topleft" left="301" top="30" width="22" height="20" name="paint_clear_1" label="x" tool_tip="Clear slot 2" />
+
+        <!-- Slot 3 -->
+        <button follows="left|top" layout="topleft" left="336" top="24" width="158" height="82" name="paint_use_2" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18" tool_tip="Select texture slot 3" />
+        <texture_picker follows="left|top" layout="topleft" left="344" top="38" width="54" height="54" name="paint_tex_2" allow_no_texture="true" can_apply_immediately="false" tool_tip="Slot 3: click to choose a texture from your inventory" />
+        <text follows="left|top" layout="topleft" left="404" top="38" width="58" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="slot_lbl_2">Slot 3</text>
+        <text follows="left|top" layout="topleft" left="404" top="58" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="slot_meta_2">Empty</text>
+        <text follows="left|top" layout="topleft" left="404" top="74" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="slot_used_2" />
+        <button follows="left|top" layout="topleft" left="466" top="30" width="22" height="20" name="paint_clear_2" label="x" tool_tip="Clear slot 3" />
+
+        <!-- Slot 4 -->
+        <button follows="left|top" layout="topleft" left="6" top="112" width="158" height="82" name="paint_use_3" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18" tool_tip="Select texture slot 4" />
+        <texture_picker follows="left|top" layout="topleft" left="14" top="126" width="54" height="54" name="paint_tex_3" allow_no_texture="true" can_apply_immediately="false" tool_tip="Slot 4: click to choose a texture from your inventory" />
+        <text follows="left|top" layout="topleft" left="74" top="126" width="58" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="slot_lbl_3">Slot 4</text>
+        <text follows="left|top" layout="topleft" left="74" top="146" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="slot_meta_3">Empty</text>
+        <text follows="left|top" layout="topleft" left="74" top="162" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="slot_used_3" />
+        <button follows="left|top" layout="topleft" left="136" top="118" width="22" height="20" name="paint_clear_3" label="x" tool_tip="Clear slot 4" />
+
+        <!-- Slot 5 -->
+        <button follows="left|top" layout="topleft" left="171" top="112" width="158" height="82" name="paint_use_4" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18" tool_tip="Select texture slot 5" />
+        <texture_picker follows="left|top" layout="topleft" left="179" top="126" width="54" height="54" name="paint_tex_4" allow_no_texture="true" can_apply_immediately="false" tool_tip="Slot 5: click to choose a texture from your inventory" />
+        <text follows="left|top" layout="topleft" left="239" top="126" width="58" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="slot_lbl_4">Slot 5</text>
+        <text follows="left|top" layout="topleft" left="239" top="146" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="slot_meta_4">Empty</text>
+        <text follows="left|top" layout="topleft" left="239" top="162" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="slot_used_4" />
+        <button follows="left|top" layout="topleft" left="301" top="118" width="22" height="20" name="paint_clear_4" label="x" tool_tip="Clear slot 5" />
+
+        <!-- Slot 6 -->
+        <button follows="left|top" layout="topleft" left="336" top="112" width="158" height="82" name="paint_use_5" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18" tool_tip="Select texture slot 6" />
+        <texture_picker follows="left|top" layout="topleft" left="344" top="126" width="54" height="54" name="paint_tex_5" allow_no_texture="true" can_apply_immediately="false" tool_tip="Slot 6: click to choose a texture from your inventory" />
+        <text follows="left|top" layout="topleft" left="404" top="126" width="58" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="slot_lbl_5">Slot 6</text>
+        <text follows="left|top" layout="topleft" left="404" top="146" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="slot_meta_5">Empty</text>
+        <text follows="left|top" layout="topleft" left="404" top="162" width="84" height="15" font="SansSerifSmall" text_color="WolfHudKitAmber" mouse_opaque="false" name="slot_used_5" />
+        <button follows="left|top" layout="topleft" left="466" top="118" width="22" height="20" name="paint_clear_5" label="x" tool_tip="Clear slot 6" />
+
+        <!-- Selected slot tiling bar -->
+        <text follows="left|top" layout="topleft" left="8" top="218" width="90" height="16" font="SansSerifBold" text_color="WolfHudKitText" name="active_slot_lbl">Slot 1 Tiling</text>
+        <text follows="left|top" layout="topleft" left="98" top="218" width="26" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="active_tile_lbl">Tile</text>
+        <spinner follows="left|top" layout="topleft" left="124" top="214" width="62" height="22" name="active_tex_scale" min_val="0.5" max_val="64" increment="0.5" initial_value="4" decimal_digits="1" tool_tip="Metres one repeat of the selected texture covers" />
+        <text follows="left|top" layout="topleft" left="188" top="218" width="14" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="active_tile_m">m</text>
+
+        <button follows="left|top" layout="topleft" left="210" top="206" width="138" height="42" name="tex_mode_grid" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18"
+         tool_tip="Align texture tiles to the north-up world grid (best for sand, cobbles, dirt)" />
+        <icon follows="left|top" layout="topleft" left="218" top="214" width="26" height="26" image_name="WolfPaint_TileGrid" mouse_opaque="false" name="tex_mode_grid_ico" />
+        <text follows="left|top" layout="topleft" left="248" top="218" width="94" height="16" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tex_mode_grid_lbl">World Grid</text>
+
+        <button follows="left|top" layout="topleft" left="354" top="206" width="140" height="42" name="tex_mode_path" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.18"
+         tool_tip="Rotate texture tiles along your brush stroke (best for roads and tracks)" />
+        <icon follows="left|top" layout="topleft" left="362" top="214" width="26" height="26" image_name="WolfPaint_TilePath" mouse_opaque="false" name="tex_mode_path_ico" />
+        <text follows="left|top" layout="topleft" left="392" top="218" width="96" height="16" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tex_mode_path_lbl">Follow Path</text>
+
+        <text follows="left|top" layout="topleft" left="8" top="255" width="486" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="tex_tiling_tip">World Grid blends like terrain. Follow Path turns road-strip textures along your stroke.</text>
+    </panel>
+
+    <!-- Mode Panel: GRASS (presets 0..4) -->
+    <panel follows="left|top" layout="topleft" left="14" top="126" width="500" height="278" background_visible="false" mouse_opaque="false" visible="false" name="panel_mode_grass">
+        <text follows="left|top" layout="topleft" left="8" top="4" width="210" height="18" font="SansSerifBold" text_color="WolfHudKitText" name="grass_hdr">3D Grass &amp; Reeds</text>
+        <text follows="left|top" layout="topleft" left="220" top="6" width="272" height="14" halign="right" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="grass_hint">Zero Land Impact • feathered edges</text>
+
+        <button follows="left|top" layout="topleft" left="8" top="26" width="156" height="96" name="grass_card_0" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Lawn: manicured short turf with crisp mowed blades" />
+        <icon follows="left|top" layout="topleft" left="57" top="34" width="58" height="58" image_name="WolfPaint_Grass0" mouse_opaque="false" name="grass_ico_0" />
+        <text follows="left|top" layout="topleft" left="14" top="96" width="144" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="grass_lbl_0">Lawn</text>
+
+        <button follows="left|top" layout="topleft" left="172" top="26" width="156" height="96" name="grass_card_1" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Meadow: dense lush swaying green tufts" />
+        <icon follows="left|top" layout="topleft" left="221" top="34" width="58" height="58" image_name="WolfPaint_Grass1" mouse_opaque="false" name="grass_ico_1" />
+        <text follows="left|top" layout="topleft" left="178" top="96" width="144" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="grass_lbl_1">Meadow</text>
+
+        <button follows="left|top" layout="topleft" left="336" top="26" width="156" height="96" name="grass_card_2" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Tall Wild: mixed green and golden wild grass" />
+        <icon follows="left|top" layout="topleft" left="385" top="34" width="58" height="58" image_name="WolfPaint_Grass2" mouse_opaque="false" name="grass_ico_2" />
+        <text follows="left|top" layout="topleft" left="342" top="96" width="144" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="grass_lbl_2">Tall Wild</text>
+
+        <button follows="left|top" layout="topleft" left="90" top="128" width="156" height="96" name="grass_card_3" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Wildflowers (Mixed): lush meadow sprinkled with mixed blooms" />
+        <icon follows="left|top" layout="topleft" left="139" top="136" width="58" height="58" image_name="WolfPaint_Grass3" mouse_opaque="false" name="grass_ico_3" />
+        <text follows="left|top" layout="topleft" left="96" top="198" width="144" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="grass_lbl_3">Mixed Wildflowers</text>
+
+        <button follows="left|top" layout="topleft" left="254" top="128" width="156" height="96" name="grass_card_4" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Dry Reeds: tall golden waterside reeds" />
+        <icon follows="left|top" layout="topleft" left="303" top="136" width="58" height="58" image_name="WolfPaint_Grass4" mouse_opaque="false" name="grass_ico_4" />
+        <text follows="left|top" layout="topleft" left="260" top="198" width="144" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="grass_lbl_4">Dry Reeds</text>
+
+        <text follows="left|top" layout="topleft" left="8" top="242" width="42" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_grass_height_lbl">Height</text>
+        <spinner follows="left|top" layout="topleft" left="52" top="238" width="64" height="22" name="paint_grass_height" min_val="0.08" max_val="2.0" increment="0.05" initial_value="0.42" decimal_digits="2" tool_tip="Grass blade height in metres" />
+        <text follows="left|top" layout="topleft" left="118" top="242" width="14" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="paint_grass_m_lbl">m</text>
+        <text follows="left|top" layout="topleft" left="152" top="242" width="48" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_grass_density_lbl">Density</text>
+        <slider follows="left|top" layout="topleft" left="204" top="241" width="284" height="18" name="paint_grass_density" min_val="0.05" max_val="1.0" increment="0.05" initial_value="0.75" decimal_digits="2" show_text="true" tool_tip="How thickly clumps grow across the painted area" />
+    </panel>
+
+    <!-- Mode Panel: FLOWERS (presets 5..12) -->
+    <panel follows="left|top" layout="topleft" left="14" top="126" width="500" height="278" background_visible="false" mouse_opaque="false" visible="false" name="panel_mode_flowers">
+        <text follows="left|top" layout="topleft" left="8" top="4" width="220" height="18" font="SansSerifBold" text_color="WolfHudKitText" name="flower_hdr">3D Garden &amp; Wildflowers</text>
+        <text follows="left|top" layout="topleft" left="230" top="6" width="262" height="14" halign="right" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="flower_hint">Zero Land Impact • sways in breeze</text>
+
+        <button follows="left|top" layout="topleft" left="5" top="26" width="118" height="96" name="flower_card_5" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Dandelions &amp; Puffballs" />
+        <icon follows="left|top" layout="topleft" left="35" top="34" width="58" height="58" image_name="WolfPaint_Flower5" mouse_opaque="false" name="flower_ico_5" />
+        <text follows="left|top" layout="topleft" left="9" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_5">Dandelions</text>
+
+        <button follows="left|top" layout="topleft" left="129" top="26" width="118" height="96" name="flower_card_6" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Flame Gazanias" />
+        <icon follows="left|top" layout="topleft" left="159" top="34" width="58" height="58" image_name="WolfPaint_Flower6" mouse_opaque="false" name="flower_ico_6" />
+        <text follows="left|top" layout="topleft" left="133" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_6">Flame Gazanias</text>
+
+        <button follows="left|top" layout="topleft" left="253" top="26" width="118" height="96" name="flower_card_7" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Periwinkle &amp; Bluebells" />
+        <icon follows="left|top" layout="topleft" left="283" top="34" width="58" height="58" image_name="WolfPaint_Flower7" mouse_opaque="false" name="flower_ico_7" />
+        <text follows="left|top" layout="topleft" left="257" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_7">Bluebells</text>
+
+        <button follows="left|top" layout="topleft" left="377" top="26" width="118" height="96" name="flower_card_8" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Lavender &amp; Heather" />
+        <icon follows="left|top" layout="topleft" left="407" top="34" width="58" height="58" image_name="WolfPaint_Flower8" mouse_opaque="false" name="flower_ico_8" />
+        <text follows="left|top" layout="topleft" left="381" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_8">Lavender</text>
+
+        <button follows="left|top" layout="topleft" left="5" top="128" width="118" height="96" name="flower_card_9" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Poppies &amp; Daisies" />
+        <icon follows="left|top" layout="topleft" left="35" top="136" width="58" height="58" image_name="WolfPaint_Flower9" mouse_opaque="false" name="flower_ico_9" />
+        <text follows="left|top" layout="topleft" left="9" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_9">Poppies &amp; Daisies</text>
+
+        <button follows="left|top" layout="topleft" left="129" top="128" width="118" height="96" name="flower_card_10" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Roses &amp; Garden Blooms" />
+        <icon follows="left|top" layout="topleft" left="159" top="136" width="58" height="58" image_name="WolfPaint_Flower10" mouse_opaque="false" name="flower_ico_10" />
+        <text follows="left|top" layout="topleft" left="133" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_10">Garden Roses</text>
+
+        <button follows="left|top" layout="topleft" left="253" top="128" width="118" height="96" name="flower_card_11" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Spring Tulips &amp; Lilies" />
+        <icon follows="left|top" layout="topleft" left="283" top="136" width="58" height="58" image_name="WolfPaint_Flower11" mouse_opaque="false" name="flower_ico_11" />
+        <text follows="left|top" layout="topleft" left="257" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_11">Tulips &amp; Lilies</text>
+
+        <button follows="left|top" layout="topleft" left="377" top="128" width="118" height="96" name="flower_card_12" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Tall Sunflowers" />
+        <icon follows="left|top" layout="topleft" left="407" top="136" width="58" height="58" image_name="WolfPaint_Flower12" mouse_opaque="false" name="flower_ico_12" />
+        <text follows="left|top" layout="topleft" left="381" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="flower_lbl_12">Sunflowers</text>
+
+        <text follows="left|top" layout="topleft" left="8" top="242" width="42" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_flower_height_lbl">Height</text>
+        <spinner follows="left|top" layout="topleft" left="52" top="238" width="64" height="22" name="paint_flower_height" min_val="0.08" max_val="2.0" increment="0.05" initial_value="0.45" decimal_digits="2" tool_tip="Bloom height in metres" />
+        <text follows="left|top" layout="topleft" left="118" top="242" width="14" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="paint_flower_m_lbl">m</text>
+        <text follows="left|top" layout="topleft" left="152" top="242" width="48" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_flower_density_lbl">Density</text>
+        <slider follows="left|top" layout="topleft" left="204" top="241" width="284" height="18" name="paint_flower_density" min_val="0.05" max_val="1.0" increment="0.05" initial_value="0.80" decimal_digits="2" show_text="true" tool_tip="How thickly flowers grow across the painted area" />
+    </panel>
+
+    <!-- Mode Panel: TREES (presets 0..7) -->
+    <panel follows="left|top" layout="topleft" left="14" top="126" width="500" height="278" background_visible="false" mouse_opaque="false" visible="false" name="panel_mode_trees">
+        <text follows="left|top" layout="topleft" left="8" top="4" width="200" height="18" font="SansSerifBold" text_color="WolfHudKitText" name="tree_hdr">3D Trees &amp; Woodlands</text>
+        <text follows="left|top" layout="topleft" left="210" top="6" width="282" height="14" halign="right" font="SansSerifSmall" text_color="WolfHudKitAmber" name="tree_hint">Click once = 1 tree  •  Drag = woodland</text>
+
+        <button follows="left|top" layout="topleft" left="5" top="26" width="118" height="96" name="tree_card_0" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Mixed Woodland (broadleaf &amp; pine mix)" />
+        <icon follows="left|top" layout="topleft" left="35" top="34" width="58" height="58" image_name="WolfPaint_Tree0" mouse_opaque="false" name="tree_ico_0" />
+        <text follows="left|top" layout="topleft" left="9" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_0">Mixed Wood</text>
+
+        <button follows="left|top" layout="topleft" left="129" top="26" width="118" height="96" name="tree_card_1" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Parkland Oak &amp; Canopy" />
+        <icon follows="left|top" layout="topleft" left="159" top="34" width="58" height="58" image_name="WolfPaint_Tree1" mouse_opaque="false" name="tree_ico_1" />
+        <text follows="left|top" layout="topleft" left="133" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_1">Parkland Oak</text>
+
+        <button follows="left|top" layout="topleft" left="253" top="26" width="118" height="96" name="tree_card_2" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Birch &amp; Light Grove" />
+        <icon follows="left|top" layout="topleft" left="283" top="34" width="58" height="58" image_name="WolfPaint_Tree2" mouse_opaque="false" name="tree_ico_2" />
+        <text follows="left|top" layout="topleft" left="257" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_2">Birch Grove</text>
+
+        <button follows="left|top" layout="topleft" left="377" top="26" width="118" height="96" name="tree_card_3" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Alpine Fir Forest" />
+        <icon follows="left|top" layout="topleft" left="407" top="34" width="58" height="58" image_name="WolfPaint_Tree3" mouse_opaque="false" name="tree_ico_3" />
+        <text follows="left|top" layout="topleft" left="381" top="96" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_3">Alpine Fir</text>
+
+        <button follows="left|top" layout="topleft" left="5" top="128" width="118" height="96" name="tree_card_4" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Scots Pine Woodland" />
+        <icon follows="left|top" layout="topleft" left="35" top="136" width="58" height="58" image_name="WolfPaint_Tree4" mouse_opaque="false" name="tree_ico_4" />
+        <text follows="left|top" layout="topleft" left="9" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_4">Scots Pine</text>
+
+        <button follows="left|top" layout="topleft" left="129" top="128" width="118" height="96" name="tree_card_5" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Cherry &amp; Spring Blossom" />
+        <icon follows="left|top" layout="topleft" left="159" top="136" width="58" height="58" image_name="WolfPaint_Tree5" mouse_opaque="false" name="tree_ico_5" />
+        <text follows="left|top" layout="topleft" left="133" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_5">Cherry Blossom</text>
+
+        <button follows="left|top" layout="topleft" left="253" top="128" width="118" height="96" name="tree_card_6" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Autumn Gold &amp; Crimson" />
+        <icon follows="left|top" layout="topleft" left="283" top="136" width="58" height="58" image_name="WolfPaint_Tree6" mouse_opaque="false" name="tree_ico_6" />
+        <text follows="left|top" layout="topleft" left="257" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_6">Autumn Gold</text>
+
+        <button follows="left|top" layout="topleft" left="377" top="128" width="118" height="96" name="tree_card_7" is_toggle="true" label="" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20" tool_tip="Young Saplings &amp; Shrubs" />
+        <icon follows="left|top" layout="topleft" left="407" top="136" width="58" height="58" image_name="WolfPaint_Tree7" mouse_opaque="false" name="tree_ico_7" />
+        <text follows="left|top" layout="topleft" left="381" top="198" width="110" height="16" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="tree_lbl_7">Saplings</text>
+
+        <text follows="left|top" layout="topleft" left="8" top="242" width="42" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_tree_height_lbl">Height</text>
+        <spinner follows="left|top" layout="topleft" left="52" top="238" width="64" height="22" name="paint_tree_height" min_val="2.0" max_val="28.0" increment="0.5" initial_value="11.5" decimal_digits="1" tool_tip="Average tree height in metres" />
+        <text follows="left|top" layout="topleft" left="118" top="242" width="14" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="paint_tree_m_lbl">m</text>
+        <text follows="left|top" layout="topleft" left="152" top="242" width="48" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_tree_density_lbl">Density</text>
+        <slider follows="left|top" layout="topleft" left="204" top="241" width="284" height="18" name="paint_tree_density" min_val="0.05" max_val="1.0" increment="0.05" initial_value="0.65" decimal_digits="2" show_text="true" tool_tip="How thickly trees grow when dragging a woodland stroke" />
+    </panel>
+
+    <!-- Mode Panel: WATER -->
+    <panel follows="left|top" layout="topleft" left="14" top="126" width="500" height="278" background_visible="false" mouse_opaque="false" visible="false" name="panel_mode_water">
+        <text follows="left|top" layout="topleft" left="8" top="4" width="240" height="18" font="SansSerifBold" text_color="WolfHudKitText" name="water_hdr">Streams, Rivers &amp; Ponds</text>
+        <text follows="left|top" layout="topleft" left="252" top="6" width="240" height="14" halign="right" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="water_hint">Follows terrain slope</text>
+
+        <icon follows="left|top" layout="topleft" left="14" top="34" width="64" height="64" image_name="WolfPaint_ToolWater" mouse_opaque="false" name="water_big_ico" />
+        <text follows="left|top" layout="topleft" left="90" top="38" width="396" height="52" word_wrap="true" font="SansSerif" text_color="WolfHudKitText" name="water_desc">Drag on the ground to lay a water surface as wide as your brush. Use Erase to remove a stream or pond.</text>
+
+        <text follows="left|top" layout="topleft" left="12" top="100" width="200" height="14" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="water_preset_lbl">Quick Presets</text>
+        <button follows="left|top" layout="topleft" left="10" top="118" width="154" height="44" name="water_preset_brook" label="Shallow Brook" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" label_color="WolfHudKitText" hover_glow_amount="0.20"
+         tool_tip="Height 0.2 m above ground, Depth 0.4 m" />
+        <button follows="left|top" layout="topleft" left="173" top="118" width="154" height="44" name="water_preset_pond" label="Garden Pond" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" label_color="WolfHudKitText" hover_glow_amount="0.20"
+         tool_tip="Height 0.3 m above ground, Depth 1.2 m" />
+        <button follows="left|top" layout="topleft" left="336" top="118" width="154" height="44" name="water_preset_river" label="Deep River" tab_stop="true"
+         image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" label_color="WolfHudKitText" hover_glow_amount="0.20"
+         tool_tip="Height 0.6 m above ground, Depth 3.0 m" />
+
+        <text follows="left|top" layout="topleft" left="14" top="188" width="190" height="18" font="SansSerif" text_color="WolfHudKitText" name="paint_water_level_lbl">Surface height above ground</text>
+        <spinner follows="left|top" layout="topleft" left="212" top="184" width="76" height="24" name="paint_water_level" min_val="0" max_val="10" increment="0.1" initial_value="0.3" decimal_digits="1" tool_tip="Metres above the ground the water surface sits" />
+        <text follows="left|top" layout="topleft" left="292" top="188" width="24" height="18" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="paint_water_level_m">m</text>
+
+        <text follows="left|top" layout="topleft" left="14" top="224" width="190" height="18" font="SansSerif" text_color="WolfHudKitText" name="paint_water_depth_lbl">Water depth &amp; colour</text>
+        <spinner follows="left|top" layout="topleft" left="212" top="220" width="76" height="24" name="paint_water_depth" min_val="0.05" max_val="20" increment="0.1" initial_value="1" decimal_digits="1" tool_tip="Depth of the water in metres (controls water tint &amp; fog)" />
+        <text follows="left|top" layout="topleft" left="292" top="224" width="24" height="18" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="paint_water_depth_m">m</text>
+    </panel>
+
+    <!-- Mode Panel: ERASE -->
+    <panel follows="left|top" layout="topleft" left="14" top="126" width="500" height="278" background_visible="false" mouse_opaque="false" visible="false" name="panel_mode_erase">
+        <text follows="left|top" layout="topleft" left="8" top="4" width="240" height="18" font="SansSerifBold" text_color="WolfHudKitText" name="erase_hdr">Eraser Brush</text>
+        <icon follows="left|top" layout="topleft" left="14" top="38" width="64" height="64" image_name="WolfPaint_ToolErase" mouse_opaque="false" name="erase_big_ico" />
+        <text follows="left|top" layout="topleft" left="90" top="42" width="396" height="56" word_wrap="true" font="SansSerif" text_color="WolfHudKitText" name="erase_desc">Drag across the terrain to remove painted textures, grass, flowers, trees, or water inside your brush footprint.</text>
+        <text follows="left|top" layout="topleft" left="14" top="130" width="472" height="84" word_wrap="true" font="SansSerif" text_color="WolfHudKitTextDim" name="erase_summary_text">Nothing painted yet in this region.</text>
+        <text follows="left|top" layout="topleft" left="14" top="230" width="472" height="32" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitAmber" name="erase_tip">Tip: Use the Width chips below for a wide clear sweep, or click Undo to take back a stroke.</text>
+    </panel>
+
+    <!-- 4. Recessed Brush Bar -->
+    <icon follows="left|top" layout="topleft" left="10" top="414" width="508" height="112" image_name="WolfHudKit_Inlay" color="WolfHudKitInlay" mouse_opaque="false" name="brush_inlay" />
+    <text follows="left|top" layout="topleft" left="20" top="422" width="140" height="16" font="SansSerifSmallBold" text_color="WolfHudKitText" name="paint_width_lbl">Brush Width (m)</text>
+    <slider follows="left|top" layout="topleft" left="20" top="439" width="246" height="18" name="paint_width" min_val="0.25" max_val="32" increment="0.25" initial_value="4" decimal_digits="2" show_text="true" tool_tip="Width of the brush in metres" />
+    <button follows="left|top" layout="topleft" left="20" top="461" width="56" height="24" name="width_chip_2" label="2 m" tool_tip="Set brush width to 2 metres" />
+    <button follows="left|top" layout="topleft" left="82" top="461" width="56" height="24" name="width_chip_5" label="5 m" tool_tip="Set brush width to 5 metres" />
+    <button follows="left|top" layout="topleft" left="144" top="461" width="56" height="24" name="width_chip_10" label="10 m" tool_tip="Set brush width to 10 metres" />
+    <button follows="left|top" layout="topleft" left="206" top="461" width="56" height="24" name="width_chip_20" label="20 m" tool_tip="Set brush width to 20 metres" />
+
+    <button follows="left|top" layout="topleft" left="280" top="426" width="112" height="50" name="shape_btn_round" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" hover_glow_amount="0.18"
+     tool_tip="Round brush: a smooth circle as wide as the brush" />
+    <icon follows="left|top" layout="topleft" left="292" top="438" width="26" height="26" image_name="WolfPaint_ShapeRound" mouse_opaque="false" name="shape_ico_round" />
+    <text follows="left|top" layout="topleft" left="324" top="443" width="60" height="16" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="shape_lbl_round">Round</text>
+
+    <button follows="left|top" layout="topleft" left="398" top="426" width="112" height="50" name="shape_btn_square" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" hover_glow_amount="0.18"
+     tool_tip="Square brush: north-aligned square matching the region grid (great for gardens &amp; paths)" />
+    <icon follows="left|top" layout="topleft" left="410" top="438" width="26" height="26" image_name="WolfPaint_ShapeSquare" mouse_opaque="false" name="shape_ico_square" />
+    <text follows="left|top" layout="topleft" left="442" top="443" width="60" height="16" font="SansSerifSmallBold" text_color="WolfHudKitText" mouse_opaque="false" name="shape_lbl_square">Square</text>
+
+    <text follows="left|top" layout="topleft" left="20" top="496" width="190" height="16" font="SansSerifSmall" text_color="WolfHudKitText" name="paint_transparency_lbl">Transparency (%, 0 = solid)</text>
+    <slider follows="left|top" layout="topleft" left="214" top="495" width="290" height="18" name="paint_transparency" min_val="0" max_val="90" increment="5" initial_value="0" decimal_digits="0" show_text="true" tool_tip="How see-through a new texture stroke is (0% = solid)" />
+    <text follows="left|top" layout="topleft" left="20" top="496" width="484" height="16" font="SansSerifSmall" text_color="WolfHudKitTextDim" visible="false" name="brush_context_tip">Tip: Alt+drag orbits the camera while painting. Press Esc any time to stop.</text>
+
+    <!-- 5. Hero Paint Toggle + Status + Fitts's Law Footer -->
+    <button follows="left|top" layout="topleft" left="10" top="532" width="508" height="48" name="paint_arm" is_toggle="true" font="SansSerifLarge" label="Start Painting" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" label_color_selected="WolfHudKitAmber" hover_glow_amount="0.24"
+     tool_tip="Arm the brush to click or drag on the terrain. Press Esc to stop." />
+    <icon follows="left|top" layout="topleft" left="24" top="540" width="32" height="32" image_name="WolfPaint_BrushHero" mouse_opaque="false" name="paint_arm_ico" />
+
+    <text follows="left|right|top" layout="topleft" left="14" top="584" width="500" height="28" word_wrap="true" font="SansSerifSmall" name="paint_status" />
+
+    <button follows="left|top" layout="topleft" left="10" top="616" width="82" height="36" name="paint_undo" label="Undo" tool_tip="Undo the last stroke (or restore after Clear All)" />
+    <button follows="left|top" layout="topleft" left="98" top="616" width="84" height="36" name="paint_revert" label="Revert" tool_tip="Discard unsaved edits and reload the region's saved paint" />
+    <button follows="left|top" layout="topleft" left="214" top="616" width="94" height="36" name="paint_clear" label="Clear All" tool_tip="Clear all strokes in this region (Undo restores them until you Save)" />
+    <button follows="right|top" layout="topleft" left="342" top="616" width="176" height="36" name="paint_save" font="SansSerifBold" label="Save to Region" tool_tip="Save your ground paint so everyone in the region sees it" />
+
+    <check_box follows="left|top" layout="topleft" left="12" top="660" width="210" height="18" name="paint_enabled" label="Show ground paint in region" initial_value="true" tool_tip="Off hides painted ground without deleting it" />
+    <button follows="left|top" layout="topleft" left="226" top="658" width="108" height="22" name="paint_caves" label="Cave Builder..." tool_tip="Dig a walk-in cave into the hill: draw it, preview it, build it" />
+    <text follows="right|top" layout="topleft" left="338" top="662" width="178" height="16" halign="right" font="SansSerifSmall" text_color="0.68 0.72 0.78 1" name="paint_credit">CC0: Poly Haven &amp; ambientCG</text>
 </panel>
 </floater>

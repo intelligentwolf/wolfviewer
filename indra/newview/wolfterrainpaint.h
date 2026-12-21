@@ -39,6 +39,7 @@ class LLTextBox;
 class LLTextureCtrl;
 class LLViewerFetchedTexture;
 class LLViewerRegion;
+class LLVector3;
 class LLVOWater;
 
 // Source: wolfstorm/js/world/terrain_paint.js (2026-09-10) — the same record, the same API,
@@ -120,7 +121,7 @@ public:
     };
     struct Stroke
     {
-        S32 mSlot = 0;       // 0-5, -1 = erase, -2 = water, -3 = mesh grass
+        S32 mSlot = 0;       // 0-5, -1 = erase, -2 = water, -3 = mesh grass/flowers, -4 = painted 3D trees
         F32 mWidth = 4.f;
         F32 mOpacity = 1.f;
         std::vector<F32> mPoints;   // x0, y0, x1, y1, ... region metres
@@ -132,9 +133,12 @@ public:
         // which is a ribbon along its line whatever the brush.
         bool mSquare = false;
         // [MESH GRASS 2026-12-10] slot == -3
-        S32 mGrassPreset = 1;       // 0=Lawn, 1=Meadow, 2=Tall Wild, 3=Wildflowers, 4=Dry Reeds
-        F32 mGrassHeight = 0.42f;   // blade height, m (0.08..2.0)
+        S32 mGrassPreset = 1;       // 0..4 grass/reeds/wildflowers, 5..12 distinct CC0 3D flowers
+        F32 mGrassHeight = 0.42f;   // blade/bloom height, m (0.08..2.0)
         std::string mGrassTint;     // "" (preset natural colour) or lowercase "#rrggbb"
+        // [PAINTED TREES 2026-12-21] slot == -4
+        S32 mTreePreset = 0;        // 0..7 Poly Haven CC0 tree & woodland presets
+        F32 mTreeHeight = 11.5f;    // average tree height, m (2.0..28.0)
     };
     struct Record
     {
@@ -173,10 +177,10 @@ public:
 
     static constexpr F32 WATER_LEVEL_DEFAULT = 0.3f;
     static constexpr F32 WATER_DEPTH_DEFAULT = 1.f;
-    static constexpr F32 WATER_SIMPLIFY_M = 0.3f;   // Douglas-Peucker tolerance of a finished water stroke
-    static constexpr S32 MAX_WATER_PLANES = 512;    // LLVOWater planes per region
-    // [MESH GRASS 2026-12-10] Painted 3D mesh grass presets & limits
-    static constexpr S32 GRASS_PRESETS = 5;
+    static constexpr F32 WATER_SIMPLIFY_M = 0.20f;   // 3D Douglas-Peucker tolerance of a finished water stroke
+    static constexpr S32 MAX_WATER_PLANES = 512;    // LLVOWater meshes per region
+    // [MESH GRASS 2026-12-10] Painted 3D mesh grass & flower presets & limits
+    static constexpr S32 GRASS_PRESETS = 13;
     static constexpr F32 GRASS_HEIGHT_MIN = 0.08f;
     static constexpr F32 GRASS_HEIGHT_MAX = 2.0f;
     struct GrassPresetDef
@@ -190,11 +194,27 @@ public:
     static S32  clampGrassPreset(S32 p);
     static F32  clampGrassHeight(F32 h);
     static std::string normaliseTint(const std::string& hex);
+    // [PAINTED TREES 2026-12-21] Painted 3D CC0 Poly Haven tree presets & limits
+    static constexpr S32 TREE_PRESETS = 8;
+    static constexpr F32 TREE_HEIGHT_MIN = 2.0f;
+    static constexpr F32 TREE_HEIGHT_MAX = 28.0f;
+    struct TreePresetDef
+    {
+        const char* mName;
+        F32 mDefaultHeight;
+        F32 mDefaultDensity;
+        F32 mPreviewRGB[3];
+    };
+    static const TreePresetDef& treePresetDef(S32 preset);
+    static S32  clampTreePreset(S32 p);
+    static F32  clampTreeHeight(F32 h);
     /** Active stroke stream + signature for a live region (includes edits + in-progress grass/erase drag). */
     bool activeStrokesFor(U64 handle, std::vector<Stroke>& out_strokes, std::string& out_sig, bool& out_enabled) const;
-    /** [SWIM BUBBLES 2026-11-02] Append every live painted-water plane (one per water-stroke segment, every region's
-     *  layer): wolfswimbubbles.cpp asks whether a mouth is under one. */
+    /** [SWIM BUBBLES 2026-11-02] Append every live painted-water surface mesh (every region's layer). */
     void appendWaterPlanes(std::vector<LLVOWater*>& out) const;
+    /** Query painted water bodies (circular dabs and round-capped capsule ribbons). */
+    bool waterAt(const LLVector3& pos_agent, F32& out_surface_agent_z, bool depth_test = true) const;
+    F32  waterDistance(const LLVector3& pos_agent, bool& out_inside) const;
     static F32 clampWidth(F32 w);
     static F32 clampOpacity(F32 o);
     static F32 clampScale(F32 s);
@@ -234,9 +254,10 @@ public:
     bool  canPaintAt(F32 x, F32 y, F32 w) const;
     bool  canPaintSegment(F32 x0, F32 y0, F32 x1, F32 y1, F32 w) const;
     /** The brush over the agent's terrain (region metres). */
-    /** slot -2 = water: `level` m above ground, `depth` m deep. slot -3 = mesh grass. */
+    /** slot -2 = water: `level` m above ground, `depth` m deep. slot -3 = mesh grass/flowers. slot -4 = painted 3D trees. */
     bool  beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 level = WATER_LEVEL_DEFAULT, F32 depth = WATER_DEPTH_DEFAULT,
-                      bool square = false, S32 grass_preset = 1, F32 grass_height = 0.42f, const std::string& grass_tint = "");
+                      bool square = false, S32 grass_preset = 1, F32 grass_height = 0.42f, const std::string& grass_tint = "",
+                      S32 tree_preset = 0, F32 tree_height = 11.5f);
     void  extendStroke(F32 x, F32 y);
     const Stroke* endStroke();
     bool  strokeInProgress() const { return mLiveStroke; }
@@ -280,8 +301,11 @@ private:
         std::string mKey;               // the layout the layer follows (edit revision / record version)
         std::string mTexSig;            // what the paint MAP was baked from (texture strokes + tiles)
         std::string mSigKey;   // <WolfViewer 2026-10-02/> the stored record's key mTexSig was computed for (idle)
-        std::string mWaterKey;          // what the water planes were built from
-        std::vector<LLPointer<LLVOWater>> mWater;   // one plane per water-stroke segment
+        std::string mWaterKey;          // what the water ribbons were built from
+        std::vector<LLPointer<LLVOWater>> mWater;   // conforming ribbon/pond meshes
+        std::vector<Stroke> mWaterStrokes;          // surviving strokes matching mWater (for waterAt/waterDistance)
+        LLPointer<LLVOWater> mLiveWaterObj;         // live preview ribbon while dragging water
+        std::string mLiveWaterSig;
         // per-stroke scratch: nearest-segment distance, metres along, signed lateral (left +)
         std::vector<F32> mSDist, mSAlong, mSLat;
         Box  mSBox;
@@ -330,6 +354,7 @@ private:
     void startBake(Layer& L, const std::vector<Stroke>& strokes);
     static std::string texSig(const std::string& key, const Slot* textures, const std::vector<Stroke>& strokes);
     void rebuildWater(Layer& L, LLViewerRegion* regionp, const std::vector<Stroke>& strokes);
+    void updateLiveWater(Layer& L, LLViewerRegion* regionp);
     void killWater(Layer& L);
     void bakeSlice(Layer& L, F64 budget_secs);
     Box  bbox(const Layer& L, const F32* pts, size_t n, F32 w) const;
@@ -353,13 +378,17 @@ private:
     bool mLiveStroke = false;
     bool mLiveIsWater = false;
     bool mLiveIsGrass = false;
+    bool mLiveIsTree = false;
     Stroke mLiveWater;
     Stroke mLiveGrass;
+    Stroke mLiveTree;
     std::string mLastRefusal;
     // Rubber band (terrain_paint.js extendStroke): fixed corners, the hand's path since the last
     // one, the cursor, and the deviation that fixes a corner.
     std::vector<F32> mBandAnchors, mBandRaw;
+    std::vector<F32> mBandAnchorZ, mBandRawZ;
     F32  mBandCursor[2] = { 0.f, 0.f };
+    F32  mBandCursorZ = 0.f;
     bool mBandHasCursor = false;
     F32  mBandTol = 0.3f;
     U64  mFetchedForHandle = 0;
@@ -424,6 +453,17 @@ private:
 class WolfPanelTerrainPaint : public LLPanel
 {
 public:
+    enum Mode
+    {
+        MODE_TEXTURES = 0,
+        MODE_GRASS = 1,
+        MODE_FLOWERS = 2,
+        MODE_TREES = 3,
+        MODE_WATER = 4,
+        MODE_ERASE = 5,
+        MODE_COUNT = 6
+    };
+
     WolfPanelTerrainPaint();
     bool postBuild() override;
     void draw() override;
@@ -432,18 +472,24 @@ public:
 
 private:
     void rebuild();
+    void setMode(Mode mode, bool announce = false);
+    void updateModeVisibility();
+    std::string activeBrushName() const;
     void onTexture(S32 slot);
-    void onScale(S32 slot);
+    void onActiveTexScale();
     void onClearSlot(S32 slot);
-    void onModeSlot(S32 slot);
-    void onUseSlot(S32 slot);
+    void onTexMode(bool world);
+    void onSelectTexSlot(S32 slot);
     void onWaterParam();
-    void onGrassPreset();
-    void onGrassParam();
+    void onWaterPreset(F32 level, F32 depth, const char* name);
+    void onGrassPresetCard(S32 preset);
+    void onGrassParam(bool from_flower);
+    void onTreePresetCard(S32 preset);
+    void onTreeParam();
     void onWidth();
-    void onShape();             // [ticket 355]
+    void onWidthChip(F32 w);
+    void onShapeBtn(bool square);
     void onTransparency();
-    void onErase();
     void onArm();
     void onEnabled();
     void onUndo();
@@ -453,32 +499,67 @@ private:
     void setStatus(const std::string& msg, bool error);
     bool armed() const;
 
+    Mode mMode = MODE_TEXTURES;
+    bool mModeInitialized = false;
+    S32  mActiveTexSlot = 0;
+    S32  mLastGrassPreset = 1;
+    S32  mLastFlowerPreset = 7;
+
+    LLTextBox*      mRegionHdr = nullptr;
     LLTextBox*      mNote = nullptr;
     LLTextBox*      mStatus = nullptr;
     LLTextBox*      mCount = nullptr;
+    LLButton*       mModeBtn[MODE_COUNT] = {};
+    LLTextBox*      mModeCnt[MODE_COUNT] = {};
+    LLPanel*        mModePanel[MODE_COUNT] = {};
+
+    // Textures mode
     LLTextureCtrl*  mTex[WolfTerrainPaint::SLOTS] = {};
-    LLSpinCtrl*     mScale[WolfTerrainPaint::SLOTS] = {};
     LLButton*       mUse[WolfTerrainPaint::SLOTS] = {};
-    LLButton*       mUseWater = nullptr;
-    LLSpinCtrl*     mWaterLevel = nullptr;
-    LLSpinCtrl*     mWaterDepth = nullptr;
-    LLButton*       mUseGrass = nullptr;
-    LLComboBox*     mGrassPreset = nullptr;
+    LLButton*       mClearSlot[WolfTerrainPaint::SLOTS] = {};
+    LLTextBox*      mSlotMeta[WolfTerrainPaint::SLOTS] = {};
+    LLTextBox*      mSlotUsed[WolfTerrainPaint::SLOTS] = {};
+    LLTextBox*      mActiveSlotLbl = nullptr;
+    LLSpinCtrl*     mActiveTexScale = nullptr;
+    LLButton*       mTexModeGrid = nullptr;
+    LLButton*       mTexModePath = nullptr;
+
+    // Grass mode (presets 0..4) & Flowers mode (presets 5..12)
+    LLButton*       mGrassCard[5] = {};
     LLSpinCtrl*     mGrassHeight = nullptr;
     LLSliderCtrl*   mGrassDensity = nullptr;
-    LLButton*       mClearSlot[WolfTerrainPaint::SLOTS] = {};
-    LLButton*       mModeSlot[WolfTerrainPaint::SLOTS] = {};
+    LLButton*       mFlowerCard[8] = {};
+    LLSpinCtrl*     mFlowerHeight = nullptr;
+    LLSliderCtrl*   mFlowerDensity = nullptr;
+
+    // Trees mode (presets 0..7)
+    LLButton*       mTreeCard[WolfTerrainPaint::TREE_PRESETS] = {};
+    LLSpinCtrl*     mTreeHeight = nullptr;
+    LLSliderCtrl*   mTreeDensity = nullptr;
+
+    // Water mode
+    LLSpinCtrl*     mWaterLevel = nullptr;
+    LLSpinCtrl*     mWaterDepth = nullptr;
+
+    // Erase mode
+    LLTextBox*      mEraseSummary = nullptr;
+
+    // Brush controls
     LLSliderCtrl*   mWidth = nullptr;
-    LLRadioGroup*   mShape = nullptr;        // [ticket 355] "round" / "square"
+    LLButton*       mShapeRound = nullptr;
+    LLButton*       mShapeSquare = nullptr;
+    LLTextBox*      mTransparencyLbl = nullptr;
     LLSliderCtrl*   mTransparency = nullptr;
-    LLCheckBoxCtrl* mErase = nullptr;
+    LLTextBox*      mBrushContextTip = nullptr;
+
+    // Actions
     LLButton*       mArm = nullptr;
     LLCheckBoxCtrl* mEnabled = nullptr;
     LLButton*       mUndo = nullptr;
     LLButton*       mClear = nullptr;
     LLButton*       mSave = nullptr;
     LLButton*       mCaves = nullptr;        // [WOLF CAVE 2026-10-12] Caves... (Wolf only)
-    LLTextBox*      mCavesLabel = nullptr;
+    std::vector<WolfTerrainPaint::Stroke> mClearedStrokes;
     U64  mShownHandle = 0;
     S32  mShownVersion = -1;
     U32  mShownRev = 0xffffffff;

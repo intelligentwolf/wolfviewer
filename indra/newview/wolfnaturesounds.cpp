@@ -256,6 +256,17 @@ F32 WolfNatureSounds::stillWaterDistance(const LLVector3& cam, bool& inside) con
         const F32 dz = llmax(0.f, local.mV[VZ] - top);
         best = llmin(best, sqrtf(dx * dx + dy * dy + dz * dz));
     }
+    if (WolfTerrainPaint::instanceExists())
+    {
+        bool p_in = false;
+        const F32 p_d = WolfTerrainPaint::instance().waterDistance(cam, p_in);
+        if (p_in)
+        {
+            inside = true;
+            return 0.f;
+        }
+        best = llmin(best, p_d);
+    }
     return best;
 }
 
@@ -277,7 +288,6 @@ void WolfNatureSounds::assess(F64 now)
         const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
         mPlanes.clear();
         if (FSWolfWater::instanceExists()) FSWolfWater::instance().appendPlanes(mPlanes);
-        if (WolfTerrainPaint::instanceExists()) WolfTerrainPaint::instance().appendWaterPlanes(mPlanes);
         if ((S32)mPlanes.size() > MAX_PLANES) mPlanes.resize(MAX_PLANES);
         bool in_plane = false;
         const F32 plane_d = stillWaterDistance(cam, in_plane);

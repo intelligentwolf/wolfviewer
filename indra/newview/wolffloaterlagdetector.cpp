@@ -29,6 +29,7 @@
 #include "llviewerregion.h"
 #include "llviewerstats.h"
 #include "message.h"
+#include "wolffloatertunnels.h"
 
 #include <algorithm>
 
@@ -96,11 +97,12 @@ namespace
         msg->nextBlockFast(_PREHASH_TaskIDs);
         msg->addUUIDFast(_PREHASH_TaskID, object_id);
         msg->sendReliable(region->getHost());
+        WolfTunnels::objectsLeaving({ object_id });
     }
 
     // Source: llviewermenu.cpp derez_objects() - one root to Trash in one packet. OpenSim only
     // lets the owner (or a god) do this (PermissionsModule.cs CanDeleteObject).
-    void sendDelete(U32 object_local_id)
+    void sendDelete(U32 object_local_id, const LLUUID& object_id)
     {
         LLViewerRegion* region = gAgent.getRegion();
         if (!region || object_local_id == 0)
@@ -122,6 +124,8 @@ namespace
         msg->nextBlockFast(_PREHASH_ObjectData);
         msg->addU32Fast(_PREHASH_ObjectLocalID, object_local_id);
         msg->sendReliable(region->getHost());
+        if (object_id.notNull())
+            WolfTunnels::objectsLeaving({ object_id });
     }
 }
 
@@ -606,12 +610,13 @@ void WolfFloaterLagDetector::onDelete()
     if (!row || row->mObjectID.isNull())
         return;
     const U32 local_id = row->mLocalID;
+    const LLUUID object_id = row->mObjectID;
     LLSD args;
     args["OBJECT"] = row->mObjectName;
     LLNotificationsUtil::add("WolfLagDetectorDelete", args, LLSD(),
-        [local_id](const LLSD& notification, const LLSD& response)
+        [local_id, object_id](const LLSD& notification, const LLSD& response)
         {
             if (LLNotificationsUtil::getSelectedOption(notification, response) == 0)
-                sendDelete(local_id);
+                sendDelete(local_id, object_id);
         });
 }

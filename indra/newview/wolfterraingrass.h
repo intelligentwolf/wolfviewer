@@ -58,7 +58,7 @@ public:
     static constexpr F32 TELEPORT_M = 200.f;
     static constexpr F64 IDLE_RELEASE_S = 20.0;
     static constexpr F64 INCOMPLETE_RETRY_S = 3.0;
-    static constexpr S32 MAX_CHUNK_VERTS = 260000;
+    static constexpr S32 MAX_CHUNK_VERTS = 600000;
 
     /** Called every frame from LLAppViewer::idle() right after WolfTerrainPaint::idle(). */
     void idle();
@@ -138,8 +138,9 @@ private:
 
     std::unordered_map<ChunkKey, Chunk, ChunkKeyHash> mChunks;
     std::map<U64, RegionStrokes> mRegionStrokes;
+    static constexpr S32 GROUP_COUNT = 12;
     std::vector<MeshProto> mProtos;
-    std::vector<U32> mGroupProtos[4];
+    std::vector<U32> mGroupProtos[GROUP_COUNT];
     LLPointer<LLViewerTexture> mDiffAtlas;
     LLPointer<LLViewerTexture> mNormAtlas;
     bool mAssetsTried = false;

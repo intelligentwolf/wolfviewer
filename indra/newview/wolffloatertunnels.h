@@ -108,6 +108,7 @@ namespace WolfTunnels
         LLVector3 mCentre;     // region metres
         LLVector3 mSize;       // full sizes: length (along the turn), width, height
         F32 mYawDeg = 0.f;     // turn about +Z, degrees
+        LLUUID mObjectId;      // optional owning root object UUID (WolfTunnelsModule wolf_tunnel_links)
     };
     /** The boxes last read from the region the agent stands on. */
     const std::vector<Box>& boxes();
@@ -130,6 +131,11 @@ namespace WolfTunnels
      * Nothing is read unless the agent's region has walkable boxes.
      */
     void objectsLeaving(const std::vector<LLUUID>& roots);
+    /**
+     * [T1429 2026-12-21] About Land > Objects > Return sends ParcelReturnObjects without object UUIDs.
+     * Snapshots live root UUIDs before the return and checks for disappeared tunnel rocks or simulator-pruned boxes.
+     */
+    void parcelObjectsReturning();
     LLUUID boxesRegion();
     S32 selectedId();
 

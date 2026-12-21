@@ -74,7 +74,8 @@ private:
     /** Which water a bubble rises through. */
     struct Water
     {
-        LLPointer<LLVOWater> mPlane;   // null: the sea (the region's water height and the drawn waves)
+        LLPointer<LLVOWater> mPlane;   // null: the sea (or painted water when mPainted is true)
+        bool mPainted = false;         // true: painted stream/pond in WolfTerrainPaint
     };
 
     struct Bubble

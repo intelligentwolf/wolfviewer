@@ -24,6 +24,7 @@ extern "C" {
 #define WOLFCORE_ABI_VERSION       1u
 #define WOLFCORE_VK_ABI_VERSION    1u
 #define WOLFCORE_WATER_ABI_VERSION 1u
+#define WOLFCORE_MAP_ABI_VERSION   1u
 
 #if defined(_WIN32)
 #  if defined(WOLFCORE_BUILDING_DLL)
@@ -391,6 +392,11 @@ struct WolfCoreApi
      * Return the WolfCore ocean/surf/clearance physics C ABI table (v1.4.0+), or NULL if unavailable.
      */
     const struct WolfCoreWaterApi* (WOLFCORE_CALL *water_api)(void);
+
+    /**
+     * Return the WolfCore Planetary & Orbital World Map C ABI table (v1.5.0+), or NULL if unavailable.
+     */
+    const struct WolfCoreMapApi* (WOLFCORE_CALL *map_api)(void);
 };
 
 /* ============================================================================
@@ -1039,6 +1045,117 @@ typedef struct WolfCoreWaterApi
         float*       out_s,
         float*       out_d);
 } WolfCoreWaterApi;
+
+/* ============================================================================
+ * Planetary & Orbital World Map Engine C ABI (v1.5.0+)
+ *
+ * Proprietary to IntelligentWolf Ltd — zero Linden Lab or Firestorm code.
+ * ========================================================================== */
+
+typedef struct WolfCoreMapView
+{
+    double centre_x;
+    double centre_y;
+    double radius;
+    float  ppr;
+    float  globe_t;
+    float  view_w;
+    float  view_h;
+    double clock_sec;
+} WolfCoreMapView;
+
+typedef struct WolfCoreMapScreenPt
+{
+    float   x;
+    float   y;
+    float   shade;
+    float   scale;
+    uint8_t visible;
+    uint8_t reserved[3];
+} WolfCoreMapScreenPt;
+
+typedef struct WolfCoreMapColorVert
+{
+    float x;
+    float y;
+    float r;
+    float g;
+    float b;
+    float a;
+} WolfCoreMapColorVert;
+
+typedef struct WolfCoreMapWeatherCell
+{
+    double   gx;
+    double   gy;
+    float    size_m;
+    uint8_t  kind;       /* 0=none, 1=rain, 2=snow, 3=thunder, 4=fog */
+    uint8_t  level;      /* 1..4 */
+    uint8_t  aurora;     /* 0..100 */
+    uint8_t  reserved;
+    float    snow_cover; /* 0..1 */
+    uint32_t aurora_rgb; /* 0x00RRGGBB */
+} WolfCoreMapWeatherCell;
+
+typedef struct WolfCoreMapHurricane
+{
+    double  gx;
+    double  gy;
+    float   radius_m;
+    float   eye_m;
+    int32_t category;
+    int32_t hemisphere; /* +1 northern, -1 southern */
+    float   org;        /* 0..1 */
+} WolfCoreMapHurricane;
+
+typedef struct WolfCoreMapWormhole
+{
+    double  ax;
+    double  ay;
+    double  az;
+    double  bx;
+    double  by;
+    double  bz;
+    uint8_t large;
+    uint8_t reserved[7];
+} WolfCoreMapWormhole;
+
+typedef struct WolfCoreMapApi
+{
+    uint32_t abi_version;
+    uint32_t struct_size;
+
+    void (WOLFCORE_CALL *bake_planetary_tile)(
+        const uint8_t* src_pixels,
+        int32_t        width,
+        int32_t        height,
+        int32_t        src_channels,
+        uint8_t        relief_enabled,
+        uint8_t*       out_rgba);
+
+    uint8_t (WOLFCORE_CALL *project_elevated)(
+        const WolfCoreMapView* view,
+        double                 gx,
+        double                 gy,
+        double                 alt_m,
+        WolfCoreMapScreenPt*   out_pt);
+
+    uint32_t (WOLFCORE_CALL *build_weather_front_tris)(
+        const WolfCoreMapView*        view,
+        const WolfCoreMapWeatherCell* cells,
+        uint32_t                      cell_count,
+        const WolfCoreMapHurricane*   hurricanes,
+        uint32_t                      hurricane_count,
+        WolfCoreMapColorVert*         out_verts,
+        uint32_t                      vert_cap);
+
+    uint32_t (WOLFCORE_CALL *build_orbital_corridor_tris)(
+        const WolfCoreMapView*     view,
+        const WolfCoreMapWormhole* wormholes,
+        uint32_t                   wormhole_count,
+        WolfCoreMapColorVert*      out_verts,
+        uint32_t                   vert_cap);
+} WolfCoreMapApi;
 
 typedef const WolfCoreApi* (WOLFCORE_CALL *PFN_wolfcore_get_api)(uint32_t requested_abi_version);
 

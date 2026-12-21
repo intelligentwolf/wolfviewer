@@ -70,6 +70,7 @@
 #include "llglheaders.h"
 #include "wolfmapoverlays.h"      // <WolfViewer 2026-09-25/> map images
 #include "wolfmapglobe.h"         // <WolfViewer 2026-10-02/> animated water + globe (Wolf Territories only)
+#include "wolfmaplive.h"          // [MAP LIVE 2026-12-21] live weather, transit & orbital overlays
 #include "wolfflight.h"           // <WolfViewer 2026-10-06/> the trip on the map
 #include "wolfgame.h"             // [WOLF GAME 2026-10-09/] roleplay markers
 #include "lluicolortable.h"       // [REGION CATEGORIES PINS 2026-10-31/] EmphasisColor, the band's accent
@@ -520,6 +521,8 @@ void LLWorldMapView::draw()
             // the sea pictures - both before the pins, so neither ever hides one
             WolfMapChart::instance().drawCompass(width, height, 0.6f);
             WolfMapChart::instance().drawGlobe(gv);
+            // [MAP LIVE 2026-12-21] live weather fronts, hurricanes, transit, orbital stations & wormhole arcs
+            WolfMapLive::instance().drawGlobe(gv);
             // [REGION CATEGORIES PINS 2026-10-31] the chosen category's pins, on the globe too (round the back: none)
             for (const WolfCatPin& pin : mWolfCatPins)
             {
@@ -534,6 +537,7 @@ void LLWorldMapView::draw()
             updateDirections();
             LLView::draw();
             WolfMapOverlays::instance().drawControls(*this);
+            WolfMapLive::instance().drawControls(*this, WolfMapOverlays::instance().controlsRight());
             return;
         }
         globe.drawFlatWater(gv);
@@ -574,6 +578,9 @@ void LLWorldMapView::draw()
     // <WolfViewer 2026-09-25/> Region owners' map images: over the tiles, under the names and
     // markers, and inside the tilt so they lie on the map plane.
     WolfMapOverlays::instance().draw(*this);
+
+    // [MAP LIVE 2026-12-21] live weather fronts, hurricanes, transit, orbital stations & wormholes on the flat map
+    WolfMapLive::instance().drawFlat(wolf_globe_view(mPanX, mPanY, mMapRatio, mMapScale, width, height));
 
     // Draw per sim overlayed information (names, mature, offline...)
     static LLCachedControl<bool> show_for_sale(gSavedSettings, "MapShowLandForSale");
@@ -878,6 +885,7 @@ void LLWorldMapView::draw()
 
     // <WolfViewer 2026-09-25/> The owner's "Edit my map images" button, flat, over everything.
     WolfMapOverlays::instance().drawControls(*this);
+    WolfMapLive::instance().drawControls(*this, WolfMapOverlays::instance().controlsRight());
 
     // Get sim info for all sims in view
     updateVisibleBlocks();
@@ -1747,6 +1755,22 @@ LLVector3d LLWorldMapView::viewPosToGlobal( S32 x, S32 y )
 
 bool LLWorldMapView::handleToolTip( S32 x, S32 y, MASK mask )
 {
+    // [MAP LIVE 2026-12-21] layer toggle pill or live orbital / airport / train marker tooltip
+    {
+        const WolfMapGlobe::View gv = wolf_globe_view(mPanX, mPanY, mMapRatio, mMapScale, getRect().getWidth(), getRect().getHeight());
+        std::string live_tip;
+        if (WolfMapLive::instance().toolTipAt(gv, *this, x, y, live_tip))
+        {
+            S32 screen_x, screen_y;
+            localPointToScreen(x, y, &screen_x, &screen_y);
+            LLRect sticky_rect_screen;
+            sticky_rect_screen.setCenterAndSize(screen_x, screen_y, 9, 9);
+            LLToolTipMgr::instance().show(LLToolTip::Params()
+                .message(live_tip)
+                .sticky_rect(sticky_rect_screen));
+            return true;
+        }
+    }
     // [REGION CATEGORIES PINS 2026-10-31] a pin under the pointer: its region's name, and what a click does
     {
         const S32 pin = wolfCategoryPinAt(x, y);
@@ -2328,6 +2352,24 @@ void LLWorldMapView::handleClick(S32 x, S32 y, MASK mask,
 
 bool LLWorldMapView::handleMouseDown( S32 x, S32 y, MASK mask )
 {
+    // [MAP LIVE 2026-12-21] planetary layer toggle pills & live marker selection (preserving exact 3D altitude)
+    if (WolfMapLive::instance().clickControls(x, y))
+    {
+        return true;
+    }
+    {
+        const WolfMapGlobe::View gv = wolf_globe_view(mPanX, mPanY, mMapRatio, mMapScale, getRect().getWidth(), getRect().getHeight());
+        LLVector3d marker_pos;
+        if (WolfMapLive::instance().clickMarker(gv, *this, x, y, marker_pos))
+        {
+            sHandledLastClick = true;
+            if (gFloaterWorldMap)
+            {
+                gFloaterWorldMap->trackLocation(marker_pos);
+            }
+            return true;
+        }
+    }
     // <WolfViewer 2026-09-25> The owner's "Edit my map images" button, then an owner's map image
     // under the pointer (while editing): it is moved or stretched instead of the map panned.
     if (WolfMapOverlays::instance().clickControls(x, y))
@@ -2559,6 +2601,14 @@ bool LLWorldMapView::handleHover( S32 x, S32 y, MASK mask )
     {
         return true;
     }
+    if (!hasMouseCapture())
+    {
+        const WolfMapGlobe::View gv = wolf_globe_view(mPanX, mPanY, mMapRatio, mMapScale, getRect().getWidth(), getRect().getHeight());
+        if (WolfMapLive::instance().hoverCursor(gv, *this, x, y))
+        {
+            return true;
+        }
+    }
     // <WolfViewer 2026-10-02> Dragging the globe: find the centre that puts the grabbed point
     // under the pointer. unproject from the current centre says where the pointer is now; moving
     // the centre by the difference converges in a few steps (near the identity locally). Off the
@@ -2648,6 +2698,20 @@ bool LLWorldMapView::handleHover( S32 x, S32 y, MASK mask )
 
 bool LLWorldMapView::handleDoubleClick( S32 x, S32 y, MASK mask )
 {
+    // [MAP LIVE 2026-12-21] double-clicking a layer pill never teleports; double-clicking an orbital station / airport jumps directly there
+    if (WolfMapLive::instance().clickControls(x, y))
+    {
+        return true;
+    }
+    {
+        const WolfMapGlobe::View gv = wolf_globe_view(mPanX, mPanY, mMapRatio, mMapScale, getRect().getWidth(), getRect().getHeight());
+        LLVector3d marker_pos;
+        if (WolfMapLive::instance().doubleClickMarker(gv, *this, x, y, marker_pos))
+        {
+            gAgent.teleportViaLocationLookAt(marker_pos);
+            return true;
+        }
+    }
     // <WolfViewer 2026-09-25/> While editing, a double-click on your own map image is not a teleport.
     if (WolfMapOverlays::instance().hitEditable(*this, x, y))
     {

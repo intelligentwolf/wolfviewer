@@ -87,6 +87,8 @@ public:
     void prepareTile(LLViewerFetchedTexture* tile) const;
     // The see-through copy of a loaded tile, made on first use (a few per frame); NULL until then.
     LLViewerTexture* keyedTile(LLViewerFetchedTexture* tile, S32 level, U32 grid_x, U32 grid_y);
+    // Drop cached keyed tiles so toggling relief re-bakes visible tiles immediately.
+    void clearKeyedTiles() { mKeyed.clear(); }
 
     // One frame's view of the map. centre: global point at the middle of the view; ppr: pixels per
     // region; t: amount().
@@ -136,6 +138,7 @@ private:
     std::map<U64, Keyed> mKeyed;
     S32 mKeyedThisFrame = 0;
     U32 mKeyedFrame = 0;
+    bool mLastReliefSetting = true;
 
     bool mHaveExtent = false;
     U32 mExtentGen = 0;

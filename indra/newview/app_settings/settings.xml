@@ -7761,6 +7761,50 @@
       <key>Value</key>
       <integer>1</integer>
     </map>
+    <key>WolfMapRelief</key>
+    <map>
+      <key>Comment</key>
+      <string>3D terrain relief hillshade and shallow coastal bathymetry shading on the Wolf Territories World Map.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
+    <key>WolfMapLiveWeather</key>
+    <map>
+      <key>Comment</key>
+      <string>Show live regional weather fronts, auroras, and hurricanes on the Wolf Territories World Map.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
+    <key>WolfMapLiveTransit</key>
+    <map>
+      <key>Comment</key>
+      <string>Show live moving public trains and airports on the Wolf Territories World Map.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
+    <key>WolfMapLiveSpace</key>
+    <map>
+      <key>Comment</key>
+      <string>Show elevated orbital space stations, player starbases, and active wormhole corridors on the Wolf Territories World Map.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
     <key>MapTiltDegrees</key>
     <map>
       <key>Comment</key>

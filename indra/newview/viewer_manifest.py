@@ -812,6 +812,10 @@ class Windows_x86_64_Manifest(ViewerManifest):
             # </FS:ND>
 
         self.path(src="licenses-win32.txt", dst="licenses.txt")
+        for _wolf_doc, _wolf_dst in (("COPYRIGHT.md", "COPYRIGHT.txt"), ("NOTICE.md", "NOTICE.txt")):
+            _wolf_src = os.path.join(self.args['source'], os.pardir, os.pardir, _wolf_doc)
+            if os.path.isfile(_wolf_src):
+                self.path(_wolf_src, _wolf_dst)
         self.path("featuretable.txt")
         self.path("cube.dae")
 
@@ -1689,6 +1693,10 @@ class Darwin_x86_64_Manifest(ViewerManifest):
                     self.path("*.tif")
 
                 self.path("licenses-mac.txt", dst="licenses.txt")
+                for _wolf_doc, _wolf_dst in (("COPYRIGHT.md", "COPYRIGHT.txt"), ("NOTICE.md", "NOTICE.txt")):
+                    _wolf_src = os.path.join(self.args['source'], os.pardir, os.pardir, _wolf_doc)
+                    if os.path.isfile(_wolf_src):
+                        self.path(_wolf_src, _wolf_dst)
                 self.path("featuretable_mac.txt")
                 self.path("cube.dae")
 
@@ -2315,6 +2323,10 @@ class LinuxManifest(ViewerManifest):
         debpkgdir = os.path.join(pkgdir, "lib", "debug")
 
         self.path("licenses-linux.txt","licenses.txt")
+        for _wolf_doc, _wolf_dst in (("COPYRIGHT.md", "COPYRIGHT.txt"), ("NOTICE.md", "NOTICE.txt")):
+            _wolf_src = os.path.join(self.args['source'], os.pardir, os.pardir, _wolf_doc)
+            if os.path.isfile(_wolf_src):
+                self.path(_wolf_src, _wolf_dst)
         # <FS:TJ> Keep Vivox only for OpenSim viewers
         if self.fs_is_opensim():
             self.path("VivoxAUP.txt")

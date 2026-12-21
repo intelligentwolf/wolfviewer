@@ -1128,6 +1128,7 @@ set(viewer_SOURCE_FILES
     wolffishingoverlay.cpp # [FISHING OVERLAY 2026-11-11] Fishing on the screen
     wolfsurfcurl.cpp
     wolfmapglobe.cpp
+    wolfmaplive.cpp
     wolfmapchart.cpp
     wolfmapoverlays.cpp
     wolfdrive.cpp
@@ -2245,6 +2246,7 @@ set(viewer_HEADER_FILES
     wolffishingoverlay.h
     wolfsurfcurl.h
     wolfmapglobe.h
+    wolfmaplive.h
     wolfmapchart.h
     wolfmapoverlays.h
     wolfdrive.h

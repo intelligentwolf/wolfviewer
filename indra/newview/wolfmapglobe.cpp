@@ -29,6 +29,7 @@
 #include "llworldmipmap.h"
 #include "wolfgrid.h"
 #include "wolfspacesky.h"     // [2026-11-21] the sky generator, shared
+#include "../llrender/vk/wolfcoreloader.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
 #include "llhttpconstants.h"
@@ -360,6 +361,13 @@ LLViewerTexture* WolfMapGlobe::keyedTile(LLViewerFetchedTexture* tile, S32 level
         return nullptr;
     }
     const F64 now = LLTimer::getElapsedSeconds();
+    static LLCachedControl<bool> relief_setting(gSavedSettings, "WolfMapRelief", true);
+    const bool relief_on = relief_setting;
+    if (relief_on != mLastReliefSetting)
+    {
+        mLastReliefSetting = relief_on;
+        clearKeyedTiles();
+    }
     if (mKeyedFrame != LLFrameTimer::getFrameCount())
     {
         mKeyedFrame = LLFrameTimer::getFrameCount();
@@ -398,19 +406,26 @@ LLViewerTexture* WolfMapGlobe::keyedTile(LLViewerFetchedTexture* tile, S32 level
                 U8* o = out->getData();
                 if (o)
                 {
-                    for (S32 i = 0, n = w * h; i < n; ++i, in += c, o += 4)
+                    if (const WolfCoreMapApi* map_api = WolfCoreLoader::mapApi())
                     {
-                        F32 nearest = F32_MAX;
-                        for (const KeyColour& kc : KEY_COLOURS)
+                        map_api->bake_planetary_tile(in, w, h, c, relief_on ? 1u : 0u, o);
+                    }
+                    else
+                    {
+                        for (S32 i = 0, n = w * h; i < n; ++i, in += c, o += 4)
                         {
-                            const F32 dr = in[0] - kc.r, dg = in[1] - kc.g, db = in[2] - kc.b;
-                            nearest = llmin(nearest, dr * dr + dg * dg + db * db);
+                            F32 nearest = F32_MAX;
+                            for (const KeyColour& kc : KEY_COLOURS)
+                            {
+                                const F32 dr = in[0] - kc.r, dg = in[1] - kc.g, db = in[2] - kc.b;
+                                nearest = llmin(nearest, dr * dr + dg * dg + db * db);
+                            }
+                            const F32 d = sqrtf(nearest);
+                            o[0] = in[0];
+                            o[1] = in[1];
+                            o[2] = in[2];
+                            o[3] = (U8)ll_round(255.f * llclamp((d - KEY_NEAR) / (KEY_FAR - KEY_NEAR), 0.f, 1.f));
                         }
-                        const F32 d = sqrtf(nearest);
-                        o[0] = in[0];
-                        o[1] = in[1];
-                        o[2] = in[2];
-                        o[3] = (U8)ll_round(255.f * llclamp((d - KEY_NEAR) / (KEY_FAR - KEY_NEAR), 0.f, 1.f));
                     }
                     e.texture = LLViewerTextureManager::getLocalTexture(out.get(), false);
                     e.raw_level = saved_level;

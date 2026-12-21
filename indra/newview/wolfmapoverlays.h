@@ -93,6 +93,8 @@ public:
     bool hoverCursor(LLWorldMapView& view, S32 x, S32 y);
     /** The button or an editable image lies under (x, y) — a double-click there is not a teleport. */
     bool hitEditable(LLWorldMapView& view, S32 x, S32 y);
+    /** Right edge (view px) of the top-left controls row, or 0 when hidden. */
+    S32 controlsRight() const { return mButtonRect.notEmpty() ? (mDeleteRect.notEmpty() ? mDeleteRect.mRight : mButtonRect.mRight) : 0; }
     /** The name of the image under (x, y), for the map's tooltip; empty when none. */
     std::string toolTipAt(LLWorldMapView& view, S32 x, S32 y);
     bool dragAndDrop(LLWorldMapView& view, S32 x, S32 y, bool drop, EDragAndDropType cargo_type,

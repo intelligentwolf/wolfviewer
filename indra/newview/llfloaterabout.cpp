@@ -181,6 +181,24 @@ bool LLFloaterAbout::postBuild()
     contrib_names_widget->setEnabled(false);
     contrib_names_widget->startOfDoc();
 
+    // [COPYRIGHT 2026-12-21] Clearly display the LGPL-2.1 host vs. IntelligentWolf proprietary boundary.
+    const std::string wolf_notice =
+        "WolfViewer — Copyright (C) 2026 IntelligentWolf Ltd. All rights reserved.\n\n"
+        "ONLY the upstream Second Life / Firestorm derived host viewer code (and thin LGPL-2.1 "
+        "host bridges) is licensed under the GNU Lesser General Public License version 2.1 only.\n\n"
+        "PROPRIETARY — ALL RIGHTS RESERVED (NOT open source):\n"
+        "  • WolfCore (libwolfcore.so / wolfcore.dll / libwolfcore.dylib): native Vulkan RHI, "
+        "protected shader vault, 12 game engines, ocean/surf physics solvers, and Planetary "
+        "3D Relief, Bathymetry, Weather Front & Orbital Space Map Engine.\n"
+        "  • WolfStorm web client, Wolf Territories Grid online APIs, live map telemetry feeds "
+        "(map_live.php, map_extent.php, map_overlays.php), and databases.\n"
+        "  • IntelligentWolf, WolfViewer, WolfStorm, and Wolf Territories trademarks, logos, and "
+        "standalone original artwork (doc/wolfviewer_icon.png, skins/default/textures/wolfmap/*).\n\n"
+        "Unauthorised copying, extraction, rebranding, porting, translation, or redistribution of "
+        "proprietary IntelligentWolf components, artwork, or live feeds in competing software is "
+        "prohibited. See COPYRIGHT.txt and NOTICE.txt for full terms. https://wolf.uk.com\n\n"
+        "------------------------------------------------------------------------\n\n";
+
     // Get the Versions and Copyrights, created at build time
     std::string licenses_path = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS,"packages-info.txt");
     llifstream licenses_file;
@@ -189,6 +207,8 @@ bool LLFloaterAbout::postBuild()
     {
         std::string license_line;
         licenses_widget->clear();
+        licenses_widget->appendText(wolf_notice, false,
+                                    LLStyle::Params() .color(about_color));
         while ( std::getline(licenses_file, license_line) )
         {
             licenses_widget->appendText(license_line+"\n", false,

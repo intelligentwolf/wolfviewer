@@ -47,6 +47,9 @@ namespace WolfCoreLoader
 
     /** Ocean/surf/clearance solver C ABI table (WolfCore v1.4.0+); returns nullptr when unavailable. */
     const WolfCoreWaterApi* waterApi();
+
+    /** Planetary & orbital world map C ABI table (WolfCore v1.5.0+); returns nullptr when unavailable. */
+    const WolfCoreMapApi* mapApi();
 }
 
 #endif // WOLF_CORELOADER_H

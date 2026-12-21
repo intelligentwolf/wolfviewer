@@ -37,6 +37,7 @@ WolfViewer includes a built-in cryptographically signed updater so new releases 
 
 ## Flagship Features on Wolf Territories Grid
 
+- **Live Planetary & Orbital 3D World Map** — Spin the 3D globe with real-time terrain hillshade, shallow coastal bathymetry, live weather fronts and hurricanes, moving trains, airports, elevated orbital space stations, and glowing wormhole corridors — double-click any destination to jump straight there.
 - **Live Earth Weather & Settling Snow** — Real-time regional weather, rain puddles, aurora skies, mountain snow-lines, and roof-sheltered settling snow that persists across teleports and relogs.
 - **Dynamic Oceans, Ships & Kraken Encounters** — Physically driven ocean waves, breaking shoreline surf, undersea marine life, sailing & naval vessels, and open-water Kraken encounters.
 - **Railways, Aviation, Space & Route Builders** — Drivable trains, aircraft, orbital spaceflight, and interactive in-world route tools for **Roads, Bridges, Mountain Tunnels, and luminous elevated Space Roads** across full `12 × 12` regions.
@@ -53,8 +54,15 @@ WolfViewer includes a built-in cryptographically signed updater so new releases 
 - **[Wolf Territories Discord](https://discord.gg/S3wj882aQH)** — Live help and community chat
 - **[Release Notes](https://github.com/intelligentwolf/wolfviewer/releases)** & **[Issue Tracker](https://github.com/intelligentwolf/wolfviewer/issues)** — Version history, bug reports, and feature requests
 
-## Licence
+## Copyright & Licence
 
-WolfViewer is free and open-source software released under the **[GNU Lesser General Public License, version 2.1](LICENSE)**.
+Only the upstream Second Life / Firestorm derived host viewer code in this repository (and thin LGPL-2.1 host integration bridges under `indra/`) is open-source software released under the **[GNU Lesser General Public License, version 2.1](LICENSE)**. The C ABI interface header `indra/llrender/vk/wolfcore_api.h` is dual-licensed under MIT or LGPL-2.1 so open-source builds compile cleanly without proprietary binaries.
 
-Copyright © [IntelligentWolf Ltd](https://wolf.uk.com) and contributors. Individual source files retain their respective copyright notices under the terms of the LGPL 2.1.
+The following components are **proprietary, closed-source works owned exclusively by [IntelligentWolf Ltd](https://wolf.uk.com) — Copyright © 2026 IntelligentWolf Ltd, All Rights Reserved**, and are **not** licensed under LGPL-2.1:
+
+- **`WolfCore`** (`libwolfcore.so`, `wolfcore.dll`, `libwolfcore.dylib`) — native Vulkan RHI, protected shader vault, 12 arcade & parlour game engines, ocean/surf physics solvers, and the Planetary 3D Relief, Bathymetry, Weather Front & Orbital Space Map Engine.
+- **`WolfStorm`** web client and backend modules.
+- **Wolf Territories Grid** online APIs, live planetary map telemetry feeds, and databases hosted on `wolf-grid.com`, `wolfterritories.org`, and `wolfstorm.app`.
+- **IntelligentWolf, WolfViewer, WolfStorm, and Wolf Territories** trademarks, logos, and standalone original artwork (`doc/wolfviewer_icon.png`, `skins/default/textures/wolfmap/*`, installer/splash art).
+
+Unauthorised extraction, redistribution, rebranding, porting, translation (human or automated), or bundling of proprietary IntelligentWolf components, artwork, or live telemetry feeds into competing third-party software is strictly prohibited. See **[COPYRIGHT.md](COPYRIGHT.md)** and **[NOTICE.md](NOTICE.md)** for full terms.

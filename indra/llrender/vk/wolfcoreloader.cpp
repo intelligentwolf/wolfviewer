@@ -192,7 +192,8 @@ namespace
         }
 
         const WolfCoreApi* table = entry ? entry(WOLFCORE_ABI_VERSION) : nullptr;
-        if (!table || table->abi_version != WOLFCORE_ABI_VERSION || table->struct_size < sizeof(WolfCoreApi)
+        if (!table || table->abi_version != WOLFCORE_ABI_VERSION
+            || table->struct_size < offsetof(WolfCoreApi, plan_frame_pacing) + sizeof(table->plan_frame_pacing)
             || !table->pack_uniform_member || !table->spv_collect_used_ids || !table->plan_frame_pacing)
         {
             LL_WARNS("WolfCore") << "WolfCore library at " << chosen_path
@@ -323,5 +324,24 @@ namespace WolfCoreLoader
             return w;
         }();
         return sWaterApi;
+    }
+
+    const WolfCoreMapApi* mapApi()
+    {
+        static const WolfCoreMapApi* sMapApi = []() -> const WolfCoreMapApi* {
+            const WolfCoreApi* wc = api();
+            if (!wc || wc->struct_size < offsetof(WolfCoreApi, map_api) + sizeof(wc->map_api) || !wc->map_api)
+            {
+                return nullptr;
+            }
+            const WolfCoreMapApi* m = wc->map_api();
+            if (!m || m->abi_version != WOLFCORE_MAP_ABI_VERSION || m->struct_size < sizeof(WolfCoreMapApi))
+            {
+                LL_WARNS("WolfCore") << "WolfCore planetary map ABI mismatch; using open-source fallback" << LL_ENDL;
+                return nullptr;
+            }
+            return m;
+        }();
+        return sMapApi;
     }
 } // namespace WolfCoreLoader

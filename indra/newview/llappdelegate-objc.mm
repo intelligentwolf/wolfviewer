@@ -198,7 +198,11 @@
         return NSTerminateCancel;
     } else {
         // pumpMainLoop() returned true: it's done. Okay, done with frameTimer.
-        [frameTimer release];
+        if (frameTimer != nil)
+        {
+            [frameTimer invalidate];
+            frameTimer = nil;
+        }
         cleanupViewer();
         return NSTerminateNow;
     }
@@ -211,7 +215,11 @@
     {
         // Once pumpMainLoop() reports that we're done, cancel frameTimer:
         // stop the repetitive calls.
-        [frameTimer release];
+        if (frameTimer != nil)
+        {
+            [frameTimer invalidate];
+            frameTimer = nil;
+        }
         [[LLApplication sharedApplication] terminate:self];
     }
 }
@@ -245,6 +253,10 @@
 - (void) languageUpdated
 {
     TISInputSourceRef currentInput = TISCopyCurrentKeyboardInputSource();
+    if (currentInput == NULL)
+    {
+        return;
+    }
     CFArrayRef languages = (CFArrayRef)TISGetInputSourceProperty(currentInput, kTISPropertyInputSourceLanguages);
 
 #if 0 // In the event of ever needing to add new language sources, change this to 1 and watch the terminal for "languages:"
@@ -252,7 +264,12 @@
 #endif
 
     // Typically the language we want is going to be the very first result in the array.
-    currentInputLanguage = (NSString*)CFArrayGetValueAtIndex(languages, 0);
+    if (languages != NULL && CFArrayGetCount(languages) > 0)
+    {
+        NSString *lang = (NSString *)CFArrayGetValueAtIndex(languages, 0);
+        self.currentInputLanguage = (lang != nil) ? [[lang copy] autorelease] : nil;
+    }
+    CFRelease(currentInput);
 }
 
 - (bool) romanScript
@@ -261,7 +278,7 @@
         // How to add support for new languages with the input window:
         // Simply append this array with the language code (ja for japanese, ko for korean, zh for chinese, etc.)
         NSArray* nonRomanScript = @[@"ja", @"ko", @"zh-Hant", @"zh-Hans"];
-        if ([nonRomanScript containsObject:currentInputLanguage])
+        if (currentInputLanguage != nil && [nonRomanScript containsObject:currentInputLanguage])
         {
             return false;
         }
@@ -442,13 +459,17 @@ struct AttachmentInfo
 
 - (void)sendEvent:(NSEvent *)event
 {
-    startWatchdog("sendEvent"); // events are outside pumpMainLoop
+    struct ScopedWatchdog
+    {
+        ScopedWatchdog() { startWatchdog("sendEvent"); }
+        ~ScopedWatchdog() { stopWatchdog(); }
+    } watchdog;
+    (void)watchdog;
     [super sendEvent:event];
-    if ([event type] == NSEventTypeKeyUp && ([event modifierFlags] & NSEventModifierFlagCommand))
+    if (event != nil && [event type] == NSEventTypeKeyUp && ([event modifierFlags] & NSEventModifierFlagCommand))
     {
         [[self keyWindow] sendEvent:event];
     }
-    stopWatchdog(); // leaving scope
 }
 
 @end

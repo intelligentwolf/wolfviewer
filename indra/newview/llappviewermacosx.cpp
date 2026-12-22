@@ -75,7 +75,7 @@ namespace
 void constructViewer()
 {
     // Set the working dir to <bundle>/Contents/Resources
-    if (chdir(gDirUtilp->getAppRODataDir().c_str()) == -1)
+    if (gDirUtilp != NULL && chdir(gDirUtilp->getAppRODataDir().c_str()) == -1)
     {
         LL_WARNS("InitOSX") << "Could not change directory to "
                 << gDirUtilp->getAppRODataDir() << ": " << strerror(errno)
@@ -87,6 +87,10 @@ void constructViewer()
 
 bool initViewer()
 {
+    if (gViewerAppPtr == NULL)
+    {
+        return false;
+    }
     bool ok = gViewerAppPtr->init();
     if(!ok)
     {
@@ -108,7 +112,10 @@ bool initViewer()
 
 void handleQuit()
 {
-    LLAppViewer::instance()->userQuit();
+    if (gViewerAppPtr != NULL)
+    {
+        gViewerAppPtr->userQuit();
+    }
 }
 
 // This function is called pumpMainLoop() rather than runMainLoop() because
@@ -143,17 +150,23 @@ void cleanupViewer()
 
 void startWatchdog(std::string_view state)
 {
-    gViewerAppPtr->resumeMainloopTimeout(state);
+    if (gViewerAppPtr != NULL)
+    {
+        gViewerAppPtr->resumeMainloopTimeout(state);
+    }
 }
 
 void stopWatchdog()
 {
-    gViewerAppPtr->pauseMainloopTimeout();
+    if (gViewerAppPtr != NULL)
+    {
+        gViewerAppPtr->pauseMainloopTimeout();
+    }
 }
 
 void clearDumpLogsDir()
 {
-    if (!LLAppViewer::instance()->isSecondInstance())
+    if (gViewerAppPtr != NULL && !gViewerAppPtr->isSecondInstance() && gDirUtilp != NULL)
     {
         gDirUtilp->deleteDirAndContents(gDirUtilp->getDumpLogsDirPath());
     }
@@ -190,7 +203,10 @@ CrashMetadataSingleton::CrashMetadataSingleton()
     // *this* run. LLAppViewer initialization must happen in the Right Order.
 
     // Todo: consider converting static file into bugspalt attributes file
-    staticDebugPathname = *gViewerAppPtr->getStaticDebugFile();
+    if (gViewerAppPtr != NULL && gViewerAppPtr->getStaticDebugFile() != NULL)
+    {
+        staticDebugPathname = *gViewerAppPtr->getStaticDebugFile();
+    }
     std::ifstream static_file(staticDebugPathname);
     LLSD info;
     if (! static_file.is_open())
@@ -216,7 +232,7 @@ CrashMetadataSingleton::CrashMetadataSingleton()
         regionName           = get_metadata(info, "CurrentRegion");
         fatalMessage         = get_metadata(info, "FatalMessage");
 
-        if (gDirUtilp->fileExists(gDirUtilp->getDumpLogsDirPath()))
+        if (gDirUtilp != NULL && gDirUtilp->fileExists(gDirUtilp->getDumpLogsDirPath()))
         {
             LLDirIterator file_iter(gDirUtilp->getDumpLogsDirPath(), "*.log");
             std::string file_name;
@@ -244,7 +260,7 @@ CrashMetadataSingleton::CrashMetadataSingleton()
         out_node->createChild("GLRenderer", false)->setValue(info["GLInfo"]["GLRenderer"].asString());
         out_node->createChild("RAM", false)->setValue(info["RAMInfo"]["Physical"].asString());
 
-        if (!out_node->isNull())
+        if (!out_node->isNull() && gDirUtilp != NULL)
         {
             attributesPathname = gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS, "CrashContext.xml");
             LLFILE* fp = LLFile::fopen(attributesPathname, "w");
@@ -349,20 +365,23 @@ bool LLAppViewerMacOSX::initParseCommandLine(LLCommandLineParser& clp)
         // set the contents of the new localization of the file to the string corresponding to our localization
         //   (i.e. "en", "ja", etc.  Use the existing ones as a guide.)
     CFURLRef url = CFBundleCopyResourceURL(CFBundleGetMainBundle(), CFSTR("language"), CFSTR("txt"), NULL);
-    char path[MAX_PATH];
-    if(CFURLGetFileSystemRepresentation(url, false, (UInt8 *)path, sizeof(path)))
+    if (url != NULL)
     {
-        std::string lang;
-        if(_read_file_into_string(lang, path))      /* Flawfinder: ignore*/
+        char path[MAX_PATH];
+        if (CFURLGetFileSystemRepresentation(url, false, (UInt8 *)path, sizeof(path)))
         {
-            LLControlVariable* c = gSavedSettings.getControl("SystemLanguage");
-            if(c)
+            std::string lang;
+            if (_read_file_into_string(lang, path))      /* Flawfinder: ignore*/
             {
-                c->setValue(lang, false);
+                LLControlVariable* c = gSavedSettings.getControl("SystemLanguage");
+                if (c)
+                {
+                    c->setValue(lang, false);
+                }
             }
         }
+        CFRelease(url);
     }
-    CFRelease(url);
 
     return true;
 }

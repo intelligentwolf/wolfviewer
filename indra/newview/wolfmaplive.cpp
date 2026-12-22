@@ -17,6 +17,7 @@
 
 #include "wolfmaplive.h"
 
+#include "llagent.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
 #include "llfontgl.h"
@@ -27,9 +28,14 @@
 #include "llsdjson.h"
 #include "lltimer.h"
 #include "llviewercontrol.h"
+#include "llviewerregion.h"
 #include "llviewerwindow.h"
 #include "llworldmapview.h"
+#include "wolfaltitudesky.h"
+#include "wolfdrive.h"
 #include "wolfgrid.h"
+#include "wolfstarbase.h"
+#include "wolfstarfold.h"
 #include "../llrender/vk/wolfcoreloader.h"
 
 #include <boost/json.hpp>
@@ -171,6 +177,41 @@ namespace
             return def_val;
         }
         return gSavedSettings.getBOOL(name);
+    }
+
+    bool in_space_mode()
+    {
+        const WolfStarfold& sf = WolfStarfold::instance();
+        if (sf.piloting() || (sf.spaceHere() && sf.station().mDocked) || sf.panelShown() || sf.spaceFade() >= 0.5f)
+        {
+            return true;
+        }
+        if (WolfStarbase::instance().shown())
+        {
+            return true;
+        }
+        if (WolfDrive::instance().showingDesign(WolfDrive::TYPE_SPACESHIP))
+        {
+            return true;
+        }
+        if (WolfAltitudeSky::spaceStarAlpha() >= 0.5f)
+        {
+            return true;
+        }
+        return false;
+    }
+}
+
+void WolfMapLive::syncSpaceMode()
+{
+    const bool space_now = active() && in_space_mode();
+    if (space_now != mWasInSpaceMode)
+    {
+        mWasInSpaceMode = space_now;
+        if (gSavedSettings.controlExists("WolfMapLiveSpace"))
+        {
+            gSavedSettings.setBOOL("WolfMapLiveSpace", space_now);
+        }
     }
 }
 
@@ -351,6 +392,8 @@ void WolfMapLive::fetchCoro()
             item.bz = wh["bz"].asReal();
             item.a_name = wh["a_name"].asString();
             item.b_name = wh["b_name"].asString();
+            item.a_region = wh["a_region"].asString();
+            item.b_region = wh["b_region"].asString();
             item.large = wh["large"].asBoolean();
             next_wormholes.push_back(std::move(item));
         }
@@ -413,13 +456,15 @@ void WolfMapLive::drawFlat(const WolfMapGlobe::View& gv)
 
 void WolfMapLive::drawLayers(const WolfMapGlobe::View& gv)
 {
+    syncSpaceMode();
+
     const WolfCoreMapApi* map_api = WolfCoreLoader::mapApi();
     const WolfCoreMapView cv = to_core_view(gv);
     const LLFontGL* small = LLFontGL::getFontSansSerifSmall();
 
     const bool show_weather = setting_bool("WolfMapLiveWeather", true);
     const bool show_transit = setting_bool("WolfMapLiveTransit", true);
-    const bool show_space   = setting_bool("WolfMapLiveSpace", true);
+    const bool show_space   = setting_bool("WolfMapLiveSpace", false);
 
     LLGLSUIDefault gls_ui;
     gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
@@ -557,33 +602,157 @@ void WolfMapLive::drawLayers(const WolfMapGlobe::View& gv)
     // 3. Elevated orbital space stations, player starbases & glowing 3D wormhole corridors.
     if (show_space)
     {
-        if (map_api && map_api->build_orbital_corridor_tris && !mWormholes.empty())
+        if (!mWormholes.empty())
         {
-            std::vector<WolfCoreMapWormhole> whs;
-            whs.reserve(mWormholes.size());
-            for (const WormholeItem& w : mWormholes)
+            gGL.blendFunc(LLRender::BF_SOURCE_ALPHA, LLRender::BF_ONE_MINUS_SOURCE_ALPHA);
+
+            const LLViewerRegion* agent_reg = gAgent.getRegion();
+            const std::string cur_region = agent_reg ? agent_reg->getName() : std::string();
+            const LLVector3d cur_orig = agent_reg ? agent_reg->getOriginGlobal() : LLVector3d::zero;
+            const F64 cur_w = agent_reg ? llmax<F64>(256.0, (F64)agent_reg->getWidth()) : 0.0;
+
+            auto pt_in_cur = [&](F64 gx, F64 gy) -> bool
             {
-                WolfCoreMapWormhole hw{};
-                hw.ax = w.ax; hw.ay = w.ay; hw.az = w.az;
-                hw.bx = w.bx; hw.by = w.by; hw.bz = w.bz;
-                hw.large = w.large ? 1u : 0u;
-                whs.push_back(hw);
-            }
-            const uint32_t max_verts = static_cast<uint32_t>(llmin<size_t>(65536, (whs.size() + 1) * 512));
-            std::vector<WolfCoreMapColorVert> verts(max_verts);
-            const uint32_t n = map_api->build_orbital_corridor_tris(&cv, whs.data(), static_cast<uint32_t>(whs.size()),
-                                                                    verts.data(), max_verts);
-            if (n >= 3u)
+                return cur_w > 0.0
+                    && gx >= cur_orig.mdV[VX] && gx < cur_orig.mdV[VX] + cur_w
+                    && gy >= cur_orig.mdV[VY] && gy < cur_orig.mdV[VY] + cur_w;
+            };
+
+            auto is_current_region_wormhole = [&](const WormholeItem& w) -> bool
             {
-                gGL.blendFunc(LLRender::BF_SOURCE_ALPHA, LLRender::BF_ONE);
-                gGL.begin(LLRender::TRIANGLES);
-                for (uint32_t i = 0; i < n; ++i)
+                if (!cur_region.empty())
                 {
-                    gGL.color4f(verts[i].r, verts[i].g, verts[i].b, verts[i].a);
-                    gGL.vertex2f(verts[i].x, verts[i].y);
+                    if (LLStringUtil::compareInsensitive(w.a_region, cur_region) == 0 ||
+                        LLStringUtil::compareInsensitive(w.b_region, cur_region) == 0)
+                    {
+                        return true;
+                    }
+                }
+                return pt_in_cur(w.ax, w.ay) || pt_in_cur(w.bx, w.by);
+            };
+
+            struct ArchPt { F32 x = 0.f, y = 0.f; bool ok = false; };
+            constexpr S32 kSteps = 28;
+            constexpr F32 kDashLen = 5.f;
+            constexpr F32 kPeriod  = 12.f;
+
+            auto project_arch = [&](const WormholeItem& w, ArchPt (&pts)[kSteps + 1], F64& out_arch)
+            {
+                const F64 dist_m = std::hypot(w.bx - w.ax, w.by - w.ay);
+                out_arch = llclamp(dist_m * 0.28, 4500.0, 42000.0) * (0.25 + 0.75 * (F64)gv.t);
+                for (S32 s = 0; s <= kSteps; ++s)
+                {
+                    const F64 u = (F64)s / (F64)kSteps;
+                    const F64 gx = w.ax + (w.bx - w.ax) * u;
+                    const F64 gy = w.ay + (w.by - w.ay) * u;
+                    const F64 alt = w.az + (w.bz - w.az) * u + std::sin(F_PI * u) * out_arch;
+                    pts[s].ok = project_pt(map_api, gv, cv, gx, gy, alt, pts[s].x, pts[s].y);
+                }
+            };
+
+            auto emit_solid_strip = [&](const ArchPt (&pts)[kSteps + 1], F32 half_w, const LLColor4& col)
+            {
+                gGL.color4fv(col.mV);
+                gGL.begin(LLRender::TRIANGLES);
+                for (S32 s = 0; s < kSteps; ++s)
+                {
+                    if (!pts[s].ok || !pts[s + 1].ok) continue;
+                    const F32 dx = pts[s + 1].x - pts[s].x;
+                    const F32 dy = pts[s + 1].y - pts[s].y;
+                    const F32 len = std::hypot(dx, dy);
+                    if (len < 1e-4f) continue;
+                    const F32 nx = (-dy / len) * half_w;
+                    const F32 ny = ( dx / len) * half_w;
+                    const F32 x0 = pts[s].x,     y0 = pts[s].y;
+                    const F32 x1 = pts[s + 1].x, y1 = pts[s + 1].y;
+                    gGL.vertex2f(x0 + nx, y0 + ny);
+                    gGL.vertex2f(x0 - nx, y0 - ny);
+                    gGL.vertex2f(x1 + nx, y1 + ny);
+                    gGL.vertex2f(x1 + nx, y1 + ny);
+                    gGL.vertex2f(x0 - nx, y0 - ny);
+                    gGL.vertex2f(x1 - nx, y1 - ny);
                 }
                 gGL.end();
-                gGL.blendFunc(LLRender::BF_SOURCE_ALPHA, LLRender::BF_ONE_MINUS_SOURCE_ALPHA);
+            };
+
+            // Pass 1: Non-current-region wormholes as faint dashed lines (normal alpha, no pulse dots).
+            gGL.begin(LLRender::LINES);
+            for (const WormholeItem& w : mWormholes)
+            {
+                if (is_current_region_wormhole(w)) continue;
+                ArchPt pts[kSteps + 1];
+                F64 arch = 0.0;
+                project_arch(w, pts, arch);
+                const LLColor4 col = w.large
+                    ? LLColor4(0.66f, 0.52f, 1.0f, 0.20f)
+                    : LLColor4(0.45f, 0.78f, 1.0f, 0.16f);
+                gGL.color4fv(col.mV);
+
+                F32 acc_px = 0.f;
+                for (S32 s = 0; s < kSteps; ++s)
+                {
+                    if (!pts[s].ok || !pts[s + 1].ok)
+                    {
+                        acc_px = 0.f;
+                        continue;
+                    }
+                    const F32 dx = pts[s + 1].x - pts[s].x;
+                    const F32 dy = pts[s + 1].y - pts[s].y;
+                    const F32 seg_len = std::hypot(dx, dy);
+                    if (seg_len < 1e-4f) continue;
+
+                    F32 pos = acc_px;
+                    const F32 end_pos = acc_px + seg_len;
+                    while (pos < end_pos)
+                    {
+                        const F32 phase = std::fmod(pos, kPeriod);
+                        const F32 rem = (phase < kDashLen) ? (kDashLen - phase) : (kPeriod - phase);
+                        const F32 step = llmin(end_pos - pos, rem);
+                        if (step <= 1e-4f) break;
+                        if (phase < kDashLen && step > 0.05f)
+                        {
+                            const F32 t0 = (pos - acc_px) / seg_len;
+                            const F32 t1 = (pos + step - acc_px) / seg_len;
+                            gGL.vertex2f(pts[s].x + dx * t0, pts[s].y + dy * t0);
+                            gGL.vertex2f(pts[s].x + dx * t1, pts[s].y + dy * t1);
+                        }
+                        pos += step;
+                    }
+                    acc_px = end_pos;
+                }
+            }
+            gGL.end();
+
+            // Pass 2: Current-region wormholes as crisp solid lines on top, with subtle halo and travelling pulse.
+            for (size_t idx = 0; idx < mWormholes.size(); ++idx)
+            {
+                const WormholeItem& w = mWormholes[idx];
+                if (!is_current_region_wormhole(w)) continue;
+                ArchPt pts[kSteps + 1];
+                F64 arch = 0.0;
+                project_arch(w, pts, arch);
+
+                const LLColor4 halo_col = w.large
+                    ? LLColor4(0.74f, 0.58f, 1.0f, 0.24f)
+                    : LLColor4(0.38f, 0.88f, 1.0f, 0.22f);
+                const LLColor4 core_col = w.large
+                    ? LLColor4(0.74f, 0.58f, 1.0f, 0.94f)
+                    : LLColor4(0.38f, 0.88f, 1.0f, 0.92f);
+
+                emit_solid_strip(pts, w.large ? 2.4f : 1.9f, halo_col);
+                emit_solid_strip(pts, w.large ? 1.25f : 0.95f, core_col);
+
+                const F64 pu = std::fmod(cv.clock_sec * 0.30 + (F64)idx * 0.37, 1.0);
+                const F64 pgx = w.ax + (w.bx - w.ax) * pu;
+                const F64 pgy = w.ay + (w.by - w.ay) * pu;
+                const F64 palt = w.az + (w.bz - w.az) * pu + std::sin(F_PI * pu) * arch;
+                F32 px, py;
+                if (project_pt(map_api, gv, cv, pgx, pgy, palt, px, py))
+                {
+                    draw_diamond(px, py, w.large ? 3.2f : 2.5f,
+                                 LLColor4(0.84f, 0.97f, 1.0f, 0.96f),
+                                 LLColor4(0.28f, 0.78f, 1.0f, 0.45f));
+                }
             }
         }
 
@@ -683,11 +852,13 @@ void WolfMapLive::drawControls(LLWorldMapView& view, S32 avoid_left_right)
         return;
     }
 
-    static const struct { const char* setting; const char* label; const char* tip; S32 icon; } kDefs[4] = {
-        { "WolfMapRelief",      "Relief",  "Toggle 3D terrain relief hillshade & shallow coastal bathymetry", 0 },
-        { "WolfMapLiveWeather", "Weather", "Toggle live regional rain, snow, thunder, auroras & hurricanes", 1 },
-        { "WolfMapLiveTransit", "Transit", "Toggle live moving trains & airports", 2 },
-        { "WolfMapLiveSpace",   "Orbit",   "Toggle orbital space stations, starbases & wormhole corridors", 3 },
+    syncSpaceMode();
+
+    static const struct { const char* setting; const char* label; const char* tip; S32 icon; bool dflt; } kDefs[4] = {
+        { "WolfMapRelief",      "Relief",  "Toggle 3D terrain relief hillshade & shallow coastal bathymetry", 0, true },
+        { "WolfMapLiveWeather", "Weather", "Toggle live regional rain, snow, thunder, auroras & hurricanes", 1, true },
+        { "WolfMapLiveTransit", "Transit", "Toggle live moving trains & airports", 2, true },
+        { "WolfMapLiveSpace",   "Orbit",   "Toggle orbital space stations, starbases & wormhole corridors", 3, false },
     };
 
     const LLFontGL* font = LLFontGL::getFontSansSerifSmall();
@@ -723,8 +894,9 @@ void WolfMapLive::drawControls(LLWorldMapView& view, S32 avoid_left_right)
         mPills[i].label   = kDefs[i].label;
         mPills[i].tip     = kDefs[i].tip;
         mPills[i].icon_kind = kDefs[i].icon;
+        mPills[i].dflt    = kDefs[i].dflt;
 
-        const bool on = setting_bool(kDefs[i].setting, true);
+        const bool on = setting_bool(kDefs[i].setting, kDefs[i].dflt);
         const bool hov = (mHoveredPill == i);
         const LLColor4 bg = on
             ? (hov ? LLColor4(0.11f, 0.25f, 0.42f, 0.94f) : LLColor4(0.05f, 0.14f, 0.26f, 0.90f))
@@ -757,7 +929,7 @@ bool WolfMapLive::clickControls(S32 x, S32 y)
     {
         if (mPills[i].rect.notEmpty() && mPills[i].rect.pointInRect(x, y) && mPills[i].setting)
         {
-            const bool next = !setting_bool(mPills[i].setting, true);
+            const bool next = !setting_bool(mPills[i].setting, mPills[i].dflt);
             if (gSavedSettings.controlExists(mPills[i].setting))
             {
                 gSavedSettings.setBOOL(mPills[i].setting, next);
@@ -780,7 +952,7 @@ WolfMapLive::HitResult WolfMapLive::hitMarker(const WolfMapGlobe::View& gv, LLWo
     const WolfCoreMapApi* map_api = WolfCoreLoader::mapApi();
     const WolfCoreMapView cv = to_core_view(gv);
     const bool show_transit = setting_bool("WolfMapLiveTransit", true);
-    const bool show_space   = setting_bool("WolfMapLiveSpace", true);
+    const bool show_space   = setting_bool("WolfMapLiveSpace", false);
     const F32 hit_r2 = MARKER_HIT_R * MARKER_HIT_R;
 
     auto consider = [&](F32 sx, F32 sy, const LLVector3d& pos, const std::string& tip)

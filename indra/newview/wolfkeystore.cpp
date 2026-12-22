@@ -38,7 +38,7 @@ namespace
     bool sHasMockMasterKey = false;
     U8   sMockMasterKey[WolfKeyStore::MASTER_KEY_BYTES] = {};
 
-    int hexNibble(char c)
+    [[maybe_unused]] int hexNibble(char c)
     {
         if (c >= '0' && c <= '9') return c - '0';
         if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -46,7 +46,7 @@ namespace
         return -1;
     }
 
-    void bytesToHex(const U8* src, size_t len, char* dst_with_nul)
+    [[maybe_unused]] void bytesToHex(const U8* src, size_t len, char* dst_with_nul)
     {
         static const char kHex[] = "0123456789abcdef";
         for (size_t i = 0; i < len; ++i)
@@ -57,7 +57,7 @@ namespace
         dst_with_nul[len * 2] = '\0';
     }
 
-    bool hexToBytes(const char* hex, U8* out, size_t out_len)
+    [[maybe_unused]] bool hexToBytes(const char* hex, U8* out, size_t out_len)
     {
         if (!hex || std::strlen(hex) != out_len * 2)
         {

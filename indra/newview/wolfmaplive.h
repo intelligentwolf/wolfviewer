@@ -121,6 +121,8 @@ private:
         F64 bx = 0.0, by = 0.0, bz = 3000.0;
         std::string a_name;
         std::string b_name;
+        std::string a_region;
+        std::string b_region;
         bool large = false;
     };
 
@@ -131,6 +133,7 @@ private:
         const char* label = nullptr;
         const char* tip = nullptr;
         S32 icon_kind = 0; // 0=relief, 1=weather, 2=transit, 3=orbit
+        bool dflt = true;
     };
 
     struct HitResult
@@ -143,6 +146,7 @@ private:
 
     void ensureFetched();
     void fetchCoro();
+    void syncSpaceMode();
     void drawLayers(const WolfMapGlobe::View& gv);
     bool stationVisible(const StationItem& s, F32 globe_t) const;
     void trainPosNow(const TrainItem& tr, F64& out_gx, F64& out_gy) const;
@@ -164,6 +168,7 @@ private:
 
     Pill mPills[4];
     S32  mHoveredPill = -1;
+    bool mWasInSpaceMode = false;
 };
 
 #endif // WOLF_MAPLIVE_H

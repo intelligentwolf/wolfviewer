@@ -278,6 +278,7 @@ namespace
         { "thunder",  "0e13861a-faac-49e1-8ac9-0de5cf2910b5",  0.70f,   0.f,  900.f, 0.55f },
         { "steady",   "5ebc5e91-84ed-42b0-ae7e-8e60e976d327",  1.00f,   0.f, 2200.f, 0.50f },
         { "wind",     "0b6b71cb-9347-413f-bc89-0ac96ac77d41",  0.45f, 160.f,  700.f, 0.60f },
+        { "sand",     "6d84a912-3f4c-4e8b-9a21-7c5e1d904b33",  1.55f, 1400.f, 4200.f, 0.42f },
         { "distant",  "0f43a70a-06c9-42a0-a33a-2082da966f6e",  0.60f,   0.f,  550.f, 0.35f },
         { nullptr,    nullptr,                                 0.f,     0.f,    0.f, 0.f   },
     };
@@ -782,6 +783,19 @@ void WolfWeatherSound::idle()
             {
                 setTarget(std::string("amb:") + v->mId, LLUUID(v->mUuid), false,
                           vol * v->mGain * (0.6f + i * 0.4f) * (1.f - 0.5f * k));
+            }
+        }
+
+        // [TICKET #1426 2026-12-22] Dry wind-blown sand/grit layer for sand & dust storms (no rain recordings).
+        if (p.mKind == WolfWeatherProfile::DUST)
+        {
+            if (const Voice* sv = ambience("sand"))
+            {
+                if (ensureSound(*sv))
+                {
+                    setTarget("sand:grit", LLUUID(sv->mUuid), true,
+                              llmin(0.65f, vol * sv->mGain * (0.35f + 0.55f * i)) * (1.f - 0.75f * k));
+                }
             }
         }
 

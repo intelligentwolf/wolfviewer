@@ -1370,21 +1370,23 @@ void WolfPanelWeather::writeControls()
     mWriting = false;
 
     // The ladder and the particle group speak the language of whatever is falling.
-    const bool snow = (mEdit.mKind == WolfWeatherProfile::SNOW);
+    const WolfWeatherProfile::Kind label_kind = (mEdit.mKind == WolfWeatherProfile::SNOW) ? WolfWeatherProfile::SNOW
+                                              : (mEdit.mKind == WolfWeatherProfile::DUST) ? WolfWeatherProfile::DUST
+                                                                                          : WolfWeatherProfile::RAIN;
     // A radio_group's items ARE check boxes (llradiogroup.cpp builds LLRadioCtrl from
     // LLCheckBoxCtrl), so each band's text is its check box's label.
     for (S32 n = 1; n <= 4; ++n)
     {
         LLCheckBoxCtrl* box = mLadder->findChild<LLCheckBoxCtrl>(llformat("level%d", n));
         if (!box) continue;
-        box->setLabel(WolfWeatherProfile::levelLabel(snow ? WolfWeatherProfile::SNOW
-                                                          : WolfWeatherProfile::RAIN, n)
+        box->setLabel(WolfWeatherProfile::levelLabel(label_kind, n)
                       + " \u2014 " + WolfWeatherProfile::levelDensity(n));
     }
     if (mParticlesTitle)
     {
         LLStringUtil::format_map_t args;
         args["KIND"] = (mEdit.mKind == WolfWeatherProfile::SNOW) ? "Snow"
+                     : (mEdit.mKind == WolfWeatherProfile::DUST) ? "Sand / Dust"
                      : (mEdit.mKind == WolfWeatherProfile::RAIN) ? "Rain" : "None";
         mParticlesTitle->setText(getString("str_particles", args));
     }

@@ -127,7 +127,7 @@ private:
 class WolfWeatherPartSource : public LLViewerPartSource
 {
 public:
-    enum Mode { NONE, RAIN, SNOW };
+    enum Mode { NONE, RAIN, SNOW, DUST };
 
     WolfWeatherPartSource();
     void setMode(Mode m) { mMode = m; }
@@ -183,6 +183,8 @@ private:
     F32  mSnowLineAgentZ = 0.f;
     // [t1294] Procedural 4x2 crystalline snowflake sprite atlas shared across snow particles.
     LLPointer<LLViewerTexture> mSnowImagep;
+    // [TICKET #1426] Procedural 4x2 soft sand/dust grain & wisp sprite atlas.
+    LLPointer<LLViewerTexture> mDustImagep;
 };
 
 class WolfWeather : public LLSingleton<WolfWeather>, public WolfObjectSweep::Client
@@ -204,6 +206,8 @@ public:
     static constexpr F64 STATS_INTERVAL_SECS = 30.0;
     static const std::string KEYWORD_RAIN;
     static const std::string KEYWORD_SNOW;
+    static const std::string KEYWORD_DUST;
+    static const std::string KEYWORD_SANDSTORM;
     /** "wolfclear": no weather HERE, even when the region is raining. A cave, a covered market. */
     static const std::string KEYWORD_CLEAR;
 
@@ -333,7 +337,8 @@ public:
     static Mode modeOf(WolfWeatherProfile::Kind k)
     {
         return k == WolfWeatherProfile::RAIN ? Mode::RAIN
-             : k == WolfWeatherProfile::SNOW ? Mode::SNOW : Mode::NONE;
+             : k == WolfWeatherProfile::SNOW ? Mode::SNOW
+             : k == WolfWeatherProfile::DUST ? Mode::DUST : Mode::NONE;
     }
     /** Every frame from LLAppViewer::idle(): the parcel sweep and the emitter's mode. */
     void idle();
@@ -348,7 +353,12 @@ public:
 
 private:
     Mode effective() const { return mForced != Mode::NONE ? mForced : mUser; }
-    S32  effectiveLevel() const { return mForced != Mode::NONE ? mForcedLevel : (mUser == Mode::RAIN ? mUserRainLevel : mUserSnowLevel); }
+    S32  effectiveLevel() const
+    {
+        return mForced != Mode::NONE ? mForcedLevel
+             : (mUser == Mode::RAIN ? mUserRainLevel
+             : (mUser == Mode::DUST ? mUserDustLevel : mUserSnowLevel));
+    }
     void apply();
     /** [FAR DRAW PERF 2026-11-14] The agent's region handle (0 = none) and parcel local id: what inAgentParcel tests against. */
     static void parcelKey(U64& region, S32& parcel);
@@ -361,6 +371,7 @@ private:
     Mode mUser = Mode::NONE;
     S32  mUserRainLevel = 2;
     S32  mUserSnowLevel = 2;
+    S32  mUserDustLevel = 2;
     S32  mUserAurora = 0;       // <WolfViewer 2026-09-18/> Source: wolfweather.js userAurora
     S32  mUserFog = 0;          // <WolfViewer 2026-09-18/> Source: wolfweather.js userFog
     Mode mForced = Mode::NONE;

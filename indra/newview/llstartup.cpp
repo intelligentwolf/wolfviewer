@@ -149,6 +149,7 @@
 #include "llproductinforequest.h"
 #include "llqueryflags.h"
 #include "llsecapi.h"
+#include "wolfsecretstore.h"
 #include "llselectmgr.h"
 #include "llsky.h"
 #include "llstatview.h"
@@ -1594,6 +1595,7 @@ bool idle_startup()
 
         // Overwrite default user settings with user settings
         LLAppViewer::instance()->loadSettingsFromDirectory("Account");
+        WolfSecretStore::migrateLegacyAccountSecretsFromFile(settings_per_account);
 
         // <FS:Ansariel> Restore bottom toolbar layout now he have the user settings
         LLLayoutStack* chat_bar_stack = gToolBarView->findChild<LLLayoutStack>("chat_bar_stack");
@@ -2020,7 +2022,10 @@ bool idle_startup()
 
                 if (gSavedSettings.getBOOL("FSRememberUsername"))
                 {
-                    gSecAPIHandler->saveCredential(gUserCredential, gRememberPassword);
+                    if (!gSecAPIHandler->saveCredential(gUserCredential, gRememberPassword))
+                    {
+                        WolfSecretStore::notifyCredentialSaveFailure();
+                    }
                 }
                 FSPanelLogin::clearPassword();
                 LLStartUp::setStartupState( STATE_WORLD_INIT);
@@ -4549,7 +4554,10 @@ bool LLStartUp::startLLProxy()
 
             // Clear the SOCKS credentials.
             LLPointer<LLCredential> socks_cred = new LLCredential("SOCKS5");
-            gSecAPIHandler->deleteCredential(socks_cred);
+            if (!gSecAPIHandler->deleteCredential(socks_cred))
+            {
+                WolfSecretStore::notifyCredentialSaveFailure();
+            }
 
             LLProxy::getInstance()->setAuthNone();
         }

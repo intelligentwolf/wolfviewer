@@ -36,6 +36,7 @@
 #include "llpanellogin.h"        // for helper function getUserName() and to repopulate list if nessesary
 #include "llscrolllistctrl.h"
 #include "llsecapi.h"
+#include "wolfsecretstore.h"
 #include "llstartup.h"
 #include "llviewercontrol.h"
 #include "llviewernetwork.h"
@@ -170,12 +171,24 @@ bool LLFloaterForgetUser::onConfirmLogout(const LLSD& notification, const LLSD& 
             grid_id = grid;
         }
         gSecAPIHandler->removeFromProtectedMap("mfa_hash", grid_id, LLStartUp::getUserId()); // doesn't write
-        gSecAPIHandler->removeFromCredentialMap("login_list", grid, LLStartUp::getUserId());
+        bool cred_ok = gSecAPIHandler->removeFromCredentialMap("login_list", grid, LLStartUp::getUserId());
+        if (!cred_ok)
+        {
+            gSecAPIHandler->rollbackProtectedMap();
+        }
 
         LLPointer<LLCredential> cred = gSecAPIHandler->loadCredential(grid);
         if (cred.notNull() && cred->userID() == LLStartUp::getUserId())
         {
-            gSecAPIHandler->deleteCredential(cred);
+            if (!gSecAPIHandler->deleteCredential(cred))
+            {
+                cred_ok = false;
+            }
+        }
+        if (!cred_ok)
+        {
+            WolfSecretStore::notifyCredentialSaveFailure();
+            return false;
         }
 
         // Clean favorites
@@ -240,12 +253,23 @@ void LLFloaterForgetUser::forgetUser(const std::string &userid, const std::strin
         grid_id = grid;
     }
     gSecAPIHandler->removeFromProtectedMap("mfa_hash", grid_id, userid); // doesn't write
-    gSecAPIHandler->removeFromCredentialMap("login_list", grid, userid); // write operation
+    bool cred_ok = gSecAPIHandler->removeFromCredentialMap("login_list", grid, userid); // write operation
+    if (!cred_ok)
+    {
+        gSecAPIHandler->rollbackProtectedMap();
+    }
 
     LLPointer<LLCredential> cred = gSecAPIHandler->loadCredential(grid);
     if (cred.notNull() && cred->userID() == userid)
     {
-        gSecAPIHandler->deleteCredential(cred);
+        if (!gSecAPIHandler->deleteCredential(cred))
+        {
+            cred_ok = false;
+        }
+    }
+    if (!cred_ok)
+    {
+        WolfSecretStore::notifyCredentialSaveFailure();
     }
 
     // Clean data

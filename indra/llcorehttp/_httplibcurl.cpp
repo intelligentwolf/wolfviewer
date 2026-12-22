@@ -425,7 +425,8 @@ bool HttpLibcurl::completeRequest(CURLM * multi_handle, CURL * handle, CURLcode 
 
         if (strURI != op->mXLLURL)
         {
-            LL_WARNS() << "HTTP pipelining out of sync! Asked for: " << strURI << " got " << op->mXLLURL << LL_ENDL;
+            LL_WARNS() << "HTTP pipelining out of sync! Asked for: " << LLCore::sanitizeUrlForLog(strURI)
+                       << " got " << LLCore::sanitizeUrlForLog(op->mXLLURL) << LL_ENDL;
             op->mStatus = HttpStatus(HTTP_SERVICE_UNAVAILABLE);
             bFailed = true;
         }
@@ -444,7 +445,7 @@ bool HttpLibcurl::completeRequest(CURLM * multi_handle, CURL * handle, CURLcode 
             if (op->mReqLength)
                 strm << op->mReqOffset + op->mReqLength - 1;
             strm << " got: " << op->mReplyOffset << "-" << op->mReplyOffset+op->mReplyLength-1;
-            strm << " url: " << op->mReqURL;
+            strm << " url: " << LLCore::sanitizeUrlForLog(op->mReqURL);
             LL_WARNS() << strm.str() << LL_ENDL;
             op->mStatus = HttpStatus(HTTP_SERVICE_UNAVAILABLE);
             bFailed = true;

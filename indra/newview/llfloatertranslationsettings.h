@@ -34,6 +34,7 @@ class LLCheckBoxCtrl;
 class LLComboBox;
 class LLLineEditor;
 class LLRadioGroup;
+class LLTextBox;
 
 class LLFloaterTranslationSettings : public LLFloater
 {

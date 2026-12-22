@@ -112,9 +112,10 @@ namespace
                                   {"fixed", "Always the same time"}, {"cycle", "A faster day"} };
     const Choice SOURCES[] = { {"live", "Real weather there"}, {"pattern", "A weather pattern"}, {"fixed", "Always the same"} };
     const Choice PATTERNS[] = { {"settled", "Settled"}, {"changeable", "Changeable"}, {"unsettled", "Unsettled"},
-                                {"stormy", "Stormy"}, {"wintry", "Wintry"} };
+                                {"stormy", "Stormy"}, {"wintry", "Wintry"}, {"arid", "Arid / desert"} };
     const Choice TYPES[] = { {"clear", "Clear"}, {"fair", "Fair"}, {"cloudy", "Cloudy"}, {"overcast", "Overcast"},
-                             {"rain", "Rain"}, {"storm", "Storm"}, {"snow", "Snow"}, {"fog", "Fog"} };
+                             {"rain", "Rain"}, {"storm", "Storm"}, {"snow", "Snow"}, {"fog", "Fog"},
+                             {"dust", "Sand / dust"}, {"sandstorm", "Sandstorm"} };
     const Choice TINTS[] = { {"neutral", "Neutral"}, {"warm", "Warm"}, {"cool", "Cool"}, {"custom", "Custom"} };
     const Choice WATERS[] = { {"natural", "Follows the wind"}, {"calm", "Calm"}, {"choppy", "Choppy"}, {"stormy", "Stormy"} };
     const Choice STYLES[] = { {"natural", "As the weather makes them"}, {"wispy", "Wispy"}, {"towering", "Towering"},

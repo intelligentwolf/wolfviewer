@@ -40,6 +40,8 @@
     <combo_box.item label="Light Snow" value="lightsnow" />
     <combo_box.item label="Snowfall" value="snowfall" />
     <combo_box.item label="Blizzard" value="blizzard" />
+    <combo_box.item label="Sand / Dust" value="sanddust" />
+    <combo_box.item label="Sandstorm" value="sandstorm" />
     <combo_box.item label="Morning Mist" value="mist" />
     <combo_box.item label="Thick Fog" value="thickfog" />
     <combo_box.item label="Northern Lights" value="aurora" />
@@ -58,6 +60,7 @@
     <combo_box.item label="Clear" value="clear" />
     <combo_box.item label="Rain" value="rain" />
     <combo_box.item label="Snow" value="snow" />
+    <combo_box.item label="Sand / Dust" value="dust" />
   </combo_box>
   <check_box layout="topleft" follows="left|top" height="16" left="10" top_pad="6" width="235"
              name="weather_enabled" label="Apply Global Weather" />

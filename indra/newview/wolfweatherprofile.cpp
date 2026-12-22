@@ -30,13 +30,13 @@ namespace
     // Source: weather_profile.js LEVELS — four stops, not the design's three, because the
     // engine and the "wolfrain<N>" script keyword have always had four and showing three would
     // make level 4 unreachable from the tab.
-    struct LevelRow { const char* mRain; const char* mSnow; const char* mDensity; };
+    struct LevelRow { const char* mRain; const char* mSnow; const char* mDust; const char* mDensity; };
     const LevelRow LEVELS[5] = {
-        { "",              "",            ""                },
-        { "Light Drizzle", "Light Snow",  "Low density"     },
-        { "Medium Rain",   "Snow",        "Medium density"  },
-        { "Heavy Rain",    "Heavy Snow",  "High density"    },
-        { "Torrential",    "Blizzard",    "Maximum density" },
+        { "",              "",            "",             ""                },
+        { "Light Drizzle", "Light Snow",  "Light Dust",   "Low density"     },
+        { "Medium Rain",   "Snow",        "Blowing Sand", "Medium density"  },
+        { "Heavy Rain",    "Heavy Snow",  "Heavy Sand",   "High density"    },
+        { "Torrential",    "Blizzard",    "Sandstorm",    "Maximum density" },
     };
 
     S32 clamp_int(S32 v, S32 lo, S32 hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -81,6 +81,7 @@ LLColor4 WolfWeatherProfile::neutralColor(Kind k)
     // reaches it and read as dark specks against the night sky; a white one takes that light as it is - white by day,
     // as dim as everything else at night, never glowing.
     if (k == SNOW) return LLColor4(1.f, 1.f, 1.f, 1.f);
+    if (k == DUST) return LLColor4(0xd2 / 255.f, 0xa8 / 255.f, 0x6e / 255.f, 1.f);
     return LLColor4(0x80 / 255.f, 0x80 / 255.f, 0x80 / 255.f, 1.f);
 }
 
@@ -122,7 +123,7 @@ LLColor4 WolfWeatherProfile::drawColor() const
 // static
 const char* WolfWeatherProfile::kindName(Kind k)
 {
-    switch (k) { case RAIN: return "rain"; case SNOW: return "snow"; default: return "clear"; }
+    switch (k) { case RAIN: return "rain"; case SNOW: return "snow"; case DUST: return "dust"; default: return "clear"; }
 }
 
 // static
@@ -132,6 +133,7 @@ WolfWeatherProfile::Kind WolfWeatherProfile::kindFromName(const std::string& s)
     LLStringUtil::toLower(l);
     if (l == "rain") return RAIN;
     if (l == "snow") return SNOW;
+    if (l == "dust") return DUST;
     return CLEAR;
 }
 
@@ -139,7 +141,7 @@ WolfWeatherProfile::Kind WolfWeatherProfile::kindFromName(const std::string& s)
 std::string WolfWeatherProfile::levelLabel(Kind k, S32 level)
 {
     const LevelRow& r = LEVELS[clamp_int(level, 1, 4)];
-    return (k == SNOW) ? r.mSnow : r.mRain;
+    return (k == SNOW) ? r.mSnow : (k == DUST) ? r.mDust : r.mRain;
 }
 
 // static
@@ -281,6 +283,8 @@ const std::vector<WolfWeatherProfile::Preset>& WolfWeatherProfile::presets()
         { "lightsnow",    "Light Snow"    },
         { "snowfall",     "Snowfall"      },
         { "blizzard",     "Blizzard"      },
+        { "sanddust",     "Sand / Dust"   },
+        { "sandstorm",    "Sandstorm"     },
     };
     return sPresets;
 }
@@ -362,6 +366,8 @@ WolfWeatherProfile WolfWeatherProfile::applyPreset(const WolfWeatherProfile& bas
     else if (id == "lightsnow")    set(SNOW, 1, 100, "#ffffff", 100,  50,  90,  80, 100, true, 30, "wind",    "none");
     else if (id == "snowfall")     set(SNOW, 2, 100, "#ffffff", 100,  70, 110, 100, 110, true, 40, "wind",    "none");
     else if (id == "blizzard")   { set(SNOW, 4, 100, "#ffffff", 100, 600, 300, 160, 120, true, 80, "wind",    "none"); p.mFog = 45; }
+    else if (id == "sanddust")   { set(DUST, 2, 100, "#d2a86e", 100, 525, 220, 140, 115, true, 55, "wind",    "none"); p.mFog = 28; }
+    else if (id == "sandstorm")  { set(DUST, 4, 100, "#d2a86e", 100, 975, 420, 230, 145, true, 85, "wind",    "none"); p.mFog = 72; }
     // Source: weather_profile.js PRESETS mist / thickfog - fog on its own: CLEAR means nothing
     // falling, not no weather.
     else if (id == "mist")       { p.mKind = CLEAR; p.mLevel = 2; p.mEnabled = true; p.mSound = false; p.mFog = 30; }
@@ -412,19 +418,21 @@ namespace
 bool WolfWeatherProfile::fromDescription(const std::string& lower)
 {
     if (lower.empty()) return false;
-    const size_t clear_at = lower.find("wolfclear");
-    const size_t rain_at  = lower.find("wolfrain");
-    const size_t snow_at  = lower.find("wolfsnow");
-    if (clear_at == std::string::npos && rain_at == std::string::npos && snow_at == std::string::npos)
+    const size_t clear_at     = lower.find("wolfclear");
+    const size_t rain_at      = lower.find("wolfrain");
+    const size_t sandstorm_at = lower.find("wolfsandstorm");
+    const size_t dust_at      = lower.find("wolfdust");
+    const size_t snow_at      = lower.find("wolfsnow");
+    if (clear_at == std::string::npos && rain_at == std::string::npos
+        && sandstorm_at == std::string::npos && dust_at == std::string::npos
+        && snow_at == std::string::npos)
     {
         return false;
     }
 
-    // "wolfclear" WINS over the other two. It is the only keyword that expresses suppression —
-    // a covered market, a cave, the inside of a build — and someone who puts it in a parcel is
-    // deliberately overriding whatever else is there. Between rain and snow, rain wins, which is
-    // the rule this has had since the keywords shipped.
+    // Precedence: wolfclear > wolfrain > wolfsandstorm > wolfdust > wolfsnow (mirrors weather_profile.js).
     size_t keyword_end;
+    S32 default_level = 2;
     if (clear_at != std::string::npos)
     {
         mKind = CLEAR;
@@ -435,18 +443,29 @@ bool WolfWeatherProfile::fromDescription(const std::string& lower)
         mKind = RAIN;
         keyword_end = rain_at + 8;          // strlen("wolfrain")
     }
+    else if (sandstorm_at != std::string::npos)
+    {
+        mKind = DUST;
+        keyword_end = sandstorm_at + 13;    // strlen("wolfsandstorm")
+        default_level = 4;
+    }
+    else if (dust_at != std::string::npos)
+    {
+        mKind = DUST;
+        keyword_end = dust_at + 8;          // strlen("wolfdust")
+    }
     else
     {
         mKind = SNOW;
         keyword_end = snow_at + 8;          // strlen("wolfsnow")
     }
 
-    // "wolfrain3" -> 3; "wolfrain" alone -> 2 (moderate). A space is allowed between.
+    // "wolfrain3" -> 3; "wolfrain" alone -> 2 (moderate); "wolfsandstorm" alone -> 4. A space is allowed between.
     if (mKind != CLEAR)
     {
         size_t i = keyword_end;
         while (i < lower.size() && lower[i] == ' ') ++i;
-        mLevel = (i < lower.size() && lower[i] >= '1' && lower[i] <= '4') ? (lower[i] - '0') : 2;
+        mLevel = (i < lower.size() && lower[i] >= '1' && lower[i] <= '4') ? (lower[i] - '0') : default_level;
     }
 
     mBrightness = desc_int(lower, "bright", mBrightness);

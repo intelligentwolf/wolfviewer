@@ -349,6 +349,7 @@ using namespace LL;
 
 // Include for security api initialization
 #include "llsecapi.h"
+#include "wolfsecretstore.h"
 #include "llmachineid.h"
 #include "llcleanup.h"
 
@@ -1482,6 +1483,8 @@ bool LLAppViewer::init()
         LL_WARNS() << "Error initializing SecHandlers: " << ex.what() << LL_ENDL;
         LLNotificationsUtil::add("CorruptedProtectedDataStore");
     }
+
+    WolfSecretStore::migrateLegacyGlobalSecretsFromFile(gSavedSettings.getString("ClientSettingsFile"));
 
     gGLActive = false;
 

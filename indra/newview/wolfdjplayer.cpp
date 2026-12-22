@@ -38,10 +38,8 @@
 #pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #endif
-#define DR_MP3_IMPLEMENTATION
 #define DR_MP3_NO_STDIO
 #include "dr_mp3.h"
-#define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_STDIO
 #include "dr_flac.h"
 #if defined(_MSC_VER)

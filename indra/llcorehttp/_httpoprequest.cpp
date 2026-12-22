@@ -1180,7 +1180,7 @@ int HttpOpRequest::debugCallback(CURL * handle, curl_infotype info, char * buffe
         LL_INFOS(LOG_CORE) << "TRACE, LibcurlDebug, Handle:  "
                            << op->getHandle()
                            << ", Type:  " << tag
-                           << ", Data:  " << safe_line
+                           << ", Data:  " << LLCore::sanitizeHttpTraceForLog(safe_line)
                            << LL_ENDL;
     }
 

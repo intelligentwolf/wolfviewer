@@ -50,6 +50,11 @@
 #include <openssl/rand.h>
 #include <openssl/err.h>
 #include "../llmachineid.h"
+#include "../wolfkeystore.h"
+#include "../wolflogscrub.h"
+#include "../../llcorehttp/httpcommon.h"
+#include <fstream>
+#include <sys/stat.h>
 
 #define ensure_throws(str, exc_type, cert, func, ...) \
 try \
@@ -834,7 +839,8 @@ namespace tut
         data = handler->getProtectedData("test_data_type1", "test_data_not_found");
         ensure("not found", data.isUndefined());
 
-        // cause a 'write' by using 'LLPointer' to delete then instantiate a handler
+        // Persist changes explicitly (destructor intentionally does not write to disk).
+        ensure("syncProtectedMap succeeds in test 3", handler->syncProtectedMap());
         handler = NULL;
         handler = new LLSecAPIBasicHandler("sechandler_settings.tmp", "test_password.dat");
         handler->init();
@@ -864,6 +870,7 @@ namespace tut
         handler->init();
         data = handler->getProtectedData("test_data_type1", "test_data_id");
         ensure("not found", data.isUndefined());
+        ensure("syncProtectedMap writes fresh store in test 3", handler->syncProtectedMap());
         handler = NULL;
 
         ensure(LLFile::isfile("sechandler_settings.tmp"));
@@ -889,7 +896,7 @@ namespace tut
         // test retrieval of credential components
         ensure_equals("basic credential creation: identifier", my_id, my_cred->getIdentifier());
         ensure_equals("basic credential creation: authenticator", my_authenticator, my_cred->getAuthenticator());
-        ensure_equals("basic credential creation: grid", "my_grid", my_cred->getGrid());
+        ensure_equals("basic credential creation: grid", "my_grid", my_cred->getCredentialName());
 
         // test setting/overwriting of credential components
         my_id["first_name"] = "firstname";
@@ -900,7 +907,7 @@ namespace tut
         my_cred->setCredentialData(my_id, my_authenticator);
         ensure_equals("set credential data: identifier", my_id, my_cred->getIdentifier());
         ensure_equals("set credential data: authenticator", my_authenticator, my_cred->getAuthenticator());
-        ensure_equals("set credential data: grid", "my_grid", my_cred->getGrid());
+        ensure_equals("set credential data: grid", "my_grid", my_cred->getCredentialName());
 
         // test loading of a credential, that hasn't been saved, without
         // any legacy saved credential data
@@ -916,14 +923,14 @@ namespace tut
         my_new_cred = handler->loadCredential("my_grid");
         ensure_equals("load a known credential: identifier", my_id, my_new_cred->getIdentifier());
         ensure_equals("load a known credential: authenticator",my_authenticator, my_new_cred->getAuthenticator());
-        ensure_equals("load a known credential: grid", "my_grid", my_cred->getGrid());
+        ensure_equals("load a known credential: grid", "my_grid", my_cred->getCredentialName());
 
         // test deletion of a credential
         handler->deleteCredential(my_new_cred);
 
         ensure("delete credential: identifier", my_new_cred->getIdentifier().isUndefined());
         ensure("delete credentialt: authenticator", my_new_cred->getIdentifier().isUndefined());
-        ensure_equals("delete credential: grid", "my_grid", my_cred->getGrid());
+        ensure_equals("delete credential: grid", "my_grid", my_cred->getCredentialName());
         // load unknown cred
 
         my_new_cred = handler->loadCredential("my_grid");
@@ -1343,11 +1350,9 @@ namespace tut
 
         // basic failure cases
         test_chain = new LLBasicCertificateChain(NULL);
-        //validate with only the child cert in chain, but child cert was previously
-        // trusted
+        // validate with only the child cert in chain; chain [child, intermediate, root] was
+        // cryptographically verified against mX509RootCert in test_store at line 1342.
         test_chain->add(new LLBasicCertificate(mX509ChildCert, &mValidationDate));
-
-        // validate without the trust flag.
         test_store->validate(VALIDATION_POLICY_TRUSTED, test_chain, validation_params);
 
         // Validate with child cert but no parent, and no parent in CA store
@@ -1378,7 +1383,8 @@ namespace tut
         // validate without the trust flag
         test_store->validate(0, test_chain, validation_params);
 
-        // Test time validity
+        // Test time validity (with the trusted root CA properly installed in the store).
+        test_store->add(new LLBasicCertificate(mX509RootCert, &mValidationDate));
         LLSD child_info;
         ((*test_chain)[0])->getLLSD(child_info);
         validation_params = LLSD::emptyMap();
@@ -1432,6 +1438,346 @@ namespace tut
                       validation_params);
 
         test_store->validate(0, test_chain, validation_params);
+    }
+
+    // RAII guard to reset fault-injection / keyring test hooks and remove temp files.
+    struct WolfTestGuard
+    {
+        std::vector<std::string> files;
+        ~WolfTestGuard()
+        {
+            LLSecAPIBasicHandler::setRandBytesFailureForTesting(false);
+            LLSecAPIBasicHandler::setRenameFailureForTesting(false);
+            LLSecAPIBasicHandler::setWriteFailureForTesting(false);
+            WolfKeyStore::setDisableOsKeyringForTesting(false);
+            WolfKeyStore::setMockOsMasterKeyForTesting(nullptr);
+            for (const std::string& f : files)
+            {
+                LLFile::remove(f, ENOENT);
+            }
+        }
+    };
+
+    static std::vector<U8> readBinaryFile(const std::string& path)
+    {
+        std::ifstream in(path.c_str(), std::ios::binary);
+        return std::vector<U8>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    static void writeBinaryFile(const std::string& path, const std::vector<U8>& data)
+    {
+        std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    }
+
+    // WVV2 AES-256-GCM round-trip for OS keyring mode (1) and machine-ID PBKDF2 fallback (2) (WV-F001).
+    template<> template<>
+    void sechandler_basic_test_object::test<10>()
+    {
+        const std::string vault_os = "wolf_wvv2_os.tmp";
+        const std::string vault_fb = "wolf_wvv2_fb.tmp";
+        WolfTestGuard guard;
+        guard.files = { vault_os, vault_os + ".tmp", vault_os + ".corrupt.bak",
+                        vault_fb, vault_fb + ".tmp", vault_fb + ".corrupt.bak" };
+        LLFile::remove(vault_os, ENOENT);
+        LLFile::remove(vault_fb, ENOENT);
+
+        // Mode 1: mocked OS keyring master key.
+        U8 mock_key[WolfKeyStore::MASTER_KEY_BYTES];
+        for (size_t i = 0; i < sizeof(mock_key); ++i)
+        {
+            mock_key[i] = static_cast<U8>(0xA5u ^ i);
+        }
+        WolfKeyStore::setMockOsMasterKeyForTesting(mock_key);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault_os, "missing_pw.dat");
+            h->init();
+            ensure("missing file is not an unrecoverable load error", !h->hasUnrecoverableLoadError());
+            h->setProtectedData("wolf_api_keys", "GoogleTranslateAPIKey", LLSD("secret-google-key-123"));
+            ensure("syncProtectedMap mode 1 succeeds", h->syncProtectedMap());
+        }
+        {
+            const std::vector<U8> raw = readBinaryFile(vault_os);
+            ensure("WVV2 header present (mode 1)", raw.size() > 49 + 16);
+            ensure("WVV2 magic matches (mode 1)", std::memcmp(raw.data(), "WVV2", 4) == 0);
+            ensure_equals("WVV2 key mode is OS keyring (1)", static_cast<int>(raw[4]), 1);
+#if !LL_WINDOWS
+            struct stat st;
+            ensure_equals("stat mode 1 vault succeeds", ::stat(vault_os.c_str(), &st), 0);
+            ensure_equals("mode 1 vault file perms are 0600", static_cast<int>(st.st_mode & 0777), 0600);
+#endif
+        }
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault_os, "missing_pw.dat");
+            h->init();
+            ensure_equals("mode 1 round-trip value",
+                h->getProtectedData("wolf_api_keys", "GoogleTranslateAPIKey").asString(),
+                std::string("secret-google-key-123"));
+        }
+
+        // Mode 2: OS keyring disabled -> machine-ID PBKDF2 fallback.
+        WolfKeyStore::setMockOsMasterKeyForTesting(nullptr);
+        WolfKeyStore::setDisableOsKeyringForTesting(true);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault_fb, "missing_pw.dat");
+            h->init();
+            h->setProtectedData("wolf_api_keys", "DeepLTranslateAPIKey", LLSD("secret-deepl-key-456"));
+            ensure("syncProtectedMap mode 2 succeeds", h->syncProtectedMap());
+        }
+        {
+            const std::vector<U8> raw = readBinaryFile(vault_fb);
+            ensure("WVV2 header present (mode 2)", raw.size() > 49 + 16);
+            ensure("WVV2 magic matches (mode 2)", std::memcmp(raw.data(), "WVV2", 4) == 0);
+            ensure_equals("WVV2 key mode is machine PBKDF2 (2)", static_cast<int>(raw[4]), 2);
+        }
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault_fb, "missing_pw.dat");
+            h->init();
+            ensure_equals("mode 2 round-trip value",
+                h->getProtectedData("wolf_api_keys", "DeepLTranslateAPIKey").asString(),
+                std::string("secret-deepl-key-456"));
+        }
+    }
+
+    // WVV2 tamper rejection across header, salt, IV, ciphertext, and GCM tag (WV-F001).
+    template<> template<>
+    void sechandler_basic_test_object::test<11>()
+    {
+        const std::string vault = "wolf_wvv2_tamper.tmp";
+        WolfTestGuard guard;
+        guard.files = { vault, vault + ".tmp", vault + ".corrupt.bak" };
+        LLFile::remove(vault, ENOENT);
+
+        WolfKeyStore::setDisableOsKeyringForTesting(true);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            h->init();
+            h->setProtectedData("wolf_api_keys", "key", LLSD("sensitive-payload"));
+            ensure("initial WVV2 write succeeds", h->syncProtectedMap());
+        }
+        const std::vector<U8> good = readBinaryFile(vault);
+        ensure("vault large enough to tamper", good.size() > 49 + 16 + 4);
+
+        const size_t tamper_offsets[] = {
+            4,                   // key_mode
+            8,                   // iterations LSB
+            10,                  // salt
+            26,                  // IV
+            40,                  // reserved byte
+            49,                  // ciphertext
+            good.size() - 1      // GCM tag
+        };
+        for (size_t off : tamper_offsets)
+        {
+            std::vector<U8> bad = good;
+            bad[off] ^= 0x01;
+            writeBinaryFile(vault, bad);
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            bool threw = false;
+            try
+            {
+                h->init();
+            }
+            catch (const LLProtectedDataException&)
+            {
+                threw = true;
+            }
+            ensure("tampered WVV2 byte must throw LLProtectedDataException", threw);
+            ensure("tampered WVV2 must mark unrecoverable load error", h->hasUnrecoverableLoadError());
+        }
+    }
+
+    // Legacy v1 RC4 vault auto-upgrades transparently to WVV2 on disk (WV-F001).
+    template<> template<>
+    void sechandler_basic_test_object::test<12>()
+    {
+        const std::string vault = "wolf_wvv1_upgrade.tmp";
+        WolfTestGuard guard;
+        guard.files = { vault, vault + ".tmp", vault + ".corrupt.bak" };
+
+        std::string protected_data = "sUSh3wj77NG9oAMyt3XIhaej3KLZhLZWFZvI6rIGmwUUOmmelrRg0NI9rkOj8ZDpTPxpwToaBT5u"
+        "GQhakdaGLJznr9bHr4/6HIC1bouKj4n2rs4TL6j2WSjto114QdlNfLsE8cbbE+ghww58g8SeyLQO"
+        "nyzXoz+/PBz0HD5SMFDuObccoPW24gmqYySz8YoEWhSwO0pUtEEqOjVRsAJgF5wLAtJZDeuilGsq"
+        "4ZT9Y4wZ9Rh8nnF3fDUL6IGamHe1ClXM1jgBu10F6UMhZbnH4C3aJ2E9+LiOntU+l3iCb2MpkEpr"
+        "82r2ZAMwIrpnirL/xoYoyz7MJQYwUuMvBPToZJrxNSsjI+S2Z+I3iEJAELMAAA==";
+        std::vector<U8> binary_data(apr_base64_decode_len(protected_data.c_str()));
+        apr_base64_decode_binary(&binary_data[0], protected_data.c_str());
+        LLXORCipher cipher(gMACAddress, MAC_ADDRESS_BYTES);
+        cipher.decrypt(&binary_data[0], 16);
+        unsigned char unique_id[MAC_ADDRESS_BYTES];
+        LLMachineID::getUniqueID(unique_id, sizeof(unique_id));
+        LLXORCipher cipher2(unique_id, sizeof(unique_id));
+        cipher2.encrypt(&binary_data[0], 16);
+        writeBinaryFile(vault, binary_data);
+
+        WolfKeyStore::setDisableOsKeyringForTesting(true);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            h->init();
+            LLSD data = h->getProtectedData("test_data_type", "test_data_id");
+            ensure_equals("v1 legacy payload decrypted", data["data1"].asString(), std::string("test_data_1"));
+        }
+        const std::vector<U8> upgraded = readBinaryFile(vault);
+        ensure("v1 vault upgraded to WVV2 magic", upgraded.size() > 49 + 16 && std::memcmp(upgraded.data(), "WVV2", 4) == 0);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            h->init();
+            LLSD data = h->getProtectedData("test_data_type", "test_data_id");
+            ensure_equals("upgraded WVV2 vault preserves v1 data", data["data2"].asString(), std::string("test_data_2"));
+        }
+    }
+
+    // Fault injection: RAND_bytes failure (WV-F002), 0-byte/corrupt/.corrupt.bak (WV-F003), rename failure + rollback (WV-F005).
+    template<> template<>
+    void sechandler_basic_test_object::test<13>()
+    {
+        const std::string vault = "wolf_wvv2_fault.tmp";
+        const std::string bak = vault + ".corrupt.bak";
+        WolfTestGuard guard;
+        guard.files = { vault, vault + ".tmp", bak };
+        LLFile::remove(vault, ENOENT);
+        LLFile::remove(bak, ENOENT);
+
+        WolfKeyStore::setDisableOsKeyringForTesting(true);
+
+        // RAND_bytes failure must fail closed without creating a vault file.
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            h->init();
+            LLSecAPIBasicHandler::setRandBytesFailureForTesting(true);
+            h->setProtectedData("wolf_api_keys", "k", LLSD("v"));
+            ensure("syncProtectedMap fails when RAND_bytes fails", !h->syncProtectedMap());
+            ensure("no vault file created on RAND_bytes failure", !LLFile::isfile(vault));
+            LLSecAPIBasicHandler::setRandBytesFailureForTesting(false);
+            ensure("syncProtectedMap recovers once RAND_bytes works", h->syncProtectedMap());
+        }
+
+        // Rename failure must preserve existing file byte-for-byte and allow rollbackProtectedMap().
+        const std::vector<U8> before = readBinaryFile(vault);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            h->init();
+            LLSecAPIBasicHandler::setRenameFailureForTesting(true);
+            h->setProtectedData("wolf_api_keys", "k", LLSD("updated-value"));
+            ensure("syncProtectedMap fails on rename failure", !h->syncProtectedMap());
+            ensure("rollbackProtectedMap succeeds", h->rollbackProtectedMap());
+            ensure_equals("rollback restores previous value",
+                h->getProtectedData("wolf_api_keys", "k").asString(), std::string("v"));
+            LLSecAPIBasicHandler::setRenameFailureForTesting(false);
+        }
+        const std::vector<U8> after = readBinaryFile(vault);
+        ensure("existing vault file unchanged byte-for-byte after rename failure", before == after);
+
+        // 0-byte file must throw LLProtectedDataException and set hasUnrecoverableLoadError().
+        writeBinaryFile(vault, std::vector<U8>());
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            bool threw = false;
+            try
+            {
+                h->init();
+            }
+            catch (const LLProtectedDataException&)
+            {
+                threw = true;
+            }
+            ensure("0-byte vault throws LLProtectedDataException", threw);
+            ensure("0-byte vault marks unrecoverable load error", h->hasUnrecoverableLoadError());
+        }
+
+        // Corrupt non-empty vault must be preserved as .corrupt.bak before subsequent overwrite.
+        const std::vector<U8> corrupt_bytes = { 'B', 'A', 'D', 'V', 'A', 'U', 'L', 'T' };
+        writeBinaryFile(vault, corrupt_bytes);
+        LLFile::remove(bak, ENOENT);
+        {
+            LLPointer<LLSecAPIBasicHandler> h = new LLSecAPIBasicHandler(vault, "missing_pw.dat");
+            bool threw = false;
+            try
+            {
+                h->init();
+            }
+            catch (const LLProtectedDataException&)
+            {
+                threw = true;
+            }
+            ensure("corrupt vault throws LLProtectedDataException", threw);
+            ensure("corrupt vault marks unrecoverable load error", h->hasUnrecoverableLoadError());
+            h->setProtectedData("wolf_api_keys", "fresh", LLSD("value"));
+            ensure("overwrite after corrupt load succeeds", h->syncProtectedMap());
+            ensure(".corrupt.bak created once", LLFile::isfile(bak));
+            ensure("backup matches original corrupt bytes", readBinaryFile(bak) == corrupt_bytes);
+        }
+    }
+
+    // Untrusted certificate must never be cached as trusted (WV-F010).
+    template<> template<>
+    void sechandler_basic_test_object::test<14>()
+    {
+        const std::string store_file = "wolf_cert_cache_test.pem";
+        WolfTestGuard guard;
+        guard.files = { store_file };
+        LLFile::remove(store_file, ENOENT);
+
+        LLPointer<LLBasicCertificateStore> store = new LLBasicCertificateStore(store_file);
+        LLPointer<LLBasicCertificateChain> chain = new LLBasicCertificateChain(NULL);
+        chain->add(new LLBasicCertificate(mX509TestCert, &mValidationDate));
+        LLSD params = LLSD::emptyMap();
+
+        bool threw_first = false;
+        try
+        {
+            store->validate(VALIDATION_POLICY_SSL, chain, params);
+        }
+        catch (const LLCertException&)
+        {
+            threw_first = true;
+        }
+        ensure("first validate of untrusted cert must throw", threw_first);
+
+        bool threw_second = false;
+        try
+        {
+            store->validate(VALIDATION_POLICY_SSL, chain, params);
+        }
+        catch (const LLCertException&)
+        {
+            threw_second = true;
+        }
+        ensure("second validate of untrusted cert must STILL throw (not cache-poisoned)", threw_second);
+    }
+
+    // URL/trace log redaction (WV-F009) and machine-ID scrubbing (WV-F006).
+    template<> template<>
+    void sechandler_basic_test_object::test<15>()
+    {
+        const std::string raw_url = "https://user:s3cr3t@translation.googleapis.com/language/translate/v2?key=AIzaREALKEY123&q=hello%20world&oauth_token=tok999";
+        const std::string clean_url = LLCore::sanitizeUrlForLog(raw_url);
+        ensure("userinfo password removed", clean_url.find("s3cr3t") == std::string::npos);
+        ensure("API key query param redacted", clean_url.find("AIzaREALKEY123") == std::string::npos);
+        ensure("translation text q param redacted", clean_url.find("hello%20world") == std::string::npos);
+        ensure("oauth_token param redacted", clean_url.find("tok999") == std::string::npos);
+
+        const std::string raw_trace =
+            "GET /translate?key=MYSECRET HTTP/1.1\r\n"
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\r\n"
+            "Ocp-Apim-Subscription-Key: azure-secret-key\r\n"
+            "X-Goog-Api-Key: goog-secret-key\r\n"
+            "Cookie: session=abc123def\r\n";
+        const std::string clean_trace = LLCore::sanitizeHttpTraceForLog(raw_trace);
+        ensure("trace redacts URL key", clean_trace.find("MYSECRET") == std::string::npos);
+        ensure("trace redacts Authorization", clean_trace.find("eyJhbGciOiJIUzI1NiJ9") == std::string::npos);
+        ensure("trace redacts Azure header", clean_trace.find("azure-secret-key") == std::string::npos);
+        ensure("trace redacts Google header", clean_trace.find("goog-secret-key") == std::string::npos);
+        ensure("trace redacts Cookie", clean_trace.find("abc123def") == std::string::npos);
+
+        const std::string raw_log =
+            "2026-12-22 INFO: UniqueID: 0x112233445566\n"
+            "2026-12-22 INFO: Serial Number : ABC-123-XYZ-789\n"
+            "2026-12-22 INFO: System ID 0123456789abcdef0123456789abcdef\n";
+        const std::string clean_log = WolfLogScrub::wolf_scrub_log(raw_log, {});
+        ensure("UniqueID scrubbed", clean_log.find("112233445566") == std::string::npos);
+        ensure("Serial Number scrubbed", clean_log.find("ABC-123-XYZ-789") == std::string::npos);
+        ensure("System ID scrubbed", clean_log.find("0123456789abcdef0123456789abcdef") == std::string::npos);
     }
 
 };

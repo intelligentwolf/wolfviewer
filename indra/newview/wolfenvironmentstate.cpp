@@ -225,7 +225,7 @@ WolfEnvDoc WolfEnvDoc::fromEntry(const LLSD& entry)
         d.mWeatherFog = num(o["fog"], 0, 100, 0) / 100.f;
         d.mWindSpeed = num(o["windSpeed"], 0, 60, 3);
         d.mWindFrom = num(o["windFrom"], 0, 360, 240);
-        d.mWeatherKind = str(o["kind"], "clear", { "clear", "rain", "snow" });
+        d.mWeatherKind = str(o["kind"], "clear", { "clear", "rain", "snow", "dust" });
         d.mWeatherLevel = (S32)num(o["level"], 1, 4, 2);
         // [WolfViewer step 3] the genus mapping's inputs (a synthetic observation has temperature null)
         d.mHaveTemperature = o["temperature"].isReal() || o["temperature"].isInteger();

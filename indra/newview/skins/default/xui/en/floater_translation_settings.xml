@@ -506,6 +506,19 @@
   name="wolf_show_original_checkbox"
   top_pad="10"
   width="400" />
+ <text
+  follows="left|top"
+  height="32"
+  layout="topleft"
+  left="20"
+  name="credential_save_error_text"
+  text_color="1.0 0.45 0.45 1.0"
+  top_pad="6"
+  visible="false"
+  width="445"
+  wrap="true">
+  Save failed: could not store your API keys securely. Check disk space and permissions, then click OK to retry.
+ </text>
 
  <button
   follows="left|top"

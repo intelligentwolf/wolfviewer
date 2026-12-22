@@ -57,6 +57,7 @@
 #include "llsdserialize.h"
 #include "lltrans.h"
 #include "wolfgrid.h"   // <WolfViewer 2026-10-11/> Invisible Mode: wolf_invisible on Wolf Territories only
+#include "wolfsecretstore.h"
 
 #include <boost/regex.hpp>
 #include <sstream>
@@ -651,7 +652,11 @@ void LLLoginInstance::saveMFAHash(LLSD const& response)
     LL_DEBUGS("MFA") << "In saveMFAHash, syncing protected map"
                      << LL_ENDL;
     
-    gSecAPIHandler->syncProtectedMap();
+    if (!gSecAPIHandler->syncProtectedMap())
+    {
+        gSecAPIHandler->rollbackProtectedMap();
+        WolfSecretStore::notifyCredentialSaveFailure();
+    }
 }
 
 std::string construct_start_string()

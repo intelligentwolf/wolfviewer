@@ -35,7 +35,7 @@
  */
 struct WolfWeatherProfile
 {
-    enum Kind { CLEAR = 0, RAIN = 1, SNOW = 2 };
+    enum Kind { CLEAR = 0, RAIN = 1, SNOW = 2, DUST = 3 };
 
     Kind        mKind        = CLEAR;
     /// 1..4 — the same digit a script writes as "wolfrain3" in a prim description.
@@ -126,7 +126,7 @@ struct WolfWeatherProfile
     static constexpr F32 FOG_MIN_VISIBILITY_M = 150.f;
 
 
-    /** The neutral colour of a kind, before the tint moves it. #808080 for rain (2026-10-06), #ffffff for snow (t706 2026-11-10). */
+    /** The neutral colour of a kind, before the tint moves it. #808080 for rain (2026-10-06), #ffffff for snow (t706 2026-11-10), #d2a86e for dust (#1426). */
     static LLColor4 neutralColor(Kind k);
 
     static const char* kindName(Kind k);

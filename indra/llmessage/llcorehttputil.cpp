@@ -79,12 +79,12 @@ void setPropertyMethods(BoolSettingQuery_t queryfn, BoolSettingUpdate_t updatefn
 
 void logMessageSuccess(std::string logAuth, std::string url, std::string message)
 {
-    LL_INFOS() << logAuth << " Success '" << message << "' for " << url << LL_ENDL;
+    LL_INFOS() << logAuth << " Success '" << message << "' for " << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
 }
 
 void logMessageFail(std::string logAuth, std::string url, std::string message)
 {
-    LL_WARNS("CoreHTTP") << logAuth << " Possible failure '" << message << "' for " << url << LL_ENDL;
+    LL_WARNS("CoreHTTP") << logAuth << " Possible failure '" << message << "' for " << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
 }
 
 //=========================================================================
@@ -275,7 +275,7 @@ void HttpCoroHandler::onCompleted(LLCore::HttpHandle handle, LLCore::HttpRespons
 
         LL_WARNS("CoreHTTP")
             << "Possible failure [" << status.toTerseString() << "] cannot "<< response->getRequestMethod()
-            << " url '" << response->getRequestURL()
+            << " url '" << LLCore::sanitizeUrlForLog(response->getRequestURL())
             << "' because " << status.toString()
             << LL_ENDL;
         if ((errType >= 400) && (errType < 500))
@@ -408,7 +408,8 @@ void HttpCoroHandler::replyPost(LLCore::HttpResponse* response, LLCore::HttpStat
         if (getBoolSetting(HTTP_LOGBODY_KEY))
         {
             // commenting out, but keeping since this can be useful for debugging
-            LL_WARNS("CoreHTTP") << "Returned body=" << std::endl << httpStatus["error_body"].asString() << LL_ENDL;
+            LL_WARNS("CoreHTTP") << "Returned body=" << std::endl
+                                 << LLCore::sanitizeHttpTraceForLog(httpStatus["error_body"].asString()) << LL_ENDL;
         }
     }
 
@@ -480,8 +481,8 @@ LLSD HttpCoroLLSDHandler::handleSuccess(LLCore::HttpResponse * response, LLCore:
         if (contentType && (HTTP_CONTENT_LLSD_XML == *contentType))
         {
             std::string thebody = LLCoreHttpUtil::responseToString(response);
-            LL_WARNS("CoreHTTP") << "Failed to deserialize . " << response->getRequestURL() << " [status:" << response->getStatus().toString() << "] "
-                << " body: " << thebody << LL_ENDL;
+            LL_WARNS("CoreHTTP") << "Failed to deserialize . " << LLCore::sanitizeUrlForLog(response->getRequestURL()) << " [status:" << response->getStatus().toString() << "] "
+                << " body: " << LLCore::sanitizeHttpTraceForLog(thebody) << LL_ENDL;
 
             // Replace the status with a new one indicating the failure.
             status = LLCore::HttpStatus(499, "Failed to deserialize LLSD.");
@@ -499,8 +500,8 @@ LLSD HttpCoroLLSDHandler::handleSuccess(LLCore::HttpResponse * response, LLCore:
         if (contentType && (HTTP_CONTENT_LLSD_XML == *contentType))
         {
             std::string thebody = LLCoreHttpUtil::responseToString(response);
-            LL_WARNS("CoreHTTP") << "Failed to deserialize . " << response->getRequestURL() << " [status:" << response->getStatus().toString() << "] "
-                << " body: " << thebody << LL_ENDL;
+            LL_WARNS("CoreHTTP") << "Failed to deserialize . " << LLCore::sanitizeUrlForLog(response->getRequestURL()) << " [status:" << response->getStatus().toString() << "] "
+                << " body: " << LLCore::sanitizeHttpTraceForLog(thebody) << LL_ENDL;
 
             // Replace the status with a new one indicating the failure.
             status = LLCore::HttpStatus(499, "Failed to deserialize LLSD.");
@@ -1261,7 +1262,7 @@ LLSD HttpCoroutineAdapter::buildImmediateErrorResult(const LLCore::HttpRequest::
     const std::string &url)
 {
     LLCore::HttpStatus status = request->getStatus();
-    LL_WARNS("CoreHTTP") << "Error posting to " << url << " Status=" << status.getStatus() <<
+    LL_WARNS("CoreHTTP") << "Error posting to " << LLCore::sanitizeUrlForLog(url) << " Status=" << status.getStatus() <<
         " message = " << status.getMessage() << LL_ENDL;
 
     // Mimic the status results returned from an http error that we had
@@ -1312,7 +1313,7 @@ void HttpCoroutineAdapter::trivialGetCoro(std::string url, LLCore::HttpRequest::
 
     httpOpts->setWantHeaders(true);
 
-    LL_INFOS("HttpCoroutineAdapter", "genericGetCoro") << "Generic GET for " << url << LL_ENDL;
+    LL_INFOS("HttpCoroutineAdapter", "genericGetCoro") << "Generic GET for " << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
 
     LLSD result = httpAdapter->getAndSuspend(httpRequest, url, httpOpts);
 
@@ -1363,7 +1364,7 @@ void HttpCoroutineAdapter::trivialPostCoro(std::string url, LLCore::HttpRequest:
 
     httpOpts->setWantHeaders(true);
 
-    LL_INFOS("HttpCoroutineAdapter", "genericPostCoro") << "Generic POST for " << url << LL_ENDL;
+    LL_INFOS("HttpCoroutineAdapter", "genericPostCoro") << "Generic POST for " << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
 
     LLSD result = httpAdapter->postAndSuspend(httpRequest, url, postData, httpOpts);
 
@@ -1407,7 +1408,7 @@ void HttpCoroutineAdapter::trivialDelCoro(std::string url, LLCore::HttpRequest::
 
     httpOpts->setWantHeaders(true);
 
-    LL_INFOS("HttpCoroutineAdapter", "genericDelCoro") << "Generic DEL for " << url << LL_ENDL;
+    LL_INFOS("HttpCoroutineAdapter", "genericDelCoro") << "Generic DEL for " << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
 
     LLSD result = httpAdapter->deleteAndSuspend(httpRequest, url, httpOpts);
 

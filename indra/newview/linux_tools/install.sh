@@ -110,6 +110,11 @@ install_to_prefix() {
 
     # Copy all files from the tarball to the installation directory
     cp -a "${tarball_path}/." "$install_prefix/" || die "Failed to complete the installation!"
+    chmod -R go-w "$install_prefix" || die "Failed to normalize permissions in $install_prefix"
+    if [[ -d "$install_prefix/app_settings/dictionaries" ]]; then
+        find "$install_prefix/app_settings/dictionaries" -type d -exec chmod 0755 {} + || die "Failed to normalize dictionary directory permissions"
+        find "$install_prefix/app_settings/dictionaries" -type f -exec chmod 0644 {} + || die "Failed to normalize dictionary file permissions"
+    fi
     echo " - Installation completed successfully."
 }
 
@@ -139,6 +144,13 @@ homedir_install() {
     fi
 
     install_to_prefix "${install_prefix}"
+    if [[ -f "${install_prefix}/bin/chrome-sandbox" ]]; then
+        echo
+        warn "Note: Embedded web media requires the Chromium SUID sandbox helper to be owned by root with mode 4755."
+        warn "Run this once to enable it:"
+        echo "  sudo chown root:root \"${install_prefix}/bin/chrome-sandbox\" && sudo chmod 4755 \"${install_prefix}/bin/chrome-sandbox\""
+        echo
+    fi
     "${install_prefix}/etc/refresh_desktop_app_entry.sh"
 }
 
@@ -164,6 +176,10 @@ root_install() {
     fi
 
     install_to_prefix "$install_prefix"
+    if [[ -f "${install_prefix}/bin/chrome-sandbox" ]]; then
+        chown root:root "${install_prefix}/bin/chrome-sandbox" || die "Failed to set ownership on chrome-sandbox"
+        chmod 4755 "${install_prefix}/bin/chrome-sandbox" || die "Failed to set SUID mode on chrome-sandbox"
+    fi
 
     # Ensure the applications directory exists
     mkdir -p /usr/local/share/applications || die "Failed to create /usr/local/share/applications"

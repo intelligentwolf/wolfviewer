@@ -2192,6 +2192,11 @@
                     <menu_item_check.on_click function="WolfWeather.Toggle" parameter="snow" />
                     <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
                 </menu_item_check>
+                <menu_item_check label="Sand / Dust" name="WolfWeatherDust">
+                    <menu_item_check.on_check function="WolfWeather.IsOn" parameter="dust" />
+                    <menu_item_check.on_click function="WolfWeather.Toggle" parameter="dust" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
                 <menu_item_separator>
                     <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
                 </menu_item_separator>
@@ -2243,6 +2248,29 @@
                 <menu_item_check label="Snow: Blizzard" name="WolfWeatherSnow4">
                     <menu_item_check.on_check function="WolfWeather.IsLevel" parameter="snow4" />
                     <menu_item_check.on_click function="WolfWeather.SetLevel" parameter="snow4" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_separator>
+                    <menu_item_separator.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_separator>
+                <menu_item_check label="Sand / Dust: Light Dust" name="WolfWeatherDust1">
+                    <menu_item_check.on_check function="WolfWeather.IsLevel" parameter="dust1" />
+                    <menu_item_check.on_click function="WolfWeather.SetLevel" parameter="dust1" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Sand / Dust: Blowing Sand" name="WolfWeatherDust2">
+                    <menu_item_check.on_check function="WolfWeather.IsLevel" parameter="dust2" />
+                    <menu_item_check.on_click function="WolfWeather.SetLevel" parameter="dust2" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Sand / Dust: Heavy Sand" name="WolfWeatherDust3">
+                    <menu_item_check.on_check function="WolfWeather.IsLevel" parameter="dust3" />
+                    <menu_item_check.on_click function="WolfWeather.SetLevel" parameter="dust3" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Sand / Dust: Sandstorm" name="WolfWeatherDust4">
+                    <menu_item_check.on_check function="WolfWeather.IsLevel" parameter="dust4" />
+                    <menu_item_check.on_click function="WolfWeather.SetLevel" parameter="dust4" />
                     <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
                 </menu_item_check>
                 <menu_item_separator>

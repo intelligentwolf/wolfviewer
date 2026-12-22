@@ -38,6 +38,7 @@
 #include "llfilesystem.h"
 #include "lldir.h"
 #include "llaudiodecodemgr.h"
+#include "llvorbisencode.h"
 #include "llassetstorage.h"
 
 
@@ -329,7 +330,7 @@ void LLAudioEngine::idle()
         // attached to each channel, since only those with active channels
         // can have anything interesting happen with their queue? (Maybe not true)
         LLAudioSource *sourcep = src_pair.second;
-        if (!sourcep->mQueuedDatap || sourcep->isMuted())
+        if (sourcep->mQueuedDataQueue.empty() || sourcep->isMuted())
         {
             // Muted, or nothing queued, so we don't care.
             continue;
@@ -338,25 +339,25 @@ void LLAudioEngine::idle()
         LLAudioChannel *channelp = sourcep->getChannel();
         if (!channelp)
         {
-            // This sound isn't playing, so we just process move the queue
-            sourcep->mCurrentDatap = sourcep->mQueuedDatap;
-            sourcep->mQueuedDatap = NULL;
+            // This sound isn't playing, so promote the next queued clip.
+            sourcep->mCurrentDatap = sourcep->mQueuedDataQueue.front();
+            sourcep->mQueuedDataQueue.pop_front();
 
-            // Reset the timer so the source doesn't die.
+            // Reset the timer and played state so the newly promoted clip doesn't time out.
             sourcep->mAgeTimer.reset();
-            // Make sure we have the buffer set up if we just decoded the data
+            sourcep->setPlayedOnce(false);
             if (sourcep->mCurrentDatap)
             {
                 updateBufferForData(sourcep->mCurrentDatap);
             }
 
-            // Actually play the associated data.
+            // Actually play the associated data if it's ready.
             sourcep->setupChannel();
             channelp = sourcep->getChannel();
             if (channelp)
             {
                 channelp->updateBuffer();
-                sourcep->getChannel()->play();
+                channelp->play();
             }
             continue;
         }
@@ -364,22 +365,29 @@ void LLAudioEngine::idle()
         // Check to see if the current sound is done playing.
         if (!channelp->isPlaying())
         {
-            sourcep->mCurrentDatap = sourcep->mQueuedDatap;
-            sourcep->mQueuedDatap = NULL;
+            sourcep->mCurrentDatap = sourcep->mQueuedDataQueue.front();
+            sourcep->mQueuedDataQueue.pop_front();
 
-            // Reset the timer so the source doesn't die.
+            // Reset the timer and played state so the newly promoted clip plays full length.
             sourcep->mAgeTimer.reset();
+            sourcep->setPlayedOnce(false);
 
-            // Make sure we have the buffer set up if we just decoded the data
-            if (sourcep->mCurrentDatap)
+            // Make sure we have the buffer set up if it was pre-decoded while waiting.
+            if (sourcep->mCurrentDatap && updateBufferForData(sourcep->mCurrentDatap))
             {
-                updateBufferForData(sourcep->mCurrentDatap);
+                sourcep->setupChannel();
+                channelp = sourcep->getChannel();
+                if (channelp)
+                {
+                    channelp->updateBuffer();
+                    channelp->play();
+                }
             }
-
-            // Actually play the associated data.
-            sourcep->setupChannel();
-            channelp->updateBuffer();
-            sourcep->getChannel()->play();
+            else
+            {
+                // Still transferring/decoding: release channel so the unattached branch retries when ready.
+                sourcep->setChannel(NULL);
+            }
             continue;
         }
 
@@ -389,13 +397,25 @@ void LLAudioEngine::idle()
             // It's a loop, we need to check and see if we're done with it.
             if (channelp->mLoopedThisFrame)
             {
-                sourcep->mCurrentDatap = sourcep->mQueuedDatap;
-                sourcep->mQueuedDatap = NULL;
+                sourcep->mCurrentDatap = sourcep->mQueuedDataQueue.front();
+                sourcep->mQueuedDataQueue.pop_front();
+                sourcep->mAgeTimer.reset();
+                sourcep->setPlayedOnce(false);
 
-                // Actually, should do a time sync so if we're a loop master/slave
-                // we don't drift away.
-                sourcep->setupChannel();
-                sourcep->getChannel()->play();
+                if (sourcep->mCurrentDatap && updateBufferForData(sourcep->mCurrentDatap))
+                {
+                    sourcep->setupChannel();
+                    channelp = sourcep->getChannel();
+                    if (channelp)
+                    {
+                        channelp->updateBuffer();
+                        channelp->play();
+                    }
+                }
+                else
+                {
+                    sourcep->setChannel(NULL);
+                }
             }
         }
     }
@@ -1307,7 +1327,6 @@ LLAudioSource::LLAudioSource(const LLUUID& id, const LLUUID& owner_id, const F32
     mType(type),
     mChannelp(NULL),
     mCurrentDatap(NULL),
-    mQueuedDatap(NULL),
 // NaCl - Sound explorer
     mSourceID(source_id),
     mIsTrigger(isTrigger)
@@ -1528,6 +1547,7 @@ void LLAudioSource::stop()
         // always reset data if something wants us to stop
         mCurrentDatap = nullptr;
     }
+    mQueuedDataQueue.clear();
 }
 
 bool LLAudioSource::play(const LLUUID &audio_uuid)
@@ -1551,13 +1571,11 @@ bool LLAudioSource::play(const LLUUID &audio_uuid)
             if (!isMuted())
             {
                 mCurrentDatap = NULL;
+                mQueuedDataQueue.clear();
             }
         }
         return false;
     }
-
-    // Reset our age timeout if someone attempts to play the source.
-    mAgeTimer.reset();
 
     if (!gAudiop)
     {
@@ -1568,6 +1586,40 @@ bool LLAudioSource::play(const LLUUID &audio_uuid)
     LLAudioData *adp = gAudiop->getAudioData(audio_uuid);
     if( !adp )
         return false;
+
+    // If a non-looped sound already finished in OpenAL before idle() swept it, promote the
+    // queue or clear mCurrentDatap now so a new queued clip starts without getting stuck.
+    if (mCurrentDatap && mChannelp && mPlayedOnce && !mLoop && !mChannelp->isPlaying())
+    {
+        if (!mQueuedDataQueue.empty())
+        {
+            mCurrentDatap = mQueuedDataQueue.front();
+            mQueuedDataQueue.pop_front();
+        }
+        else
+        {
+            mCurrentDatap = nullptr;
+        }
+        mPlayedOnce = false;
+    }
+
+    const bool currently_active = mCurrentDatap && ((mChannelp && mChannelp->isPlaying()) || (!mPlayedOnce && !isDone()));
+    if (mQueueSounds && currently_active)
+    {
+        addAudioData(adp);
+        if (!isMuted())
+        {
+            // Kick off background fetch/decode for the queued clip right away so it is ready
+            // when the current clip finishes — without disturbing the playing channel or mAgeTimer.
+            gAudiop->updateBufferForData(adp, audio_uuid);
+        }
+        return true;
+    }
+
+    // Reset our age timeout when actually starting playback of a new clip.
+    mAgeTimer.reset();
+    mPlayedOnce = false;
+
     addAudioData(adp);
 
     if (isMuted())
@@ -1607,8 +1659,8 @@ bool LLAudioSource::isDone() const
         return true ;
     }
 
-    const F32 MAX_AGE = 60.f;
-    const F32 MAX_UNPLAYED_AGE = 15.f;
+    const F32 MAX_PLAY_AGE = LLVORBIS_CLIP_MAX_TIME_OPENSIM + 60.f;
+    const F32 MAX_UNPLAYED_AGE = 30.f;
     const F32 MAX_MUTED_AGE = 11.f;
 
     if (isLoop())
@@ -1622,9 +1674,9 @@ bool LLAudioSource::isDone() const
         return false;
     }
 
-    if (mQueuedDatap)
+    if (!mQueuedDataQueue.empty())
     {
-        // Don't kill this sound if we've got something queued up to play.
+        // Don't kill this sound if we've got clips queued up to play.
         return false;
     }
 
@@ -1635,9 +1687,6 @@ bool LLAudioSource::isDone() const
     {
         if ((elapsed > (mSourceMuted ? MAX_MUTED_AGE : MAX_UNPLAYED_AGE)) || mPlayedOnce)
         {
-            // We don't have a channel assigned, and it's been
-            // over 15 seconds since we tried to play it.  Don't bother.
-            //LL_INFOS() << "No channel assigned, source is done" << LL_ENDL;
             return true;
         }
         else
@@ -1648,9 +1697,9 @@ bool LLAudioSource::isDone() const
 
     if (mChannelp->isPlaying())
     {
-        if (elapsed > MAX_AGE)
+        if (elapsed > MAX_PLAY_AGE)
         {
-            // Arbitarily cut off non-looped sounds when they're old.
+            // Cut off non-looped sounds only after exceeding max clip duration + margin.
             return true;
         }
         else
@@ -1662,7 +1711,7 @@ bool LLAudioSource::isDone() const
 
     if ((elapsed > MAX_UNPLAYED_AGE) || mPlayedOnce)
     {
-        // The sound isn't playing back after 15 seconds or we're already done playing it, kill it.
+        // The sound isn't playing back after timeout or we're already done playing it, kill it.
         return true;
     }
 
@@ -1672,9 +1721,6 @@ bool LLAudioSource::isDone() const
 
 void LLAudioSource::addAudioData(LLAudioData *adp, const bool set_current)
 {
-    // Only handle a single piece of audio data associated with a source right now,
-    // until I implement prefetch.
-
     if (!gAudiop)
     {
         LL_WARNS("AudioEngine") << "LLAudioEngine instance doesn't exist!" << LL_ENDL;
@@ -1698,22 +1744,24 @@ void LLAudioSource::addAudioData(LLAudioData *adp, const bool set_current)
         }
         else if (mQueueSounds)
         {
-            // If we have current data, and we're queuing, put
-            // the object onto the queue.
-            if (mQueuedDatap)
+            // Bounded FIFO queue so multi-clip scripted music never silently drops the next track.
+            if (mQueuedDataQueue.size() >= MAX_QUEUED_SOUNDS)
             {
-                // We only queue one sound at a time, and it's a FIFO.
-                // Don't put it onto the queue.
                 return;
             }
 
-            if (adp == mCurrentDatap && isLoop())
+            if (isLoop())
             {
-                // No point in queueing the same sound if
-                // we're looping.
-                return;
+                if (mQueuedDataQueue.empty() && adp == mCurrentDatap)
+                {
+                    return;
+                }
+                if (!mQueuedDataQueue.empty() && adp == mQueuedDataQueue.back())
+                {
+                    return;
+                }
             }
-            mQueuedDatap = adp;
+            mQueuedDataQueue.push_back(adp);
 
             // Make sure the audio engine knows that we want to request this sound.
             gAudiop->startNextTransfer();
@@ -1775,7 +1823,7 @@ LLAudioData * LLAudioSource::getCurrentData()
 
 LLAudioData * LLAudioSource::getQueuedData()
 {
-    return mQueuedDatap;
+    return mQueuedDataQueue.empty() ? nullptr : mQueuedDataQueue.front();
 }
 
 LLAudioBuffer * LLAudioSource::getCurrentBuffer()
@@ -2063,9 +2111,16 @@ void LLAudioEngine::removeAudioData(const LLUUID& audio_uuid)
             }
 
             // <FS:TJ> [FIRE-35798] Fix crash when blacklisting sounds
-            if (sourcep->mQueuedDatap && sourcep->mQueuedDatap->getID() == audio_uuid)
+            for (auto qit = sourcep->mQueuedDataQueue.begin(); qit != sourcep->mQueuedDataQueue.end(); )
             {
-                sourcep->mQueuedDatap = nullptr;
+                if (*qit && (*qit)->getID() == audio_uuid)
+                {
+                    qit = sourcep->mQueuedDataQueue.erase(qit);
+                }
+                else
+                {
+                    ++qit;
+                }
             }
             sourcep->mPreloadMap.erase(audio_uuid);
             // </FS:TJ>

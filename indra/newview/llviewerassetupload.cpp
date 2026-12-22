@@ -345,7 +345,7 @@ bool LLResourceUploadInfo::findAssetTypeAndCodecOfExtension(const std::string& e
         asset_type = LLAssetType::AT_TEXTURE;
         succ = true;
     }
-    else if (exten_lc == "wav")
+    else if (exten_lc == "wav" || exten_lc == "mp3" || exten_lc == "ogg" || exten_lc == "oga" || exten_lc == "flac")
     {
         asset_type = LLAssetType::AT_SOUND;
         succ = true;
@@ -358,11 +358,6 @@ bool LLResourceUploadInfo::findAssetTypeAndCodecOfExtension(const std::string& e
     else if (!bulk_upload && (exten_lc == "bvh"))
     {
         asset_type = LLAssetType::AT_ANIMATION;
-        succ = true;
-    }
-    else if (exten_lc == "ogg")
-    {
-        asset_type = LLAssetType::AT_SOUND;
         succ = true;
     }
     else if (exten_lc == "j2k")

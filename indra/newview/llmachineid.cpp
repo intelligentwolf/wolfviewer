@@ -316,7 +316,7 @@ bool LLWMIMethods::getGenericSerialNumber(const BSTR &select, const LPCWSTR &var
                 continue;
             }
         }
-        LL_INFOS("AppInit") << " Serial Number : " << ll_convert_wide_to_string(std::wstring(vtProp.bstrVal, SysStringLen(vtProp.bstrVal))) << LL_ENDL;
+        // Hardware serial values must not be written to diagnostic logs (WV-F006).
 
         unsigned int j = 0;
 
@@ -513,19 +513,9 @@ S32 LLMachineID::init()
     // </WolfViewer>
 #endif
 
-        LL_INFOS("AppInit") << "UniqueID: 0x";
-        // Code between here and LL_ENDL is not executed unless the LL_DEBUGS
-        // actually produces output
-        for (size_t i = 0; i < len; ++i)
-        {
-            // Copy each char to unsigned int to hexify. Sending an unsigned
-            // char to a std::ostream tries to represent it as a char, not
-            // what we want here.
-            unsigned byte = static_unique_id[i];
-            LL_CONT << std::hex << std::setw(2) << std::setfill('0') << byte;
-        }
-        // Reset default output formatting to avoid nasty surprises!
-        LL_CONT << std::dec << std::setw(0) << std::setfill(' ') << LL_ENDL;
+        // Raw machine-binding bytes must not be written to logs (WV-F006).
+        LL_INFOS("AppInit") << "Machine binding identifier initialized ("
+                            << (has_static_unique_id ? "ready" : "unavailable") << ")." << LL_ENDL;
 
         return ret_code;
 }

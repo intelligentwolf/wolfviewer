@@ -51,6 +51,7 @@
 #include "lllineeditor.h"
 #include "llnotificationsutil.h"
 #include "llsecapi.h"
+#include "wolfsecretstore.h"
 #include "llstartup.h"
 #include "lltextbox.h"
 #include "llui.h"
@@ -1594,10 +1595,17 @@ void FSPanelLogin::onRemoveCallback(const LLSD& notification, const LLSD& respon
                     grid_id = gridname;
                 }
                 gSecAPIHandler->removeFromProtectedMap("mfa_hash", grid_id, credential->userID()); // doesn't write
-                gSecAPIHandler->syncProtectedMap();
+                if (!gSecAPIHandler->syncProtectedMap())
+                {
+                    gSecAPIHandler->rollbackProtectedMap();
+                    WolfSecretStore::notifyCredentialSaveFailure();
+                }
             }
 
-            gSecAPIHandler->deleteCredential(credential);
+            if (!gSecAPIHandler->deleteCredential(credential))
+            {
+                WolfSecretStore::notifyCredentialSaveFailure();
+            }
             sInstance->addUsersToCombo(gSavedSettings.getBOOL("ForceShowGrid"));
 
             if (!sInstance->getChild<LLComboBox>("username_combo")->selectFirstItem())

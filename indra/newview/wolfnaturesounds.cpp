@@ -131,7 +131,7 @@ namespace
     {
         if (!WolfWeather::instanceExists() || !WolfWeather::enabled()) return 1.f;
         const WolfWeatherProfile& p = WolfWeather::instance().activeProfile();
-        if (p.mKind == WolfWeatherProfile::SNOW) return 0.f;
+        if (p.mKind == WolfWeatherProfile::SNOW || p.mKind == WolfWeatherProfile::DUST) return 0.f;
         if (p.mKind == WolfWeatherProfile::RAIN) return p.mLevel <= 1 ? LIGHT_RAIN : 0.f;
         return 1.f;
     }

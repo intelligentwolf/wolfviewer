@@ -635,7 +635,10 @@ static bool wolf_is_sharing_screen()   { return WolfScreenShare::instance().isSh
 // <WolfViewer 2026-09-10> World > Weather. The parameter is "rain" or "snow".
 static WolfWeather::Mode wolf_weather_mode(const std::string& s)
 {
-    return s == "rain" ? WolfWeather::Mode::RAIN : s == "snow" ? WolfWeather::Mode::SNOW : WolfWeather::Mode::NONE;
+    return s == "rain" ? WolfWeather::Mode::RAIN
+         : s == "snow" ? WolfWeather::Mode::SNOW
+         : s == "dust" ? WolfWeather::Mode::DUST
+                       : WolfWeather::Mode::NONE;
 }
 // Source: WolfGrid::isOnWolfTerritories - logged in to Wolf AND on one of its regions (wolfgrid.h); private server routes
 // independently verify the agent/session. Denied clicks must remain visible to the resident.

@@ -386,7 +386,7 @@ void LLMediaFilePicker::notify(const std::vector<std::string>& filenames)
 //============================================================================
 
 #if LL_WINDOWS
-static std::string SOUND_EXTENSIONS = "wav";
+static std::string SOUND_EXTENSIONS = "wav mp3 ogg oga flac";
 static std::string IMAGE_EXTENSIONS = "tga bmp jpg jpeg png";
 static std::string ANIM_EXTENSIONS =  "bvh anim";
 static std::string XML_EXTENSIONS = "xml";
@@ -428,6 +428,7 @@ std::string build_extensions_string(LLFilePicker::ELoadFilter filter)
 const bool check_file_extension(const std::string& filename, LLFilePicker::ELoadFilter type)
 {
     std::string ext = gDirUtilp->getExtension(filename);
+    LLStringUtil::toLower(ext);
 
     //strincmp doesn't like NULL pointers
     if (ext.empty())
@@ -559,6 +560,7 @@ void do_bulk_upload(std::vector<std::string> filenames, bool allow_2k, const LLU
         LLStringUtil::trim(asset_name);
 
         std::string ext = gDirUtilp->getExtension(filename);
+        LLStringUtil::toLower(ext);
         LLAssetType::EType asset_type;
         U32 codec;
         S32 expected_upload_cost = 0;
@@ -747,6 +749,7 @@ bool get_bulk_upload_expected_cost(
     {
         std::string filename = (*in_iter);
         std::string ext = gDirUtilp->getExtension(filename);
+        LLStringUtil::toLower(ext);
 
         if (ext == "bvh")
         {

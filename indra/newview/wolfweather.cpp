@@ -67,6 +67,8 @@
 
 const std::string WolfWeather::KEYWORD_RAIN("wolfrain");
 const std::string WolfWeather::KEYWORD_SNOW("wolfsnow");
+const std::string WolfWeather::KEYWORD_DUST("wolfdust");
+const std::string WolfWeather::KEYWORD_SANDSTORM("wolfsandstorm");
 const std::string WolfWeather::KEYWORD_CLEAR("wolfclear");
 
 namespace
@@ -80,6 +82,8 @@ namespace
     constexpr F32 RAIN_SPEED_BY_LEVEL[5] = { 0.f, 11.f, 14.f, 17.f, 20.f };
     constexpr F32 SNOW_RATE_BY_LEVEL[5]  = { 0.f, 70.f, 160.f, 320.f, 2240.f };
     constexpr F32 SNOW_SPEED_BY_LEVEL[5] = { 0.f, 1.1f, 1.6f, 2.1f, 3.0f };
+    constexpr F32 DUST_RATE_BY_LEVEL[5]  = { 0.f, 110.f, 260.f, 520.f, 1150.f };
+    constexpr F32 DUST_WIND_BY_LEVEL[5]  = { 0.f, 4.0f, 7.0f, 11.0f, 16.0f };
     constexpr F32 RAIN_RATE_PER_S   = 700.f;   // (kept for reference; the tables above are used)
     constexpr F32 RAIN_BOX_XY_M     = 28.f;    // half-width of the box round the camera
     // <WolfViewer 2026-09-20> how far above the camera a roof probe starts: any building or
@@ -96,6 +100,11 @@ namespace
     constexpr F32 SNOW_BOTTOM_M     = 2.f;
     constexpr F32 SNOW_SPEED_MPS    = 1.6f;
     constexpr F32 SNOW_AGE_S        = 12.f;
+
+    constexpr F32 DUST_BOX_XY_M     = 26.f;
+    constexpr F32 DUST_TOP_M        = 14.f;
+    constexpr F32 DUST_BOTTOM_M     = -3.f;
+    constexpr F32 DUST_AGE_S        = 4.5f;
 
     // Both keyword tests take the store's already lower-cased description
     // (WolfObjectProps::Props::mDescriptionLower); no per-prim copy per sweep.
@@ -293,6 +302,63 @@ namespace
                     const F32 edge_mask = 1.f - smoothstepf(0.92f, 1.02f, r);
                     const F32 soft_halo = (cell == 5) ? 0.f : (0.14f * expf(-r * r * 4.5f) * edge_mask);
                     const F32 alpha = llclamp((crystal * edge_mask) + soft_halo, 0.f, 1.f);
+
+                    const size_t idx = ((size_t)gy * W + gx) * 4;
+                    data[idx + 0] = 255;
+                    data[idx + 1] = 255;
+                    data[idx + 2] = 255;
+                    data[idx + 3] = (U8)ll_round(alpha * 255.f);
+                }
+            }
+        }
+
+        LLPointer<LLViewerTexture> tex = LLViewerTextureManager::getLocalTexture(raw.get(), true);
+        if (tex.notNull())
+        {
+            tex->setAddressMode(LLTexUnit::TAM_CLAMP);
+        }
+        return tex;
+    }
+
+    // [TICKET #1426 2026-12-22] Synthesize a 256x128 (4x2 cells of 64x64) RGBA atlas of soft
+    // irregular sand puffs and fine mineral grain wisps for desert dust / sandstorms.
+    LLPointer<LLViewerTexture> buildDustAtlasTexture()
+    {
+        constexpr S32 CELL = 64;
+        constexpr S32 COLS = 4;
+        constexpr S32 ROWS = 2;
+        constexpr S32 W = CELL * COLS;
+        constexpr S32 H = CELL * ROWS;
+
+        LLPointer<LLImageRaw> raw = new LLImageRaw(W, H, 4);
+        U8* data = raw->getData();
+        if (!data)
+        {
+            return nullptr;
+        }
+
+        for (S32 cell = 0; cell < COLS * ROWS; ++cell)
+        {
+            const S32 cx = cell % COLS;
+            const S32 cy = cell / COLS;
+            const F32 seed = (F32)cell * 1.73f;
+            const F32 stretch_x = (cell % 2 == 0) ? 1.15f : 0.90f;
+            const F32 stretch_y = (cell % 2 == 0) ? 0.85f : 1.10f;
+            for (S32 ly = 0; ly < CELL; ++ly)
+            {
+                const S32 gy = cy * CELL + ly;
+                const F32 ny = ((F32)ly + 0.5f - (F32)CELL * 0.5f) / 26.f;
+                for (S32 lx = 0; lx < CELL; ++lx)
+                {
+                    const S32 gx = cx * CELL + lx;
+                    const F32 nx = ((F32)lx + 0.5f - (F32)CELL * 0.5f) / 26.f;
+                    const F32 ex = nx / stretch_x;
+                    const F32 ey = ny / stretch_y;
+                    const F32 r = sqrtf(ex * ex + ey * ey);
+                    const F32 puff = expf(-r * r * (cell < 4 ? 2.8f : 4.2f));
+                    const F32 grain = 0.5f + 0.5f * sinf(nx * 9.5f + seed) * cosf(ny * 10.3f - seed * 0.7f);
+                    const F32 edge_mask = 1.f - smoothstepf(0.78f, 1.0f, sqrtf(nx * nx + ny * ny));
+                    const F32 alpha = llclamp(puff * (0.62f + 0.38f * grain) * edge_mask, 0.f, 1.f);
 
                     const size_t idx = ((size_t)gy * W + gx) * 4;
                     data[idx + 0] = 255;
@@ -640,7 +706,7 @@ void WolfWeatherPartSource::update(const F32 dt)
     const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
     mPosAgent = cam;
     // <WolfViewer 2026-10-02/> the world-anchored roof grid over this mode's box (see WolfRoofGrid)
-    mRoofs.configure(LANDING_N, mMode == RAIN ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
+    mRoofs.configure(LANDING_N, mMode == RAIN ? RAIN_BOX_XY_M : (mMode == DUST ? DUST_BOX_XY_M : SNOW_BOX_XY_M));
     mRoofs.update(cam, LANDING_RAYS_PER_FRAME);
     // The level's rate at the profile's density. The viewer's own particle cap
     // (RenderMaxPartCount) is still the ceiling — shouldAddPart() below refuses when it is near
@@ -655,12 +721,18 @@ void WolfWeatherPartSource::update(const F32 dt)
     {
         mSnowImagep = buildSnowflakeAtlasTexture();
     }
+    if (mMode == DUST && mDustImagep.isNull())
+    {
+        mDustImagep = buildDustAtlasTexture();
+    }
     if (LLViewerCamera::getInstance()->cameraUnderWater())
     {
         mCarry = 0.f;
         return;
     }
-    const F32 base_rate = (mMode == RAIN) ? RAIN_RATE_BY_LEVEL[mLevel] : SNOW_RATE_BY_LEVEL[mLevel];
+    const F32 base_rate = (mMode == RAIN) ? RAIN_RATE_BY_LEVEL[mLevel]
+                        : (mMode == DUST) ? DUST_RATE_BY_LEVEL[mLevel]
+                                          : SNOW_RATE_BY_LEVEL[mLevel];
     // [HURRICANE 2026-10-30] x the frame budget (wolfframegovernor.h): Paul under the storm at 11-12 fps, the rain at level 3 x
     // density 3000 % = 27,000 drops a second filling the whole particle cap (RenderMaxPartCount 16384) every frame. On a slow
     // frame fewer drops are made, each 1 / sqrt(g) wider AND longer, so (drops alive) x (one drop's area) - the share of the view
@@ -709,6 +781,84 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
     // tab's swatch and the falling rain cannot drift apart.
     const LLColor4 draw = mProfile.drawColor();
     const LLVector3 w = wind();
+    if (mMode == DUST)
+    {
+        if (mDustImagep.isNull())
+        {
+            mDustImagep = buildDustAtlasTexture();
+        }
+        if (mDustImagep.notNull())
+        {
+            part->mImagep = mDustImagep;
+        }
+        part->mAtlasCols = 4;
+        part->mAtlasRows = 2;
+        part->mAtlasCell = (U8)ll_rand(8);
+        part->mSpinAngle = ll_frand(F_TWO_PI);
+        part->mSpinRate = ll_frand(1.8f) - 0.9f;
+
+        LLVector3 wdir = w;
+        const F32 wlen = wdir.length();
+        if (wlen > 0.01f)
+        {
+            wdir *= (1.f / wlen);
+        }
+        else
+        {
+            wdir.set(1.f, 0.f, 0.f);
+        }
+        const F32 hspeed = llmax(wlen, DUST_WIND_BY_LEVEL[mLevel] * vel_k * 0.7f) * (0.75f + ll_frand(0.55f));
+        const F32 lateral = ll_frand(2.2f) - 1.1f;
+        const LLVector3 perp(-wdir.mV[VY], wdir.mV[VX], 0.f);
+
+        F32 sx, sy;
+        if (ll_frand(1.f) < 0.75f)
+        {
+            const F32 edge = -DUST_BOX_XY_M + ll_frand(5.f);
+            const F32 along = ll_frand(2.f * DUST_BOX_XY_M) - DUST_BOX_XY_M;
+            if (fabsf(wdir.mV[VX]) >= fabsf(wdir.mV[VY]))
+            {
+                sx = (wdir.mV[VX] >= 0.f) ? edge : -edge;
+                sy = along;
+            }
+            else
+            {
+                sx = along;
+                sy = (wdir.mV[VY] >= 0.f) ? edge : -edge;
+            }
+        }
+        else
+        {
+            sx = ll_frand(2.f * DUST_BOX_XY_M) - DUST_BOX_XY_M;
+            sy = ll_frand(2.f * DUST_BOX_XY_M) - DUST_BOX_XY_M;
+        }
+        F32 sz = DUST_BOTTOM_M + ll_frand(DUST_TOP_M - DUST_BOTTOM_M);
+        const F32 land_z = mRoofs.landingAt(cam.mV[VX] + sx, cam.mV[VY] + sy);
+        if (land_z < WolfRoofGrid::UNKNOWN)
+        {
+            sz = llmax(sz, land_z - cam.mV[VZ] + 0.35f);
+        }
+        part->mPosAgent = cam + LLVector3(sx, sy, sz);
+        part->mVelocity = wdir * hspeed + perp * lateral + LLVector3(0.f, 0.f, -(0.30f + ll_frand(0.65f)) * vel_k);
+        part->mAccel = LLVector3::zero;
+
+        // Strictly roof-sheltered: terminate before any particle can cross into a roofed building.
+        const F32 life = pathLife(part->mPosAgent, part->mVelocity, DUST_AGE_S);
+        if (life <= 0.f) { delete part; return; }
+        part->mMaxAge = life;
+        const F32 puff0 = 0.24f * size_k * (0.75f + ll_frand(0.55f));
+        const F32 puff1 = 0.42f * size_k * (0.75f + ll_frand(0.55f));
+        part->mStartScale.set(puff0, puff0);
+        part->mEndScale.set(puff1, puff1);
+        part->mScale = part->mStartScale;
+        part->mStartColor = LLColor4(llmin(draw.mV[VRED], 1.f), llmin(draw.mV[VGREEN], 1.f), llmin(draw.mV[VBLUE], 1.f), 0.38f);
+        part->mEndColor = LLColor4(llmin(draw.mV[VRED], 1.f), llmin(draw.mV[VGREEN], 1.f), llmin(draw.mV[VBLUE], 1.f), 0.0f);
+        part->mColor = part->mStartColor;
+        part->mFlags = LLViewerPart::LL_PART_INTERP_COLOR_MASK | LLViewerPart::LL_PART_INTERP_SCALE_MASK;
+        part->mParameter = 0.f;
+        LLViewerPartSim::getInstance()->addPart(part);
+        return;
+    }
     bool emit_rain = (mMode == RAIN);
     F32 dx = ll_frand(2.f * (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M)) - (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
     F32 dy = ll_frand(2.f * (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M)) - (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
@@ -842,7 +992,9 @@ void WolfWeather::toggle(Mode m)
 void WolfWeather::setLevel(Mode m, S32 level)
 {
     level = llclamp(level, 1, 4);
-    if (m == Mode::RAIN) mUserRainLevel = level; else if (m == Mode::SNOW) mUserSnowLevel = level;
+    if (m == Mode::RAIN) mUserRainLevel = level;
+    else if (m == Mode::DUST) mUserDustLevel = level;
+    else if (m == Mode::SNOW) mUserSnowLevel = level;
     mUser = m;
     apply();
 }
@@ -1005,8 +1157,11 @@ void WolfWeather::apply()
         {
             prof.mKind  = (mUser == Mode::RAIN) ? WolfWeatherProfile::RAIN
                         : (mUser == Mode::SNOW) ? WolfWeatherProfile::SNOW
+                        : (mUser == Mode::DUST) ? WolfWeatherProfile::DUST
                                                 : WolfWeatherProfile::CLEAR;
-            prof.mLevel = (mUser == Mode::RAIN) ? mUserRainLevel : mUserSnowLevel;
+            prof.mLevel = (mUser == Mode::RAIN) ? mUserRainLevel
+                        : (mUser == Mode::DUST) ? mUserDustLevel
+                                                : mUserSnowLevel;
             // Source: wolfweather.js _applyPrecedence - the menu decides, so the MENU's fog.
             // Never the stored region row's: `prof` began as rw.stored(), the region's LOOK,
             // which is used even when that row is switched off, and its fog would seep into a
@@ -2330,10 +2485,12 @@ void WolfWeather::parcelKey(U64& region, S32& parcel)
 
 namespace
 {
-    // The strongest keyword in the parcel wins (clear over rain over snow — see WolfWeatherProfile::fromDescription).
+    // The strongest keyword in the parcel wins (clear > rain > dust > snow — see WolfWeatherProfile::fromDescription).
     S32 weather_rank(WolfWeatherProfile::Kind k)
     {
-        return k == WolfWeatherProfile::CLEAR ? 3 : (k == WolfWeatherProfile::RAIN ? 2 : 1);
+        return k == WolfWeatherProfile::CLEAR ? 4
+             : k == WolfWeatherProfile::RAIN  ? 3
+             : k == WolfWeatherProfile::DUST  ? 2 : 1;
     }
 }
 
@@ -2394,6 +2551,8 @@ void WolfWeather::visit(LLViewerObject* objectp)
     ++mPassKnown;
     if (!matches(known->mDescriptionLower, KEYWORD_RAIN)
         && !matches(known->mDescriptionLower, KEYWORD_SNOW)
+        && !matches(known->mDescriptionLower, KEYWORD_DUST)
+        && !matches(known->mDescriptionLower, KEYWORD_SANDSTORM)
         && !matches(known->mDescriptionLower, KEYWORD_CLEAR)) return;
     WolfWeatherProfile candidate;
     if (!candidate.fromDescription(known->mDescriptionLower)) return;
@@ -2433,15 +2592,19 @@ void WolfWeather::endPass()
         mForcedLevel = want_level;
         mForcedProfile = parcel_profile;
         mForcedFound = found;
-        LL_INFOS("WolfWeather") << "parcel weather: " << (want == Mode::RAIN ? "rain" : want == Mode::SNOW ? "snow" : "none")
-                                << " (user choice " << (mUser == Mode::RAIN ? "rain" : mUser == Mode::SNOW ? "snow" : "none") << ")" << LL_ENDL;
+        LL_INFOS("WolfWeather") << "parcel weather: "
+                                << (want == Mode::RAIN ? "rain" : want == Mode::SNOW ? "snow" : want == Mode::DUST ? "dust" : "none")
+                                << " (user choice "
+                                << (mUser == Mode::RAIN ? "rain" : mUser == Mode::SNOW ? "snow" : mUser == Mode::DUST ? "dust" : "none")
+                                << ")" << LL_ENDL;
         apply();
     }
     const F64 now = LLFrameTimer::getElapsedSeconds();
     if (effective() != Mode::NONE && now >= mNextStats)
     {
         mNextStats = now + STATS_INTERVAL_SECS;
-        LL_INFOS("WolfWeather") << (effective() == Mode::RAIN ? "rain" : "snow") << (mForced != Mode::NONE ? " (parcel)" : " (menu)")
+        LL_INFOS("WolfWeather") << (effective() == Mode::RAIN ? "rain" : effective() == Mode::DUST ? "dust" : "snow")
+                                << (mForced != Mode::NONE ? " (parcel)" : " (menu)")
                                 << ", " << n_in_range << " prims in your parcel, " << n_known << " descriptions known" << LL_ENDL;
     }
     ++mSweepCount;   // <WolfViewer 2026-09-26/> snow cover region settle (after the sweep, as before)

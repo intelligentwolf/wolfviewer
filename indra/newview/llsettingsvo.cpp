@@ -754,6 +754,23 @@ static F32 wolf_fogged_distance_multiplier(const LLSettingsSky& sky)
     const F32 haze = llmax((blue.mV[0] + blue.mV[1] + blue.mV[2]) / 3.f + sky.getHazeDensity(), 0.001f);
     return distance_multiplier + fog_extinction / (haze * llmax(sky.getDensityMultiplier(), 0.0000001f));
 }
+
+// [TICKET #1426 2026-12-22] Luminance-preserving desert sand fog tint outdoors during dust / sandstorm.
+// Warm ochre by day, dark at night (never glows at midnight), zero indoors.
+static LLColor3 wolf_dust_tint(const LLColor3& orig, F32 strength_scale)
+{
+    if (!WolfWeather::instanceExists() || !WolfWeather::enabled()) return orig;
+    const WolfWeatherProfile& wp = WolfWeather::instance().activeProfile();
+    if (wp.mKind != WolfWeatherProfile::DUST) return orig;
+    const F32 outdoors = 1.f - llclamp(WolfWeather::indoors(), 0.f, 1.f);
+    const F32 weight = outdoors * llclamp((0.40f + 0.45f * ((F32)wp.mFog / 100.f)) * strength_scale, 0.f, 0.85f);
+    if (weight <= 0.f) return orig;
+    const F32 peak = llmax(orig.mV[0], llmax(orig.mV[1], orig.mV[2]));
+    const LLColor3 ochre(peak * 1.00f, peak * 0.805f, peak * 0.524f);
+    return LLColor3(orig.mV[0] + (ochre.mV[0] - orig.mV[0]) * weight,
+                    orig.mV[1] + (ochre.mV[1] - orig.mV[1]) * weight,
+                    orig.mV[2] + (ochre.mV[2] - orig.mV[2]) * weight);
+}
 // </WolfViewer>
 
 void LLSettingsVOSky::applyToUniforms(void* ptarget)
@@ -761,8 +778,8 @@ void LLSettingsVOSky::applyToUniforms(void* ptarget)
     LLShaderUniforms* shader = &((LLShaderUniforms*)ptarget)[LLGLSLShader::SG_ANY];
 
     draw_color(shader, getAmbientColor(), LLShaderMgr::AMBIENT);
-    draw_color(shader, getBlueDensity(), LLShaderMgr::BLUE_DENSITY);
-    draw_color(shader, getBlueHorizon(), LLShaderMgr::BLUE_HORIZON);
+    draw_color(shader, wolf_dust_tint(LLColor3(getBlueDensity()), 0.55f), LLShaderMgr::BLUE_DENSITY);
+    draw_color(shader, wolf_dust_tint(LLColor3(getBlueHorizon()), 1.00f), LLShaderMgr::BLUE_HORIZON);
     draw_real(shader, getHazeDensity(), LLShaderMgr::HAZE_DENSITY);
     draw_real(shader, getHazeHorizon(), LLShaderMgr::HAZE_HORIZON);
     draw_real(shader, getDensityMultiplier(), LLShaderMgr::DENSITY_MULTIPLIER);
@@ -878,8 +895,8 @@ void LLSettingsVOSky::applySpecial(void *ptarget, bool force)
         { // auto-adjust legacy sky to take advantage of probe ambiance
             shader->uniform3fv(LLShaderMgr::AMBIENT, (ambient * auto_adjust_ambient_scale).mV);
             shader->uniform1f(LLShaderMgr::SKY_HDR_SCALE, auto_adjust_hdr_scale);
-            LLColor3 blue_horizon = getBlueHorizon() * auto_adjust_blue_horizon_scale;
-            LLColor3 blue_density = getBlueDensity() * auto_adjust_blue_density_scale;
+            LLColor3 blue_horizon = wolf_dust_tint(getBlueHorizon() * auto_adjust_blue_horizon_scale, 1.00f);
+            LLColor3 blue_density = wolf_dust_tint(getBlueDensity() * auto_adjust_blue_density_scale, 0.55f);
             sun_light_color = sun_light_color * auto_adjust_sun_color_scale;
 
             shader->uniform3fv(LLShaderMgr::SUNLIGHT_COLOR, sun_light_color.mV);

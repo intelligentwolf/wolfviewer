@@ -46,10 +46,311 @@
 #include <openssl/asn1.h>
 #include <openssl/rand.h>
 #include <openssl/err.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
 #include <iostream>
 #include <iomanip>
 #include <time.h>
+#include <algorithm>
+#include <cstring>
+#include <fcntl.h>
+#if LL_WINDOWS
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <unistd.h>
+#endif
 #include "llmachineid.h"
+#include "llstring.h"
+#include "wolfkeystore.h"
+
+namespace
+{
+    constexpr char   WVV2_MAGIC[4] = { 'W', 'V', 'V', '2' };
+    constexpr U8     WVV2_KEYMODE_OS_KEYRING = 1;
+    constexpr U8     WVV2_KEYMODE_MACHINE_PBKDF2 = 2;
+    constexpr U32    WVV2_ITERS_OS_KEYRING = 10000;
+    constexpr U32    WVV2_ITERS_MACHINE_PBKDF2 = 210000;
+    constexpr U32    WVV2_ITERS_MIN = 1000;
+    constexpr U32    WVV2_ITERS_MAX = 5000000;
+    constexpr size_t WVV2_SALT_BYTES = 16;
+    constexpr size_t WVV2_IV_BYTES = 12;
+    constexpr size_t WVV2_RESERVED_BYTES = 12;
+    constexpr size_t WVV2_HEADER_BYTES = 4 + 1 + 4 + WVV2_SALT_BYTES + WVV2_IV_BYTES + WVV2_RESERVED_BYTES; // 49
+    constexpr size_t WVV2_TAG_BYTES = 16;
+    constexpr size_t WVV2_KEY_BYTES = 32;
+    constexpr size_t MAX_VAULT_FILE_BYTES = 16u * 1024u * 1024u;
+
+    bool sRandBytesFailureForTesting = false;
+    bool sRenameFailureForTesting = false;
+    bool sWriteFailureForTesting = false;
+
+    bool secureRandBytes(U8* buf, int len)
+    {
+        if (sRandBytesFailureForTesting)
+        {
+            return false;
+        }
+        return RAND_bytes(buf, len) == 1;
+    }
+
+    std::string settingsDirOf(const std::string& path)
+    {
+        const size_t pos = path.find_last_of("/\\");
+        if (pos == std::string::npos)
+        {
+            return ".";
+        }
+        return (pos == 0) ? path.substr(0, 1) : path.substr(0, pos);
+    }
+
+    void writeBE32(U8* dst, U32 val)
+    {
+        dst[0] = static_cast<U8>((val >> 24) & 0xFF);
+        dst[1] = static_cast<U8>((val >> 16) & 0xFF);
+        dst[2] = static_cast<U8>((val >> 8) & 0xFF);
+        dst[3] = static_cast<U8>(val & 0xFF);
+    }
+
+    U32 readBE32(const U8* src)
+    {
+        return (static_cast<U32>(src[0]) << 24)
+             | (static_cast<U32>(src[1]) << 16)
+             | (static_cast<U32>(src[2]) << 8)
+             |  static_cast<U32>(src[3]);
+    }
+
+    bool deriveVaultKeyV2(
+        U8 key_mode,
+        const std::string& settings_dir,
+        const unsigned char* unique_id,
+        U32 id_len,
+        const U8 salt[WVV2_SALT_BYTES],
+        U32 iterations,
+        bool create_if_missing,
+        U8 out_key[WVV2_KEY_BYTES])
+    {
+        if (key_mode == WVV2_KEYMODE_OS_KEYRING)
+        {
+            U8 master[WolfKeyStore::MASTER_KEY_BYTES] = {};
+            if (!WolfKeyStore::getOrCreateMasterKey(settings_dir, master, create_if_missing))
+            {
+                OPENSSL_cleanse(master, sizeof(master));
+                return false;
+            }
+            const int rc = PKCS5_PBKDF2_HMAC(
+                reinterpret_cast<const char*>(master),
+                static_cast<int>(sizeof(master)),
+                salt,
+                static_cast<int>(WVV2_SALT_BYTES),
+                static_cast<int>(iterations),
+                EVP_sha256(),
+                static_cast<int>(WVV2_KEY_BYTES),
+                out_key);
+            OPENSSL_cleanse(master, sizeof(master));
+            return rc == 1;
+        }
+        if (key_mode == WVV2_KEYMODE_MACHINE_PBKDF2 && unique_id && id_len > 0)
+        {
+            static const char kDomain[] = "WolfViewer-WVV2-MachineKey:";
+            std::vector<U8> ikm;
+            ikm.reserve(sizeof(kDomain) - 1 + id_len);
+            ikm.insert(ikm.end(), kDomain, kDomain + sizeof(kDomain) - 1);
+            ikm.insert(ikm.end(), unique_id, unique_id + id_len);
+            const int rc = PKCS5_PBKDF2_HMAC(
+                reinterpret_cast<const char*>(ikm.data()),
+                static_cast<int>(ikm.size()),
+                salt,
+                static_cast<int>(WVV2_SALT_BYTES),
+                static_cast<int>(iterations),
+                EVP_sha256(),
+                static_cast<int>(WVV2_KEY_BYTES),
+                out_key);
+            OPENSSL_cleanse(ikm.data(), ikm.size());
+            return rc == 1;
+        }
+        return false;
+    }
+
+    // Pure read-only RC4 decryptor solely for one-time migration of legacy v1 vaults
+    // into WVV2 AES-256-GCM. Avoids relying on OpenSSL 3/4's optional legacy provider
+    // module and never enables RC4 globally or for writing.
+    void rc4DecryptLegacyV1(const U8* key, size_t key_len, const U8* in, size_t in_len, U8* out)
+    {
+        U8 s[256];
+        for (size_t i = 0; i < 256; ++i)
+        {
+            s[i] = static_cast<U8>(i);
+        }
+        size_t j = 0;
+        for (size_t i = 0; i < 256; ++i)
+        {
+            j = (j + s[i] + key[i % key_len]) & 0xFF;
+            std::swap(s[i], s[j]);
+        }
+        size_t i = 0;
+        j = 0;
+        for (size_t k = 0; k < in_len; ++k)
+        {
+            i = (i + 1) & 0xFF;
+            j = (j + s[i]) & 0xFF;
+            std::swap(s[i], s[j]);
+            out[k] = static_cast<U8>(in[k] ^ s[(s[i] + s[j]) & 0xFF]);
+        }
+        OPENSSL_cleanse(s, sizeof(s));
+    }
+
+    bool readVaultFile(const std::string& path, std::vector<U8>& out, bool& exists)
+    {
+        exists = LLFile::isfile(path);
+        if (!exists)
+        {
+            return true;
+        }
+        llifstream stream(path.c_str(), llifstream::binary);
+        if (!stream.is_open())
+        {
+            return false;
+        }
+        stream.seekg(0, std::ios::end);
+        const std::streamoff size = stream.tellg();
+        if (size < 0 || static_cast<size_t>(size) > MAX_VAULT_FILE_BYTES)
+        {
+            return false;
+        }
+        stream.seekg(0, std::ios::beg);
+        out.resize(static_cast<size_t>(size));
+        if (size > 0)
+        {
+            stream.read(reinterpret_cast<char*>(out.data()), size);
+            if (stream.gcount() != size)
+            {
+                out.clear();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool writeAtomicSecureFile(const std::string& target_path, const U8* data, size_t len)
+    {
+        if (sWriteFailureForTesting)
+        {
+            LL_WARNS("SECAPI") << "Simulated protected data store write failure." << LL_ENDL;
+            return false;
+        }
+        const std::string tmp_path = target_path + ".tmp";
+        bool write_ok = false;
+
+#if LL_WINDOWS
+        std::wstring wtmp = ll_convert<std::wstring>(tmp_path);
+        int fd = -1;
+        if (_wsopen_s(&fd, wtmp.c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0 && fd >= 0)
+        {
+            size_t off = 0;
+            write_ok = true;
+            while (off < len)
+            {
+                const unsigned int chunk = static_cast<unsigned int>(std::min<size_t>(len - off, 1u << 20));
+                const int n = _write(fd, data + off, chunk);
+                if (n <= 0)
+                {
+                    write_ok = false;
+                    break;
+                }
+                off += static_cast<size_t>(n);
+            }
+            if (write_ok && _commit(fd) != 0)
+            {
+                write_ok = false;
+            }
+            if (_close(fd) != 0)
+            {
+                write_ok = false;
+            }
+        }
+#else
+        int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd >= 0)
+        {
+            size_t off = 0;
+            write_ok = true;
+            while (off < len)
+            {
+                const ssize_t n = ::write(fd, data + off, len - off);
+                if (n < 0)
+                {
+                    if (errno == EINTR) continue;
+                    write_ok = false;
+                    break;
+                }
+                if (n == 0)
+                {
+                    write_ok = false;
+                    break;
+                }
+                off += static_cast<size_t>(n);
+            }
+            if (write_ok && ::fsync(fd) != 0)
+            {
+                write_ok = false;
+            }
+            if (::close(fd) != 0)
+            {
+                write_ok = false;
+            }
+        }
+#endif
+        if (!write_ok)
+        {
+            LL_WARNS("SECAPI") << "Could not write temporary protected data store; existing store is unchanged." << LL_ENDL;
+            LLFile::remove(tmp_path, ENOENT);
+            return false;
+        }
+
+        if (sRenameFailureForTesting)
+        {
+            LL_WARNS("SECAPI") << "Simulated protected data store rename failure; existing store is unchanged." << LL_ENDL;
+            LLFile::remove(tmp_path, ENOENT);
+            return false;
+        }
+
+        // Atomic same-directory replacement: never remove mProtectedDataFilename first (WV-F005).
+        if (LLFile::rename(tmp_path, target_path) != 0)
+        {
+            LL_WARNS("SECAPI") << "Could not atomically replace protected data store; existing store is unchanged." << LL_ENDL;
+            LLFile::remove(tmp_path, ENOENT);
+            return false;
+        }
+
+#if !LL_WINDOWS
+        const std::string dir = settingsDirOf(target_path);
+        int dir_fd = ::open(dir.c_str(), O_RDONLY);
+        if (dir_fd >= 0)
+        {
+            (void)::fsync(dir_fd);
+            ::close(dir_fd);
+        }
+#endif
+        return true;
+    }
+
+    void backupCorruptVaultOnce(const std::string& path)
+    {
+        const std::string backup_path = path + ".corrupt.bak";
+        if (LLFile::isfile(backup_path) || !LLFile::isfile(path))
+        {
+            return;
+        }
+        std::vector<U8> raw;
+        bool exists = false;
+        if (readVaultFile(path, raw, exists) && exists && !raw.empty())
+        {
+            writeAtomicSecureFile(backup_path, raw.data(), raw.size());
+        }
+    }
+}
 
 
 static const std::string DEFAULT_CREDENTIAL_STORAGE = "credential";
@@ -1107,7 +1408,9 @@ void LLBasicCertificateStore::validate(int validation_policy,
     }
 
     t_cert_cache::iterator cache_entry = mTrustedCertCache.find(skeyid);
-    if(cache_entry != mTrustedCertCache.end())
+    const int required_policy = validation_policy & ~VALIDATION_POLICY_HOSTNAME;
+    if(cache_entry != mTrustedCertCache.end()
+       && ((cache_entry->second.validated_policy & required_policy) == required_policy))
     {
         // this cert is in the cache, so validate the time.
         if (validation_policy & VALIDATION_POLICY_TIME)
@@ -1122,14 +1425,14 @@ void LLBasicCertificateStore::validate(int validation_policy,
                 validation_date = LLDate((double)time(NULL)); // current time
             }
 
-            if((validation_date < cache_entry->second.first) ||
-               (validation_date > cache_entry->second.second))
+            if((validation_date < cache_entry->second.valid_from) ||
+               (validation_date > cache_entry->second.valid_to))
             {
                 LLTHROW(LLCertValidationExpirationException(current_cert_info, validation_date));
             }
         }
         // successfully found in cache
-        LL_DEBUGS("SECAPI") << "Valid cert for '" << validation_params[CERT_HOSTNAME].asString() << "'"
+        LL_DEBUGS("SECAPI") << "Valid cert for '" << (validation_params.has(CERT_HOSTNAME) ? validation_params[CERT_HOSTNAME].asString() : "(unknown hostname)") << "'"
                             << " skeyid '" << skeyid << "'"
                             << " found in cache"
                             << LL_ENDL;
@@ -1177,7 +1480,7 @@ void LLBasicCertificateStore::validate(int validation_policy,
         LLCertificateStore::iterator found_store_cert = find(cert_search_params);
         if(found_store_cert != end())
         {
-            mTrustedCertCache[skeyid] = std::pair<LLDate, LLDate>(from_time, to_time);
+            mTrustedCertCache[skeyid] = { from_time, to_time, required_policy | VALIDATION_POLICY_TRUSTED };
             LL_DEBUGS("SECAPI") << "Valid cert "
                                 << " for '" << (validation_params.has(CERT_HOSTNAME) ? validation_params[CERT_HOSTNAME].asString() : "(unknown hostname)") << "'";
             X509* cert_x509 = (*found_store_cert)->getOpenSSLX509();
@@ -1223,8 +1526,8 @@ void LLBasicCertificateStore::validate(int validation_policy,
                 LLTHROW(LLCertValidationInvalidSignatureException(current_cert_info));
             }
             // successfully validated.
-            mTrustedCertCache[skeyid] = std::pair<LLDate, LLDate>(from_time, to_time);
-            LL_DEBUGS("SECAPI") << "Verified and cached cert for '" << validation_params[CERT_HOSTNAME].asString() << "'"
+            mTrustedCertCache[skeyid] = { from_time, to_time, required_policy | VALIDATION_POLICY_TRUSTED };
+            LL_DEBUGS("SECAPI") << "Verified and cached cert for '" << (validation_params.has(CERT_HOSTNAME) ? validation_params[CERT_HOSTNAME].asString() : "(unknown hostname)") << "'"
                                 << " as '" << subject_name << "'"
                                 << " id '" << skeyid << "'"
                                 << " using CA '" << cert_search_params[CERT_SUBJECT_NAME_STRING] << "'"
@@ -1249,10 +1552,11 @@ void LLBasicCertificateStore::validate(int validation_policy,
     }
     else
     {
-        LL_DEBUGS("SECAPI") << "! Caching untrusted cert for '" << subject_name << "'"
-                            << " skeyid '" << skeyid << "' in cert store because ! VALIDATION_POLICY_TRUSTED"
+        // WV-F010: Never insert untrusted chains into mTrustedCertCache, otherwise a later
+        // request requiring VALIDATION_POLICY_TRUSTED could be satisfied from cache.
+        LL_DEBUGS("SECAPI") << "Allowing untrusted cert for '" << subject_name
+                            << "' skeyid '" << skeyid << "' because ! VALIDATION_POLICY_TRUSTED (not cached)"
                             << LL_ENDL;
-        mTrustedCertCache[skeyid] = std::pair<LLDate, LLDate>(from_time, to_time);
     }
     LL_DEBUGS("SECAPI") << "Valid ? cert for " << validation_params[CERT_HOSTNAME].asString() << " found in cert store" << LL_ENDL;
 }
@@ -1268,11 +1572,16 @@ LLSecAPIBasicHandler::LLSecAPIBasicHandler(const std::string& protected_data_fil
 {
     mProtectedDataFilename = protected_data_file;
     mProtectedDataMap = LLSD::emptyMap();
+    mLastDurableProtectedDataMap = LLSD::emptyMap();
+    mHasUnrecoverableLoadError = false;
     mLegacyPasswordPath = legacy_password_path;
 
 }
 
 LLSecAPIBasicHandler::LLSecAPIBasicHandler()
+    : mProtectedDataMap(LLSD::emptyMap())
+    , mLastDurableProtectedDataMap(LLSD::emptyMap())
+    , mHasUnrecoverableLoadError(false)
 {
 }
 
@@ -1280,6 +1589,8 @@ LLSecAPIBasicHandler::LLSecAPIBasicHandler()
 void LLSecAPIBasicHandler::init()
 {
     mProtectedDataMap = LLSD::emptyMap();
+    mLastDurableProtectedDataMap = LLSD::emptyMap();
+    mHasUnrecoverableLoadError = false;
     if (mProtectedDataFilename.length() == 0)
     {
         mProtectedDataFilename = gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS,
@@ -1323,249 +1634,379 @@ LLSecAPIBasicHandler::~LLSecAPIBasicHandler()
     //_writeProtectedData();
 }
 
+bool LLSecAPIBasicHandler::_readProtectedDataV2(const std::vector<U8>& raw, unsigned char* unique_id, U32 id_len)
+{
+    if (raw.size() < WVV2_HEADER_BYTES + WVV2_TAG_BYTES)
+    {
+        return false;
+    }
+    const U8 key_mode = raw[4];
+    const U32 iterations = readBE32(&raw[5]);
+    if ((key_mode != WVV2_KEYMODE_OS_KEYRING && key_mode != WVV2_KEYMODE_MACHINE_PBKDF2) ||
+        iterations < WVV2_ITERS_MIN || iterations > WVV2_ITERS_MAX)
+    {
+        return false;
+    }
+    const U8* salt = &raw[9];
+    const U8* iv = &raw[9 + WVV2_SALT_BYTES];
+    const U8* reserved = &raw[9 + WVV2_SALT_BYTES + WVV2_IV_BYTES];
+    for (size_t i = 0; i < WVV2_RESERVED_BYTES; ++i)
+    {
+        if (reserved[i] != 0)
+        {
+            return false;
+        }
+    }
+
+    U8 aes_key[WVV2_KEY_BYTES] = {};
+    if (!deriveVaultKeyV2(key_mode, settingsDirOf(mProtectedDataFilename), unique_id, id_len, salt, iterations, false, aes_key))
+    {
+        OPENSSL_cleanse(aes_key, sizeof(aes_key));
+        return false;
+    }
+
+    const size_t ct_len = raw.size() - WVV2_HEADER_BYTES - WVV2_TAG_BYTES;
+    const U8* ct = raw.data() + WVV2_HEADER_BYTES;
+    const U8* tag = ct + ct_len;
+
+    std::vector<U8> plain(ct_len);
+    int out_len = 0;
+    int final_len = 0;
+    bool ok = false;
+
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (ctx)
+    {
+        if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(WVV2_IV_BYTES), nullptr) == 1 &&
+            EVP_DecryptInit_ex(ctx, nullptr, nullptr, aes_key, iv) == 1 &&
+            EVP_DecryptUpdate(ctx, nullptr, &out_len, raw.data(), static_cast<int>(WVV2_HEADER_BYTES)) == 1 &&
+            (ct_len == 0 || EVP_DecryptUpdate(ctx, plain.data(), &out_len, ct, static_cast<int>(ct_len)) == 1) &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, static_cast<int>(WVV2_TAG_BYTES), const_cast<U8*>(tag)) == 1 &&
+            EVP_DecryptFinal_ex(ctx, plain.data() + out_len, &final_len) == 1)
+        {
+            ok = true;
+        }
+        EVP_CIPHER_CTX_free(ctx);
+    }
+    OPENSSL_cleanse(aes_key, sizeof(aes_key));
+    if (!ok)
+    {
+        if (!plain.empty()) OPENSSL_cleanse(plain.data(), plain.size());
+        return false;
+    }
+
+    plain.resize(static_cast<size_t>(out_len + final_len));
+    std::string xml(reinterpret_cast<const char*>(plain.data()), plain.size());
+    if (!plain.empty()) OPENSSL_cleanse(plain.data(), plain.size());
+
+    LLPointer<LLSDParser> parser = new LLSDXMLParser();
+    LLSD parsed_map;
+    std::istringstream parse_stream(xml);
+    const S32 parse_res = parser->parse(parse_stream, parsed_map, LLSDSerialize::SIZE_UNLIMITED);
+    if (!xml.empty()) OPENSSL_cleanse(xml.data(), xml.size());
+    if (parse_res == LLSDParser::PARSE_FAILURE || (!parsed_map.isMap() && !parsed_map.isUndefined()))
+    {
+        return false;
+    }
+    mProtectedDataMap = parsed_map.isMap() ? parsed_map : LLSD::emptyMap();
+    mLastDurableProtectedDataMap = mProtectedDataMap;
+    mHasUnrecoverableLoadError = false;
+    return true;
+}
+
+bool LLSecAPIBasicHandler::_readProtectedDataV1(const std::vector<U8>& raw, unsigned char* unique_id, U32 id_len)
+{
+    if (raw.size() <= STORE_SALT_SIZE || !unique_id || id_len == 0)
+    {
+        return false;
+    }
+    U8 salt[STORE_SALT_SIZE];
+    std::memcpy(salt, raw.data(), STORE_SALT_SIZE);
+    LLXORCipher cipher(unique_id, id_len);
+    cipher.decrypt(salt, STORE_SALT_SIZE);
+
+    const size_t payload_len = raw.size() - STORE_SALT_SIZE;
+    std::string decrypted_data(payload_len, '\0');
+    rc4DecryptLegacyV1(
+        salt,
+        STORE_SALT_SIZE,
+        raw.data() + STORE_SALT_SIZE,
+        payload_len,
+        reinterpret_cast<U8*>(decrypted_data.data()));
+    OPENSSL_cleanse(salt, sizeof(salt));
+
+    LLPointer<LLSDParser> parser = new LLSDXMLParser();
+    LLSD parsed_map;
+    std::istringstream parse_stream(decrypted_data);
+    const S32 parse_res = parser->parse(parse_stream, parsed_map, LLSDSerialize::SIZE_UNLIMITED);
+    if (!decrypted_data.empty()) OPENSSL_cleanse(decrypted_data.data(), decrypted_data.size());
+    if (parse_res == LLSDParser::PARSE_FAILURE || !parsed_map.isMap())
+    {
+        return false;
+    }
+    mProtectedDataMap = parsed_map;
+    mLastDurableProtectedDataMap = parsed_map;
+    mHasUnrecoverableLoadError = false;
+    return true;
+}
+
 void LLSecAPIBasicHandler::_readProtectedData(unsigned char *unique_id, U32 id_len)
 {
-    // attempt to load the file into our map
-    LLPointer<LLSDParser> parser = new LLSDXMLParser();
-    llifstream protected_data_stream(mProtectedDataFilename.c_str(),
-                                    llifstream::binary);
+    std::vector<U8> raw;
+    bool exists = false;
+    if (!readVaultFile(mProtectedDataFilename, raw, exists))
+    {
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Protected data store could not be read."));
+    }
+    if (!exists)
+    {
+        mProtectedDataMap = LLSD::emptyMap();
+        mLastDurableProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = false;
+        return;
+    }
+    if (raw.empty())
+    {
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Protected data store is empty or truncated."));
+    }
 
-    if (!protected_data_stream.fail()) {
-        U8 salt[STORE_SALT_SIZE];
-        U8 buffer[BUFFER_READ_SIZE];
-        U8 decrypted_buffer[BUFFER_READ_SIZE];
-        int decrypted_length;
-        LLXORCipher cipher(unique_id, id_len);
-
-        // read in the salt and key
-        protected_data_stream.read((char *)salt, STORE_SALT_SIZE);
-        if (protected_data_stream.gcount() < STORE_SALT_SIZE)
+    if (raw.size() >= sizeof(WVV2_MAGIC) && std::memcmp(raw.data(), WVV2_MAGIC, sizeof(WVV2_MAGIC)) == 0)
+    {
+        if (!_readProtectedDataV2(raw, unique_id, id_len))
         {
-            LLTHROW(LLProtectedDataException("Config file too short."));
+            mProtectedDataMap = LLSD::emptyMap();
+            mHasUnrecoverableLoadError = true;
+            LLTHROW(LLProtectedDataException("Protected data store (WVV2) failed authentication or parsing."));
         }
+        return;
+    }
 
-        cipher.decrypt(salt, STORE_SALT_SIZE);
+    if (raw.size() <= STORE_SALT_SIZE)
+    {
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Config file too short."));
+    }
 
-        // totally lame.  As we're not using the OS level protected data, we need to
-        // at least obfuscate the data.  We do this by using a salt stored at the head of the file
-        // to encrypt the data, therefore obfuscating it from someone using simple existing tools.
-        // We do include the MAC address as part of the obfuscation, which would require an
-        // attacker to get the MAC address as well as the protected store, which improves things
-        // somewhat.  It would be better to use the password, but as this store
-        // will be used to store the SL password when the user decides to have SL remember it,
-        // so we can't use that.  OS-dependent store implementations will use the OS password/storage
-        // mechanisms and are considered to be more secure.
-        // We've a strong intent to move to OS dependent protected data stores.
-
-
-        // read in the rest of the file.
-        EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-        // todo: ctx error handling
-
-        EVP_DecryptInit(ctx, EVP_rc4(), salt, NULL);
-        // allocate memory:
-        std::string decrypted_data;
-
-        while(protected_data_stream.good()) {
-            // read data as a block:
-            protected_data_stream.read((char *)buffer, BUFFER_READ_SIZE);
-
-            EVP_DecryptUpdate(ctx, decrypted_buffer, &decrypted_length,
-                              buffer, (int)protected_data_stream.gcount());
-            decrypted_data.append((const char *)decrypted_buffer, (int)protected_data_stream.gcount());
-        }
-
-        // RC4 is a stream cipher, so we don't bother to EVP_DecryptFinal, as there is
-        // no block padding.
-        EVP_CIPHER_CTX_free(ctx);
-        std::istringstream parse_stream(decrypted_data);
-        if (parser->parse(parse_stream, mProtectedDataMap,
-                          LLSDSerialize::SIZE_UNLIMITED) == LLSDParser::PARSE_FAILURE)
-        {
-            LLTHROW(LLProtectedDataException("Config file cannot be decrypted."));
-        }
+    if (!_readProtectedDataV1(raw, unique_id, id_len))
+    {
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Config file cannot be decrypted."));
     }
 }
 
 void LLSecAPIBasicHandler::_readProtectedData()
 {
-    unsigned char unique_id[MAC_ADDRESS_BYTES];
-    try
+    std::vector<U8> raw;
+    bool exists = false;
+    if (!readVaultFile(mProtectedDataFilename, raw, exists))
     {
-        // try default id
-        LLMachineID::getUniqueID(unique_id, sizeof(unique_id));
-        _readProtectedData(unique_id, sizeof(unique_id));
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Protected data store could not be read."));
     }
-    catch(LLProtectedDataException&)
+    if (!exists)
     {
-        // try with legacy id, it will return false if it is identical to getUniqueID
-        // or if it is not assigned/not in use
-        if (LLMachineID::getLegacyID(unique_id, sizeof(unique_id)))
+        mProtectedDataMap = LLSD::emptyMap();
+        mLastDurableProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = false;
+        return;
+    }
+    if (raw.empty())
+    {
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Protected data store is empty or truncated."));
+    }
+
+    unsigned char unique_id[MAC_ADDRESS_BYTES] = {};
+    LLMachineID::getUniqueID(unique_id, sizeof(unique_id));
+
+    const bool is_v2 = (raw.size() >= sizeof(WVV2_MAGIC) && std::memcmp(raw.data(), WVV2_MAGIC, sizeof(WVV2_MAGIC)) == 0);
+    if (is_v2)
+    {
+        if (_readProtectedDataV2(raw, unique_id, sizeof(unique_id)))
         {
-            _readProtectedData(unique_id, sizeof(unique_id));
+            return;
+        }
+        if (LLMachineID::getLegacyID(unique_id, sizeof(unique_id)) &&
+            _readProtectedDataV2(raw, unique_id, sizeof(unique_id)))
+        {
+            return;
+        }
+        mProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = true;
+        LLTHROW(LLProtectedDataException("Protected data store (WVV2) failed authentication or parsing."));
+    }
+
+    // Legacy v1 RC4 store: read with current or legacy ID, then transparently upgrade to WVV2.
+    if (_readProtectedDataV1(raw, unique_id, sizeof(unique_id)) ||
+        (LLMachineID::getLegacyID(unique_id, sizeof(unique_id)) &&
+         _readProtectedDataV1(raw, unique_id, sizeof(unique_id))))
+    {
+        if (!_writeProtectedData())
+        {
+            LL_WARNS("SECAPI") << "Loaded legacy v1 protected store, but automatic upgrade to WVV2 failed; legacy file left untouched." << LL_ENDL;
         }
         else
         {
-            throw;
+            LL_INFOS("SECAPI") << "Upgraded protected data store from legacy format to WVV2 AES-256-GCM." << LL_ENDL;
         }
+        return;
     }
+
+    mProtectedDataMap = LLSD::emptyMap();
+    mHasUnrecoverableLoadError = true;
+    LLTHROW(LLProtectedDataException("Config file cannot be decrypted."));
 }
 
-void LLSecAPIBasicHandler::_writeProtectedData()
+bool LLSecAPIBasicHandler::_writeProtectedData()
 {
+    if (mProtectedDataMap.isUndefined())
+    {
+        if (sWriteFailureForTesting || sRenameFailureForTesting)
+        {
+            return false;
+        }
+        if (LLFile::isfile(mProtectedDataFilename) && LLFile::remove(mProtectedDataFilename) != 0)
+        {
+            return false;
+        }
+        mLastDurableProtectedDataMap = LLSD::emptyMap();
+        mHasUnrecoverableLoadError = false;
+        return true;
+    }
+
     std::ostringstream formatted_data_ostream;
-    U8 salt[STORE_SALT_SIZE];
-    U8 buffer[BUFFER_READ_SIZE];
-    U8 encrypted_buffer[BUFFER_READ_SIZE];
-
-
-    if(mProtectedDataMap.isUndefined())
-    {
-        LLFile::remove(mProtectedDataFilename);
-        return;
-    }
-    // create a string with the formatted data.
     LLSDSerialize::toXML(mProtectedDataMap, formatted_data_ostream);
-    std::istringstream formatted_data_istream(formatted_data_ostream.str());
-    // generate the seed
-    RAND_bytes(salt, STORE_SALT_SIZE);
+    std::string plaintext = formatted_data_ostream.str();
 
-
-    // write to a temp file so we don't clobber the initial file if there is
-    // an error.
-    std::string tmp_filename = mProtectedDataFilename + ".tmp";
-
-    llofstream protected_data_stream(tmp_filename.c_str(),
-                                     std::ios_base::binary);
-    EVP_CIPHER_CTX *ctx = NULL;
-    // <WolfViewer 2026-09-27> Only a completely written temp file may replace the saved
-    // credentials. Before, a failed EVP_EncryptInit (e.g. RC4 unavailable in the OpenSSL build)
-    // went unnoticed, EVP_EncryptUpdate then wrote an uninitialised length of garbage, and the
-    // exception path below removed the temp file but still went on to delete the existing store
-    // before its rename failed - every saved login lost.
-    bool written = false;
-    // </WolfViewer 2026-09-27>
-    try
+    U8 salt[WVV2_SALT_BYTES] = {};
+    U8 iv[WVV2_IV_BYTES] = {};
+    if (!secureRandBytes(salt, static_cast<int>(sizeof(salt))) ||
+        !secureRandBytes(iv, static_cast<int>(sizeof(iv))))
     {
-
-        ctx = EVP_CIPHER_CTX_new();
-        // todo: ctx error handling
-
-        // <WolfViewer 2026-09-27> check the context and the init result.
-        //EVP_EncryptInit(ctx, EVP_rc4(), salt, NULL);
-        if (!ctx || EVP_EncryptInit(ctx, EVP_rc4(), salt, NULL) != 1)
-        {
-            LL_WARNS("SECAPI") << "Could not initialise the protected data cipher; the saved store is left unchanged" << LL_ENDL;
-        }
-        else
-        {
-        bool encrypt_ok = true;
-        // </WolfViewer 2026-09-27>
-        unsigned char unique_id[MAC_ADDRESS_BYTES];
-        LLMachineID::getUniqueID(unique_id, sizeof(unique_id));
-        LLXORCipher cipher(unique_id, sizeof(unique_id));
-        cipher.encrypt(salt, STORE_SALT_SIZE);
-        protected_data_stream.write((const char *)salt, STORE_SALT_SIZE);
-
-        while (formatted_data_istream.good())
-        {
-            formatted_data_istream.read((char *)buffer, BUFFER_READ_SIZE);
-            if(formatted_data_istream.gcount() == 0)
-            {
-                break;
-            }
-            int encrypted_length;
-            // <WolfViewer 2026-09-27> stop on a failed update rather than write an unset length.
-            //EVP_EncryptUpdate(ctx, encrypted_buffer, &encrypted_length,
-            //              buffer, (int)formatted_data_istream.gcount());
-            if (EVP_EncryptUpdate(ctx, encrypted_buffer, &encrypted_length,
-                                  buffer, (int)formatted_data_istream.gcount()) != 1)
-            {
-                LL_WARNS("SECAPI") << "Protected data encryption failed; the saved store is left unchanged" << LL_ENDL;
-                encrypt_ok = false;
-                break;
-            }
-            // </WolfViewer 2026-09-27>
-            protected_data_stream.write((const char *)encrypted_buffer, encrypted_length);
-        }
-        // <WolfViewer 2026-09-27>
-        written = encrypt_ok;
-        }
-        // </WolfViewer 2026-09-27>
-
-        // no EVP_EncrypteFinal, as this is a stream cipher
-        // <WolfViewer 2026-09-27> ctx may be NULL now, and is cleared so the catch below cannot free it twice.
-        //EVP_CIPHER_CTX_free(ctx);
-        if (ctx)
-        {
-            EVP_CIPHER_CTX_free(ctx);
-            ctx = NULL;
-        }
-        // </WolfViewer 2026-09-27>
-
-        protected_data_stream.close();
-        // <WolfViewer 2026-09-27> a short write (disk full) also leaves the old store in place.
-        if (written && protected_data_stream.fail())
-        {
-            LL_WARNS("SECAPI") << "Could not write " << tmp_filename << "; the saved store is left unchanged" << LL_ENDL;
-            written = false;
-        }
-        // </WolfViewer 2026-09-27>
-    }
-    catch (...)
-    {
-        LOG_UNHANDLED_EXCEPTION("LLProtectedDataException(Error writing Protected Data Store)");
-        // it's good practice to clean up any secure information on error
-        // (even though this file isn't really secure.  Perhaps in the future
-        // it may be, however.
-        LLFile::remove(tmp_filename);
-
-        if (ctx)
-        {
-            EVP_CIPHER_CTX_free(ctx);
-        }
-
-        // EXP-1825 crash in LLSecAPIBasicHandler::_writeProtectedData()
-        // Decided throwing an exception here was overkill until we figure out why this happens
-        //LLTHROW(LLProtectedDataException("Error writing Protected Data Store"));
+        OPENSSL_cleanse(salt, sizeof(salt));
+        OPENSSL_cleanse(iv, sizeof(iv));
+        if (!plaintext.empty()) OPENSSL_cleanse(plaintext.data(), plaintext.size());
+        LL_WARNS("SECAPI") << "Cryptographic RNG failed while saving protected store; existing store is left unchanged." << LL_ENDL;
+        return false;
     }
 
-    // <WolfViewer 2026-09-27> see `written` above: keep the existing store.
-    if (!written)
-    {
-        LLFile::remove(tmp_filename);
-        return;
-    }
-    // </WolfViewer 2026-09-27>
+    const std::string settings_dir = settingsDirOf(mProtectedDataFilename);
+    unsigned char unique_id[MAC_ADDRESS_BYTES] = {};
+    const bool have_uid = (LLMachineID::getUniqueID(unique_id, sizeof(unique_id)) != 0);
 
-    try
+    U8 key_mode = WVV2_KEYMODE_OS_KEYRING;
+    U32 iterations = WVV2_ITERS_OS_KEYRING;
+    U8 aes_key[WVV2_KEY_BYTES] = {};
+    if (!deriveVaultKeyV2(key_mode, settings_dir, unique_id, sizeof(unique_id), salt, iterations, true, aes_key))
     {
-        // move the temporary file to the specified file location.
-        if(((   (LLFile::isfile(mProtectedDataFilename) != 0)
-             && (LLFile::remove(mProtectedDataFilename) != 0)))
-           || (LLFile::rename(tmp_filename, mProtectedDataFilename)))
+        if (!have_uid)
         {
-            LL_WARNS() << "LLProtectedDataException(Could not overwrite protected data store)" << LL_ENDL;
-            LLFile::remove(tmp_filename);
-
-            // EXP-1825 crash in LLSecAPIBasicHandler::_writeProtectedData()
-            // Decided throwing an exception here was overkill until we figure out why this happens
-            //LLTHROW(LLProtectedDataException("Could not overwrite protected data store"));
+            OPENSSL_cleanse(aes_key, sizeof(aes_key));
+            OPENSSL_cleanse(salt, sizeof(salt));
+            OPENSSL_cleanse(iv, sizeof(iv));
+            if (!plaintext.empty()) OPENSSL_cleanse(plaintext.data(), plaintext.size());
+            LL_WARNS("SECAPI") << "No OS keyring or machine binding identifier available; existing store is left unchanged." << LL_ENDL;
+            return false;
+        }
+        key_mode = WVV2_KEYMODE_MACHINE_PBKDF2;
+        iterations = WVV2_ITERS_MACHINE_PBKDF2;
+        if (!deriveVaultKeyV2(key_mode, settings_dir, unique_id, sizeof(unique_id), salt, iterations, false, aes_key))
+        {
+            OPENSSL_cleanse(aes_key, sizeof(aes_key));
+            OPENSSL_cleanse(salt, sizeof(salt));
+            OPENSSL_cleanse(iv, sizeof(iv));
+            if (!plaintext.empty()) OPENSSL_cleanse(plaintext.data(), plaintext.size());
+            LL_WARNS("SECAPI") << "Key derivation failed while saving protected store; existing store is left unchanged." << LL_ENDL;
+            return false;
         }
     }
-    catch (...)
-    {
-        LOG_UNHANDLED_EXCEPTION(STRINGIZE("renaming '" << tmp_filename << "' to '"
-                                          << mProtectedDataFilename << "'"));
-        // it's good practice to clean up any secure information on error
-        // (even though this file isn't really secure.  Perhaps in the future
-        // it may be, however).
-        LLFile::remove(tmp_filename);
 
-        //crash in LLSecAPIBasicHandler::_writeProtectedData()
-        // Decided throwing an exception here was overkill until we figure out why this happens
-        //LLTHROW(LLProtectedDataException("Error writing Protected Data Store"));
+    U8 header[WVV2_HEADER_BYTES] = {};
+    std::memcpy(header, WVV2_MAGIC, sizeof(WVV2_MAGIC));
+    header[4] = key_mode;
+    writeBE32(&header[5], iterations);
+    std::memcpy(&header[9], salt, WVV2_SALT_BYTES);
+    std::memcpy(&header[9 + WVV2_SALT_BYTES], iv, WVV2_IV_BYTES);
+    // Remaining 12 reserved bytes stay zeroed.
+
+    std::vector<U8> payload(WVV2_HEADER_BYTES + plaintext.size() + WVV2_TAG_BYTES);
+    std::memcpy(payload.data(), header, WVV2_HEADER_BYTES);
+
+    bool encrypt_ok = false;
+    int out_len = 0;
+    int final_len = 0;
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (ctx)
+    {
+        if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(WVV2_IV_BYTES), nullptr) == 1 &&
+            EVP_EncryptInit_ex(ctx, nullptr, nullptr, aes_key, iv) == 1 &&
+            EVP_EncryptUpdate(ctx, nullptr, &out_len, header, static_cast<int>(WVV2_HEADER_BYTES)) == 1 &&
+            (plaintext.empty() || EVP_EncryptUpdate(ctx, payload.data() + WVV2_HEADER_BYTES, &out_len,
+                                                    reinterpret_cast<const U8*>(plaintext.data()),
+                                                    static_cast<int>(plaintext.size())) == 1) &&
+            EVP_EncryptFinal_ex(ctx, payload.data() + WVV2_HEADER_BYTES + out_len, &final_len) == 1 &&
+            EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, static_cast<int>(WVV2_TAG_BYTES),
+                                payload.data() + WVV2_HEADER_BYTES + out_len + final_len) == 1)
+        {
+            encrypt_ok = true;
+            payload.resize(WVV2_HEADER_BYTES + static_cast<size_t>(out_len + final_len) + WVV2_TAG_BYTES);
+        }
+        EVP_CIPHER_CTX_free(ctx);
     }
+
+    OPENSSL_cleanse(aes_key, sizeof(aes_key));
+    OPENSSL_cleanse(salt, sizeof(salt));
+    OPENSSL_cleanse(iv, sizeof(iv));
+    if (!plaintext.empty()) OPENSSL_cleanse(plaintext.data(), plaintext.size());
+
+    if (!encrypt_ok)
+    {
+        LL_WARNS("SECAPI") << "AES-256-GCM encryption failed while saving protected store; existing store is left unchanged." << LL_ENDL;
+        return false;
+    }
+
+    // Preserve a previously unreadable vault file once before replacing it (WV-F003).
+    if (mHasUnrecoverableLoadError)
+    {
+        backupCorruptVaultOnce(mProtectedDataFilename);
+    }
+
+    if (!writeAtomicSecureFile(mProtectedDataFilename, payload.data(), payload.size()))
+    {
+        return false;
+    }
+
+    mLastDurableProtectedDataMap = mProtectedDataMap;
+    mHasUnrecoverableLoadError = false;
+    return true;
+}
+
+// static
+void LLSecAPIBasicHandler::setRandBytesFailureForTesting(bool fail)
+{
+    sRandBytesFailureForTesting = fail;
+}
+
+// static
+void LLSecAPIBasicHandler::setRenameFailureForTesting(bool fail)
+{
+    sRenameFailureForTesting = fail;
+}
+
+// static
+void LLSecAPIBasicHandler::setWriteFailureForTesting(bool fail)
+{
+    sWriteFailureForTesting = fail;
 }
 
 // instantiate a certificate from a pem string
@@ -1672,10 +2113,15 @@ void LLSecAPIBasicHandler::removeFromProtectedMap(const std::string& data_type,
     }
 }
 
-void LLSecAPIBasicHandler::syncProtectedMap()
+bool LLSecAPIBasicHandler::syncProtectedMap()
 {
-    // TODO - consider unifing these functions
-    _writeProtectedData();
+    return _writeProtectedData();
+}
+
+bool LLSecAPIBasicHandler::rollbackProtectedMap()
+{
+    mProtectedDataMap = mLastDurableProtectedDataMap;
+    return true;
 }
 //
 // Create a credential object from an identifier and authenticator.  credentials are
@@ -1738,7 +2184,7 @@ LLPointer<LLCredential> LLSecAPIBasicHandler::loadCredential(const std::string& 
 
 // Save the credential to the credential store.  Save the authenticator also if requested.
 // That feature is used to implement the 'remember password' functionality.
-void LLSecAPIBasicHandler::saveCredential(LLPointer<LLCredential> cred, bool save_authenticator)
+bool LLSecAPIBasicHandler::saveCredential(LLPointer<LLCredential> cred, bool save_authenticator)
 {
     LLSD credential = LLSD::emptyMap();
     credential["identifier"] = cred->getIdentifier();
@@ -1748,18 +2194,29 @@ void LLSecAPIBasicHandler::saveCredential(LLPointer<LLCredential> cred, bool sav
     }
     LL_DEBUGS("SECAPI") << "Saving Credential " << cred->getCredentialName() << ":" << cred->userID() << " " << save_authenticator << LL_ENDL;
     setProtectedData(DEFAULT_CREDENTIAL_STORAGE, cred->getCredentialName(), credential);
-    //*TODO: If we're saving Agni credentials, should we write the
-    // credentials to the legacy password.dat/etc?
-    _writeProtectedData();
+    if (!_writeProtectedData())
+    {
+        rollbackProtectedMap();
+        return false;
+    }
+    return true;
 }
 
 // Remove a credential from the credential store.
-void LLSecAPIBasicHandler::deleteCredential(LLPointer<LLCredential> cred)
+bool LLSecAPIBasicHandler::deleteCredential(LLPointer<LLCredential> cred)
 {
+    LLSD prev_id = cred->getIdentifier();
+    LLSD prev_auth = cred->getAuthenticator();
     LLSD undefVal;
     deleteProtectedData(DEFAULT_CREDENTIAL_STORAGE, cred->getCredentialName());
+    if (!_writeProtectedData())
+    {
+        rollbackProtectedMap();
+        cred->setCredentialData(prev_id, prev_auth);
+        return false;
+    }
     cred->setCredentialData(undefVal, undefVal);
-    _writeProtectedData();
+    return true;
 }
 
 // has map of credentials declared as specific storage
@@ -1845,7 +2302,7 @@ LLPointer<LLCredential> LLSecAPIBasicHandler::loadFromCredentialMap(const std::s
 }
 
 // add item to map of credentials from specific storage
-void LLSecAPIBasicHandler::addToCredentialMap(const std::string& storage, LLPointer<LLCredential> cred, bool save_authenticator)
+bool LLSecAPIBasicHandler::addToCredentialMap(const std::string& storage, LLPointer<LLCredential> cred, bool save_authenticator)
 {
     if (storage == DEFAULT_CREDENTIAL_STORAGE)
     {
@@ -1862,11 +2319,16 @@ void LLSecAPIBasicHandler::addToCredentialMap(const std::string& storage, LLPoin
     LL_DEBUGS("SECAPI") << "Saving Credential " << cred->getCredentialName() << ":" << cred->userID() << " " << save_authenticator << LL_ENDL;
     addToProtectedMap(storage, cred->getCredentialName(), user_id, credential);
 
-    _writeProtectedData();
+    if (!_writeProtectedData())
+    {
+        rollbackProtectedMap();
+        return false;
+    }
+    return true;
 }
 
 // remove item from map of credentials from specific storage
-void LLSecAPIBasicHandler::removeFromCredentialMap(const std::string& storage, LLPointer<LLCredential> cred)
+bool LLSecAPIBasicHandler::removeFromCredentialMap(const std::string& storage, LLPointer<LLCredential> cred)
 {
     if (storage == DEFAULT_CREDENTIAL_STORAGE)
     {
@@ -1875,12 +2337,17 @@ void LLSecAPIBasicHandler::removeFromCredentialMap(const std::string& storage, L
 
     LLSD undefVal;
     removeFromProtectedMap(storage, cred->getCredentialName(), cred->userID());
+    if (!_writeProtectedData())
+    {
+        rollbackProtectedMap();
+        return false;
+    }
     cred->setCredentialData(undefVal, undefVal);
-    _writeProtectedData();
+    return true;
 }
 
 // remove item from map of credentials from specific storage
-void LLSecAPIBasicHandler::removeFromCredentialMap(const std::string& storage, const std::string& grid, const std::string& userkey)
+bool LLSecAPIBasicHandler::removeFromCredentialMap(const std::string& storage, const std::string& grid, const std::string& userkey)
 {
     if (storage == DEFAULT_CREDENTIAL_STORAGE)
     {
@@ -1890,15 +2357,25 @@ void LLSecAPIBasicHandler::removeFromCredentialMap(const std::string& storage, c
     LLSD undefVal;
     LLPointer<LLCredential> cred = loadFromCredentialMap(storage, grid, userkey);
     removeFromProtectedMap(storage, grid, userkey);
+    if (!_writeProtectedData())
+    {
+        rollbackProtectedMap();
+        return false;
+    }
     cred->setCredentialData(undefVal, undefVal);
-    _writeProtectedData();
+    return true;
 }
 
 // remove item from map of credentials from specific storage
-void LLSecAPIBasicHandler::removeCredentialMap(const std::string& storage, const std::string& grid)
+bool LLSecAPIBasicHandler::removeCredentialMap(const std::string& storage, const std::string& grid)
 {
     deleteProtectedData(storage, grid);
-    _writeProtectedData();
+    if (!_writeProtectedData())
+    {
+        rollbackProtectedMap();
+        return false;
+    }
+    return true;
 }
 
 // List saved logins

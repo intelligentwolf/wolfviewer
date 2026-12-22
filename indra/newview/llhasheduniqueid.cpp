@@ -42,7 +42,8 @@ bool llHashedUniqueID(unsigned char id[MD5HEX_STR_SIZE])
         hashed_unique_id.update(unique_id, MAC_ADDRESS_BYTES);
         hashed_unique_id.finalize();
         hashed_unique_id.hex_digest((char*)id);
-        LL_INFOS_ONCE("AppInit") << "System ID " << id << LL_ENDL;
+        // Do not emit stable system identifier value to diagnostic logs (WV-F006).
+        LL_INFOS_ONCE("AppInit") << "System identifier initialized." << LL_ENDL;
     }
     else
     {

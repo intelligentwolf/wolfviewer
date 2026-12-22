@@ -17,6 +17,7 @@
 #include "wolfdjplayer.h"
 #include "wolffloaterdjplaylist.h"
 #include "wolfgrid.h"
+#include "wolfsecretstore.h"
 
 #include "llagent.h"
 #include "llbutton.h"
@@ -99,7 +100,11 @@ namespace
         {
             gSecAPIHandler->deleteProtectedData(PROTECTED_TYPE, password_id());
         }
-        gSecAPIHandler->syncProtectedMap();
+        if (!gSecAPIHandler->syncProtectedMap())
+        {
+            gSecAPIHandler->rollbackProtectedMap();
+            WolfSecretStore::notifyCredentialSaveFailure();
+        }
     }
 
     // Put the land and the viewer's own parcel music back as they were.

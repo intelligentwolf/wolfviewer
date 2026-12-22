@@ -38,7 +38,7 @@ namespace WolfWeatherHaze
     struct Weather
     {
         float fog = 0.f;              // 0..1
-        std::string kind = "clear";   // clear | rain | snow (drizzle is MET's light rain)
+        std::string kind = "clear";   // clear | rain | snow | dust (drizzle is MET's light rain)
         float precipitation = 0.f;    // mm/h
         float visibility = -1.f;      // m, < 0 unknown
         float humidity = 0.f;         // relative humidity % (the observation's)
@@ -48,6 +48,7 @@ namespace WolfWeatherHaze
     /// WolfAutoEnvironmentModule.cs Weather.IsWet.
     inline bool isWet(const Weather& w)
     {
+        if (w.kind == "dust") return true;   // desert dust / sandstorm reduces visibility even at low RH
         if ((w.kind == "rain" || w.kind == "snow") && w.precipitation > 0.f) return true;
         return w.visibility > 0.f && w.visibility <= MIST_VISIBILITY_M && w.humidity >= MIST_HUMIDITY;
     }
@@ -70,6 +71,14 @@ namespace WolfWeatherHaze
         dist *= 1.f + 3.f * hz;                         // ditto
         float sigma = (0.2447f + hd) * 0.0001f * dist;
         if (!isWet(w)) return sigma;
+        if (w.kind == "dust")
+        {
+            // Suspended desert sand/dust dims the horizon regardless of relative humidity.
+            sigma = std::max(sigma, MOR_LN / 4500.f);
+            if (w.visibility > 0.f)
+                sigma = std::max(sigma, MOR_LN / std::max(w.visibility, FOG_VISIBILITY_M));
+            return sigma;
+        }
         // the visibility only in mist air (RH >= 95 %): lower, it is haze or a model artefact (24 Nov, Open-Meteo: Bergen 1.6 km
         // at 46 % RH, Narvik 240 m at 71 % under a clear sky); rain's and snow's own extinction is the term below
         if (w.visibility > 0.f && w.humidity >= MIST_HUMIDITY)

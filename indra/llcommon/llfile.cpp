@@ -490,17 +490,19 @@ int LLFile::rename(const std::string& filename, const std::string& newname, int 
             if (copy(filename, newname)==true) // sigh in their wisdom LL decided that copy returns bool true not 0 whjen no error. using == true to make that clear.
             {
                 LL_INFOS("LLFile") << "Rename across mounts not supported; copying+unlinking the file instead." << LL_ENDL;
-                rc = LLFile::remove(filename);
-                if (rc)
+                int rm_rc = LLFile::remove(filename);
+                if (rm_rc)
                 {
                     LL_WARNS("LLFile") << "unlink failed during copy/unlink workaround. Please check for stray file: " << filename << LL_ENDL;
                 }
+                rc = 0; // Destination copy succeeded.
             }
             else
             {
                 LL_WARNS("LLFile") << "Copy failure during rename workaround for rename " << filename << " to " << newname << " (check both filenames and maunally rectify)" << LL_ENDL;
+                LLFile::remove(newname, ENOENT);
+                rc = -1; // Propagate failure so callers never treat a failed replace as durable.
             }
-            rc=0; // We need to reset rc here to avoid the higher level function taking corrective action on what could be bad files.
         }
         else
         {

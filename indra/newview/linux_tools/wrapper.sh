@@ -137,6 +137,17 @@ RUN_PATH=`dirname "${SCRIPTSRC}" || echo .`
 echo "Running from ${RUN_PATH}"
 cd "${RUN_PATH}"
 
+# Export the bundled Chromium SUID sandbox when properly installed (root:root, mode 4755).
+SANDBOX_HELPER="${RUN_PATH}/bin/chrome-sandbox"
+if [ -f "${SANDBOX_HELPER}" ]; then
+    if [ -u "${SANDBOX_HELPER}" ] && [ "$(stat -c '%u:%g' "${SANDBOX_HELPER}" 2>/dev/null)" = "0:0" ]; then
+        export CHROME_DEVEL_SANDBOX="${SANDBOX_HELPER}"
+    else
+        echo "WARNING: Embedded web media sandbox helper is not root-owned setuid (4755): ${SANDBOX_HELPER}" >&2
+        echo "WARNING: Run: sudo chown root:root '${SANDBOX_HELPER}' && sudo chmod 4755 '${SANDBOX_HELPER}'" >&2
+    fi
+fi
+
 # Re-register hop:// and secondlife:// protocol handler every launch, for now.
 test -x ./etc/register_hopprotocol.sh && ./etc/register_hopprotocol.sh
 test -x ./etc/register_secondlifeprotocol.sh && ./etc/register_secondlifeprotocol.sh

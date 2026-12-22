@@ -711,6 +711,7 @@ set(viewer_SOURCE_FILES
     llsearchhistory.cpp
     llsecapi.cpp
     llsechandler_basic.cpp
+    wolfkeystore.cpp
     llselectmgr.cpp
     llsetkeybinddialog.cpp
     llsettingspicker.cpp
@@ -1809,6 +1810,7 @@ set(viewer_HEADER_FILES
     llsearchhistory.h
     llsecapi.h
     llsechandler_basic.h
+    wolfkeystore.h
     llselectmgr.h
     llsetkeybinddialog.h
     llsettingspicker.h
@@ -3212,7 +3214,7 @@ if (DARWIN)
   # [W111 VIDEO 2026-11-24] wolfvr_vth264.mm (VideoToolbox, CoreVideo, CoreFoundation), wolfrec_audioenc_at.mm
   # (AudioToolbox)
   target_link_libraries(${VIEWER_BINARY_NAME} "-framework VideoToolbox" "-framework CoreVideo"
-                        "-framework AudioToolbox" "-framework CoreFoundation")
+                        "-framework AudioToolbox" "-framework CoreFoundation" "-framework Security")
 endif ()
 
 target_link_libraries(${VIEWER_BINARY_NAME}
@@ -3716,13 +3718,17 @@ if (LL_TESTS)
           lllogin
           )
 
+  if (DARWIN)
+    list(APPEND test_libs "-framework Security" "-framework CoreFoundation")
+  endif ()
+
   LL_ADD_INTEGRATION_TEST(cppfeatures
     ""
     "${test_libs}"
     )
 
   LL_ADD_INTEGRATION_TEST(llsechandler_basic
-    llsechandler_basic.cpp
+    "llsechandler_basic.cpp;wolfkeystore.cpp;wolflogscrub.cpp"
     "${test_libs}"
     )
 
@@ -3775,5 +3781,75 @@ if (LL_TESTS)
 
 
 endif (LL_TESTS)
+
+# On-demand WolfViewer security test targets (built directly even when LL_TESTS=OFF).
+add_executable(wolf_sechandler_tests EXCLUDE_FROM_ALL
+    tests/llsechandler_basic_test.cpp
+    ${CMAKE_SOURCE_DIR}/test/test.cpp
+    ${CMAKE_SOURCE_DIR}/test/lltut.cpp
+    llsechandler_basic.cpp
+    wolfkeystore.cpp
+    wolflogscrub.cpp
+    )
+set_target_properties(wolf_sechandler_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${EXE_STAGING_DIR}"
+    COMPILE_DEFINITIONS "LL_TEST=llsechandler_basic;LL_TEST_llsechandler_basic"
+    )
+target_include_directories(wolf_sechandler_tests PRIVATE
+    ${LIBS_OPEN_DIR}/test
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+set(wolf_sechandler_test_libs
+    llfilesystem
+    llmath
+    llcommon
+    llmessage
+    llcorehttp
+    llxml
+    llui
+    llplugin
+    llappearance
+    lllogin
+    llprimitive
+    )
+if (DARWIN)
+    list(APPEND wolf_sechandler_test_libs "-framework Security" "-framework CoreFoundation")
+endif ()
+target_link_libraries(wolf_sechandler_tests ${wolf_sechandler_test_libs})
+
+add_executable(wolf_secretstore_tests EXCLUDE_FROM_ALL
+    tests/wolfsecretstore_test.cpp
+    ${CMAKE_SOURCE_DIR}/test/test.cpp
+    ${CMAKE_SOURCE_DIR}/test/lltut.cpp
+    wolfsecretstore.cpp
+    llsechandler_basic.cpp
+    wolfkeystore.cpp
+    )
+set_target_properties(wolf_secretstore_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${EXE_STAGING_DIR}"
+    COMPILE_DEFINITIONS "LL_TEST=wolfsecretstore;LL_TEST_wolfsecretstore"
+    )
+target_include_directories(wolf_secretstore_tests PRIVATE
+    ${LIBS_OPEN_DIR}/test
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    $<TARGET_PROPERTY:llmessage,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:llui,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:llplugin,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:llappearance,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:lllogin,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:llprimitive,INTERFACE_INCLUDE_DIRECTORIES>
+    )
+set(wolf_secretstore_test_libs
+    llfilesystem
+    llmath
+    llcommon
+    llmessage
+    llcorehttp
+    llxml
+    )
+if (DARWIN)
+    list(APPEND wolf_secretstore_test_libs "-framework Security" "-framework CoreFoundation")
+endif ()
+target_link_libraries(wolf_secretstore_tests ${wolf_secretstore_test_libs})
 
 check_message_template(${VIEWER_BINARY_NAME})

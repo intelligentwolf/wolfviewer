@@ -70,6 +70,15 @@ namespace
         static const std::regex key_value(
             "\\b(password|passwd|secret|token|api[_-]?key|authorization)([\"']?\\s*[:=]\\s*[\"']?)[^\\s\"'<>,;]+",
             std::regex::ECMAScript | std::regex::icase);
+        static const std::regex unique_id_log(
+            "\\bUniqueID:\\s*0x[0-9a-fA-F]+",
+            std::regex::ECMAScript | std::regex::icase);
+        static const std::regex serial_number_log(
+            "\\bSerial Number\\s*:\\s*[^\\r\\n]+",
+            std::regex::ECMAScript | std::regex::icase);
+        static const std::regex system_id_log(
+            "\\bSystem ID\\s+[0-9a-fA-F]{32}\\b",
+            std::regex::ECMAScript | std::regex::icase);
 
         const std::string l = lower(in);
         std::string s = in;
@@ -83,6 +92,9 @@ namespace
         {
             s = std::regex_replace(s, key_value, "$1$2[removed]");
         }
+        if (l.find("uniqueid") != std::string::npos) s = std::regex_replace(s, unique_id_log, "UniqueID: [removed]");
+        if (l.find("serial number") != std::string::npos) s = std::regex_replace(s, serial_number_log, "Serial Number : [removed]");
+        if (l.find("system id") != std::string::npos) s = std::regex_replace(s, system_id_log, "System ID [removed]");
         return s;
     }
 }

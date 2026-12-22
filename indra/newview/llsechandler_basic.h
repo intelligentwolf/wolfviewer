@@ -189,10 +189,15 @@ public:
 protected:
     std::vector<LLPointer<LLCertificate> >            mCerts;
 
-    // cache of cert sha1 hashes to from/to date pairs, to improve
-    // performance of cert trust.  Note, these are not the CA certs,
-    // but the certs that have been validated against this store.
-    typedef std::map<std::string, std::pair<LLDate, LLDate> > t_cert_cache;
+    // cache of cert sha1 hashes to validity dates + validated policy mask, to improve
+    // performance of cert trust without ever relaxing validation policy checks.
+    struct CertCacheEntry
+    {
+        LLDate valid_from;
+        LLDate valid_to;
+        int    validated_policy = 0;
+    };
+    typedef std::map<std::string, CertCacheEntry> t_cert_cache;
     t_cert_cache mTrustedCertCache;
 
     std::string mFilename;
@@ -283,8 +288,14 @@ public:
                                         const std::string& data_id,
                                         const std::string& map_elem);
 
-    // ensure protected store's map is written to storage
-    virtual void syncProtectedMap();
+    // ensure protected store's map is durably written to storage
+    virtual bool syncProtectedMap();
+
+    // revert in-memory protected store map back to the last durably persisted state
+    virtual bool rollbackProtectedMap();
+
+    // true if an existing protected store file could not be decrypted/parsed
+    virtual bool hasUnrecoverableLoadError() const { return mHasUnrecoverableLoadError; }
 
     // credential management routines
 
@@ -296,9 +307,9 @@ public:
     virtual LLPointer<LLCredential> loadCredential(const std::string& credName);
 
     // save credencial to default storage
-    virtual void saveCredential(LLPointer<LLCredential> cred, bool save_authenticator);
+    virtual bool saveCredential(LLPointer<LLCredential> cred, bool save_authenticator);
 
-    virtual void deleteCredential(LLPointer<LLCredential> cred);
+    virtual bool deleteCredential(LLPointer<LLCredential> cred);
 
     virtual std::vector<std::string> listCredentials();
 
@@ -321,31 +332,39 @@ public:
                                                           const std::string& userid);
 
     // add item to map of credentials from specific storage
-    virtual void addToCredentialMap(const std::string& storage,
+    virtual bool addToCredentialMap(const std::string& storage,
                                     LLPointer<LLCredential> cred,
                                     bool save_authenticator);
 
     // remove item from map of credentials from specific storage
-    virtual void removeFromCredentialMap(const std::string& storage,
+    virtual bool removeFromCredentialMap(const std::string& storage,
                                          LLPointer<LLCredential> cred);
 
     // remove item from map of credentials from specific storage
-    virtual void removeFromCredentialMap(const std::string& storage,
+    virtual bool removeFromCredentialMap(const std::string& storage,
                                          const std::string& grid,
                                          const std::string& userid);
 
-    virtual void removeCredentialMap(const std::string& storage,
+    virtual bool removeCredentialMap(const std::string& storage,
                                      const std::string& grid);
 
+    // Test hooks for deterministic fault injection (WV-F002 / WV-F005 / WV-F012).
+    static void setRandBytesFailureForTesting(bool fail);
+    static void setRenameFailureForTesting(bool fail);
+    static void setWriteFailureForTesting(bool fail);
 
 protected:
     void _readProtectedData(unsigned char *unique_id, U32 id_len);
     void _readProtectedData();
-    void _writeProtectedData();
+    bool _readProtectedDataV2(const std::vector<U8>& raw, unsigned char* unique_id, U32 id_len);
+    bool _readProtectedDataV1(const std::vector<U8>& raw, unsigned char* unique_id, U32 id_len);
+    bool _writeProtectedData();
     std::string _legacyLoadPassword();
 
     std::string mProtectedDataFilename;
     LLSD mProtectedDataMap;
+    LLSD mLastDurableProtectedDataMap;
+    bool mHasUnrecoverableLoadError = false;
     LLPointer<LLBasicCertificateStore> mStore;
 
     std::string mLegacyPasswordPath;

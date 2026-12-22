@@ -14,6 +14,7 @@ set(llaudio_SOURCE_FILES
     lllistener.cpp
     llaudiodecodemgr.cpp
     llvorbisencode.cpp
+    wolf_dr_audio_impl.cpp
     )
 
 set(llaudio_HEADER_FILES
@@ -24,6 +25,8 @@ set(llaudio_HEADER_FILES
     llaudiodecodemgr.h
     llvorbisencode.h
     llwindgen.h
+    dr_mp3.h
+    dr_flac.h
     )
 
 if (TARGET ll::fmodstudio)

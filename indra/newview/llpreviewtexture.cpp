@@ -1103,6 +1103,21 @@ void LLPreviewTexture::onAspectRatioCommit(LLUICtrl* ctrl, void* userdata)
 
 void LLPreviewTexture::loadAsset()
 {
+    if (mImage.notNull())
+    {
+        LLLoadedCallbackEntry::cleanUpCallbackList(&mCallbackTextureList);
+        if (mLoadingFullImage)
+        {
+            getWindow()->decBusyCount();
+            mLoadingFullImage = false;
+        }
+        mImage->setBoostLevel(mImageOldBoostLevel);
+        mImage->forceActive();
+        mImage = NULL;
+    }
+    mLastWidth = 0;
+    mLastHeight = 0;
+
     // <FS:Beq> FIRE-30559 texture fetch speedup for user previews (based on patches from Oren Hurvitz)
     // mImage = LLViewerTextureManager::getFetchedTexture(mImageID, FTT_DEFAULT, MIPMAP_TRUE, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE);
     // mImageOldBoostLevel = mImage->getBoostLevel();
@@ -1287,7 +1302,14 @@ void LLPreviewTexture::syncPermissionControls()
 void LLPreviewTexture::setAuxItem(const LLInventoryItem* item)
 {
     LLPreview::setAuxItem(item);
+    const LLUUID old_image_id = mImageID;
     updateImageID();
+    if (mAssetStatus != PREVIEW_ASSET_UNLOADED
+        && (mImageID != old_image_id || !mImage || mImage->getID() != mImageID))
+    {
+        mAssetStatus = PREVIEW_ASSET_UNLOADED;
+        loadAsset();
+    }
     syncPermissionControls();
     mUpdateDimensions = true;
 }
@@ -1303,8 +1325,9 @@ void LLPreviewTexture::setObjectID(const LLUUID& object_id)
     // that this mItemID is part of.
     updateImageID();
 
-    // If the imageID has changed, start over and reload the new image.
-    if (mImageID != old_image_id)
+    // If the imageID has changed, or no/stale image is loaded (e.g. setAuxItem() updated
+    // mImageID before setObjectID() ran), start over and reload the new image.
+    if (mImageID != old_image_id || !mImage || mImage->getID() != mImageID)
     {
         mAssetStatus = PREVIEW_ASSET_UNLOADED;
         loadAsset();

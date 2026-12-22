@@ -106,7 +106,7 @@ void LLMaterialHttpHandler::onFailure(LLCore::HttpResponse * response, LLCore::H
     LL_WARNS("Materials")
         << "\n--------------------------------------------------------------------------\n"
         << mMethod << " Error[" << status.toULong() << "] cannot access cap '" << MATERIALS_CAPABILITY_NAME
-        << "'\n  with url '" << response->getRequestURL() << "' because " << status.toString()
+        << "'\n  with url '" << LLCore::sanitizeUrlForLog(response->getRequestURL()) << "' because " << status.toString()
         << "\n--------------------------------------------------------------------------"
         << LL_ENDL;
 

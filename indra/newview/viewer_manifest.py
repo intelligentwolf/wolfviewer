@@ -89,6 +89,16 @@ class ViewerManifest(LLManifest,FSViewerManifest):
         pkgdir = os.path.join(self.args['build'], os.pardir, 'packages')
         with self.prefix(src=pkgdir, dst="app_settings"):
             self.path("dictionaries")
+        dict_dst = os.path.join(self.get_dst_prefix(), "app_settings", "dictionaries")
+        if os.path.isdir(dict_dst):
+            os.chmod(dict_dst, 0o755)
+            for root, dirs, files in os.walk(dict_dst):
+                for d in dirs:
+                    os.chmod(os.path.join(root, d), 0o755)
+                for f in files:
+                    p = os.path.join(root, f)
+                    if not os.path.islink(p):
+                        os.chmod(p, 0o644)
 
         # <FS:Ansariel> Copy 360 snapshot JavaScripts
         with self.prefix(src=pkgdir, dst="skins/default/html/common/equirectangular"):

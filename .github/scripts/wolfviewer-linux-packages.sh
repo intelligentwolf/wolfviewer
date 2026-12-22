@@ -61,6 +61,22 @@ APP="$WORK/root/opt/wolfviewer"
 test -x "$APP/bin/do-not-directly-run-wolfviewer-bin"
 test -f "$APP/wolfviewer"
 
+# Strip group/world write bits across the entire bundle and normalize dictionary perms (WV-F007).
+chmod -R go-w "$APP"
+if [ -d "$APP/app_settings/dictionaries" ]; then
+    find "$APP/app_settings/dictionaries" -type d -exec chmod 0755 {} +
+    find "$APP/app_settings/dictionaries" -type f -exec chmod 0644 {} +
+fi
+bad_perm="$(find "$APP" -not -type l -perm /022 -print -quit)"
+if [ -n "$bad_perm" ]; then
+    echo "group/world-writable path remains in package tree: $bad_perm" >&2
+    exit 1
+fi
+
+# Ensure Linux CEF SUID sandbox helper is present with mode 4755 (WV-F008).
+test -f "$APP/bin/chrome-sandbox"
+chmod 4755 "$APP/bin/chrome-sandbox"
+
 cat > "$APP/etc/wolfviewer-package" <<'EOF'
 Installed from the Wolf Territories package repository. Your system's package manager
 (apt, dnf, zypper or pacman) installs WolfViewer updates; the viewer does not update itself.
@@ -123,7 +139,17 @@ bundled_sonames() {
 }
 echo "ELF: ${#ELF64[@]} 64-bit, ${#ELF32[@]} 32-bit (left out of the dependency scan)"
 
-POSTINST='if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
+POSTINST='if [ -d /opt/wolfviewer ]; then
+    if [ -d /opt/wolfviewer/app_settings/dictionaries ]; then
+        find /opt/wolfviewer/app_settings/dictionaries -type d -exec chmod 0755 {} + || true
+        find /opt/wolfviewer/app_settings/dictionaries -type f -exec chmod 0644 {} + || true
+    fi
+    if [ -f /opt/wolfviewer/bin/chrome-sandbox ]; then
+        chown root:root /opt/wolfviewer/bin/chrome-sandbox || true
+        chmod 4755 /opt/wolfviewer/bin/chrome-sandbox || true
+    fi
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi'
 
 DESC_SHORT="Wolf Territories viewer for OpenSimulator virtual worlds"
@@ -161,6 +187,13 @@ EOF
     printf '#!/bin/sh\nset -e\n%s\nexit 0\n' "$POSTINST" > "$PKG/DEBIAN/postrm"
     chmod 755 "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/postrm"
     dpkg-deb --root-owner-group -Zxz --build "$PKG" "$OUT/wolfviewer_${VERSION}_amd64.deb"
+    dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" | grep -q '^-rwsr-xr-x root/root .*opt/wolfviewer/bin/chrome-sandbox$' \
+        || { echo "deb package missing setuid-root opt/wolfviewer/bin/chrome-sandbox" >&2; exit 1; }
+    if dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" | grep -E '^[^l][-rwx]{4}w|^[^l][-rwx]{7}w' >/dev/null; then
+        echo "deb package contains group/world-writable non-symlink entry" >&2
+        dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" | grep -E '^[^l][-rwx]{4}w|^[^l][-rwx]{7}w' | head -n 10 >&2
+        exit 1
+    fi
     dpkg-deb --info "$OUT/wolfviewer_${VERSION}_amd64.deb" | sed -n '/Depends/p'
     ;;
 rpm)
@@ -196,6 +229,7 @@ ${DESC_LONG}
 
 %install
 cp -a "${WORK}/root/." "%{buildroot}/"
+chmod 4755 "%{buildroot}/opt/wolfviewer/bin/chrome-sandbox"
 
 %post
 ${POSTINST}
@@ -249,6 +283,7 @@ options=('!strip' '!debug' '!lto' '!emptydirs')
 install=wolfviewer.install
 package() {
     cp -a "${WORK}/root/." "\$pkgdir/"
+    chmod 4755 "\$pkgdir/opt/wolfviewer/bin/chrome-sandbox"
 }
 EOF
     printf 'post_install() {\n%s\n}\npost_upgrade() {\n  post_install\n}\npost_remove() {\n  post_install\n}\n' "$POSTINST" > "$WORK/arch/wolfviewer.install"

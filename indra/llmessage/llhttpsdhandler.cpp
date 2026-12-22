@@ -66,8 +66,8 @@ void LLHttpSDHandler::onCompleted(LLCore::HttpHandle handle, LLCore::HttpRespons
             {
                 std::string thebody = LLCoreHttpUtil::responseToString(response);
 
-                LL_WARNS() << "Failed to deserialize . " << response->getRequestURL() << " [status:" << response->getStatus().toString() << "] "
-                    << " body: " << thebody << LL_ENDL;
+                LL_WARNS() << "Failed to deserialize . " << LLCore::sanitizeUrlForLog(response->getRequestURL()) << " [status:" << response->getStatus().toString() << "] "
+                    << " body: " << LLCore::sanitizeHttpTraceForLog(thebody) << LL_ENDL;
             }
         }
 

@@ -132,7 +132,10 @@ void exoFlickrAuth::explanationCallback(const LLSD& notification, const LLSD& re
     if (option == 0) // OK
     {
         // Clear out any old authentication tokens
-        WolfSecretStore::setFlickrTokens("", "");
+        if (!WolfSecretStore::setFlickrTokens("", ""))
+        {
+            WolfSecretStore::notifyCredentialSaveFailure();
+        }
 
         // Initiate authentication step one.
         LLSD params;
@@ -164,7 +167,13 @@ void exoFlickrAuth::gotRequestToken(bool success, const LLSD& params)
     }
     std::string token  = params["oauth_token"].asString();
     std::string secret = params["oauth_token_secret"].asString();
-    WolfSecretStore::setFlickrTokens(token, secret);
+    if (!WolfSecretStore::setFlickrTokens(token, secret))
+    {
+        WolfSecretStore::notifyCredentialSaveFailure();
+        mCallback(false, params);
+        delete this;
+        return;
+    }
     LL_INFOS("Flickr") << "Obtained Flickr request token." << LL_ENDL;
 
     // Proceed with stage two.
@@ -201,7 +210,13 @@ void exoFlickrAuth::gotAccessToken(bool success, const LLSD& params)
     if (success)
     {
         // Save all the information we got back.
-        WolfSecretStore::setFlickrTokens(params["oauth_token"].asString(), params["oauth_token_secret"].asString());
+        if (!WolfSecretStore::setFlickrTokens(params["oauth_token"].asString(), params["oauth_token_secret"].asString()))
+        {
+            WolfSecretStore::notifyCredentialSaveFailure();
+            mCallback(false, params);
+            delete this;
+            return;
+        }
         gSavedPerAccountSettings.setString("ExodusFlickrFullName", params["fullname"].asString());
         gSavedPerAccountSettings.setString("ExodusFlickrNSID", params["user_nsid"].asString());
         gSavedPerAccountSettings.setString("ExodusFlickrUsername", params["username"].asString());

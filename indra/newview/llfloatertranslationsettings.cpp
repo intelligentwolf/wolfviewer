@@ -129,6 +129,10 @@ bool LLFloaterTranslationSettings::postBuild()
 // virtual
 void LLFloaterTranslationSettings::onOpen(const LLSD& key)
 {
+    if (LLTextBox* err_text = findChild<LLTextBox>("credential_save_error_text"))
+    {
+        err_text->setVisible(false);
+    }
     mMachineTranslationCB->setValue(gSavedSettings.getBOOL("TranslateChat"));
     mLanguageCombo->setSelectedByValue(gSavedSettings.getString("TranslateLanguage"), true);
     mTranslationServiceRadioGroup->setSelectedByValue(gSavedSettings.getString("TranslationService"), true);
@@ -448,6 +452,57 @@ void LLFloaterTranslationSettings::onClose(bool app_quitting)
 }
 void LLFloaterTranslationSettings::onBtnOK()
 {
+    const LLSD prev_azure = WolfSecretStore::getAzureTranslateKey();
+    const std::string prev_google = WolfSecretStore::getGoogleTranslateKey();
+    const LLSD prev_deepl = WolfSecretStore::getDeepLTranslateKey();
+
+    bool saved_azure = false;
+    bool saved_google = false;
+    bool ok = WolfSecretStore::setAzureTranslateKey(getEnteredAzureKey());
+    if (ok)
+    {
+        saved_azure = true;
+        ok = WolfSecretStore::setGoogleTranslateKey(getEnteredGoogleKey());
+    }
+    if (ok)
+    {
+        saved_google = true;
+        ok = WolfSecretStore::setDeepLTranslateKey(getEnteredDeepLKey());
+    }
+
+    if (!ok)
+    {
+        if (saved_google)
+        {
+            WolfSecretStore::setGoogleTranslateKey(prev_google);
+        }
+        if (saved_azure)
+        {
+            WolfSecretStore::setAzureTranslateKey(prev_azure);
+        }
+        if (LLTextBox* err_text = findChild<LLTextBox>("credential_save_error_text"))
+        {
+            err_text->setVisible(true);
+        }
+        LLHandle<LLFloater> handle = getHandle();
+        WolfSecretStore::notifyCredentialSaveFailure([handle]()
+        {
+            if (auto* floater = dynamic_cast<LLFloaterTranslationSettings*>(handle.get()))
+            {
+                if (floater->isInVisibleChain())
+                {
+                    floater->onBtnOK();
+                }
+            }
+        });
+        return;
+    }
+
+    if (LLTextBox* err_text = findChild<LLTextBox>("credential_save_error_text"))
+    {
+        err_text->setVisible(false);
+    }
+
     gSavedSettings.setBOOL("TranslateChat", mMachineTranslationCB->getValue().asBoolean());
     gSavedSettings.setString("TranslateLanguage", mLanguageCombo->getSelectedValue().asString());
     gSavedSettings.setString("TranslationService", getSelectedService());
@@ -456,9 +511,6 @@ void LLFloaterTranslationSettings::onBtnOK()
     gSavedSettings.setBOOL("WolfTranslateOutgoing", mOutgoingCB->getValue().asBoolean());
     gSavedSettings.setBOOL("WolfTranslateShowOriginal", mShowOriginalCB->getValue().asBoolean());
     // </FS:WolfViewer>
-    WolfSecretStore::setAzureTranslateKey(getEnteredAzureKey());
-    WolfSecretStore::setGoogleTranslateKey(getEnteredGoogleKey());
-    WolfSecretStore::setDeepLTranslateKey(getEnteredDeepLKey());
 
     closeFloater(false);
 }

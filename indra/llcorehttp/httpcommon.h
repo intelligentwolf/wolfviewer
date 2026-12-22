@@ -503,6 +503,13 @@ namespace LLHttp
     void check_curl_code(CURLcode code, int curl_setopt_option);
 }
 
+/// Redact credentials (userinfo) and sensitive query/fragment parameters
+/// (API keys, tokens, passwords, translation text, etc.) before logging a URL.
+std::string sanitizeUrlForLog(const std::string& url);
+
+/// Redact sensitive HTTP header values and URLs from libcurl/HTTP trace output.
+std::string sanitizeHttpTraceForLog(const std::string& text);
+
 }  // end namespace LLCore
 
 #endif  // _LLCORE_HTTP_COMMON_H_

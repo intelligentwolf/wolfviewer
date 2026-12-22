@@ -208,6 +208,53 @@ static void wolfPumpGlibMainContext()
     {
     }
 }
+
+// Fail closed on Linux unless the bundled chrome-sandbox helper is root-owned setuid (4755)
+// and not group/world-writable (WV-F008). An explicit opt-out env var allows emergency debugging.
+static bool wolfCheckLinuxCefSandbox(std::string& out_error)
+{
+    char exe_buf[4096];
+    const ssize_t len = readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+    std::string sandbox_path = "chrome-sandbox";
+    if (len > 0)
+    {
+        exe_buf[len] = '\0';
+        std::string exe_path(exe_buf, static_cast<size_t>(len));
+        const size_t slash = exe_path.find_last_of('/');
+        if (slash != std::string::npos)
+        {
+            sandbox_path = exe_path.substr(0, slash + 1) + "chrome-sandbox";
+        }
+    }
+
+    struct stat st;
+    const bool valid =
+        stat(sandbox_path.c_str(), &st) == 0
+        && S_ISREG(st.st_mode)
+        && st.st_uid == 0
+        && st.st_gid == 0
+        && (st.st_mode & S_ISUID) == S_ISUID
+        && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+    if (valid)
+    {
+        setenv("CHROME_DEVEL_SANDBOX", sandbox_path.c_str(), 1);
+        return true;
+    }
+
+    const char* allow = getenv("WOLFVIEWER_ALLOW_UNSANDBOXED_CEF");
+    if (allow && std::string(allow) == "1")
+    {
+        std::cerr << "media_plugin_cef: WARNING: WOLFVIEWER_ALLOW_UNSANDBOXED_CEF=1 overrides missing SUID sandbox ("
+                  << sandbox_path << "); embedded web media is running WITHOUT Chromium's sandbox." << std::endl;
+        return true;
+    }
+
+    out_error = "Embedded web media disabled: Chromium SUID sandbox helper '" + sandbox_path
+              + "' is missing or not root-owned setuid (4755). Run: sudo chown root:root '"
+              + sandbox_path + "' && sudo chmod 4755 '" + sandbox_path + "'";
+    std::cerr << "media_plugin_cef: ERROR: " << out_error << std::endl;
+    return false;
+}
 #endif
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -299,6 +346,7 @@ private:
 #endif
     F32 mCurVolume;
     dullahan* mCEFLib;
+    bool mCefInitBlocked = false;
 
     // [SEARCH RESIZE 2026-11-14] a resize waits for CEF's first frame at the new size (see onPageChangedCallback)
     bool mWolfAwaitingSizedPaint = false;
@@ -359,7 +407,10 @@ MediaPluginBase(host_send_func, host_user_data)
 //
 MediaPluginCEF::~MediaPluginCEF()
 {
-    mCEFLib->shutdown();
+    if (!mCefInitBlocked)
+    {
+        mCEFLib->shutdown();
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -752,6 +803,10 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
             }
             else if (message_name == "idle")
             {
+                if (mCefInitBlocked)
+                {
+                    return;
+                }
                 mCEFLib->update();
 #if LL_LINUX
                 wolfPumpGlibMainContext();   // [T982] CEF's X11 events, e.g. a paste asking for copied text
@@ -787,6 +842,11 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
             }
             else if (message_name == "cleanup")
             {
+                if (mCefInitBlocked)
+                {
+                    mDeleteMe = true;
+                    return;
+                }
                 mCEFLib->requestExit();
             }
             else if (message_name == "force_exit")
@@ -831,6 +891,15 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
         }
         else if (message_class == LLPLUGIN_MESSAGE_CLASS_MEDIA)
         {
+            if (mCefInitBlocked
+                && message_name != "init"
+                && message_name != "set_user_data_path"
+                && message_name != "size_change"
+                && message_name != "set_language_code"
+                && message_name != "enable_media_plugin_debugging")
+            {
+                return;
+            }
             if (message_name == "init")
             {
                 // event callbacks from Dullahan
@@ -955,6 +1024,15 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
                 #endif
 
 #if LL_LINUX
+                std::string sandbox_err;
+                if (!wolfCheckLinuxCefSandbox(sandbox_err))
+                {
+                    mCefInitBlocked = true;
+                    setStatus(STATUS_ERROR);
+                    onStatusMessageCallback(sandbox_err);
+                    postDebugMessage(sandbox_err);
+                    return;
+                }
                 wolfEnsureLinuxNssRootCerts();
 #endif
                 bool result = mCEFLib->init(settings);
@@ -1039,7 +1117,10 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
                         mTextureWidth = texture_width;
                         mTextureHeight = texture_height;
 
-                        mCEFLib->setSize(mWidth, mHeight);
+                        if (!mCefInitBlocked)
+                        {
+                            mCEFLib->setSize(mWidth, mHeight);
+                        }
 
                         // [SEARCH RESIZE 2026-11-14] the new buffer is blank until CEF paints at this size
                         mWolfAwaitingSizedPaint = true;
@@ -1232,6 +1313,10 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
         }
         else if (message_class == LLPLUGIN_MESSAGE_CLASS_MEDIA_BROWSER)
         {
+            if (mCefInitBlocked)
+            {
+                return;
+            }
             if (message_name == "set_page_zoom_factor")
             {
                 F32 factor = (F32)message_in.getValueReal("factor");

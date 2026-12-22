@@ -28,6 +28,7 @@
 #ifndef LL_AUDIOENGINE_H
 #define LL_AUDIOENGINE_H
 
+#include <deque>
 #include <list>
 #include <map>
 #include <array>
@@ -443,10 +444,12 @@ protected:
     bool            mIsTrigger;
     // NaCl end
 
+    static constexpr size_t MAX_QUEUED_SOUNDS = 16;
+
     //LLAudioSource *mSyncMasterp;  // If we're a slave, the source that we're synced to.
     LLAudioChannel  *mChannelp;     // If we're currently playing back, this is the channel that we're assigned to.
     LLAudioData     *mCurrentDatap;
-    LLAudioData     *mQueuedDatap;
+    std::deque<LLAudioData*> mQueuedDataQueue;
 
     typedef std::map<LLUUID, LLAudioData *> data_map;
     data_map mPreloadMap;

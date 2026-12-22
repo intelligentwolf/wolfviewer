@@ -2494,7 +2494,7 @@ Physics library is not present, some of the model uploader's functionality might
    icon="alertmodal.tga"
    name="SoundFileNotRIFF"
    type="alertmodal">
-File does not appear to be a RIFF WAVE file:
+Unsupported audio file format (supported: WAV, MP3, OGG, FLAC):
 [FILE]
   <tag>fail</tag>
   </notification>
@@ -2512,7 +2512,7 @@ File does not appear to be a PCM WAVE audio file:
    icon="alertmodal.tga"
    name="SoundFileInvalidChannelCount"
    type="alertmodal">
-File has invalid number of channels (must be mono or stereo):
+File has invalid number of channels (must be 1 to 8 channels):
 [FILE]
   <tag>fail</tag>
   </notification>
@@ -2521,7 +2521,7 @@ File has invalid number of channels (must be mono or stereo):
    icon="alertmodal.tga"
    name="SoundFileInvalidSampleRate"
    type="alertmodal">
-File does not appear to be a supported sample rate (must be 44.1k):
+File does not appear to be a supported sample rate (must be 8 kHz to 192 kHz):
 [FILE]
   <tag>fail</tag>
   </notification>
@@ -2530,7 +2530,7 @@ File does not appear to be a supported sample rate (must be 44.1k):
    icon="alertmodal.tga"
    name="SoundFileInvalidWordSize"
    type="alertmodal">
-File does not appear to be a supported word size (must be 8 or 16 bit):
+File does not appear to be a supported bit depth (PCM 8/16/24/32-bit or float 32/64-bit):
 [FILE]
   <tag>fail</tag>
   </notification>
@@ -2603,6 +2603,29 @@ Unable to encode file: [FILE]
    We were unable to decode the file storing your saved login credentials. At this point saving or deleting credentials will erase all those that were previously stored.
    This may happen when you change network setup. Restarting the viewer with previous network configuration may help recovering your saved login credentials.
     
+  <tag>fail</tag>
+    <usetemplate
+     name="okbutton"
+     yestext="OK"/>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="WolfCredentialSaveFailed"
+   type="alertmodal">
+   Could not save your credentials securely to disk. Your existing saved data was left unchanged. Please check free disk space and folder permissions, then choose Retry.
+  <tag>fail</tag>
+    <usetemplate
+     name="okcancelbuttons"
+     yestext="Retry"
+     notext="Cancel"/>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="WolfCredentialSaveFailedNoRetry"
+   type="alertmodal">
+   Could not save your credentials securely to disk. Your existing saved data was left unchanged. Please check free disk space and folder permissions and try again.
   <tag>fail</tag>
     <usetemplate
      name="okbutton"

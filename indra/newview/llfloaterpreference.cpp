@@ -42,6 +42,7 @@
 #include "llcheckboxctrl.h"
 #include "wolfrecordprivacy.h"   // [RECORDING PRIVACY 2026-11-25/] Preferences > Privacy: "Don't include me in other people's recordings"
 #include "wolfimsync.h"          // [WOLF IM SYNC 2026-12-14/] Preferences > Privacy > Logs & Transcripts: synced IM history toggle & wipe
+#include "wolfsecretstore.h"
 #include "llcolorswatch.h"
 #include "llcombobox.h"
 #include "llcommandhandler.h"
@@ -4994,13 +4995,21 @@ void LLFloaterPreferenceProxy::onBtnOk()
         // settings will be used for all grids and because there is no
         // way to specify the type of credential.
         LLPointer<LLCredential> socks_cred = gSecAPIHandler->createCredential("SOCKS5", socks_id, socks_authenticator);
-        gSecAPIHandler->saveCredential(socks_cred, true);
+        if (!gSecAPIHandler->saveCredential(socks_cred, true))
+        {
+            WolfSecretStore::notifyCredentialSaveFailure();
+            return;
+        }
     }
     else
     {
         // Clear SOCKS5 credentials since they are no longer needed.
         LLPointer<LLCredential> socks_cred = new LLCredential("SOCKS5");
-        gSecAPIHandler->deleteCredential(socks_cred);
+        if (!gSecAPIHandler->deleteCredential(socks_cred))
+        {
+            WolfSecretStore::notifyCredentialSaveFailure();
+            return;
+        }
     }
 
     closeFloater(false);

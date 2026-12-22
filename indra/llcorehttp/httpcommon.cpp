@@ -387,5 +387,232 @@ void check_curl_code(CURLcode code, int curl_setopt_option)
 
 }
 
+} // end namespace LLHttp
+
+namespace
+{
+    std::string toLowerAscii(std::string s)
+    {
+        for (char& c : s)
+        {
+            if (c >= 'A' && c <= 'Z')
+            {
+                c = static_cast<char>(c - 'A' + 'a');
+            }
+        }
+        return s;
+    }
+
+    bool isSensitiveQueryParam(const std::string& raw_name)
+    {
+        const std::string name = toLowerAscii(raw_name);
+        static const char* const kSensitive[] = {
+            "key",
+            "apikey",
+            "api_key",
+            "token",
+            "access_token",
+            "auth",
+            "auth_token",
+            "password",
+            "passwd",
+            "pass",
+            "pwd",
+            "secret",
+            "sig",
+            "signature",
+            "session",
+            "session_id",
+            "secure_session_id",
+            "oauth_token",
+            "oauth_token_secret",
+            "oauth_signature",
+            "mfa_hash",
+            "q",
+            "text"
+        };
+        for (const char* s : kSensitive)
+        {
+            if (name == s)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string sanitizeParamList(const std::string& params)
+    {
+        std::string out;
+        out.reserve(params.size());
+        size_t pos = 0;
+        while (pos < params.size())
+        {
+            const size_t sep = params.find_first_of("&;", pos);
+            const size_t end = (sep == std::string::npos) ? params.size() : sep;
+            const std::string part = params.substr(pos, end - pos);
+            const size_t eq = part.find('=');
+            if (eq != std::string::npos && isSensitiveQueryParam(part.substr(0, eq)))
+            {
+                out.append(part, 0, eq + 1);
+                out.append("[redacted]");
+            }
+            else
+            {
+                out.append(part);
+            }
+            if (sep != std::string::npos)
+            {
+                out.push_back(params[sep]);
+                pos = sep + 1;
+            }
+            else
+            {
+                break;
+            }
+        }
+        return out;
+    }
+
+    std::string sanitizeTraceLine(const std::string& line)
+    {
+        // Preserve leading whitespace and curl direction markers ('>', '<', '*').
+        size_t prefix_end = 0;
+        while (prefix_end < line.size() &&
+               (line[prefix_end] == ' ' || line[prefix_end] == '\t' ||
+                line[prefix_end] == '>' || line[prefix_end] == '<' || line[prefix_end] == '*'))
+        {
+            ++prefix_end;
+        }
+        const std::string rest_lower = toLowerAscii(line.substr(prefix_end));
+        static const char* const kSensitiveHeaders[] = {
+            "authorization:",
+            "proxy-authorization:",
+            "ocp-apim-subscription-key:",
+            "x-goog-api-key:",
+            "x-wolf-session:",
+            "cookie:",
+            "set-cookie:"
+        };
+        for (const char* hdr : kSensitiveHeaders)
+        {
+            const size_t hlen = strlen(hdr);
+            if (rest_lower.compare(0, hlen, hdr) == 0)
+            {
+                return line.substr(0, prefix_end + hlen) + " [redacted]";
+            }
+        }
+
+        // Redact URLs and bare query parameters in request/trace lines.
+        std::string out = line;
+        for (const char* marker : { "https://", "http://" })
+        {
+            const std::string m(marker);
+            size_t search = 0;
+            while (search < out.size())
+            {
+                const std::string low = toLowerAscii(out);
+                const size_t start = low.find(m, search);
+                if (start == std::string::npos) break;
+                size_t end = out.find_first_of(" \t\r\n\"'<>", start);
+                if (end == std::string::npos) end = out.size();
+                const std::string orig_url = out.substr(start, end - start);
+                const std::string clean_url = sanitizeUrlForLog(orig_url);
+                out.replace(start, end - start, clean_url);
+                search = start + clean_url.size();
+            }
+        }
+        // Also handle request-line relative targets like "GET /path?key=secret HTTP/1.1"
+        if (out.find('?') != std::string::npos || out.find('&') != std::string::npos)
+        {
+            size_t search = 0;
+            while (search < out.size())
+            {
+                const size_t qpos = out.find('?', search);
+                if (qpos == std::string::npos) break;
+                size_t end = out.find_first_of(" \t\r\n\"'<>#", qpos + 1);
+                if (end == std::string::npos) end = out.size();
+                const std::string orig_q = out.substr(qpos + 1, end - (qpos + 1));
+                const std::string clean_q = sanitizeParamList(orig_q);
+                out.replace(qpos + 1, end - (qpos + 1), clean_q);
+                search = qpos + 1 + clean_q.size();
+            }
+        }
+        return out;
+    }
+} // anonymous namespace
+
+std::string sanitizeUrlForLog(const std::string& url)
+{
+    std::string out = url;
+
+    // 1. Strip userinfo (user:pass@) from authority if present.
+    const size_t scheme_end = out.find("://");
+    if (scheme_end != std::string::npos)
+    {
+        const size_t auth_start = scheme_end + 3;
+        size_t auth_end = out.find_first_of("/?#", auth_start);
+        if (auth_end == std::string::npos)
+        {
+            auth_end = out.size();
+        }
+        const size_t at_pos = out.rfind('@', auth_end == 0 ? 0 : auth_end - 1);
+        if (at_pos != std::string::npos && at_pos >= auth_start && at_pos < auth_end)
+        {
+            out.replace(auth_start, at_pos - auth_start, "[redacted]");
+        }
+    }
+
+    // 2. Redact sensitive query parameters (?a=1&key=secret).
+    const size_t q_pos = out.find('?');
+    if (q_pos != std::string::npos)
+    {
+        const size_t frag_pos = out.find('#', q_pos + 1);
+        const size_t q_end = (frag_pos == std::string::npos) ? out.size() : frag_pos;
+        const std::string clean_q = sanitizeParamList(out.substr(q_pos + 1, q_end - (q_pos + 1)));
+        out.replace(q_pos + 1, q_end - (q_pos + 1), clean_q);
+    }
+
+    // 3. Redact sensitive fragment parameters (#access_token=...).
+    const size_t f_pos = out.find('#');
+    if (f_pos != std::string::npos && f_pos + 1 < out.size())
+    {
+        const std::string frag = out.substr(f_pos + 1);
+        if (frag.find('=') != std::string::npos)
+        {
+            out.replace(f_pos + 1, frag.size(), sanitizeParamList(frag));
+        }
+    }
+
+    return out;
 }
+
+std::string sanitizeHttpTraceForLog(const std::string& text)
+{
+    if (text.empty())
+    {
+        return text;
+    }
+    std::string out;
+    out.reserve(text.size());
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+        const size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos)
+        {
+            out.append(sanitizeTraceLine(text.substr(pos)));
+            break;
+        }
+        size_t line_end = nl;
+        bool has_cr = (line_end > pos && text[line_end - 1] == '\r');
+        if (has_cr) --line_end;
+        out.append(sanitizeTraceLine(text.substr(pos, line_end - pos)));
+        if (has_cr) out.push_back('\r');
+        out.push_back('\n');
+        pos = nl + 1;
+    }
+    return out;
+}
+
 } // end namespace LLCore

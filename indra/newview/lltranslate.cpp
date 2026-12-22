@@ -43,11 +43,73 @@
 #include "wolfslcompliance.h"
 #include "llcoros.h"
 #include "llcorehttputil.h"
+#include "httpcommon.h"
 #include "llurlregistry.h"
 #include "stringize.h"
 
 #include <algorithm>
 #include <boost/json.hpp>
+
+namespace
+{
+    bool isAllowedTranslationUrl(LLTranslate::EService service, const std::string& url)
+    {
+        const size_t scheme_end = url.find("://");
+        if (scheme_end == std::string::npos || scheme_end == 0)
+        {
+            return false;
+        }
+        std::string scheme = url.substr(0, scheme_end);
+        LLStringUtil::toLower(scheme);
+
+        const size_t host_start = scheme_end + 3;
+        if (host_start >= url.size())
+        {
+            return false;
+        }
+        size_t host_end = url.find_first_of("/?#", host_start);
+        if (host_end == std::string::npos)
+        {
+            host_end = url.size();
+        }
+        std::string authority = url.substr(host_start, host_end - host_start);
+        if (authority.empty() || authority.find_first_of(" \t\r\n@") != std::string::npos)
+        {
+            return false;
+        }
+
+        std::string host;
+        if (authority.front() == '[')
+        {
+            const size_t rb = authority.find(']');
+            if (rb == std::string::npos || rb == 1)
+            {
+                return false;
+            }
+            host = authority.substr(0, rb + 1);
+        }
+        else
+        {
+            const size_t colon = authority.find(':');
+            host = (colon == std::string::npos) ? authority : authority.substr(0, colon);
+        }
+        if (host.empty())
+        {
+            return false;
+        }
+        LLStringUtil::toLower(host);
+
+        if (scheme == "https")
+        {
+            return true;
+        }
+        if (service == LLTranslate::SERVICE_LIBRE && scheme == "http")
+        {
+            return (host == "localhost" || host == "127.0.0.1" || host == "[::1]");
+        }
+        return false;
+    }
+}
 
 static const std::string AZURE_NOTRANSLATE_OPENING_TAG("<div translate=\"no\">");
 static const std::string AZURE_NOTRANSLATE_CLOSING_TAG("</div>");
@@ -177,20 +239,31 @@ void LLTranslationAPIHandler::verifyKeyCoro(LLTranslate::EService service, LLSD 
 
     initHttpHeader(httpHeaders, user_agent, key);
 
-    httpOpts->setFollowRedirects(true);
-    httpOpts->setSSLVerifyPeer(false);
+    // WV-F010: Require TLS peer and hostname verification and disallow redirects
+    // on credential-bearing translation calls.
+    httpOpts->setFollowRedirects(false);
+    httpOpts->setSSLVerifyPeer(true);
+    httpOpts->setSSLVerifyHost(true);
 
     std::string url = this->getKeyVerificationURL(key);
     if (url.empty())
     {
         LL_INFOS("Translate") << "No translation URL" << LL_ENDL;
+        if (fnc != nullptr)
+        {
+            fnc(service, false, HTTP_BAD_REQUEST);
+        }
         return;
     }
 
-    std::string::size_type delim_pos = url.find("://");
-    if (delim_pos == std::string::npos)
+    if (!isAllowedTranslationUrl(service, url))
     {
-        LL_INFOS("Translate") << "URL is missing a scheme" << LL_ENDL;
+        LL_WARNS("Translate") << "Refusing insecure or invalid translation verification URL: "
+                              << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
+        if (fnc != nullptr)
+        {
+            fnc(service, false, HTTP_BAD_REQUEST);
+        }
         return;
     }
 
@@ -231,12 +304,27 @@ void LLTranslationAPIHandler::translateMessageCoro(LanguagePair_t fromTo, std::s
         LLVersionInfo::instance().getBuild(), ')');
 
     initHttpHeader(httpHeaders, user_agent);
-    httpOpts->setSSLVerifyPeer(false);
+    // WV-F010: Require TLS peer and hostname verification and disallow redirects
+    // on credential-bearing translation calls.
+    httpOpts->setFollowRedirects(false);
+    httpOpts->setSSLVerifyPeer(true);
+    httpOpts->setSSLVerifyHost(true);
 
     std::string url = this->getTranslateURL(fromTo.first, fromTo.second, msg);
     if (url.empty())
     {
         LL_INFOS("Translate") << "No translation URL" << LL_ENDL;
+        return;
+    }
+
+    if (!isAllowedTranslationUrl(getCurrentService(), url))
+    {
+        LL_WARNS("Translate") << "Refusing insecure or invalid translation URL: "
+                              << LLCore::sanitizeUrlForLog(url) << LL_ENDL;
+        if (failure != nullptr)
+        {
+            failure(HTTP_BAD_REQUEST, LLTrans::getString("TranslationResponseParseError"));
+        }
         return;
     }
 
@@ -265,11 +353,13 @@ void LLTranslationAPIHandler::translateMessageCoro(LanguagePair_t fromTo, std::s
     }
     catch (std::out_of_range&)
     {
-        LL_WARNS() << "Out of range exception on string " << body << LL_ENDL;
+        // WV-F009: Do not log translation response bodies (may contain private chat text).
+        LL_WARNS("Translate") << "Out of range exception parsing translation response ("
+                              << body.size() << " bytes, status " << parseResult << ")" << LL_ENDL;
     }
     catch (...)
     {
-        LOG_UNHANDLED_EXCEPTION( "Exception on string " + body );
+        LOG_UNHANDLED_EXCEPTION(STRINGIZE("parsing translation response (" << body.size() << " bytes, status " << parseResult << ")"));
     }
 
     if (res)

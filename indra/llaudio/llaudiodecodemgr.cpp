@@ -214,10 +214,12 @@ bool LLVorbisDecodeState::initDecode()
         return(false);
     }
 
-    S32 sample_count = (S32)ov_pcm_total(&mVF, -1);
-    size_t size_guess = (size_t)sample_count;
+    ogg_int64_t sample_count = ov_pcm_total(&mVF, -1);
     vorbis_info* vi = ov_info(&mVF, -1);
-    size_guess *= (vi? vi->channels : 1);
+    size_t channels = (vi && vi->channels >= 1) ? (size_t)vi->channels : 1;
+    size_t sample_rate = (vi && vi->rate >= 1) ? (size_t)vi->rate : 44100;
+    size_t size_guess = (sample_count > 0 ? (size_t)sample_count : 0);
+    size_guess *= channels;
     size_guess *= 2;
     size_guess += 2048;
 
@@ -237,8 +239,7 @@ bool LLVorbisDecodeState::initDecode()
         LL_WARNS("AudioEngine") << "No default bitstream found" << LL_ENDL;
     }
 
-    if( (size_t)sample_count > LLVORBIS_CLIP_REJECT_SAMPLES ||
-        (size_t)sample_count <= 0)
+    if( sample_count <= 0 || (size_t)sample_count > LLVORBIS_CLIP_REJECT_SAMPLES )
     {
         abort_decode = true;
         LL_WARNS("AudioEngine") << "Illegal sample count: " << sample_count << LL_ENDL;
@@ -312,25 +313,29 @@ bool LLVorbisDecodeState::initDecode()
         mWAVBuffer[20] = 0x01;
         mWAVBuffer[21] = 0x00;
 
-        // number of channels
-        mWAVBuffer[22] = 0x01;
-        mWAVBuffer[23] = 0x00;
+        // number of channels (from actual Vorbis stream header)
+        const U16 wav_channels = (U16)channels;
+        const U32 wav_rate = (U32)sample_rate;
+        const U16 wav_block_align = (U16)(wav_channels * 2);
+        const U32 wav_byte_rate = wav_rate * wav_block_align;
+        mWAVBuffer[22] = (U8)(wav_channels & 0xFF);
+        mWAVBuffer[23] = (U8)((wav_channels >> 8) & 0xFF);
 
         // samples per second
-        mWAVBuffer[24] = 0x44;
-        mWAVBuffer[25] = 0xAC;
-        mWAVBuffer[26] = 0x00;
-        mWAVBuffer[27] = 0x00;
+        mWAVBuffer[24] = (U8)(wav_rate & 0xFF);
+        mWAVBuffer[25] = (U8)((wav_rate >> 8) & 0xFF);
+        mWAVBuffer[26] = (U8)((wav_rate >> 16) & 0xFF);
+        mWAVBuffer[27] = (U8)((wav_rate >> 24) & 0xFF);
 
         // average bytes per second
-        mWAVBuffer[28] = 0x88;
-        mWAVBuffer[29] = 0x58;
-        mWAVBuffer[30] = 0x01;
-        mWAVBuffer[31] = 0x00;
+        mWAVBuffer[28] = (U8)(wav_byte_rate & 0xFF);
+        mWAVBuffer[29] = (U8)((wav_byte_rate >> 8) & 0xFF);
+        mWAVBuffer[30] = (U8)((wav_byte_rate >> 16) & 0xFF);
+        mWAVBuffer[31] = (U8)((wav_byte_rate >> 24) & 0xFF);
 
-        // bytes to output at a single time
-        mWAVBuffer[32] = 0x02;
-        mWAVBuffer[33] = 0x00;
+        // bytes to output at a single time (block align)
+        mWAVBuffer[32] = (U8)(wav_block_align & 0xFF);
+        mWAVBuffer[33] = (U8)((wav_block_align >> 8) & 0xFF);
 
         // 16 bits per sample
         mWAVBuffer[34] = 0x10;

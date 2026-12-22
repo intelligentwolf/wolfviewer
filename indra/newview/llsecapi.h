@@ -486,8 +486,14 @@ public:
                                         const std::string& data_id,
                                         const std::string& map_elem)=0;
 
-    // ensure protected store's map is written to storage
-    virtual void syncProtectedMap() = 0;
+    // ensure protected store's map is written to storage; returns true only if durably persisted
+    virtual bool syncProtectedMap() = 0;
+
+    // revert in-memory protected store map back to the last durably persisted state
+    virtual bool rollbackProtectedMap() { return false; }
+
+    // true if an existing protected store file was found on disk but could not be decrypted/parsed
+    virtual bool hasUnrecoverableLoadError() const { return false; }
 
 public:
     virtual LLPointer<LLCredential> createCredential(const std::string& grid,
@@ -498,9 +504,9 @@ public:
 
     virtual std::vector<std::string> listCredentials()=0;
 
-    virtual void saveCredential(LLPointer<LLCredential> cred, bool save_authenticator)=0;
+    virtual bool saveCredential(LLPointer<LLCredential> cred, bool save_authenticator)=0;
 
-    virtual void deleteCredential(LLPointer<LLCredential> cred)=0;
+    virtual bool deleteCredential(LLPointer<LLCredential> cred)=0;
 
     // has map of credentials declared as specific storage
     virtual bool hasCredentialMap(const std::string& storage,
@@ -522,20 +528,20 @@ public:
                                                           const std::string& userid)=0;
 
     // add item to map of credentials from specific storage
-    virtual void addToCredentialMap(const std::string& storage,
+    virtual bool addToCredentialMap(const std::string& storage,
                                     LLPointer<LLCredential> cred,
                                     bool save_authenticator)=0;
 
     // remove item from map of credentials from specific storage
-    virtual void removeFromCredentialMap(const std::string& storage,
+    virtual bool removeFromCredentialMap(const std::string& storage,
                                          LLPointer<LLCredential> cred)=0;
 
     // remove item from map of credentials from specific storage
-    virtual void removeFromCredentialMap(const std::string& storage,
+    virtual bool removeFromCredentialMap(const std::string& storage,
                                          const std::string& grid,
                                          const std::string& userid)=0;
 
-    virtual void removeCredentialMap(const std::string& storage,
+    virtual bool removeCredentialMap(const std::string& storage,
                                      const std::string& grid)=0;
 
 };

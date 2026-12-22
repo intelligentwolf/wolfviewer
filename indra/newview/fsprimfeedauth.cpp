@@ -144,7 +144,10 @@ bool FSPrimfeedAuth::isAuthorized()
 void FSPrimfeedAuth::resetAuthStatus()
 {
     sPrimfeedAuth.reset();
-    WolfSecretStore::setPrimfeedOAuthToken("");
+    if (!WolfSecretStore::setPrimfeedOAuthToken(""))
+    {
+        WolfSecretStore::notifyCredentialSaveFailure();
+    }
     gSavedPerAccountSettings.setString("FSPrimfeedProfileLink", "");
     gSavedPerAccountSettings.setString("FSPrimfeedPlan", "");
     gSavedPerAccountSettings.setString("FSPrimfeedUsername", "");
@@ -479,7 +482,13 @@ void FSPrimfeedAuth::gotUserStatus(bool success, const LLSD &response) const
     LL_INFOS("Primfeed") << "User status: " << response << "(" << success << ")" << LL_ENDL;
     if (success && response.has("plan") && response.has("username") && response.has("link"))
     {
-        WolfSecretStore::setPrimfeedOAuthToken(mOauthToken);
+        if (!WolfSecretStore::setPrimfeedOAuthToken(mOauthToken))
+        {
+            WolfSecretStore::notifyCredentialSaveFailure();
+            FSPrimfeedConnect::instance().setConnectionState(FSPrimfeedConnect::PRIMFEED_DISCONNECTED);
+            mCallback(false, response);
+            return;
+        }
         gSavedPerAccountSettings.setString("FSPrimfeedPlan", response["plan"].asString());
         gSavedPerAccountSettings.setString("FSPrimfeedProfileLink", response["link"].asString());
         gSavedPerAccountSettings.setString("FSPrimfeedUsername", response["username"].asString());

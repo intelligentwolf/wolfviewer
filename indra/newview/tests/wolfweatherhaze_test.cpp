@@ -45,6 +45,18 @@ int main()
     { const float ws = worldSigma(W("rain", 0.f, 1.f, -1.f), 0.f);
       assert(near(distanceMultiplier(clear, 0.8f, ws, true) * clear / 0.8f, ws, ws * 1e-4f));
       assert(near(distanceMultiplier(ws * 10.f, 8.f, ws, true) * (ws * 10.f) / 8.f, ws, ws * 1e-4f)); }
+    // dust / sandstorm: active haze even at low desert RH (20%) with zero precipitation
+    {
+        Weather d = W("dust", 0.28f, 0.f, -1.f, 20.f);
+        assert(isWet(d));
+        assert(km(worldSigma(d, 0.f)) <= 4.51f);
+        Weather s = W("dust", 0.72f, 0.f, -1.f, 15.f);
+        assert(isWet(s));
+        assert(worldSigma(s, 0.f) > worldSigma(d, 0.f));
+        Weather dv = W("dust", 0.f, 0.f, 2500.f, 20.f);
+        assert(isWet(dv));
+        assert(near(km(worldSigma(dv, 0.f)), 2.5f, 0.01f));
+    }
     // no weather: no limit
     assert(distanceMultiplier(clear, 0.8f, -1.f, true) == 0.8f);
     std::puts("wolfweatherhaze_test: all passed");

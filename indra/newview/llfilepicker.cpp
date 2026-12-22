@@ -65,7 +65,7 @@
 LLFilePicker LLFilePicker::sInstance;
 
 #if LL_WINDOWS
-#define SOUND_FILTER L"Sounds (*.wav)\0*.wav\0"
+#define SOUND_FILTER L"Sounds (*.wav; *.mp3; *.ogg; *.oga; *.flac)\0*.wav;*.mp3;*.ogg;*.oga;*.flac\0"
 #define IMAGE_FILTER L"Images (*.tga; *.bmp; *.jpg; *.jpeg; *.png)\0*.tga;*.bmp;*.jpg;*.jpeg;*.png\0"
 #define ANIM_FILTER L"Animations (*.bvh; *.anim)\0*.bvh;*.anim\0"
 #define COLLADA_FILTER L"Scene (*.dae)\0*.dae\0"
@@ -742,6 +742,10 @@ std::unique_ptr<std::vector<std::string>> LLFilePicker::navOpenFilterProc(ELoadF
             break;
         case FFLOAD_WAV:
             allowedv->push_back("wav");
+            allowedv->push_back("mp3");
+            allowedv->push_back("ogg");
+            allowedv->push_back("oga");
+            allowedv->push_back("flac");
             break;
         case FFLOAD_ANIM:
             allowedv->push_back("bvh");
@@ -1463,6 +1467,25 @@ static std::string add_wav_filter_to_gtkchooser(GtkWindow *picker)
                             LLTrans::getString("sound_files") + " (*.wav)");
 }
 
+static std::string add_sound_load_filter_to_gtkchooser(GtkWindow *picker)
+{
+    GtkFileFilter *gfilter = gtk_file_filter_new();
+    gtk_file_filter_add_pattern(gfilter, "*.wav");
+    gtk_file_filter_add_pattern(gfilter, "*.mp3");
+    gtk_file_filter_add_pattern(gfilter, "*.ogg");
+    gtk_file_filter_add_pattern(gfilter, "*.oga");
+    gtk_file_filter_add_pattern(gfilter, "*.flac");
+    gtk_file_filter_add_mime_type(gfilter, "audio/x-wav");
+    gtk_file_filter_add_mime_type(gfilter, "audio/wav");
+    gtk_file_filter_add_mime_type(gfilter, "audio/mpeg");
+    gtk_file_filter_add_mime_type(gfilter, "audio/ogg");
+    gtk_file_filter_add_mime_type(gfilter, "audio/flac");
+    gtk_file_filter_add_mime_type(gfilter, "audio/x-flac");
+    std::string filtername = LLTrans::getString("sound_files") + " (*.wav; *.mp3; *.ogg; *.oga; *.flac)";
+    add_common_filters_to_gtkchooser(gfilter, picker, filtername);
+    return filtername;
+}
+
 static std::string add_anim_filter_to_gtkchooser(GtkWindow *picker)
 {
     GtkFileFilter *gfilter = gtk_file_filter_new();
@@ -1708,7 +1731,7 @@ bool LLFilePicker::getOpenFile( ELoadFilter filter, bool blocking )
         switch (filter)
         {
         case FFLOAD_WAV:
-            filtername = add_wav_filter_to_gtkchooser(picker);
+            filtername = add_sound_load_filter_to_gtkchooser(picker);
             break;
         case FFLOAD_ANIM:
             filtername = add_anim_filter_to_gtkchooser(picker);
@@ -2494,7 +2517,7 @@ bool LLFilePicker::openFileDialog( int32_t filter, bool blocking, EType aType,
                 break;
             case FFLOAD_WAV:
                 file_type = "sound_files";
-                file_dialog_filter = "*.wav";
+                file_dialog_filter = "*.{wav,mp3,ogg,oga,flac}";
                 break;
             case FFLOAD_IMAGE:
                 file_type = "image_files";

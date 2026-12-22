@@ -187,11 +187,12 @@ EOF
     printf '#!/bin/sh\nset -e\n%s\nexit 0\n' "$POSTINST" > "$PKG/DEBIAN/postrm"
     chmod 755 "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/postrm"
     dpkg-deb --root-owner-group -Zxz --build "$PKG" "$OUT/wolfviewer_${VERSION}_amd64.deb"
-    dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" | grep -q '^-rwsr-xr-x root/root .*opt/wolfviewer/bin/chrome-sandbox$' \
+    dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" > "$WORK/deb-contents.txt"
+    grep -q '^-rwsr-xr-x root/root .*opt/wolfviewer/bin/chrome-sandbox$' "$WORK/deb-contents.txt" \
         || { echo "deb package missing setuid-root opt/wolfviewer/bin/chrome-sandbox" >&2; exit 1; }
-    if dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" | grep -E '^[^l][-rwx]{4}w|^[^l][-rwx]{7}w' >/dev/null; then
+    if grep -E '^[^l][-rwx]{4}w|^[^l][-rwx]{7}w' "$WORK/deb-contents.txt" > "$WORK/deb-badperms.txt"; then
         echo "deb package contains group/world-writable non-symlink entry" >&2
-        dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" | grep -E '^[^l][-rwx]{4}w|^[^l][-rwx]{7}w' | head -n 10 >&2
+        sed -n '1,10p' "$WORK/deb-badperms.txt" >&2
         exit 1
     fi
     dpkg-deb --info "$OUT/wolfviewer_${VERSION}_amd64.deb" | sed -n '/Depends/p'

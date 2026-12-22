@@ -5036,7 +5036,10 @@ bool present()
     bool out_of_date = false;
     bool timed_out = false;
     WolfVkDevice::Frame& frame = sDevice.currentFrame();
-    const bool acquired = have_swapchain && sSwapchain.acquire(frame.mAcquire, sSwapImageIndex, out_of_date, timed_out, err) && !out_of_date && !timed_out;
+    // On VK_SUBOPTIMAL_KHR (MoltenVK when CAMetalLayer scale/bounds settle), acquire() returns true with
+    // out_of_date = true after acquiring the drawable and signalling frame.mAcquire: present it this frame,
+    // and let sResizePending (set from out_of_date below) rebuild the swapchain on the next frame.
+    const bool acquired = have_swapchain && sSwapchain.acquire(frame.mAcquire, sSwapImageIndex, out_of_date, timed_out, err);
     if (out_of_date)
     {
         sResizePending = true;

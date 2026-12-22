@@ -193,6 +193,12 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
 - (void)dealloc
 {
+    if (mTrackingArea != nil)
+    {
+        [self removeTrackingArea:mTrackingArea];
+        [mTrackingArea release];
+        mTrackingArea = nil;
+    }
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [super dealloc];
 }
@@ -229,7 +235,17 @@ attributedStringInfo getSegments(NSAttributedString *str)
     self = [super initWithFrame:frame];
     if (!self) { return self; }	// Despite what this may look like, returning nil self is a-ok.
     // <F/S>
+    mModifiers = 0;
+    mMousePos[0] = 0.0f;
+    mMousePos[1] = 0.0f;
+    mHasMarkedText = false;
+    mMarkedTextLength = 0;
+    mMarkedTextAllowed = false;
+    mSimulatedRightClick = false;
+    mHasGL = (withGL ? true : false);
+    mTrackingArea = nil;
     [self registerForDraggedTypes:[NSArray arrayWithObject:NSPasteboardTypeURL]];
+    [self updateTrackingAreas];
     //[self initWithFrame:frame]; <FS> Fix some bad refcount code and squash some potential leakiness; by Cinder Roxley
 
     if (!withGL)
@@ -329,18 +345,72 @@ attributedStringInfo getSegments(NSAttributedString *str)
     return true;
 }
 
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if (mTrackingArea != nil)
+    {
+        [self removeTrackingArea:mTrackingArea];
+        [mTrackingArea release];
+        mTrackingArea = nil;
+    }
+    NSTrackingAreaOptions opts = NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect;
+    mTrackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:opts owner:self userInfo:nil];
+    [self addTrackingArea:mTrackingArea];
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)theEvent
+{
+    (void)theEvent;
+    return YES;
+}
+
+- (void)clearGLContext
+{
+    if (mHasGL)
+    {
+        [super clearGLContext];
+    }
+}
+
+- (void)update
+{
+    if (mHasGL)
+    {
+        [super update];
+    }
+}
+
+- (void)reshape
+{
+    if (mHasGL)
+    {
+        [super reshape];
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    if (mHasGL)
+    {
+        [super drawRect:dirtyRect];
+    }
+}
+
 #if LL_DARWIN
 #pragma clang diagnostic pop
 #endif
 
 - (CGLContextObj)getCGLContextObj
 {
+    if (!mHasGL) return NULL;
     NSOpenGLContext *ctx = [self openGLContext];
     return (CGLContextObj)[ctx CGLContextObj];
 }
 
 - (CGLPixelFormatObj*)getCGLPixelFormatObj
 {
+    if (!mHasGL) return NULL;
     NSOpenGLPixelFormat *fmt = [self pixelFormat];
     return (CGLPixelFormatObj*)[fmt CGLPixelFormatObj];
 }
@@ -348,8 +418,21 @@ attributedStringInfo getSegments(NSAttributedString *str)
 // Various events can be intercepted by our view, thus not reaching our window.
 // Intercept these events, and pass them to the window as needed. - Geenz
 
+- (void)updateMousePosFromEvent:(NSEvent *)theEvent
+{
+    if (theEvent == nil)
+    {
+        return;
+    }
+    NSPoint localPt = [self convertPoint:[theEvent locationInWindow] fromView:nil];
+    NSPoint mPoint = [self convertPointToBacking:localPt];
+    mMousePos[0] = mPoint.x;
+    mMousePos[1] = mPoint.y;
+}
+
 - (void) mouseDown:(NSEvent *)theEvent
 {
+    [self updateMousePosFromEvent:theEvent];
     // Apparently people still use this?
     if ([theEvent modifierFlags] & NSEventModifierFlagCommand &&
         !([theEvent modifierFlags] & NSEventModifierFlagControl) &&
@@ -373,25 +456,25 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
 - (void) mouseUp:(NSEvent *)theEvent
 {
+    [self updateMousePosFromEvent:theEvent];
     if (mSimulatedRightClick)
     {
         callRightMouseUp(mMousePos, [theEvent modifierFlags]);
         mSimulatedRightClick = false;
     } else {
-        NSPoint mPoint = [self convertPointToBacking:[theEvent locationInWindow]];
-        mMousePos[0] = mPoint.x;
-        mMousePos[1] = mPoint.y;
         callLeftMouseUp(mMousePos, [theEvent modifierFlags]);
     }
 }
 
 - (void) rightMouseDown:(NSEvent *)theEvent
 {
+    [self updateMousePosFromEvent:theEvent];
     callRightMouseDown(mMousePos, [theEvent modifierFlags]);
 }
 
 - (void) rightMouseUp:(NSEvent *)theEvent
 {
+    [self updateMousePosFromEvent:theEvent];
     callRightMouseUp(mMousePos, [theEvent modifierFlags]);
 }
 
@@ -406,9 +489,7 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
     callDeltaUpdate(mouseDeltas, 0);
 
-    NSPoint mPoint = [self convertPointToBacking:[theEvent locationInWindow]];
-    mMousePos[0] = mPoint.x;
-    mMousePos[1] = mPoint.y;
+    [self updateMousePosFromEvent:theEvent];
     callMouseMoved(mMousePos, 0);
 }
 
@@ -430,19 +511,19 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
     callDeltaUpdate(mouseDeltas, 0);
 
-    NSPoint mPoint = [self convertPointToBacking:[theEvent locationInWindow]];
-    mMousePos[0] = mPoint.x;
-    mMousePos[1] = mPoint.y;
+    [self updateMousePosFromEvent:theEvent];
     callMouseDragged(mMousePos, 0);
 }
 
 - (void) otherMouseDown:(NSEvent *)theEvent
 {
+    [self updateMousePosFromEvent:theEvent];
     callOtherMouseDown(mMousePos, [theEvent modifierFlags], [theEvent buttonNumber]);
 }
 
 - (void) otherMouseUp:(NSEvent *)theEvent
 {
+    [self updateMousePosFromEvent:theEvent];
     callOtherMouseUp(mMousePos, [theEvent modifierFlags], [theEvent buttonNumber]);
 }
 

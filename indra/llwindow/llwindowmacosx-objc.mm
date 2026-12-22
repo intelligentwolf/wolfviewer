@@ -377,6 +377,10 @@ void getCursorPos(NSWindowRef window, float* pos)
 
 void makeWindowOrderFront(NSWindowRef window)
 {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
     [(LLNSWindow*)window makeKeyAndOrderFront:nil];
 }
 

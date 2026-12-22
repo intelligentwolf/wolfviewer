@@ -77,6 +77,17 @@
     return YES;
 }
 
+- (BOOL)acceptsFirstResponder
+{
+    return NO;
+}
+
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    [self wolfSyncScale];
+}
+
 - (void)viewDidChangeBackingProperties
 {
     [super viewDidChangeBackingProperties];
@@ -86,10 +97,20 @@
 // contentsScale = backing pixels per point of this view (see the file comment)
 - (void)wolfSyncScale
 {
-    const NSSize points = [self bounds].size;
-    if (points.width <= 0.0 || points.height <= 0.0 || ![self window]) return;
-    const NSSize pixels = [self convertSizeToBacking:points];
-    [[self layer] setContentsScale:pixels.height / points.height];
+    NSWindow* win = [self window];
+    if (!win) return;
+    CGFloat scale = [win backingScaleFactor];
+    if (scale <= 0.0)
+    {
+        const NSSize points = [self bounds].size;
+        if (points.width <= 0.0 || points.height <= 0.0) return;
+        const NSSize pixels = [self convertSizeToBacking:points];
+        scale = pixels.height / points.height;
+    }
+    if (scale > 0.0)
+    {
+        [[self layer] setContentsScale:scale];
+    }
 }
 
 @end
@@ -129,6 +150,10 @@ void* metalLayerForView(void* nsview, std::string& error)
         [child setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
         [child setWantsLayer:YES];
         [parent addSubview:child];
+        if ([parent window] && [[parent window] firstResponder] != parent)
+        {
+            [[parent window] makeFirstResponder:parent];
+        }
         [child wolfSyncScale];
         CALayer* layer = [child layer];
         if (!layer || ![layer isKindOfClass:[CAMetalLayer class]])

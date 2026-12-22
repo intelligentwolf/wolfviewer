@@ -1292,8 +1292,10 @@ bool LLViewerShaderMgr::loadShadersWater()
     bool success = true;
     bool terrainWaterSuccess = true;
 
+    const S32 water_tex_units = gGLManager.mNumTextureImageUnits;
     bool use_sun_shadow = mShaderLevel[SHADER_DEFERRED] > 1 &&
-        gSavedSettings.getS32("RenderShadowDetail") > 0;
+        gSavedSettings.getS32("RenderShadowDetail") > 0 &&
+        (water_tex_units <= 0 || water_tex_units > 16);
 
     if (mShaderLevel[SHADER_WATER] == 0)
     {

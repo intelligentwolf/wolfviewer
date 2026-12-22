@@ -1415,7 +1415,7 @@ void decideBackend()
     // Vulkan while fewer than AUTO_RETRY_LIMIT failures are counted for this viewer version and OpenGL driver
     const U32 auto_failures = gSavedSettings.getU32("WolfVulkanAutoFailures");
     bool retrying = false;
-    if (auto_failures > 0 && gSavedSettings.getString("WolfRenderBackend") == "opengl" && !LLAppViewer::instance()->isSecondInstance())
+    if (auto_failures > 0 && !gSavedSettings.getBOOL("WolfRenderBackendUserChosen") && gSavedSettings.getString("WolfRenderBackend") == "opengl" && !LLAppViewer::instance()->isSecondInstance())
     {
         const std::string saved = gSavedSettings.getString("WolfVulkanAutoFailStamp");
         const WolfVkRetryRule::Start start = WolfVkRetryRule::atStart(savedFailureRecord(), LLVersionInfo::instance().getVersion(),
@@ -1468,6 +1468,10 @@ void decideBackend()
         sState = State::FELL_BACK;
         sLastError = "the previous start with the Vulkan renderer did not get as far as the login screen";
         rememberNotice("WolfVulkanFellBackLastStart", sLastError);
+        if (!LLAppViewer::instance()->isSecondInstance())
+        {
+            gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
+        }
         return;
     }
     // [W116 2026-11-28] Pre-window Vulkan device check: before opening a GL-free Vulkan window, verify a usable Vulkan GPU

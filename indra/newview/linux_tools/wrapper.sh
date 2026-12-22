@@ -137,14 +137,14 @@ RUN_PATH=`dirname "${SCRIPTSRC}" || echo .`
 echo "Running from ${RUN_PATH}"
 cd "${RUN_PATH}"
 
-# Export the bundled Chromium SUID sandbox when properly installed (root:root, mode 4755).
+# Export the bundled Chromium SUID sandbox when properly installed (root:root, mode 4755, not symlink/group/world-writable).
 SANDBOX_HELPER="${RUN_PATH}/bin/chrome-sandbox"
-if [ -f "${SANDBOX_HELPER}" ]; then
-    if [ -u "${SANDBOX_HELPER}" ] && [ "$(stat -c '%u:%g' "${SANDBOX_HELPER}" 2>/dev/null)" = "0:0" ]; then
+unset CHROME_DEVEL_SANDBOX
+if [ ! -L "${SANDBOX_HELPER}" ] && [ -f "${SANDBOX_HELPER}" ] && [ -u "${SANDBOX_HELPER}" ]; then
+    SANDBOX_OWNER="$(stat -c '%u:%g' "${SANDBOX_HELPER}" 2>/dev/null || true)"
+    SANDBOX_MODE="$(stat -c '%A' "${SANDBOX_HELPER}" 2>/dev/null || true)"
+    if [ "${SANDBOX_OWNER}" = "0:0" ] && [ "${SANDBOX_MODE:5:1}" != "w" ] && [ "${SANDBOX_MODE:8:1}" != "w" ]; then
         export CHROME_DEVEL_SANDBOX="${SANDBOX_HELPER}"
-    else
-        echo "WARNING: Embedded web media sandbox helper is not root-owned setuid (4755): ${SANDBOX_HELPER}" >&2
-        echo "WARNING: Run: sudo chown root:root '${SANDBOX_HELPER}' && sudo chmod 4755 '${SANDBOX_HELPER}'" >&2
     fi
 fi
 

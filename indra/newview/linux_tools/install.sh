@@ -146,8 +146,7 @@ homedir_install() {
     install_to_prefix "${install_prefix}"
     if [[ -f "${install_prefix}/bin/chrome-sandbox" ]]; then
         echo
-        warn "Note: Embedded web media requires the Chromium SUID sandbox helper to be owned by root with mode 4755."
-        warn "Run this once to enable it:"
+        warn "Note: Optional Chromium SUID sandboxing for embedded web media can be enabled with:"
         echo "  sudo chown root:root \"${install_prefix}/bin/chrome-sandbox\" && sudo chmod 4755 \"${install_prefix}/bin/chrome-sandbox\""
         echo
     fi

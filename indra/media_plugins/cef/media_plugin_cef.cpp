@@ -209,8 +209,13 @@ static void wolfPumpGlibMainContext()
     }
 }
 
-// Fail closed on Linux unless the bundled chrome-sandbox helper is root-owned setuid (4755)
-// and not group/world-writable (WV-F008). An explicit opt-out env var allows emergency debugging.
+// Check the bundled Chromium chrome-sandbox helper on Linux (WV-F008).
+// - Root-owned SUID (4755, not group/world-writable, not a symlink): enable CHROME_DEVEL_SANDBOX.
+// - Malformed SUID helper (setuid bit set, but not root:root or group/world-writable): fail closed
+//   unless WOLFVIEWER_ALLOW_UNSANDBOXED_CEF=1 overrides it.
+// - Missing or non-SUID helper (normal non-root tarball / home-dir / auto-updater installs):
+//   clear CHROME_DEVEL_SANDBOX and let Dullahan use its non-SUID fallback so login and web media
+//   keep working. WOLFVIEWER_REQUIRE_CEF_SUID_SANDBOX=1 restores strict fail-closed behavior.
 static bool wolfCheckLinuxCefSandbox(std::string& out_error)
 {
     char exe_buf[4096];
@@ -228,32 +233,53 @@ static bool wolfCheckLinuxCefSandbox(std::string& out_error)
     }
 
     struct stat st;
-    const bool valid =
-        stat(sandbox_path.c_str(), &st) == 0
-        && S_ISREG(st.st_mode)
+    const bool have_reg = (lstat(sandbox_path.c_str(), &st) == 0 && S_ISREG(st.st_mode));
+    const bool has_suid = have_reg && ((st.st_mode & S_ISUID) == S_ISUID);
+    const bool valid_suid =
+        has_suid
         && st.st_uid == 0
         && st.st_gid == 0
-        && (st.st_mode & S_ISUID) == S_ISUID
         && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
-    if (valid)
+
+    if (valid_suid)
     {
         setenv("CHROME_DEVEL_SANDBOX", sandbox_path.c_str(), 1);
         return true;
     }
 
+    unsetenv("CHROME_DEVEL_SANDBOX");
+
     const char* allow = getenv("WOLFVIEWER_ALLOW_UNSANDBOXED_CEF");
-    if (allow && std::string(allow) == "1")
+    const bool allow_override = (allow && std::string(allow) == "1");
+
+    if (has_suid)
     {
-        std::cerr << "media_plugin_cef: WARNING: WOLFVIEWER_ALLOW_UNSANDBOXED_CEF=1 overrides missing SUID sandbox ("
-                  << sandbox_path << "); embedded web media is running WITHOUT Chromium's sandbox." << std::endl;
-        return true;
+        if (allow_override)
+        {
+            std::cerr << "media_plugin_cef: WARNING: WOLFVIEWER_ALLOW_UNSANDBOXED_CEF=1 overrides unsafe SUID sandbox ("
+                      << sandbox_path << "); embedded web media is running WITHOUT Chromium's sandbox." << std::endl;
+            return true;
+        }
+        out_error = "Embedded web media disabled: Chromium SUID sandbox helper '" + sandbox_path
+                  + "' has the setuid bit set but is not root:root or is group/world-writable. "
+                  + "Run: sudo chown root:root '" + sandbox_path + "' && sudo chmod 4755 '" + sandbox_path + "'";
+        std::cerr << "media_plugin_cef: ERROR: " << out_error << std::endl;
+        return false;
     }
 
-    out_error = "Embedded web media disabled: Chromium SUID sandbox helper '" + sandbox_path
-              + "' is missing or not root-owned setuid (4755). Run: sudo chown root:root '"
-              + sandbox_path + "' && sudo chmod 4755 '" + sandbox_path + "'";
-    std::cerr << "media_plugin_cef: ERROR: " << out_error << std::endl;
-    return false;
+    const char* require_suid = getenv("WOLFVIEWER_REQUIRE_CEF_SUID_SANDBOX");
+    if (require_suid && std::string(require_suid) == "1" && !allow_override)
+    {
+        out_error = "Embedded web media disabled: WOLFVIEWER_REQUIRE_CEF_SUID_SANDBOX=1 and SUID sandbox helper '"
+                  + sandbox_path + "' is missing or not root-owned setuid (4755). Run: sudo chown root:root '"
+                  + sandbox_path + "' && sudo chmod 4755 '" + sandbox_path + "'";
+        std::cerr << "media_plugin_cef: ERROR: " << out_error << std::endl;
+        return false;
+    }
+
+    std::cerr << "media_plugin_cef: INFO: SUID sandbox helper '" << sandbox_path
+              << "' is not root-owned setuid (4755); continuing with Dullahan non-SUID fallback." << std::endl;
+    return true;
 }
 #endif
 

@@ -2142,6 +2142,7 @@ LLViewerWindow::LLViewerWindow(const Params& p)
         LLCoordWindow size;
         mWindow->getSize(&size);
         mWindowRectRaw.set(0, size.mY, size.mX, 0);
+        mWorldViewRectRaw.set(0, size.mY, size.mX, 0);
         mWindowRectScaled.set(0, ll_round((F32)size.mY / mDisplayScale.mV[VY]), ll_round((F32)size.mX / mDisplayScale.mV[VX]), 0);
     }
 
@@ -2848,7 +2849,10 @@ void LLViewerWindow::reshape(S32 width, S32 height)
         // Inform lower views of the change
         // round up when converting coordinates to make sure there are no gaps at edge of window
         LLView::sForceReshape = display_scale_changed;
-        mRootView->reshape(llceil((F32)width / mDisplayScale.mV[VX]), llceil((F32)height / mDisplayScale.mV[VY]));
+        if (mRootView)
+        {
+            mRootView->reshape(llceil((F32)width / mDisplayScale.mV[VX]), llceil((F32)height / mDisplayScale.mV[VY]));
+        }
         if (display_scale_changed)
         {
             // Needs only a 'scale change' update, everything else gets handled by LLLayoutStack::updateClass()

@@ -29,6 +29,8 @@
 #import "llappdelegate-objc.h"
 
 #import <Carbon/Carbon.h>
+#include <algorithm>
+#include <cmath>
 
 extern bool gHiDPISupport;
 
@@ -135,40 +137,82 @@ attributedStringInfo getSegments(NSAttributedString *str)
     return (unsigned long)vram_megabytes; // return value is in megabytes.
 }
 
+- (void)wolfReportBackingSize
+{
+    NSWindow* win = [self window];
+    if (!win) return;
+    const float scale = wolfEffectiveBackingScaleForWindow((__bridge NSWindowRef)win);
+    const NSSize bounds_sz = [self bounds].size;
+    const unsigned int bw = static_cast<unsigned int>(std::max<long>(1L, std::lround(bounds_sz.width * scale)));
+    const unsigned int bh = static_cast<unsigned int>(std::max<long>(1L, std::lround(bounds_sz.height * scale)));
+    callResize(bw, bh);
+}
+
 - (void)viewDidMoveToWindow
 {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    NSWindow* win = [self window];
+    if (!win)
+    {
+        return;
+    }
+
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowResized:) name:NSWindowDidResizeNotification
-                                               object:[self window]];
+                                               object:win];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(windowDidChangeBacking:) name:NSWindowDidChangeBackingPropertiesNotification
+                                               object:win];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowWillMiniaturize:) name:NSWindowWillMiniaturizeNotification
-                                               object:[self window]];
+                                               object:win];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowDidDeminiaturize:) name:NSWindowDidDeminiaturizeNotification
-                                               object:[self window]];
+                                               object:win];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowDidBecomeKey:) name:NSWindowDidBecomeKeyNotification
-                                               object:[self window]];
+                                               object:win];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(windowDidChangeScreen:) name:NSWindowDidChangeScreenNotification
-                                               object:[self window]];
+                                               object:win];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(screenParametersChanged:) name:NSApplicationDidChangeScreenParametersNotification
+                                               object:nil];
 
+    [self wolfReportBackingSize];
+}
 
-    NSRect wnd_rect = [[self window] frame];
-    NSRect dev_rect = [self convertRectToBacking:wnd_rect];
-    if (!NSEqualSizes(wnd_rect.size,dev_rect.size))
-    {
-        callResize(dev_rect.size.width, dev_rect.size.height);
-    }
+- (void)viewDidChangeBackingProperties
+{
+    [super viewDidChangeBackingProperties];
+    [self wolfReportBackingSize];
+}
+
+- (void)windowDidChangeBacking:(NSNotification *)notification
+{
+    (void)notification;
+    [self wolfReportBackingSize];
 }
 
 - (void)windowResized:(NSNotification *)notification;
 {
-    NSSize dev_sz = [self convertSizeToBacking:[self frame].size];
-    callResize(dev_sz.width, dev_sz.height);
+    (void)notification;
+    [self wolfReportBackingSize];
+}
+
+- (void)screenParametersChanged:(NSNotification *)notification
+{
+    (void)notification;
+    if ([self window])
+    {
+        clampWindowToVisibleScreen((__bridge NSWindowRef)[self window]);
+    }
+    callWindowDidChangeScreen();
+    [self wolfReportBackingSize];
 }
 
 - (void)windowWillMiniaturize:(NSNotification *)notification;
@@ -188,7 +232,13 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
 -(void)windowDidChangeScreen:(NSNotification *)notification;
 {
+    (void)notification;
+    if ([self window])
+    {
+        clampWindowToVisibleScreen((__bridge NSWindowRef)[self window]);
+    }
     callWindowDidChangeScreen();
+    [self wolfReportBackingSize];
 }
 
 - (void)dealloc
@@ -425,9 +475,9 @@ attributedStringInfo getSegments(NSAttributedString *str)
         return;
     }
     NSPoint localPt = [self convertPoint:[theEvent locationInWindow] fromView:nil];
-    NSPoint mPoint = [self convertPointToBacking:localPt];
-    mMousePos[0] = mPoint.x;
-    mMousePos[1] = mPoint.y;
+    const float scale = wolfEffectiveBackingScaleForWindow((__bridge NSWindowRef)[self window]);
+    mMousePos[0] = static_cast<float>(localPt.x) * scale;
+    mMousePos[1] = static_cast<float>(localPt.y) * scale;
 }
 
 - (void) mouseDown:(NSEvent *)theEvent
@@ -480,11 +530,11 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
 - (void)mouseMoved:(NSEvent *)theEvent
 {
-    NSPoint dev_delta = [self convertPointToBacking:NSMakePoint([theEvent deltaX], [theEvent deltaY])];
+    const float scale = wolfEffectiveBackingScaleForWindow((__bridge NSWindowRef)[self window]);
 
     float mouseDeltas[] = {
-        float(dev_delta.x),
-        float(dev_delta.y)
+        static_cast<float>([theEvent deltaX]) * scale,
+        static_cast<float>([theEvent deltaY]) * scale
     };
 
     callDeltaUpdate(mouseDeltas, 0);
@@ -502,11 +552,11 @@ attributedStringInfo getSegments(NSAttributedString *str)
     // The old CoreGraphics APIs we previously relied on are now flagged as obsolete.
     // NSEvent isn't obsolete, and provides us with the correct deltas.
 
-    NSPoint dev_delta = [self convertPointToBacking:NSMakePoint([theEvent deltaX], [theEvent deltaY])];
+    const float scale = wolfEffectiveBackingScaleForWindow((__bridge NSWindowRef)[self window]);
 
     float mouseDeltas[] = {
-        float(dev_delta.x),
-        float(dev_delta.y)
+        static_cast<float>([theEvent deltaX]) * scale,
+        static_cast<float>([theEvent deltaY]) * scale
     };
 
     callDeltaUpdate(mouseDeltas, 0);
@@ -975,6 +1025,10 @@ attributedStringInfo getSegments(NSAttributedString *str)
 @end
 
 @implementation LLNSWindow
+
+@synthesize wolfSpanning;
+@synthesize wolfSavedPreZoomFrame;
+@synthesize wolfHasSavedPreZoomFrame;
 
 - (id) init
 {

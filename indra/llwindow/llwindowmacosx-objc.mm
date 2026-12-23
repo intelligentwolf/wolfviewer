@@ -27,10 +27,14 @@
 
 #include <AppKit/AppKit.h>
 #include <Cocoa/Cocoa.h>
+#include <algorithm>
+#include <cmath>
 #include <errno.h>
 #include "llopenglview-objc.h"
 #include "llwindowmacosx-objc.h"
 #include "llappdelegate-objc.h"
+
+extern bool gHiDPISupport;
 
 /*
  * These functions are broken out into a separate file because the
@@ -233,8 +237,15 @@ NSWindowRef createNSWindow(int x, int y, int width, int height)
 
 GLViewRef createOpenGLView(NSWindowRef window, unsigned int samples, bool vsync, bool with_gl)
 {
-    LLOpenGLView *glview = [[LLOpenGLView alloc]initWithFrame:[(LLNSWindow*)window frame] withSamples:samples andVsync:vsync withGL:(with_gl ? YES : NO)];
-    [(LLNSWindow*)window setContentView:glview];
+    LLNSWindow *win = (LLNSWindow*)window;
+    NSRect initialFrame = [[win contentView] bounds];
+    if (NSIsEmptyRect(initialFrame))
+    {
+        initialFrame = [win contentLayoutRect];
+    }
+    LLOpenGLView *glview = [[LLOpenGLView alloc]initWithFrame:initialFrame withSamples:samples andVsync:vsync withGL:(with_gl ? YES : NO)];
+    [glview setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [win setContentView:glview];
     return glview;
 }
 
@@ -259,9 +270,29 @@ unsigned long getVramSize(GLViewRef view)
     return [(LLOpenGLView *)view getVramSize];
 }
 
+float wolfEffectiveBackingScaleForWindow(NSWindowRef window)
+{
+    if (!gHiDPISupport)
+    {
+        return 1.0f;
+    }
+    CGFloat scale = window ? [(LLNSWindow*)window backingScaleFactor] : 0.0;
+    if (scale <= 0.0)
+    {
+        NSScreen* screen = window ? [(LLNSWindow*)window screen] : nil;
+        if (!screen)
+        {
+            screen = [NSScreen mainScreen];
+        }
+        scale = screen ? [screen backingScaleFactor] : 1.0;
+    }
+    return (scale > 0.0) ? static_cast<float>(scale) : 1.0f;
+}
+
 float getDeviceUnitSize(GLViewRef view)
 {
-    return [(LLOpenGLView*)view convertSizeToBacking:NSMakeSize(1, 1)].width;
+    NSWindow* win = view ? [(LLOpenGLView*)view window] : nil;
+    return wolfEffectiveBackingScaleForWindow((__bridge NSWindowRef)win);
 }
 
 CGRect getContentViewRect(NSWindowRef window)
@@ -271,7 +302,12 @@ CGRect getContentViewRect(NSWindowRef window)
 
 CGRect getBackingViewRect(NSWindowRef window, GLViewRef view)
 {
-    return [(NSOpenGLView*)view convertRectToBacking:[[(LLNSWindow*)window contentView] bounds]];
+    (void)view;
+    NSRect bounds = [[(LLNSWindow*)window contentView] bounds];
+    const CGFloat scale = static_cast<CGFloat>(wolfEffectiveBackingScaleForWindow(window));
+    const CGFloat bw = static_cast<CGFloat>(std::max<long>(1L, std::lround(bounds.size.width * scale)));
+    const CGFloat bh = static_cast<CGFloat>(std::max<long>(1L, std::lround(bounds.size.height * scale)));
+    return CGRectMake(bounds.origin.x * scale, bounds.origin.y * scale, bw, bh);
 }
 
 void getWindowSize(NSWindowRef window, float* size)
@@ -289,6 +325,123 @@ void setWindowSize(NSWindowRef window, int width, int height)
     frame.size.width = width;
     frame.size.height = height;
     [(LLNSWindow*)window setFrame:frame display:TRUE];
+}
+
+void clampWindowToVisibleScreen(NSWindowRef window)
+{
+    LLNSWindow* w = (LLNSWindow*)window;
+    if (!w || w.wolfSpanning || ([w styleMask] & NSWindowStyleMaskFullScreen))
+    {
+        return;
+    }
+    NSScreen* screen = [w screen] ? [w screen] : [NSScreen mainScreen];
+    if (!screen)
+    {
+        return;
+    }
+    NSRect vis = [screen visibleFrame];
+    if (NSIsEmptyRect(vis))
+    {
+        return;
+    }
+    NSRect frame = [w frame];
+    frame.size.width = std::min(frame.size.width, vis.size.width);
+    frame.size.height = std::min(frame.size.height, vis.size.height);
+    const CGFloat max_x = vis.origin.x + vis.size.width - frame.size.width;
+    const CGFloat max_y = vis.origin.y + vis.size.height - frame.size.height;
+    if (frame.origin.x < vis.origin.x) frame.origin.x = vis.origin.x;
+    if (frame.origin.x > max_x) frame.origin.x = max_x;
+    if (frame.origin.y < vis.origin.y) frame.origin.y = vis.origin.y;
+    if (frame.origin.y > max_y) frame.origin.y = max_y;
+    if (!NSEqualRects(frame, [w frame]))
+    {
+        [w setFrame:frame display:YES];
+    }
+}
+
+void setWindowContentSizeBacking(NSWindowRef window, int backing_width, int backing_height)
+{
+    LLNSWindow* w = (LLNSWindow*)window;
+    if (!w || w.wolfSpanning || ([w styleMask] & NSWindowStyleMaskFullScreen))
+    {
+        return;
+    }
+    const CGFloat scale = static_cast<CGFloat>(wolfEffectiveBackingScaleForWindow(window));
+    const CGFloat w_pts = std::max<CGFloat>(100.0, static_cast<CGFloat>(backing_width) / scale);
+    const CGFloat h_pts = std::max<CGFloat>(100.0, static_cast<CGFloat>(backing_height) / scale);
+    NSRect newFrame = [w frameRectForContentRect:NSMakeRect(0.0, 0.0, w_pts, h_pts)];
+    NSRect oldFrame = [w frame];
+    newFrame.origin.x = oldFrame.origin.x;
+    newFrame.origin.y = NSMaxY(oldFrame) - newFrame.size.height;
+    [w setFrame:newFrame display:YES];
+    clampWindowToVisibleScreen(window);
+}
+
+bool isWindowMaximized(NSWindowRef window)
+{
+    LLNSWindow* w = (LLNSWindow*)window;
+    if (!w)
+    {
+        return false;
+    }
+    if ([w styleMask] & NSWindowStyleMaskFullScreen)
+    {
+        return true;
+    }
+    NSScreen* screen = [w screen] ? [w screen] : [NSScreen mainScreen];
+    if (!screen)
+    {
+        return false;
+    }
+    NSRect vis = [screen visibleFrame];
+    if (NSIsEmptyRect(vis))
+    {
+        return false;
+    }
+    NSRect frame = [w frame];
+    return std::fabs(frame.size.width - vis.size.width) <= 2.0 &&
+           std::fabs(frame.size.height - vis.size.height) <= 2.0;
+}
+
+bool maximizeWindow(NSWindowRef window)
+{
+    LLNSWindow* w = (LLNSWindow*)window;
+    if (!w || w.wolfSpanning)
+    {
+        return false;
+    }
+    if (isWindowMaximized(window))
+    {
+        return true;
+    }
+    NSScreen* screen = [w screen] ? [w screen] : [NSScreen mainScreen];
+    if (!screen)
+    {
+        return false;
+    }
+    NSRect vis = [screen visibleFrame];
+    if (NSIsEmptyRect(vis))
+    {
+        return false;
+    }
+    w.wolfSavedPreZoomFrame = [w frame];
+    w.wolfHasSavedPreZoomFrame = YES;
+    [w setFrame:vis display:YES];
+    return isWindowMaximized(window);
+}
+
+void unmaximizeWindow(NSWindowRef window)
+{
+    LLNSWindow* w = (LLNSWindow*)window;
+    if (!w || ([w styleMask] & NSWindowStyleMaskFullScreen))
+    {
+        return;
+    }
+    if (w.wolfHasSavedPreZoomFrame && !NSIsEmptyRect(w.wolfSavedPreZoomFrame))
+    {
+        [w setFrame:w.wolfSavedPreZoomFrame display:YES];
+        clampWindowToVisibleScreen(window);
+    }
 }
 
 // <WolfViewer 2026-10-10> Spread across all screens (see llwindow.h spanAllScreens). One
@@ -369,10 +522,12 @@ void setWindowPos(NSWindowRef window, float* pos)
 
 void getCursorPos(NSWindowRef window, float* pos)
 {
-    NSPoint mLoc;
-    mLoc = [(LLNSWindow*)window mouseLocationOutsideOfEventStream];
-    pos[0] = mLoc.x;
-    pos[1] = mLoc.y;
+    LLNSWindow* w = (LLNSWindow*)window;
+    NSPoint mLoc = [w mouseLocationOutsideOfEventStream];
+    NSView* cv = [w contentView];
+    NSPoint local = cv ? [cv convertPoint:mLoc fromView:nil] : mLoc;
+    pos[0] = local.x;
+    pos[1] = local.y;
 }
 
 void makeWindowOrderFront(NSWindowRef window)

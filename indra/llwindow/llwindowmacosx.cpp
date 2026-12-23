@@ -209,6 +209,8 @@ LLWindowMacOSX::LLWindowMacOSX(LLWindowCallbacks* callbacks,
     mOverrideAspectRatio = 0.f;
     mMaximized = false;
     mMinimized = false;
+    mLastBackingWidth = 0;
+    mLastBackingHeight = 0;
     mLanguageTextInputAllowed = false;
     mPreeditor = NULL;
     mFSAASamples = fsaa_samples;
@@ -257,6 +259,14 @@ LLWindowMacOSX::LLWindowMacOSX(LLWindowCallbacks* callbacks,
     }
 
     mCallbacks = callbacks;
+    {
+        LLCoordWindow init_sz;
+        if (mWindow && getSize(&init_sz))
+        {
+            mLastBackingWidth = init_sz.mX;
+            mLastBackingHeight = init_sz.mY;
+        }
+    }
     if (!LLWindow::sWolfNativeVulkan)
     {
         stop_glerror();
@@ -432,6 +442,7 @@ void callResize(unsigned int width, unsigned int height)
 {
     if (gWindowImplementation && gWindowImplementation->getCallbacks())
     {
+        gWindowImplementation->setLastBackingSize(static_cast<S32>(width), static_cast<S32>(height));
         gWindowImplementation->getCallbacks()->handleResize(gWindowImplementation, width, height);
     }
 }
@@ -762,6 +773,10 @@ bool LLWindowMacOSX::createContext(int x, int y, int width, int height, int bits
     {
         mWindow = getMainAppWindow();
     }
+    if (mWindow != NULL)
+    {
+        clampWindowToVisibleScreen(mWindow);
+    }
 
     if (LLWindow::sWolfNativeVulkan)
     {
@@ -995,6 +1010,10 @@ void LLWindowMacOSX::show()
     // as the splash fades out.
     if (mWindow)
     {
+        if (!mSpanAllScreens)
+        {
+            clampWindowToVisibleScreen(mWindow);
+        }
         makeWindowOrderFront(mWindow);
     }
 }
@@ -1014,6 +1033,11 @@ void LLWindowMacOSX::minimize()
 //virtual
 void LLWindowMacOSX::restore()
 {
+    if (mWindow && isWindowMaximized(mWindow))
+    {
+        unmaximizeWindow(mWindow);
+        mMaximized = isWindowMaximized(mWindow);
+    }
     show();
 }
 
@@ -1067,15 +1091,19 @@ bool LLWindowMacOSX::getMinimized()
 
 bool LLWindowMacOSX::getMaximized()
 {
+    if (mWindow)
+    {
+        mMaximized = isWindowMaximized(mWindow);
+    }
     return mMaximized;
 }
 
 bool LLWindowMacOSX::maximize()
 {
-    if (mWindow && !mMaximized)
+    if (mWindow)
     {
+        mMaximized = maximizeWindow(mWindow);
     }
-
     return mMaximized;
 }
 
@@ -1086,6 +1114,17 @@ bool LLWindowMacOSX::getFullscreen()
 
 void LLWindowMacOSX::gatherInput()
 {
+    if (mWindow && !mFullscreen && mCallbacks)
+    {
+        LLCoordWindow cur_sz;
+        if (getSize(&cur_sz) && cur_sz.mX > 0 && cur_sz.mY > 0 &&
+            (cur_sz.mX != mLastBackingWidth || cur_sz.mY != mLastBackingHeight))
+        {
+            mLastBackingWidth = cur_sz.mX;
+            mLastBackingHeight = cur_sz.mY;
+            mCallbacks->handleResize(this, cur_sz.mX, cur_sz.mY);
+        }
+    }
     updateCursor();
 }
 
@@ -1201,27 +1240,24 @@ LLWindow::ESpanResult LLWindowMacOSX::spanAllScreens(bool span, std::string& mes
 
 bool LLWindowMacOSX::setSizeImpl(const LLCoordScreen size)
 {
-    if(mWindow)
+    if (!mWindow)
     {
-        LLCoordWindow to;
-        convertCoords(size, &to);
-        setWindowSize(mWindow, to.mX, to.mY);
-        return true;
+        return false;
     }
-
-    return false;
+    setWindowContentSizeBacking(mWindow, size.mX, size.mY);
+    mMaximized = isWindowMaximized(mWindow);
+    return true;
 }
 
 bool LLWindowMacOSX::setSizeImpl(const LLCoordWindow size)
 {
-    if (mWindow)
+    if (!mWindow)
     {
-        const int titlePadding = 22;
-        setWindowSize(mWindow, size.mX, size.mY + titlePadding);
-        return true;
+        return false;
     }
-
-    return false;
+    setWindowContentSizeBacking(mWindow, size.mX, size.mY);
+    mMaximized = isWindowMaximized(mWindow);
+    return true;
 }
 
 void LLWindowMacOSX::swapBuffers()

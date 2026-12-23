@@ -47,11 +47,16 @@
 #include "linden_common.h"
 #include "wolfvksurface.h"
 
+#include <cstdio>
+
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+extern bool gHiDPISupport;
+
 @interface WolfVkMetalView : NSView
 - (void)wolfSyncScale;
+- (void)wolfSyncScaleForTargetWidth:(uint32_t)targetWidth height:(uint32_t)targetHeight;
 @end
 
 @implementation WolfVkMetalView
@@ -94,18 +99,30 @@
     [self wolfSyncScale];
 }
 
-// contentsScale = backing pixels per point of this view (see the file comment)
+// contentsScale = effective backing pixels per point (matches LLWindowMacOSX / gHiDPISupport)
 - (void)wolfSyncScale
 {
+    [self wolfSyncScaleForTargetWidth:0 height:0];
+}
+
+- (void)wolfSyncScaleForTargetWidth:(uint32_t)targetWidth height:(uint32_t)targetHeight
+{
+    (void)targetHeight;
     NSWindow* win = [self window];
     if (!win) return;
-    CGFloat scale = [win backingScaleFactor];
-    if (scale <= 0.0)
+    CGFloat scale = 1.0;
+    if (gHiDPISupport)
     {
-        const NSSize points = [self bounds].size;
-        if (points.width <= 0.0 || points.height <= 0.0) return;
-        const NSSize pixels = [self convertSizeToBacking:points];
-        scale = pixels.height / points.height;
+        CGFloat ws = [win backingScaleFactor];
+        if (ws > 0.0)
+        {
+            scale = ws;
+        }
+    }
+    const NSSize points = [self bounds].size;
+    if (targetWidth > 0 && points.width > 0.0)
+    {
+        scale = static_cast<CGFloat>(targetWidth) / points.width;
     }
     if (scale > 0.0)
     {
@@ -173,15 +190,38 @@ void* metalLayerForView(void* nsview, std::string& error)
     return (__bridge void*)result;
 }
 
-void metalLayerResize()
+void metalLayerResize(uint32_t width, uint32_t height)
 {
     if (!sMetalView) return;
     onMain(^{
         if (!sMetalView) return;
         NSView* parent = [sMetalView superview];
         if (parent) [sMetalView setFrame:[parent bounds]];
-        [sMetalView wolfSyncScale];
+        [sMetalView wolfSyncScaleForTargetWidth:width height:height];
     });
+}
+
+std::string metalLayerDescribe()
+{
+    if (!sMetalView) return std::string();
+    __block std::string desc;
+    onMain(^{
+        if (!sMetalView) return;
+        NSView* parent = [sMetalView superview];
+        NSWindow* win = [sMetalView window];
+        CALayer* layer = [sMetalView layer];
+        const NSSize p_sz = parent ? [parent bounds].size : NSZeroSize;
+        const NSSize m_sz = [sMetalView bounds].size;
+        const CGFloat l_scale = layer ? [layer contentsScale] : 0.0;
+        const CGFloat w_scale = win ? [win backingScaleFactor] : 0.0;
+        char buf[256];
+        snprintf(buf, sizeof(buf),
+                 "Cocoa content %.0fx%.0f pt, Metal layer %.0fx%.0f pt @ scale %.2f (HiDPI %s, window backing %.2f)",
+                 p_sz.width, p_sz.height, m_sz.width, m_sz.height,
+                 l_scale, gHiDPISupport ? "on" : "off", w_scale);
+        desc = buf;
+    });
+    return desc;
 }
 
 void metalLayerHide()

@@ -3961,7 +3961,12 @@ namespace
         if (!LLRenderTarget::sBoundTarget && !sBoundLayerTarget)
         {
             sPendingClearColor = true;
+            sPendingClearRGBA[0] = 0.f;
+            sPendingClearRGBA[1] = 0.f;
+            sPendingClearRGBA[2] = 0.f;
+            sPendingClearRGBA[3] = 1.f;
             sPendingClearDepth = true;
+            sPendingClearDepthVal = 1.f;
         }
 
         VkCommandBuffer pre_cmd = sDevice.prePassTransferCmd();

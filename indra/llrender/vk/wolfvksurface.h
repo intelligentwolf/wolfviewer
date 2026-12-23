@@ -80,7 +80,9 @@ namespace WolfVkSurface
     // the GL view and its OpenGL drawable are not touched). Null on failure. A second call returns the same layer.
     void* metalLayerForView(void* nsview, std::string& error);
     // the child takes the GL view's bounds again and its layer's contentsScale the backing scale (before a swapchain build)
-    void metalLayerResize();
+    void metalLayerResize(uint32_t width = 0, uint32_t height = 0);
+    // diagnostics for the Metal surface log line
+    std::string metalLayerDescribe();
     // abandon(): the child is hidden and forgotten, never removed (MoltenVK's live swapchain keeps its layer)
     void metalLayerHide();
     // destroy(): the child is removed from the GL view and released (no-op if none)

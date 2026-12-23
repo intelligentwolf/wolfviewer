@@ -555,10 +555,8 @@ void resize(uint32_t width, uint32_t height)
     }
 #elif LL_DARWIN
     // [W114-VULKAN MAC 2026-11-26] width x height is the GL view's backing size (LLWindowMacOSX::getSize); the child takes
-    // the GL view's bounds and the backing scale, so MoltenVK's currentExtent (bounds x contentsScale) is that size
-    (void)width;
-    (void)height;
-    metalLayerResize();
+    // the GL view's bounds and the exact matching contentsScale, so MoltenVK's currentExtent (bounds x contentsScale) matches.
+    metalLayerResize(width, height);
 #else
     (void)width;
     (void)height;
@@ -580,7 +578,7 @@ std::string describe()
     else line += "; the surface is on the viewer's window itself";
     return line;
 #else
-    return std::string();
+    return metalLayerDescribe();
 #endif
 }
 

@@ -138,6 +138,7 @@ public:
 
     void updateMouseDeltas(float* deltas);
     void getMouseDeltas(float* delta);
+    void setLastBackingSize(S32 width, S32 height) { mLastBackingWidth = width; mLastBackingHeight = height; }
 
     void handleDragNDrop(std::string url, LLWindowCallbacks::DragNDropAction action);
 
@@ -236,6 +237,8 @@ protected:
     F32         mOverrideAspectRatio;
     bool        mMaximized;
     bool        mMinimized;
+    S32         mLastBackingWidth;
+    S32         mLastBackingHeight;
     U32         mFSAASamples;
     bool        mForceRebuild;
 

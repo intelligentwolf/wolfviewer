@@ -629,6 +629,20 @@ void LLRenderPass::pushBatch(LLDrawInfo& params, bool texture, bool batch_textur
     bool tex_setup = false;
 
     {
+        auto bind_fallback_2d_unit = [](S32 unit)
+        {
+            if (LLTexUnit::sWhiteTexture != 0)
+            {
+                gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+            }
+            else if (LLViewerFetchedTexture::sWhiteImagep.notNull())
+            {
+                gGL.getTexUnit(unit)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
+            }
+        };
+        LLGLSLShader* cur_shader = LLGLSLShader::sCurBoundShaderPtr;
+        const S32 indexed_channels = cur_shader ? cur_shader->mFeatures.mIndexedTextureChannels : 0;
+
         if (batch_textures && params.mTextureList.size() > 1)
         {
             for (U32 i = 0; i < params.mTextureList.size(); ++i)
@@ -637,6 +651,14 @@ void LLRenderPass::pushBatch(LLDrawInfo& params, bool texture, bool batch_textur
                 {
                     gGL.getTexUnit(i)->bindFast(params.mTextureList[i]);
                 }
+                else
+                {
+                    bind_fallback_2d_unit((S32)i);
+                }
+            }
+            for (S32 i = (S32)params.mTextureList.size(); i < indexed_channels; ++i)
+            {
+                bind_fallback_2d_unit(i);
             }
         }
         else
@@ -655,7 +677,11 @@ void LLRenderPass::pushBatch(LLDrawInfo& params, bool texture, bool batch_textur
             }
             else
             {
-                gGL.getTexUnit(0)->unbindFast(LLTexUnit::TT_TEXTURE);
+                bind_fallback_2d_unit(0);
+            }
+            for (S32 i = 1; i < indexed_channels; ++i)
+            {
+                bind_fallback_2d_unit(i);
             }
         }
     }

@@ -222,7 +222,7 @@ void LLCubeMapArray::unbind()
 
 GLuint LLCubeMapArray::getGLName()
 {
-    return mImage->getTexName();
+    return mImage.notNull() ? mImage->getTexName() : 0;
 }
 
 void LLCubeMapArray::destroyGL()

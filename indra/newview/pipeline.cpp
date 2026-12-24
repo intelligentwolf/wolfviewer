@@ -291,6 +291,42 @@ static LLCubeMapArray* get_dummy_cubemap_array()
     return sDummyCubeMapArray.get();
 }
 
+static LLPointer<LLCubeMap> sDummyCubeMap;
+static LLCubeMap* get_dummy_cubemap()
+{
+    if (sDummyCubeMap.isNull() && LLCubeMap::sUseCubeMaps)
+    {
+        sDummyCubeMap = new LLCubeMap(false);
+        sDummyCubeMap->initGL();
+    }
+    return sDummyCubeMap.get();
+}
+
+static std::unique_ptr<LLRenderTarget> sDummyShadowTarget;
+static LLRenderTarget* get_dummy_shadow_target()
+{
+    if (!sDummyShadowTarget)
+    {
+        sDummyShadowTarget = std::make_unique<LLRenderTarget>();
+    }
+    if (!sDummyShadowTarget->isComplete() || !sDummyShadowTarget->getDepth())
+    {
+        if (sDummyShadowTarget->allocate(1, 1, 0, true))
+        {
+            gGL.getTexUnit(0)->bind(sDummyShadowTarget.get(), true);
+            gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_ANISOTROPIC);
+            gGL.getTexUnit(0)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+            if (!gGLManager.mIsNativeVulkan)
+            {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+            }
+            gGL.getTexUnit(0)->disable();
+        }
+    }
+    return (sDummyShadowTarget->isComplete() && sDummyShadowTarget->getDepth()) ? sDummyShadowTarget.get() : nullptr;
+}
+
 extern S32 gBoxFrame;
 extern bool gDisplaySwapBuffers;
 extern bool gDebugGL;
@@ -887,6 +923,8 @@ void LLPipeline::cleanup()
     mReflectionMapManager.cleanup();
     mHeroProbeManager.cleanup();
     sDummyCubeMapArray = nullptr;
+    sDummyCubeMap = nullptr;
+    sDummyShadowTarget.reset();
 }
 
 //============================================================================
@@ -1497,6 +1535,8 @@ void LLPipeline::releaseGLBuffers()
 
     mHeroProbeManager.cleanup(); // release hero probes
     sDummyCubeMapArray = nullptr;
+    sDummyCubeMap = nullptr;
+    sDummyShadowTarget.reset();
 
     releaseScreenBuffers();
 
@@ -1599,6 +1639,8 @@ void LLPipeline::createGLBuffers()
     {
         mGlow[i].allocate(512, glow_res, glow_color_fmt);
     }
+    get_dummy_shadow_target();
+    get_dummy_cubemap();
 
     allocateScreenBuffer(resX, resY);
     // Do not zero out mRT dimensions here. allocateScreenBuffer() above
@@ -10210,29 +10252,122 @@ void LLPipeline::bindShadowMaps(LLGLSLShader& shader)
     // wolftk/atmosphereLibF.glsl (both bindDeferredShader paths come through here; nothing otherwise)
     WolfEnvironmentRender::bindSceneUniforms(shader);
 
+    LLRenderTarget* dummy_shadow = nullptr;
+    auto bind_shadow_slot = [&shader, &dummy_shadow](U32 slot, LLRenderTarget* shadow_target)
+    {
+        S32 channel = shader.enableTexture(LLShaderMgr::DEFERRED_SHADOW0 + slot, LLTexUnit::TT_TEXTURE);
+        if (channel < 0)
+        {
+            return;
+        }
+        if (shadow_target && shadow_target->isComplete() && shadow_target->getDepth())
+        {
+            gGL.getTexUnit(channel)->bind(shadow_target, true);
+            return;
+        }
+        if (!dummy_shadow)
+        {
+            dummy_shadow = get_dummy_shadow_target();
+        }
+        if (dummy_shadow)
+        {
+            gGL.getTexUnit(channel)->bind(dummy_shadow, true);
+        }
+    };
+
     for (U32 i = 0; i < 4; i++)
     {
-        LLRenderTarget* shadow_target = getSunShadowTarget(i);
-        if (shadow_target)
-        {
-            S32 channel = shader.enableTexture(LLShaderMgr::DEFERRED_SHADOW0 + i, LLTexUnit::TT_TEXTURE);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->bind(getSunShadowTarget(i), true);
-            }
-        }
+        bind_shadow_slot(i, getSunShadowTarget(i));
     }
 
     for (U32 i = 4; i < 6; i++)
     {
-        S32 channel = shader.enableTexture(LLShaderMgr::DEFERRED_SHADOW0 + i);
+        bind_shadow_slot(i, getSpotShadowTarget(i - 4));
+    }
+}
+
+static void bind_deferred_nonpass_textures(
+    LLGLSLShader& shader,
+    LLRenderTarget* deferred_target,
+    LLRenderTarget* light_target,
+    LLRenderTarget* depth_target,
+    LLRenderTarget* exposure_map,
+    U32 noise_map)
+{
+    S32 channel = shader.enableTexture(LLShaderMgr::DEFERRED_DEPTH, deferred_target->getUsage());
+    if (channel > -1)
+    {
+        LLRenderTarget* dt = depth_target ? depth_target : deferred_target;
+        if (dt && dt->isComplete() && dt->getDepth())
+        {
+            gGL.getTexUnit(channel)->bind(dt, true);
+        }
+        else
+        {
+            gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+        }
+        stop_glerror();
+    }
+
+    channel = shader.enableTexture(LLShaderMgr::EXPOSURE_MAP);
+    if (channel > -1)
+    {
+        if (exposure_map && exposure_map->isComplete())
+        {
+            gGL.getTexUnit(channel)->bind(exposure_map);
+        }
+        else
+        {
+            gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+        }
+    }
+
+    channel = shader.enableTexture(LLShaderMgr::DEFERRED_NOISE);
+    if (channel > -1)
+    {
+        gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, noise_map ? noise_map : LLTexUnit::sWhiteTexture);
+        gGL.getTexUnit(channel)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
+    }
+
+    channel = shader.enableTexture(LLShaderMgr::DEFERRED_LIGHT, light_target->getUsage());
+    if (channel > -1)
+    {
+        if (light_target->isComplete())
+        {
+            light_target->bindTexture(0, channel, LLTexUnit::TFO_POINT);
+        }
+        else
+        {
+            gGL.getTexUnit(channel)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
+        }
+    }
+}
+
+static void bind_deferred_environment_map(LLGLSLShader& shader)
+{
+    if (!LLPipeline::sReflectionProbesEnabled)
+    {
+        S32 channel = shader.enableTexture(LLShaderMgr::ENVIRONMENT_MAP, LLTexUnit::TT_CUBE_MAP);
         if (channel > -1)
         {
-            LLRenderTarget* shadow_target = getSpotShadowTarget(i - 4);
-            if (shadow_target)
+            LLCubeMap* cube_map = (gSky.mVOSkyp ? gSky.mVOSkyp->getCubeMap() : nullptr);
+            if (!cube_map || cube_map->getGLName() == 0)
             {
-                gGL.getTexUnit(channel)->bind(shadow_target, true);
+                cube_map = get_dummy_cubemap();
             }
+            if (cube_map && cube_map->getGLName() != 0)
+            {
+                cube_map->enable(channel);
+                cube_map->bind();
+            }
+
+            F32* m = gGLModelView;
+
+            F32 mat[] = { m[0], m[1], m[2],
+                          m[4], m[5], m[6],
+                          m[8], m[9], m[10] };
+
+            shader.uniformMatrix3fv(LLShaderMgr::DEFERRED_ENV_MAT, 1, true, mat);
         }
     }
 }
@@ -10242,8 +10377,10 @@ void LLPipeline::bindDeferredShaderFast(LLGLSLShader& shader)
     if (shader.mCanBindFast)
     { // was previously fully bound, use fast path
         shader.bind();
+        bind_deferred_nonpass_textures(shader, &mRT->deferredScreen, &mRT->deferredLight, nullptr, &mExposureMap, mNoiseMap);
         bindLightFunc(shader);
         bindShadowMaps(shader);
+        bind_deferred_environment_map(shader);
         bindReflectionProbes(shader);
     }
     else
@@ -10289,26 +10426,6 @@ void LLPipeline::bindDeferredShader(LLGLSLShader& shader, LLRenderTarget* light_
         gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
     }
 
-    channel = shader.enableTexture(LLShaderMgr::DEFERRED_DEPTH, deferred_target->getUsage());
-    if (channel > -1)
-    {
-        if (depth_target)
-        {
-            gGL.getTexUnit(channel)->bind(depth_target, true);
-        }
-        else
-        {
-            gGL.getTexUnit(channel)->bind(deferred_target, true);
-        }
-        stop_glerror();
-    }
-
-    channel = shader.enableTexture(LLShaderMgr::EXPOSURE_MAP);
-    if (channel > -1)
-    {
-        gGL.getTexUnit(channel)->bind(&mExposureMap);
-    }
-
     if (shader.getUniformLocation(LLShaderMgr::VIEWPORT) != -1)
     {
         shader.uniform4f(LLShaderMgr::VIEWPORT, (F32) gGLViewport[0],
@@ -10322,30 +10439,12 @@ void LLPipeline::bindDeferredShader(LLGLSLShader& shader, LLRenderTarget* light_
         shader.uniformMatrix4fv(LLShaderMgr::MODELVIEW_MATRIX, 1, false, glm::value_ptr(mReflectionModelView));
     }
 
-    channel = shader.enableTexture(LLShaderMgr::DEFERRED_NOISE);
-    if (channel > -1)
-    {
-        gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, mNoiseMap);
-        gGL.getTexUnit(channel)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
-    }
-
     bindLightFunc(shader);
 
     stop_glerror();
 
     light_target = light_target ? light_target : deferred_light_target;
-    channel = shader.enableTexture(LLShaderMgr::DEFERRED_LIGHT, light_target->getUsage());
-    if (channel > -1)
-    {
-        if (light_target->isComplete())
-        {
-            light_target->bindTexture(0, channel, LLTexUnit::TFO_POINT);
-        }
-        else
-        {
-            gGL.getTexUnit(channel)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
-        }
-    }
+    bind_deferred_nonpass_textures(shader, deferred_target, light_target, depth_target, &mExposureMap, mNoiseMap);
 
     stop_glerror();
 
@@ -10368,27 +10467,7 @@ void LLPipeline::bindDeferredShader(LLGLSLShader& shader, LLRenderTarget* light_
 
     stop_glerror();
 
-    if (!LLPipeline::sReflectionProbesEnabled)
-    {
-        channel = shader.enableTexture(LLShaderMgr::ENVIRONMENT_MAP, LLTexUnit::TT_CUBE_MAP);
-        if (channel > -1)
-        {
-            LLCubeMap* cube_map = gSky.mVOSkyp ? gSky.mVOSkyp->getCubeMap() : NULL;
-            if (cube_map)
-            {
-                cube_map->enable(channel);
-                cube_map->bind();
-            }
-
-            F32* m = gGLModelView;
-
-            F32 mat[] = { m[0], m[1], m[2],
-                          m[4], m[5], m[6],
-                          m[8], m[9], m[10] };
-
-            shader.uniformMatrix3fv(LLShaderMgr::DEFERRED_ENV_MAT, 1, true, mat);
-        }
-    }
+    bind_deferred_environment_map(shader);
 
     bindReflectionProbes(shader);
 
@@ -11417,19 +11496,19 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
             }
             else
             {
-                gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
+                gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
             }
         }
         channel = shader.enableTexture(LLShaderMgr::SCENE_DEPTH);
         if (channel > -1)
         {
-            if (mSceneMap.isComplete())
+            if (mSceneMap.isComplete() && mSceneMap.getDepth())
             {
                 gGL.getTexUnit(channel)->bind(&mSceneMap, true);
             }
             else
             {
-                gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
+                gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
             }
         }
         return;
@@ -11439,7 +11518,7 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
     bool bound = false;
     if (channel > -1)
     {
-        if (mReflectionMapManager.mTexture.notNull())
+        if (mReflectionMapManager.mTexture.notNull() && mReflectionMapManager.mTexture->getGLName() != 0)
         {
             mReflectionMapManager.mTexture->bind(channel);
             bound = true;
@@ -11453,7 +11532,7 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
     channel = shader.enableTexture(LLShaderMgr::IRRADIANCE_PROBES, LLTexUnit::TT_CUBE_MAP_ARRAY);
     if (channel > -1)
     {
-        if (mReflectionMapManager.mIrradianceMaps.notNull())
+        if (mReflectionMapManager.mIrradianceMaps.notNull() && mReflectionMapManager.mIrradianceMaps->getGLName() != 0)
         {
             mReflectionMapManager.mIrradianceMaps->bind(channel);
             bound = true;
@@ -11467,12 +11546,12 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
     channel = shader.enableTexture(LLShaderMgr::HERO_PROBE, LLTexUnit::TT_CUBE_MAP_ARRAY);
     if (channel > -1)
     {
-        if (RenderMirrors && mHeroProbeManager.mTexture.notNull())
+        if (RenderMirrors && mHeroProbeManager.mTexture.notNull() && mHeroProbeManager.mTexture->getGLName() != 0)
         {
             mHeroProbeManager.mTexture->bind(channel);
             bound = true;
         }
-        else if (mReflectionMapManager.mTexture.notNull())
+        else if (mReflectionMapManager.mTexture.notNull() && mReflectionMapManager.mTexture->getGLName() != 0)
         {
             mReflectionMapManager.mTexture->bind(channel);
         }
@@ -11513,7 +11592,7 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
         }
         else
         {
-            gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
+            gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
         }
     }
 
@@ -11534,13 +11613,13 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
     channel = shader.enableTexture(LLShaderMgr::SCENE_DEPTH);
     if (channel > -1)
     {
-        if (mSceneMap.isComplete())
+        if (mSceneMap.isComplete() && mSceneMap.getDepth())
         {
             gGL.getTexUnit(channel)->bind(&mSceneMap, true);
         }
         else
         {
-            gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
+            gGL.getTexUnit(channel)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
         }
     }
 

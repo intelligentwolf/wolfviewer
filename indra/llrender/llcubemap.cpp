@@ -258,7 +258,7 @@ void LLCubeMap::generateMipMaps()
 
 GLuint LLCubeMap::getGLName()
 {
-    return mImages[0]->getTexName();
+    return mImages[0].notNull() ? mImages[0]->getTexName() : 0;
 }
 
 void LLCubeMap::bind()

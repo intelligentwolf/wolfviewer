@@ -203,7 +203,15 @@ static void apply_wolf_lod_bias(GLenum target, bool mips)
 
 void LLTexUnit::bindFast(LLTexture* texture)
 {
+    if (mIndex < 0 || !texture)
+    {
+        return;
+    }
     LLImageGL* gl_tex = texture->getGLTexture();
+    if (!gl_tex)
+    {
+        return;
+    }
     texture->setActive();
     if (!gGLManager.mIsNativeVulkan) glActiveTexture(GL_TEXTURE0 + mIndex);
     gGL.mCurrTextureUnitIndex = mIndex;
@@ -216,6 +224,11 @@ void LLTexUnit::bindFast(LLTexture* texture)
         texture->forceImmediateUpdate();
         gl_tex->forceUpdateBindStats();
         texture->bindDefaultImage(mIndex);
+        // Never leave GL texture 0 bound on a 2D sampler slot (crashes Intel ig9icd64.dll)
+        if (!mCurrTexture && gl_tex->getTarget() == LLTexUnit::TT_TEXTURE && sWhiteTexture != 0)
+        {
+            mCurrTexture = sWhiteTexture;
+        }
     }
     if (!gGLManager.mIsNativeVulkan) glBindTexture(sGLTextureType[gl_tex->getTarget()], mCurrTexture);
     // [VULKAN G-BUFFER S2 2026-11-26] after a missing texture bindDefaultImage's bind() has set mCurrTexture to the default
@@ -544,15 +557,18 @@ void LLTexUnit::unbind(eTextureType type)
 
 void LLTexUnit::unbindFast(eTextureType type)
 {
+    if (mIndex < 0) return;
+
     activate();
 
     // Disabled caching of binding state.
-    if (mCurrTexType == type)
+    if (mCurrTexType == type || (type == LLTexUnit::TT_TEXTURE && mCurrTexType == LLTexUnit::TT_NONE))
     {
         mCurrTexture = 0;
 
         if (type == LLTexUnit::TT_TEXTURE)
         {
+            mCurrTexType = LLTexUnit::TT_TEXTURE;
             if (!gGLManager.mIsNativeVulkan) glBindTexture(sGLTextureType[type], sWhiteTexture);
             wolfVkBound(type, sWhiteTexture, nullptr);   // [VULKAN G-BUFFER S2 2026-11-26/]
         }

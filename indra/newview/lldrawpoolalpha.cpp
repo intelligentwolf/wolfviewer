@@ -428,16 +428,36 @@ bool LLDrawPoolAlpha::TexSetup(LLDrawInfo* draw, bool use_material)
     }
     else
     {
+        auto bind_fallback_2d_unit = [](S32 unit)
+        {
+            if (LLTexUnit::sWhiteTexture != 0)
+            {
+                gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+            }
+            else if (LLViewerFetchedTexture::sWhiteImagep.notNull())
+            {
+                gGL.getTexUnit(unit)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
+            }
+        };
+
         if (!LLPipeline::sRenderingHUDs && use_material && current_shader)
         {
             if (draw->mNormalMap)
             {
                 current_shader->bindTexture(LLShaderMgr::BUMP_MAP, draw->mNormalMap);
             }
+            else if (current_shader->getTextureChannel(LLShaderMgr::BUMP_MAP) > -1)
+            {
+                current_shader->bindTexture(LLShaderMgr::BUMP_MAP, LLViewerFetchedTexture::sFlatNormalImagep);
+            }
 
             if (draw->mSpecularMap)
             {
                 current_shader->bindTexture(LLShaderMgr::SPECULAR_MAP, draw->mSpecularMap);
+            }
+            else if (current_shader->getTextureChannel(LLShaderMgr::SPECULAR_MAP) > -1)
+            {
+                current_shader->bindTexture(LLShaderMgr::SPECULAR_MAP, LLViewerFetchedTexture::sWhiteImagep);
             }
         }
         else if (current_shader == simple_shader || current_shader == simple_shader->mRiggedVariant)
@@ -445,6 +465,7 @@ bool LLDrawPoolAlpha::TexSetup(LLDrawInfo* draw, bool use_material)
             current_shader->bindTexture(LLShaderMgr::BUMP_MAP, LLViewerFetchedTexture::sFlatNormalImagep);
             current_shader->bindTexture(LLShaderMgr::SPECULAR_MAP, LLViewerFetchedTexture::sWhiteImagep);
         }
+        const S32 indexed_channels = current_shader ? current_shader->mFeatures.mIndexedTextureChannels : 0;
         if (draw->mTextureList.size() > 1)
         {
             for (U32 i = 0; i < draw->mTextureList.size(); ++i)
@@ -453,6 +474,14 @@ bool LLDrawPoolAlpha::TexSetup(LLDrawInfo* draw, bool use_material)
                 {
                     gGL.getTexUnit(i)->bindFast(draw->mTextureList[i]);
                 }
+                else
+                {
+                    bind_fallback_2d_unit((S32)i);
+                }
+            }
+            for (S32 i = (S32)draw->mTextureList.size(); i < indexed_channels; ++i)
+            {
+                bind_fallback_2d_unit(i);
             }
         }
         else
@@ -477,9 +506,17 @@ bool LLDrawPoolAlpha::TexSetup(LLDrawInfo* draw, bool use_material)
                     gPipeline.mTextureMatrixOps++;
                 }
             }
+            else if (use_material && current_shader && current_shader->getTextureChannel(LLShaderMgr::DIFFUSE_MAP) > -1)
+            {
+                bind_fallback_2d_unit(current_shader->getTextureChannel(LLShaderMgr::DIFFUSE_MAP));
+            }
             else
             {
-                gGL.getTexUnit(0)->unbindFast(LLTexUnit::TT_TEXTURE);
+                bind_fallback_2d_unit(0);
+            }
+            for (S32 i = 1; i < indexed_channels; ++i)
+            {
+                bind_fallback_2d_unit(i);
             }
         }
     }
@@ -901,7 +938,14 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
 
                 if (lastShader && rebind)
                 {
-                    lastShader->bind();
+                    if (lastShader != emissive_shader && lastShader != pbr_emissive_shader)
+                    {
+                        gPipeline.bindDeferredShaderFast(*lastShader);
+                    }
+                    else
+                    {
+                        lastShader->bind();
+                    }
                 }
             }
         }

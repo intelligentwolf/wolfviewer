@@ -177,6 +177,7 @@ private:
         LLUUID mIds[LAYERS];
         LLPointer<LLViewerFetchedTexture> mTex[LAYERS];
         U8   mState[LAYERS] = {};
+        bool mSnow[LAYERS] = {};  // true when layer pixels are bright/neutral snow (kept free of cliff override)
         U32  mGL = 0;             // GL_TEXTURE_2D_ARRAY, LAYERS x PX x PX RGBA8, mipmapped
         F64  mLastUsed = 0.0;
         F64  mStarted = 0.0;      // when its layers were asked for (LOAD_TIMEOUT_SECS)

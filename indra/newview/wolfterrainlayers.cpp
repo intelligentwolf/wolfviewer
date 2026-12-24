@@ -41,6 +41,7 @@
 #include "llsdjson.h"
 #include "llshadermgr.h"
 #include "llspinctrl.h"
+#include "llsurface.h"
 #include "lltabcontainer.h"
 #include "lltextbox.h"
 #include "lltexturectrl.h"
@@ -139,6 +140,8 @@ bool WolfTerrainLayers::parse(const LLSD& w, bool& has, Set& out, std::string& e
     const S32 n_in = lin.isArray() ? (S32)lin.size() : 0;
     if (n_in > LAYERS) { error = llformat("wolfTextures has at most %d layers", LAYERS); return false; }
     Set s;
+    s.mCliff = (w.has("cliff") && !w["cliff"].isUndefined()) ? w["cliff"].asInteger() : -1;
+    if (s.mCliff < -1 || s.mCliff >= LAYERS) { error = "wolfTextures.cliff must be a layer (0-7) or -1"; return false; }
     bool have_prev = false;
     F32 prev_h = 0.f;
     for (S32 i = 0; i < LAYERS; ++i)
@@ -174,14 +177,17 @@ bool WolfTerrainLayers::parse(const LLSD& w, bool& has, Set& out, std::string& e
         L.mH = round2(llclamp((F32)h, MIN_H, MAX_H));
         L.mB = round2(llclamp((F32)b, MIN_BLEND, MAX_BLEND));
         L.mS = round3(llclamp((F32)t, MIN_TILE, MAX_TILE));
-        if (have_prev && L.mH < prev_h)
+        if (i != s.mCliff)
         {
-            error = llformat("Wolf terrain layer %d starts lower than the layer below it — heights must rise from layer 1 to layer 8", i + 1);
-            if (bad_layer) *bad_layer = i;
-            return false;
+            if (have_prev && L.mH < prev_h)
+            {
+                error = llformat("Wolf terrain layer %d starts lower than the layer below it — heights must rise from layer 1 to layer 8", i + 1);
+                if (bad_layer) *bad_layer = i;
+                return false;
+            }
+            have_prev = true;
+            prev_h = L.mH;
         }
-        have_prev = true;
-        prev_h = L.mH;
     }
     const LLSD& cin = w["corners"];
     const S32 nc = cin.isArray() ? (S32)cin.size() : 0;
@@ -194,8 +200,6 @@ bool WolfTerrainLayers::parse(const LLSD& w, bool& has, Set& out, std::string& e
     F64 noise = 0.0;
     if (!num(w, "noise", DEFAULT_NOISE, noise)) { error = "wolfTextures.noise is not a number"; return false; }
     s.mNoise = round2(llclamp((F32)noise, 0.f, MAX_NOISE));
-    s.mCliff = (w.has("cliff") && !w["cliff"].isUndefined()) ? w["cliff"].asInteger() : -1;
-    if (s.mCliff < -1 || s.mCliff >= LAYERS) { error = "wolfTextures.cliff must be a layer (0-7) or -1"; return false; }
     if (s.mCliff >= 0 && s.mLayers[s.mCliff].mId.isNull())
     {
         error = llformat("the cliff layer %d has no texture", s.mCliff + 1);
@@ -377,7 +381,14 @@ void WolfTerrainLayers::toStandard(const Set& s, const StandardTerrain& current,
     out.mPbr = false;
     S32 used[LAYERS];
     S32 n_used = 0;
-    for (S32 i = 0; i < LAYERS; ++i) if (s.mLayers[i].mId.notNull()) used[n_used++] = i;
+    for (S32 i = 0; i < LAYERS; ++i)
+    {
+        if (i != s.mCliff && s.mLayers[i].mId.notNull()) used[n_used++] = i;
+    }
+    if (n_used == 0 && s.mCliff >= 0 && s.mCliff < LAYERS && s.mLayers[s.mCliff].mId.notNull())
+    {
+        used[n_used++] = s.mCliff;
+    }
     if (n_used == 0) return;   // validate refuses that (layer 1 is always set); nothing to take
     for (S32 k = 0; k < 4; ++k) out.mIds[k] = s.mLayers[used[llmin(k, n_used - 1)]].mId;
     const S32 n = llmin(n_used, 4) - 1;   // boundaries between the four taken
@@ -576,6 +587,27 @@ void WolfTerrainLayers::uploadLayer(Array& a, S32 i, const LLImageRaw* raw)
         a.mState[i] = ST_FAILED;
         return;
     }
+    // Classify bright, cool/neutral snow layers once on upload so steep mountain-top snow
+    // is not wiped out by the cliff texture override (matches WolfLayerArray.isSnowPixels).
+    {
+        LLImageDataSharedLock lock(dst);
+        const U8* px = dst->getData();
+        const S32 count = PX * PX;
+        F64 sr = 0.0, sg = 0.0, sb = 0.0, sc = 0.0;
+        for (S32 p = 0; p < count; ++p)
+        {
+            const S32 o = p * 4;
+            const U8 r = px[o], g = px[o + 1], b = px[o + 2];
+            sr += r;
+            sg += g;
+            sb += b;
+            sc += (F64)(llmax(llmax(r, g), b) - llmin(llmin(r, g), b));
+        }
+        const F64 inv = 1.0 / ((F64)count * 255.0);
+        const F64 mr = sr * inv, mg = sg * inv, mb = sb * inv, mc = sc * inv;
+        const F64 lum = 0.299 * mr + 0.587 * mg + 0.114 * mb;
+        a.mSnow[i] = (lum >= 0.62 && (mr - mb) <= 0.04 && mc <= 0.10);
+    }
 
     if (gGLManager.mIsNativeVulkan)
     {
@@ -754,15 +786,44 @@ void WolfTerrainLayers::bind(LLGLSLShader* shader, LLViewerRegion* regionp)
     const LLVector3d origin = regionp->getOriginGlobal();
     F32 layer[LAYERS * 4];
     F32 off[LAYERS * 2];
+    bool present[LAYERS];
+    for (S32 i = 0; i < LAYERS; ++i)
+    {
+        present[i] = s->mLayers[i].mId.notNull() && a->mState[i] == ST_READY;
+    }
+    const bool cliff_ok = s->mCliff >= 0 && s->mCliff < LAYERS && present[s->mCliff];
+    const S32 ci = cliff_ok ? s->mCliff : -1;
+    S32 base = -1;
+    for (S32 i = 0; i < LAYERS; ++i)
+    {
+        if (i != ci && present[i]) { base = i; break; }
+    }
+    if (base < 0) base = ci;
+    const LLSurface& land = regionp->getLand();
+    const bool have_max_z = land.getMaxZ() >= land.getMinZ();
+    const F32 min_corner = llmin(llmin(s->mCorners[0], s->mCorners[1]), llmin(s->mCorners[2], s->mCorners[3]));
+    const F32 max_hz = land.getMaxZ() - min_corner + s->mNoise;
+    S32 top_reached = -1;
+    if (have_max_z)
+    {
+        for (S32 i = 0; i < LAYERS; ++i)
+        {
+            if (i != ci && present[i] && (s->mLayers[i].mH - 0.5f * s->mLayers[i].mB) <= max_hz)
+            {
+                top_reached = i;
+            }
+        }
+    }
     for (S32 i = 0; i < LAYERS; ++i)
     {
         const WolfTerrainLayerSet::Layer& L = s->mLayers[i];
-        const bool present = L.mId.notNull() && a->mState[i] == ST_READY;
         const F32 tile = L.mId.notNull() ? L.mS : DEFAULT_TILE;
+        const bool is_cap = present[i] && i != ci && i > base
+            && (a->mSnow[i] || (top_reached > base && i >= top_reached));
         layer[i * 4] = L.mH;
         layer[i * 4 + 1] = L.mB;
         layer[i * 4 + 2] = tile;
-        layer[i * 4 + 3] = present ? 1.f : 0.f;
+        layer[i * 4 + 3] = present[i] ? (is_cap ? 2.f : 1.f) : 0.f;
         // lldrawpoolterrain.cpp renderFullShaderTextures' detail phase (fmod of the global origin by
         // the tile), per layer and in metres, from THIS region's origin so neighbours join up.
         off[i * 2] = (F32)fmod(origin.mdV[VX], (F64)tile);
@@ -772,7 +833,6 @@ void WolfTerrainLayers::bind(LLGLSLShader* shader, LLViewerRegion* regionp)
     shader->uniform2fv(s_off, LAYERS, off);
     shader->uniform4f(s_corner, s->mCorners[0], s->mCorners[1], s->mCorners[2], s->mCorners[3]);
     shader->uniform1f(s_noise, s->mNoise);
-    const bool cliff_ok = s->mCliff >= 0 && s->mCliff < LAYERS && layer[s->mCliff * 4 + 3] > 0.5f;
     shader->uniform1f(s_cliff, cliff_ok ? (F32)s->mCliff : -1.f);
     shader->uniform2f(s_size, regionp->getWidth(), regionp->getWidth());
     shader->uniform2f(s_noise_off, (F32)fmod(origin.mdV[VX], 1024.0), (F32)fmod(origin.mdV[VY], 1024.0));
@@ -1093,6 +1153,15 @@ void WolfPanelTerrainLayers::draw()
         {
             txt = (i == 0) ? "needs a texture" : "not used";
         }
+        else if (mShown.mCliff == i)
+        {
+            switch (wl.layerState(i))
+            {
+            case WolfTerrainLayers::ST_LOADING: txt = "loading… (cliffs)"; break;
+            case WolfTerrainLayers::ST_FAILED:  txt = "could not load"; break;
+            default:                            txt = "cliffs only"; break;
+            }
+        }
         else
         {
             switch (wl.layerState(i))
@@ -1145,13 +1214,14 @@ void WolfPanelTerrainLayers::show()
     {
         const WolfTerrainLayerSet::Layer& L = s.mLayers[i];
         const bool used = L.mId.notNull();
+        const bool is_cliff = (s.mCliff == i);
         mTex[i]->setImageAssetID(L.mId);
         mTex[i]->setEnabled(rows);
         mH[i]->set(L.mH);
         mB[i]->set(L.mB);
         mS[i]->set(L.mS);
-        mH[i]->setEnabled(rows && used);
-        mB[i]->setEnabled(rows && used);
+        mH[i]->setEnabled(rows && used && !is_cliff);
+        mB[i]->setEnabled(rows && used && !is_cliff);
         mS[i]->setEnabled(rows && used);
         mClear[i]->setEnabled(rows && used && i > 0);
     }
@@ -1285,7 +1355,7 @@ void WolfPanelTerrainLayers::onCliff()
     ed->mSet.mCliff = mCliff->getValue().asInteger();
     turnOnForEdit(ed);
     changed();
-    showValidation();
+    show();
 }
 
 // [2026-10-16] Paul saved Jotunheim's eight layers and got "JOTUNHEIM is back on its standard four terrain textures": a region

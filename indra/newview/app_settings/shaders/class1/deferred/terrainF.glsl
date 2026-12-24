@@ -430,21 +430,40 @@ vec4 wolfLayerGround(vec3 region_pos, vec3 dRegX, vec3 dRegY, vec3 rn, bool look
     float n = (wsTerrainNoise(nxy * 0.04) - 0.5) * 0.6 + (wsTerrainNoise(nxy * 0.17 + 7.3) - 0.5) * 0.25
             + (wsTerrainNoise(nxy * 0.55 + 3.1) - 0.5) * 0.15;
     float hz = z - corner + n * 2.0 * wolf_layer_noise;
+    int ci = wolf_layer_cliff > -0.5 ? int(wolf_layer_cliff + 0.5) : -1;
     float w[8];
-    w[0] = 1.0;
-    for (int i = 1; i < 8; i++)
+    int base = -1;
+    for (int i = 0; i < 8; i++)
     {
         w[i] = 0.0;
+        if (base < 0 && i != ci && wolf_layer[i].w > 0.5)
+        {
+            base = i;
+            w[i] = 1.0;
+        }
+    }
+    if (base < 0 && ci >= 0 && wolf_layer[ci].w > 0.5)
+    {
+        base = ci;
+        w[ci] = 1.0;
+    }
+    for (int i = 0; i < 8; i++)
+    {
+        if (i <= base || i == ci) continue;
         vec4 L = wolf_layer[i];
         if (L.w < 0.5) continue;
         float t = smoothstep(L.x - 0.5 * L.y, L.x + 0.5 * L.y, hz);
         for (int j = 0; j < i; j++) w[j] *= 1.0 - t;
         w[i] = t;
     }
-    if (wolf_layer_cliff > -0.5)
+    if (ci >= 0)
     {
-        float cw = smoothstep(0.22, 0.40, 1.0 - clamp(rn.z, 0.0, 1.0));
-        int ci = int(wolf_layer_cliff + 0.5);
+        float capW = 0.0;
+        for (int j = 0; j < 8; j++)
+        {
+            if (j != ci && wolf_layer[j].w > 1.5) capW += w[j];
+        }
+        float cw = smoothstep(0.22, 0.40, 1.0 - clamp(rn.z, 0.0, 1.0)) * (1.0 - clamp(capW, 0.0, 1.0));
         for (int j = 0; j < 8; j++) w[j] *= 1.0 - cw;
         w[ci] += cw;
     }

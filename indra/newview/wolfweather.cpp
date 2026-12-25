@@ -78,33 +78,33 @@ namespace
     // can carry: precipitation alive around the camera shares the scene's particle budget.
     // Four levels (Paul: "create 4 levels of rain and 4 levels of snow"): spawn rate per
     // second and fall speed, index 1..4 = light, moderate (default), heavy, torrential / blizzard.
-    constexpr F32 RAIN_RATE_BY_LEVEL[5]  = { 0.f, 220.f, 500.f, 900.f, 1500.f };
+    constexpr F32 RAIN_RATE_BY_LEVEL[5]  = { 0.f, 400.f, 900.f, 1600.f, 2700.f };
     constexpr F32 RAIN_SPEED_BY_LEVEL[5] = { 0.f, 11.f, 14.f, 17.f, 20.f };
-    constexpr F32 SNOW_RATE_BY_LEVEL[5]  = { 0.f, 70.f, 160.f, 320.f, 2240.f };
+    constexpr F32 SNOW_RATE_BY_LEVEL[5]  = { 0.f, 140.f, 320.f, 640.f, 3200.f };
     constexpr F32 SNOW_SPEED_BY_LEVEL[5] = { 0.f, 1.1f, 1.6f, 2.1f, 3.0f };
-    constexpr F32 DUST_RATE_BY_LEVEL[5]  = { 0.f, 110.f, 260.f, 520.f, 1150.f };
+    constexpr F32 DUST_RATE_BY_LEVEL[5]  = { 0.f, 200.f, 470.f, 940.f, 1900.f };
     constexpr F32 DUST_WIND_BY_LEVEL[5]  = { 0.f, 4.0f, 7.0f, 11.0f, 16.0f };
-    constexpr F32 RAIN_RATE_PER_S   = 700.f;   // (kept for reference; the tables above are used)
-    constexpr F32 RAIN_BOX_XY_M     = 28.f;    // half-width of the box round the camera
+    constexpr F32 RAIN_RATE_PER_S   = 900.f;   // (kept for reference; the tables above are used)
+    constexpr F32 RAIN_BOX_XY_M     = 40.f;    // half-width of the box round the camera
     // <WolfViewer 2026-09-20> how far above the camera a roof probe starts: any building or
     // sky platform up to this height over your head is a roof. wolfstorm environment_manager.js same.
     constexpr F32 ROOF_PROBE_ABOVE_M = 300.f;
-    constexpr F32 RAIN_TOP_M        = 18.f;    // spawn height above the camera
-    constexpr F32 RAIN_BOTTOM_M     = 6.f;
+    constexpr F32 RAIN_TOP_M        = 20.f;    // spawn height above the camera
+    constexpr F32 RAIN_BOTTOM_M     = -24.f;
     constexpr F32 RAIN_SPEED_MPS    = 16.f;
-    constexpr F32 RAIN_AGE_S        = 1.6f;    // ~26 m of fall
+    constexpr F32 RAIN_AGE_S        = 2.6f;    // ~36-44 m of fall in open air
 
-    constexpr F32 SNOW_RATE_PER_S   = 260.f;
-    constexpr F32 SNOW_BOX_XY_M     = 24.f;
-    constexpr F32 SNOW_TOP_M        = 16.f;
-    constexpr F32 SNOW_BOTTOM_M     = 2.f;
+    constexpr F32 SNOW_RATE_PER_S   = 320.f;
+    constexpr F32 SNOW_BOX_XY_M     = 36.f;
+    constexpr F32 SNOW_TOP_M        = 18.f;
+    constexpr F32 SNOW_BOTTOM_M     = -26.f;
     constexpr F32 SNOW_SPEED_MPS    = 1.6f;
-    constexpr F32 SNOW_AGE_S        = 12.f;
+    constexpr F32 SNOW_AGE_S        = 16.f;
 
-    constexpr F32 DUST_BOX_XY_M     = 26.f;
-    constexpr F32 DUST_TOP_M        = 14.f;
-    constexpr F32 DUST_BOTTOM_M     = -3.f;
-    constexpr F32 DUST_AGE_S        = 4.5f;
+    constexpr F32 DUST_BOX_XY_M     = 36.f;
+    constexpr F32 DUST_TOP_M        = 16.f;
+    constexpr F32 DUST_BOTTOM_M     = -22.f;
+    constexpr F32 DUST_AGE_S        = 5.5f;
 
     // Both keyword tests take the store's already lower-cased description
     // (WolfObjectProps::Props::mDescriptionLower); no per-prim copy per sweep.
@@ -570,6 +570,20 @@ void WolfRoofGrid::update(const LLVector3& cam, S32 rays)
     }
 }
 
+void WolfRoofGrid::sweepUnknown(const LLVector3& cam)
+{
+    if (mN <= 0 || !gAgent.getRegion()) return;
+    update(cam, 0);
+    const S32 cells = mN * mN;
+    for (S32 k = 0; k < cells; ++k)
+    {
+        if (mLand[k] >= UNKNOWN)
+        {
+            rayCell(k, cam.mV[VZ]);
+        }
+    }
+}
+
 void WolfRoofGrid::rayCell(S32 k, F32 camera_z)
 {
     const LLVector3& o = mOriginAgent;
@@ -586,7 +600,9 @@ void WolfRoofGrid::rayCell(S32 k, F32 camera_z)
     // carries alpha. pick_unselectable true: builds are often locked / no-select. sWolfRoofProbe:
     // "Ignore" prims and roofs the camera did not draw this frame count too (llvovolume.cpp,
     // llspatialpartition.cpp LLOctreeIntersect::check).
-    const LLVector3 s3(wx, wy, camera_z + ROOF_PROBE_ABOVE_M), e3(wx, wy, camera_z - 60.f);
+    // Extend downward to raw_ground - 4 m so elevated/zoomed-out cameras always catch roofs below them.
+    const F32 probe_bottom_z = llmin(camera_z - 100.f, raw_ground - 4.f);
+    const LLVector3 s3(wx, wy, camera_z + ROOF_PROBE_ABOVE_M), e3(wx, wy, probe_bottom_z);
     start.load3(s3.mV);
     end.load3(e3.mV);
     LLVOVolume::sWolfRoofProbe = true;
@@ -695,22 +711,18 @@ LLVector3 WolfWeatherPartSource::wind() const
     return LLVector3(cosf(a) * mps, sinf(a) * mps, 0.f);
 }
 
-void WolfWeatherPartSource::update(const F32 dt)
+F32 WolfWeatherPartSource::prepareStateForCamera(const LLVector3& cam, F32& out_rate, F32& out_half_xy, F32& out_bottom_m, F32& out_top_m)
 {
-    if (mMode == NONE) return;
-    mAge += dt;
     if (!mImagep)
     {
         mImagep = LLViewerFetchedTexture::sDefaultParticleImagep;
     }
-    const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
+    out_half_xy  = (mMode == RAIN) ? RAIN_BOX_XY_M : (mMode == DUST ? DUST_BOX_XY_M : SNOW_BOX_XY_M);
+    out_bottom_m = (mMode == RAIN) ? RAIN_BOTTOM_M : (mMode == DUST ? DUST_BOTTOM_M : SNOW_BOTTOM_M);
+    out_top_m    = (mMode == RAIN) ? RAIN_TOP_M    : (mMode == DUST ? DUST_TOP_M    : SNOW_TOP_M);
     mPosAgent = cam;
     // <WolfViewer 2026-10-02/> the world-anchored roof grid over this mode's box (see WolfRoofGrid)
-    mRoofs.configure(LANDING_N, mMode == RAIN ? RAIN_BOX_XY_M : (mMode == DUST ? DUST_BOX_XY_M : SNOW_BOX_XY_M));
-    mRoofs.update(cam, LANDING_RAYS_PER_FRAME);
-    // The level's rate at the profile's density. The viewer's own particle cap
-    // (RenderMaxPartCount) is still the ceiling — shouldAddPart() below refuses when it is near
-    // — so extreme weather still respects the resident's chosen rendering budget.
+    mRoofs.configure(LANDING_N, out_half_xy);
     // [t613 2026-11-07] Jimmy: "when precipitation goes on in a SIM, one can't see it when underwater". The surface for this
     // frame's drops (pathLife), and none at all while the camera is under the water - the rule the underwater fog uses
     // (LLViewerCamera::cameraUnderWater). Drops already falling above the surface keep falling to it.
@@ -725,55 +737,86 @@ void WolfWeatherPartSource::update(const F32 dt)
     {
         mDustImagep = buildDustAtlasTexture();
     }
+    const F32 base_rate = (mMode == RAIN) ? RAIN_RATE_BY_LEVEL[mLevel]
+                        : (mMode == DUST) ? DUST_RATE_BY_LEVEL[mLevel]
+                                          : SNOW_RATE_BY_LEVEL[mLevel];
+    // [HURRICANE 2026-10-30] x the frame budget (wolfframegovernor.h): fewer drops on slow frames, scaled by 1/sqrt(g).
+    const F32 g = WolfFrameGovernor::budget();
+    mBudgetSize = 1.f / sqrtf(llmax(g, WolfFrameGovernor::MIN_BUDGET));
+    out_rate = base_rate * ((F32)mProfile.mDensity / 100.f) * g;
+    return g;
+}
+
+void WolfWeatherPartSource::prewarmForCamera(const LLVector3& cam, bool force_full)
+{
+    if (mMode == NONE || !gAgent.getRegion()) return;
+    if (LLViewerCamera::getInstance()->cameraUnderWater()) return;
+    const F32 cap = WolfStarfold::instance().cloudCapAboveSea();
+    if (cap >= 0.f && WolfStarfold::cameraAboveSea() >= cap) return;
+
+    F32 rate = 0.f, half_xy = 0.f, bottom_m = 0.f, top_m = 0.f;
+    prepareStateForCamera(cam, rate, half_xy, bottom_m, top_m);
+    mRoofs.sweepUnknown(cam);
+
+    const S32 live_n = LLViewerPartSim::getInstance()->countSourcePartsInBox(this, cam, half_xy, bottom_m - 22.f, top_m + 4.f);
+    const F32 span_s = (mMode == RAIN) ? 1.4f : (mMode == DUST ? 3.2f : 6.5f);
+    const S32 target_n = llclamp((S32)(rate * span_s), 0, 2400);
+    const S32 min_have = force_full ? (S32)(target_n * 0.75f) : (S32)(target_n * 0.35f);
+    if (live_n >= min_have) return;
+
+    const S32 to_spawn = target_n - live_n;
+    for (S32 i = 0; i < to_spawn; ++i)
+    {
+        if (!LLViewerPartSim::getInstance()->shouldAddPart()) break;
+        emit(cam, true);
+    }
+    mLastEmitCam = cam;
+    mHasEmitCam = true;
+}
+
+void WolfWeatherPartSource::update(const F32 dt)
+{
+    if (mMode == NONE) return;
+    mAge += dt;
+    const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
+    F32 rate = 0.f, half_xy = 0.f, bottom_m = 0.f, top_m = 0.f;
+    prepareStateForCamera(cam, rate, half_xy, bottom_m, top_m);
+    mRoofs.update(cam, LANDING_RAYS_PER_FRAME);
     if (LLViewerCamera::getInstance()->cameraUnderWater())
     {
         mCarry = 0.f;
         return;
     }
-    const F32 base_rate = (mMode == RAIN) ? RAIN_RATE_BY_LEVEL[mLevel]
-                        : (mMode == DUST) ? DUST_RATE_BY_LEVEL[mLevel]
-                                          : SNOW_RATE_BY_LEVEL[mLevel];
-    // [HURRICANE 2026-10-30] x the frame budget (wolfframegovernor.h): Paul under the storm at 11-12 fps, the rain at level 3 x
-    // density 3000 % = 27,000 drops a second filling the whole particle cap (RenderMaxPartCount 16384) every frame. On a slow
-    // frame fewer drops are made, each 1 / sqrt(g) wider AND longer, so (drops alive) x (one drop's area) - the share of the view
-    // the rain covers - stays what it was: g x (1 / sqrt(g))^2 = 1. The look is kept, the particle count (each one simulated,
-    // given a quad, sorted and blended every frame) falls by g. Snow alike (a flake's two sides).
-    const F32 g = WolfFrameGovernor::budget();
-    mBudgetSize = 1.f / sqrtf(llmax(g, WolfFrameGovernor::MIN_BUDGET));
     // [STARFOLD 2026-11-25] no rain or snow up in space: the drops come from the clouds, and no cloud reaches a Starfold line
-    // (every layer's top held at Ls - 200, WolfStarfold::cloudCapAboveSea). Once the camera is above that cap the camera-centred
-    // rain and snow stop, as WolfStorm's (wolf_starfold.js air(): weather = a < Ls - CLOUD_BELOW_M; environment_manager.js hides
-    // them). The rig, 25 Nov 00:44Z: rain streaks drawn round the cockpit at 3,140 m on Dogfight (line 3,000 m), Nassau's rain.
+    // (every layer's top held at Ls - 200, WolfStarfold::cloudCapAboveSea).
     const F32 cap = WolfStarfold::instance().cloudCapAboveSea();
     if (cap >= 0.f && WolfStarfold::cameraAboveSea() >= cap)
     {
         mCarry = 0.f;
         return;
     }
-    const F32 rate = base_rate * ((F32)mProfile.mDensity / 100.f) * g;
+    // Immediately fill open air around the camera after Alt-zoom/flycam jumps instead of waiting 5-10 s.
+    if (!mHasEmitCam || (cam - mLastEmitCam).lengthSquared() > 16.f * 16.f)
+    {
+        prewarmForCamera(cam, false);
+    }
+    mLastEmitCam = cam;
+    mHasEmitCam = true;
+
     mCarry += rate * llclamp(dt, 0.f, 0.1f);
     S32 n = (S32)mCarry;
     mCarry -= (F32)n;
     // The clamped profile and time step bound work to at most 8960 attempts a frame (blizzard
-    // 2240/s x density 4000 % x dt 0.1 s; it was 2240 while density stopped at 1000 %).
-    // A fixed 120-per-frame cap made the same dense profile thinner at lower FPS.
+    // 2240/s x density 4000 % x dt 0.1 s).
     for (S32 i = 0; i < n; ++i)
     {
         if (!LLViewerPartSim::getInstance()->shouldAddPart()) break;
-        emit(cam);
+        emit(cam, false);
     }
 }
 
-void WolfWeatherPartSource::emit(const LLVector3& cam)
+void WolfWeatherPartSource::emit(const LLVector3& cam, bool prewarm)
 {
-    LLViewerPart* part = new LLViewerPart();
-    part->init(this, mImagep, NULL);
-    part->mBlendFuncDest = LLRender::BF_ONE_MINUS_SOURCE_ALPHA;
-    part->mBlendFuncSource = LLRender::BF_SOURCE_ALPHA;
-    part->mStartGlow = 0.f;
-    part->mEndGlow = 0.f;
-    part->mGlow = LLColor4U(0, 0, 0, 0);
-    part->mLastUpdateTime = 0.f;
     const F32 size_k = (F32)mProfile.mSize / 100.f * mBudgetSize;   // [HURRICANE 2026-10-30/] x the frame budget's size (update())
     const F32 vel_k = (F32)mProfile.mVelocity / 100.f;
     // The profile's colour: the kind's neutral colour moved towards the chosen tint, scaled by
@@ -781,22 +824,32 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
     // tab's swatch and the falling rain cannot drift apart.
     const LLColor4 draw = mProfile.drawColor();
     const LLVector3 w = wind();
+
+    auto apply_prewarm_state = [](LLViewerPart* p)
+    {
+        if (!p || p->mMaxAge <= 0.05f) return;
+        const F32 elapsed = ll_frand(p->mMaxAge * 0.92f);
+        const F32 frac = elapsed / p->mMaxAge;
+        p->mPosAgent += p->mVelocity * elapsed;
+        p->mLastUpdateTime = elapsed;
+        p->mSpinAngle += p->mSpinRate * elapsed;
+        if (p->mFlags & LLViewerPart::LL_PART_INTERP_COLOR_MASK)
+        {
+            p->mColor.setVec(p->mStartColor);
+            p->mColor *= 1.f - frac;
+            p->mColor %= 1.f - frac;
+            p->mColor += frac % (frac * p->mEndColor);
+        }
+        if (p->mFlags & LLViewerPart::LL_PART_INTERP_SCALE_MASK)
+        {
+            p->mScale.setVec(p->mStartScale);
+            p->mScale *= 1.f - frac;
+            p->mScale += frac * p->mEndScale;
+        }
+    };
+
     if (mMode == DUST)
     {
-        if (mDustImagep.isNull())
-        {
-            mDustImagep = buildDustAtlasTexture();
-        }
-        if (mDustImagep.notNull())
-        {
-            part->mImagep = mDustImagep;
-        }
-        part->mAtlasCols = 4;
-        part->mAtlasRows = 2;
-        part->mAtlasCell = (U8)ll_rand(8);
-        part->mSpinAngle = ll_frand(F_TWO_PI);
-        part->mSpinRate = ll_frand(1.8f) - 0.9f;
-
         LLVector3 wdir = w;
         const F32 wlen = wdir.length();
         if (wlen > 0.01f)
@@ -812,7 +865,7 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         const LLVector3 perp(-wdir.mV[VY], wdir.mV[VX], 0.f);
 
         F32 sx, sy;
-        if (ll_frand(1.f) < 0.75f)
+        if (!prewarm && ll_frand(1.f) < 0.75f)
         {
             const F32 edge = -DUST_BOX_XY_M + ll_frand(5.f);
             const F32 along = ll_frand(2.f * DUST_BOX_XY_M) - DUST_BOX_XY_M;
@@ -832,19 +885,43 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
             sx = ll_frand(2.f * DUST_BOX_XY_M) - DUST_BOX_XY_M;
             sy = ll_frand(2.f * DUST_BOX_XY_M) - DUST_BOX_XY_M;
         }
-        F32 sz = DUST_BOTTOM_M + ll_frand(DUST_TOP_M - DUST_BOTTOM_M);
-        const F32 land_z = mRoofs.landingAt(cam.mV[VX] + sx, cam.mV[VY] + sy);
-        if (land_z < WolfRoofGrid::UNKNOWN)
-        {
-            sz = llmax(sz, land_z - cam.mV[VZ] + 0.35f);
-        }
-        part->mPosAgent = cam + LLVector3(sx, sy, sz);
-        part->mVelocity = wdir * hspeed + perp * lateral + LLVector3(0.f, 0.f, -(0.30f + ll_frand(0.65f)) * vel_k);
-        part->mAccel = LLVector3::zero;
+        const F32 col_land = mRoofs.landingAt(cam.mV[VX] + sx, cam.mV[VY] + sy);
+        if (col_land >= WolfRoofGrid::UNKNOWN) return;
+        const F32 floor_z = llmax(col_land, mWaterFloor);
+        const F32 bot_rel = llmax(DUST_BOTTOM_M, (floor_z - cam.mV[VZ]) + 0.35f);
+        if (bot_rel >= DUST_TOP_M - 0.25f) return;
+        const F32 sz = bot_rel + ll_frand(DUST_TOP_M - bot_rel);
+        const LLVector3 spawn_pos = cam + LLVector3(sx, sy, sz);
+        const LLVector3 vel = wdir * hspeed + perp * lateral + LLVector3(0.f, 0.f, -(0.30f + ll_frand(0.65f)) * vel_k);
 
         // Strictly roof-sheltered: terminate before any particle can cross into a roofed building.
-        const F32 life = pathLife(part->mPosAgent, part->mVelocity, DUST_AGE_S);
-        if (life <= 0.f) { delete part; return; }
+        const F32 life = pathLife(spawn_pos, vel, DUST_AGE_S);
+        if (life <= 0.f) return;
+
+        LLViewerPart* part = new LLViewerPart();
+        part->init(this, mImagep, NULL);
+        part->mBlendFuncDest = LLRender::BF_ONE_MINUS_SOURCE_ALPHA;
+        part->mBlendFuncSource = LLRender::BF_SOURCE_ALPHA;
+        part->mStartGlow = 0.f;
+        part->mEndGlow = 0.f;
+        part->mGlow = LLColor4U(0, 0, 0, 0);
+        part->mLastUpdateTime = 0.f;
+        if (mDustImagep.isNull())
+        {
+            mDustImagep = buildDustAtlasTexture();
+        }
+        if (mDustImagep.notNull())
+        {
+            part->mImagep = mDustImagep;
+        }
+        part->mAtlasCols = 4;
+        part->mAtlasRows = 2;
+        part->mAtlasCell = (U8)ll_rand(8);
+        part->mSpinAngle = ll_frand(F_TWO_PI);
+        part->mSpinRate = ll_frand(1.8f) - 0.9f;
+        part->mPosAgent = spawn_pos;
+        part->mVelocity = vel;
+        part->mAccel = LLVector3::zero;
         part->mMaxAge = life;
         const F32 puff0 = 0.24f * size_k * (0.75f + ll_frand(0.55f));
         const F32 puff1 = 0.42f * size_k * (0.75f + ll_frand(0.55f));
@@ -856,47 +933,75 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         part->mColor = part->mStartColor;
         part->mFlags = LLViewerPart::LL_PART_INTERP_COLOR_MASK | LLViewerPart::LL_PART_INTERP_SCALE_MASK;
         part->mParameter = 0.f;
+        if (prewarm) apply_prewarm_state(part);
         LLViewerPartSim::getInstance()->addPart(part);
         return;
     }
+
     bool emit_rain = (mMode == RAIN);
-    F32 dx = ll_frand(2.f * (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M)) - (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
-    F32 dy = ll_frand(2.f * (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M)) - (emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M);
+    const F32 box_xy = emit_rain ? RAIN_BOX_XY_M : SNOW_BOX_XY_M;
+    const F32 dx = ll_frand(2.f * box_xy) - box_xy;
+    const F32 dy = ll_frand(2.f * box_xy) - box_xy;
+    const F32 col_land = mRoofs.landingAt(cam.mV[VX] + dx, cam.mV[VY] + dy);
+    if (col_land >= WolfRoofGrid::UNKNOWN) return;
     if (emit_rain && mSnowLineAgentZ > 0.f)
     {
-        const F32 col_land = mRoofs.landingAt(cam.mV[VX] + dx, cam.mV[VY] + dy);
-        const F32 sample_z = (col_land < WolfRoofGrid::UNKNOWN) ? llmax(cam.mV[VZ], col_land) : cam.mV[VZ];
+        const F32 sample_z = llmax(cam.mV[VZ], col_land);
         const F32 thresh = mSnowLineAgentZ - 5.f + ll_frand(10.f);
         if (sample_z >= thresh)
         {
             emit_rain = false;
         }
     }
+    const F32 floor_z = llmax(col_land, mWaterFloor);
+    const F32 surf_rel = floor_z - cam.mV[VZ];
+    const F32 mode_bot = emit_rain ? RAIN_BOTTOM_M : SNOW_BOTTOM_M;
+    const F32 mode_top = emit_rain ? RAIN_TOP_M : SNOW_TOP_M;
+    const F32 clearance = emit_rain ? 2.0f : 1.5f;
+    const F32 bot_rel = llmax(mode_bot, surf_rel + clearance);
+    if (bot_rel >= mode_top - 0.25f) return;
+    const F32 sz = bot_rel + ll_frand(mode_top - bot_rel);
+    const LLVector3 spawn_pos = cam + LLVector3(dx, dy, sz);
+
+    LLVector3 vel;
+    F32 max_age = 0.f;
     if (emit_rain)
     {
-        part->mPosAgent = cam + LLVector3(dx, dy, RAIN_BOTTOM_M + ll_frand(RAIN_TOP_M - RAIN_BOTTOM_M));
-        // A near-vertical fall leaning on the wind, every drop at its own speed.
         const F32 speed = RAIN_SPEED_BY_LEVEL[mLevel] * vel_k * (0.85f + ll_frand(0.3f));
-        part->mVelocity = LLVector3(w.mV[VX] + ll_frand(1.6f) - 0.8f,
-                                    w.mV[VY] + ll_frand(1.6f) - 0.8f,
-                                    -speed);
-        part->mAccel = LLVector3::zero;
-        // THE GOLDEN RULE (Paul: "rain and snow must never go into houses"). Nothing spawns
-        // under a roof, and a drop lives exactly until its own path reaches a roof or the
-        // ground — never through a wall on the wind (pathLife, 2026-10-02).
-        const F32 life = pathLife(part->mPosAgent, part->mVelocity, RAIN_AGE_S);
-        if (life <= 0.f) { delete part; return; }
-        part->mMaxAge = life;
-        // A streak, not a dot: oriented along the velocity. 7 cm wide — the first cut's 2.5 cm
-        // was below a pixel at any distance and the rain was invisible (Paul: "snowing worked
-        // ... raining did not"; snow is 9 cm). Size scales both, so heavier rain is fatter as
-        // well as longer.
-        // [2026-10-30 ~16:50Z] THIN, LIGHT STREAKS. A real render under a category 5 (Paul ~16:4xZ) showed heavy rain as near-black
-        // vertical posts: at the frame budget's floor each drop was 1 / sqrt(0.25) = 2 x wider as well as longer (14 cm x 1.6 m), and
-        // the lit streak took the storm's dark light and was alpha-blended OVER the scene, darkening it. Now the width is the
-        // profile's only (the budget lengthens a drop, never widens it) and rain is blended ADDITIVELY at a lower alpha
-        // (CONVENTION: 0.45 / 0.3): a drop can only brighten what is behind it, by the light that reaches it - light, thin,
-        // see-through water streaks by day, faint at night, never dark posts. Every rain, not only a storm's.
+        vel.set(w.mV[VX] + ll_frand(1.6f) - 0.8f,
+                w.mV[VY] + ll_frand(1.6f) - 0.8f,
+                -speed);
+        max_age = RAIN_AGE_S;
+    }
+    else
+    {
+        const F32 speed = SNOW_SPEED_BY_LEVEL[mLevel] * vel_k * (0.6f + ll_frand(0.8f));
+        vel.set(w.mV[VX] + ll_frand(1.0f) - 0.5f,
+                w.mV[VY] + ll_frand(1.0f) - 0.5f,
+                -speed);
+        max_age = SNOW_AGE_S;
+    }
+    // THE GOLDEN RULE (Paul: "rain and snow must never go into houses"). Nothing spawns
+    // under a roof, and a drop lives exactly until its own path reaches a roof or the
+    // ground — never through a wall on the wind (pathLife, 2026-10-02).
+    const F32 life = pathLife(spawn_pos, vel, max_age);
+    if (life <= 0.f) return;
+
+    LLViewerPart* part = new LLViewerPart();
+    part->init(this, mImagep, NULL);
+    part->mBlendFuncDest = LLRender::BF_ONE_MINUS_SOURCE_ALPHA;
+    part->mBlendFuncSource = LLRender::BF_SOURCE_ALPHA;
+    part->mStartGlow = 0.f;
+    part->mEndGlow = 0.f;
+    part->mGlow = LLColor4U(0, 0, 0, 0);
+    part->mLastUpdateTime = 0.f;
+    part->mPosAgent = spawn_pos;
+    part->mVelocity = vel;
+    part->mAccel = LLVector3::zero;
+    part->mMaxAge = life;
+    if (emit_rain)
+    {
+        // Thin, light additive streaks that never darken what is behind them.
         part->mBlendFuncDest = LLRender::BF_ONE;
         part->mScale.set(0.07f * (F32)mProfile.mSize / 100.f, 0.8f * size_k);
         part->mStartScale = part->mScale;
@@ -904,10 +1009,6 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         part->mStartColor = LLColor4(draw.mV[VRED], draw.mV[VGREEN], draw.mV[VBLUE], 0.45f);
         part->mEndColor = LLColor4(draw.mV[VRED], draw.mV[VGREEN], draw.mV[VBLUE], 0.3f);
         part->mColor = part->mStartColor;
-        // [2026-09-12] NOT emissive. LL_PART_EMISSIVE_MASK means "instead of being lit"
-        // (llpartdata.h:115), so rain glowed its own colour at midnight and under cover, which
-        // reads as falling light rather than water. Lit, it takes the sky and the region's own
-        // lighting like everything else does.
         part->mFlags = LLViewerPart::LL_PART_INTERP_COLOR_MASK | LLViewerPart::LL_PART_FOLLOW_VELOCITY_MASK;
     }
     else
@@ -929,40 +1030,19 @@ void WolfWeatherPartSource::emit(const LLVector3& cam)
         const LLColor4 flake_draw = (mMode == RAIN)
             ? (WolfWeatherProfile::neutralColor(WolfWeatherProfile::SNOW) * ((F32)mProfile.mBrightness / 100.f))
             : draw;
-        part->mPosAgent = cam + LLVector3(dx, dy, SNOW_BOTTOM_M + ll_frand(SNOW_TOP_M - SNOW_BOTTOM_M));
-        // Slow, each flake its own speed and a sideways drift on the profile's wind.
-        const F32 speed = SNOW_SPEED_BY_LEVEL[mLevel] * vel_k * (0.6f + ll_frand(0.8f));
-        part->mVelocity = LLVector3(w.mV[VX] + ll_frand(1.0f) - 0.5f,
-                                    w.mV[VY] + ll_frand(1.0f) - 0.5f,
-                                    -speed);
-        part->mAccel = LLVector3::zero;
-        // THE GOLDEN RULE again: no flake is born below a roof, and none outlives its own path
-        // to a roof or the ground (pathLife, 2026-10-02).
-        const F32 life = pathLife(part->mPosAgent, part->mVelocity, SNOW_AGE_S);
-        if (life <= 0.f) { delete part; return; }
-        part->mMaxAge = life;
         const F32 flake_d = 0.115f * size_k * (0.72f + ll_frand(0.62f));
         part->mScale.set(flake_d, flake_d);
         part->mStartScale = part->mScale;
         part->mEndScale = part->mScale;
-        // [t1279 2026-12-09] Blend snow additively like rain: with sceneAmbDown() black, non-emissive
-        // flakes at night can be dimmer than moonlit terrain snow behind them, so alpha-over blending
-        // (BF_ONE_MINUS_SOURCE_ALPHA at 0.95 alpha) darkened snowbanks into dark grey specks. Additive
-        // BF_ONE at 0.70/0.55 alpha adds lit scattered light over the scene and can never darken it.
+        // [t1279 2026-12-09] Blend snow additively so flakes never darken snowbanks behind them.
         part->mBlendFuncDest = LLRender::BF_ONE;
         part->mStartColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.70f);
         part->mEndColor = LLColor4(llmin(flake_draw.mV[VRED], 1.f), llmin(flake_draw.mV[VGREEN], 1.f), llmin(flake_draw.mV[VBLUE], 1.f), 0.55f);
         part->mColor = part->mStartColor;
-        // [2026-09-12] NOT emissive, for the same reason as the rain above: snow that lights
-        // itself is glowing white confetti at night instead of snow.
-        // <WolfViewer 2026-10-02> No LL_PART_WIND_MASK any more. It steers the flake towards the
-        // region wind at 10% a second (llviewerpartsim.cpp:315-318), over a fall of up to
-        // SNOW_AGE_S, so its path could not be known when it was born — and a path that cannot be
-        // known cannot be stopped at the roof it crosses: snow drifted in through walls. The drift
-        // is the profile's own wind() above, fixed at birth.
         part->mFlags = LLViewerPart::LL_PART_INTERP_COLOR_MASK;
     }
     part->mParameter = 0.f;
+    if (prewarm) apply_prewarm_state(part);
     LLViewerPartSim::getInstance()->addPart(part);
 }
 
@@ -1338,6 +1418,19 @@ void WolfWeather::idle()
     // [HURRICANE 2026-10-29] the storm's rain at the camera moves with the storm's clock and the camera; apply() again only
     // when its level, or whether it replaces the region's, changed (stormRainKey: a handful of exp / log, no allocation)
     else if (stormRainKey() != mStormRainKey) apply();
+}
+
+void WolfWeather::prepareForSnapshot()
+{
+    if (LLGridManager::instanceExists() && LLGridManager::getInstance()->isInSecondLife())
+    {
+        return;
+    }
+    if (!enabled() || mSource.isNull() || mSource->isDead())
+    {
+        return;
+    }
+    mSource->prewarmForCamera(LLViewerCamera::getInstance()->getOrigin(), true);
 }
 
 // <WolfViewer 2026-10-04> Is the resident looking at the region's environment? Not when their

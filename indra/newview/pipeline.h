@@ -703,6 +703,7 @@ public:
     static bool             sRenderAttachedLights;
     static bool             sRenderAttachedParticles;
     static bool             sRenderDeferred;
+    static LLRenderTarget*  sSnapshotTarget;
     static bool             sReflectionProbesEnabled;
     // <FS:Beq> [FIRE-35070] Address gradual slowdown issue
     static S32              sReflectionProbeLevel;

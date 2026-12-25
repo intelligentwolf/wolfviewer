@@ -551,6 +551,93 @@ bool LLSnapshotLivePreview::setThumbnailImageSize()
     return true ;
 }
 
+namespace
+{
+    // Highlight-preserving area downsample for snapshot thumbnails so tiny bright snowflakes
+    // and thin rain streaks do not wash out completely when shrinking ~2520x1512 -> ~280x168.
+    bool downsampleSnapshotThumbnail(const LLImageRaw* src, LLImageRaw* dst, S32 dst_w, S32 dst_h)
+    {
+        if (!src || !dst || dst_w <= 0 || dst_h <= 0)
+        {
+            return false;
+        }
+        const S32 src_w = src->getWidth();
+        const S32 src_h = src->getHeight();
+        const S32 comps = src->getComponents();
+        if (src_w <= 0 || src_h <= 0 || (comps != 3 && comps != 4) || src->isBufferInvalid())
+        {
+            return false;
+        }
+        if (src_w <= dst_w && src_h <= dst_h)
+        {
+            dst->resize(src_w, src_h, comps);
+            dst->copy(src);
+            return dst->scale(dst_w, dst_h);
+        }
+        dst->resize(dst_w, dst_h, comps);
+        if (dst->isBufferInvalid())
+        {
+            return false;
+        }
+        LLImageDataSharedLock lock_src(src);
+        LLImageDataLock lock_dst(dst);
+        const U8* sdata = src->getData();
+        U8* ddata = dst->getData();
+        for (S32 dy = 0; dy < dst_h; ++dy)
+        {
+            const S32 y0 = (S32)((S64)dy * src_h / dst_h);
+            const S32 y1 = llmax(y0 + 1, (S32)((S64)(dy + 1) * src_h / dst_h));
+            for (S32 dx = 0; dx < dst_w; ++dx)
+            {
+                const S32 x0 = (S32)((S64)dx * src_w / dst_w);
+                const S32 x1 = llmax(x0 + 1, (S32)((S64)(dx + 1) * src_w / dst_w));
+                U32 sum[4] = { 0, 0, 0, 0 };
+                U8 max_c[3] = { 0, 0, 0 };
+                F32 max_luma = -1.f;
+                U32 count = 0;
+                for (S32 sy = y0; sy < y1 && sy < src_h; ++sy)
+                {
+                    const U8* row = sdata + (size_t)sy * src_w * comps;
+                    for (S32 sx = x0; sx < x1 && sx < src_w; ++sx)
+                    {
+                        const U8* px = row + (size_t)sx * comps;
+                        for (S32 c = 0; c < comps; ++c) sum[c] += px[c];
+                        const F32 luma = 0.2126f * px[0] + 0.7152f * px[1] + 0.0722f * px[2];
+                        if (luma > max_luma)
+                        {
+                            max_luma = luma;
+                            max_c[0] = px[0];
+                            max_c[1] = px[1];
+                            max_c[2] = px[2];
+                        }
+                        ++count;
+                    }
+                }
+                U8* out = ddata + ((size_t)dy * dst_w + dx) * comps;
+                if (count == 0)
+                {
+                    for (S32 c = 0; c < comps; ++c) out[c] = 0;
+                    continue;
+                }
+                const F32 inv = 1.f / (F32)count;
+                const F32 mean_r = sum[0] * inv;
+                const F32 mean_g = sum[1] * inv;
+                const F32 mean_b = sum[2] * inv;
+                const F32 mean_luma = 0.2126f * mean_r + 0.7152f * mean_g + 0.0722f * mean_b;
+                const F32 boost = (max_luma - mean_luma > 20.f) ? 0.35f : 0.f;
+                out[0] = (U8)llclamp(ll_round(mean_r + boost * ((F32)max_c[0] - mean_r)), 0, 255);
+                out[1] = (U8)llclamp(ll_round(mean_g + boost * ((F32)max_c[1] - mean_g)), 0, 255);
+                out[2] = (U8)llclamp(ll_round(mean_b + boost * ((F32)max_c[2] - mean_b)), 0, 255);
+                if (comps == 4)
+                {
+                    out[3] = (U8)llclamp(ll_round(sum[3] * inv), 0, 255);
+                }
+            }
+        }
+        return true;
+    }
+}
+
 void LLSnapshotLivePreview::generateThumbnailImage(bool force_update)
 {
     if(mThumbnailUpdateLock) //in the process of updating
@@ -588,13 +675,8 @@ void LLSnapshotLivePreview::generateThumbnailImage(bool force_update)
 
     if (mThumbnailSubsampled)
     {
-        // The thumbnail is be a subsampled version of the preview (used in SL Share previews, i.e. Flickr, Twitter)
-        raw->resize( mPreviewImage->getWidth(),
-                     mPreviewImage->getHeight(),
-                     mPreviewImage->getComponents());
-        raw->copy(mPreviewImage);
-        // Scale to the thumbnail size
-        if (!raw->scale(mThumbnailWidth, mThumbnailHeight))
+        // The thumbnail is a downsampled version of the preview (used in SL Share previews, i.e. Flickr, Twitter)
+        if (!downsampleSnapshotThumbnail(mPreviewImage, raw, mThumbnailWidth, mThumbnailHeight))
         {
             raw = NULL ;
         }
@@ -611,13 +693,22 @@ void LLSnapshotLivePreview::generateThumbnailImage(bool force_update)
         }
         // </FS:Ansariel>
 
+        const bool show_ui = mAllowRenderUI && gSavedSettings.getBOOL("RenderUIInSnapshot");
+        const S32 max_win_w = llmax(10, show_ui ? gViewerWindow->getWindowWidthRaw() : gViewerWindow->getWorldViewWidthRaw());
+        const S32 max_win_h = llmax(10, show_ui ? gViewerWindow->getWindowHeightRaw() : gViewerWindow->getWorldViewHeightRaw());
+        S32 cap_w = llmin(max_win_w, llmax(width * 2, 1024));
+        S32 cap_h = llmax(10, ll_round((F32)cap_w * (F32)height / (F32)llmax(width, 1)));
+        if (cap_h > max_win_h)
+        {
+            cap_h = max_win_h;
+            cap_w = llmax(10, ll_round((F32)cap_h * (F32)width / (F32)llmax(height, 1)));
+        }
+
+        LLPointer<LLImageRaw> cap_raw = new LLImageRaw;
         // The thumbnail is a screen view with screen grab positioning preview
-        if(!gViewerWindow->thumbnailSnapshot(raw,
-                                         // <FS:Ansariel> Show miniature thumbnail on collapsed snapshot panel
-                                         //mThumbnailWidth, mThumbnailHeight,
-                                         width, height,
-                                         // </FS:Ansariel>
-                                         mAllowRenderUI && gSavedSettings.getBOOL("RenderUIInSnapshot"),
+        if(!gViewerWindow->thumbnailSnapshot(cap_raw,
+                                         cap_w, cap_h,
+                                         show_ui,
                                          gSavedSettings.getBOOL("RenderHUDInSnapshot"),
                                          false,
                                          gSavedSettings.getBOOL("RenderSnapshotNoPost"),
@@ -625,13 +716,33 @@ void LLSnapshotLivePreview::generateThumbnailImage(bool force_update)
         {
             raw = NULL ;
         }
+        else
+        {
+            if (getFilter() != "")
+            {
+                std::string filter_path = LLImageFiltersManager::getInstance()->getFilterPath(getFilter());
+                if (filter_path != "")
+                {
+                    LLImageFilter filter(filter_path);
+                    filter.executeFilter(cap_raw);
+                }
+                else
+                {
+                    LL_WARNS("Snapshot") << "Couldn't find a path to the following filter : " << getFilter() << LL_ENDL;
+                }
+            }
+            if (!downsampleSnapshotThumbnail(cap_raw, raw, width, height))
+            {
+                raw = NULL;
+            }
+        }
     }
 
     if (raw)
     {
-        // Filter the thumbnail
+        // Filter the thumbnail (subsampled branch; non-subsampled filtered at higher res above)
         // Note: filtering needs to be done *before* the scaling to power of 2 or the effect is distorted
-        if (getFilter() != "")
+        if (mThumbnailSubsampled && getFilter() != "")
         {
             std::string filter_path = LLImageFiltersManager::getInstance()->getFilterPath(getFilter());
             if (filter_path != "")
@@ -646,7 +757,7 @@ void LLSnapshotLivePreview::generateThumbnailImage(bool force_update)
         }
         // Scale to a power of 2 so it can be mapped to a texture
         raw->expandToPowerOfTwo();
-        mThumbnailImage = LLViewerTextureManager::getLocalTexture(raw.get(), false);
+        mThumbnailImage = LLViewerTextureManager::getLocalTexture(raw.get(), true);
         mThumbnailUpToDate = true ;
     }
 
@@ -694,7 +805,7 @@ LLViewerTexture* LLSnapshotLivePreview::getBigThumbnailImage()
         }
         // Scale to a power of 2 so it can be mapped to a texture
         raw->expandToPowerOfTwo();
-        mBigThumbnailImage = LLViewerTextureManager::getLocalTexture(raw.get(), false);
+        mBigThumbnailImage = LLViewerTextureManager::getLocalTexture(raw.get(), true);
         mBigThumbnailUpToDate = true ;
     }
 
@@ -862,10 +973,10 @@ void LLSnapshotLivePreview::prepareFreezeFrame()
             scaled->expandToPowerOfTwo(1024, false);
         }
 
-        mViewerImage[mCurImageIndex] = LLViewerTextureManager::getLocalTexture(scaled.get(), false);
+        mViewerImage[mCurImageIndex] = LLViewerTextureManager::getLocalTexture(scaled.get(), true);
         LLPointer<LLViewerTexture> curr_preview_image = mViewerImage[mCurImageIndex];
         gGL.getTexUnit(0)->bind(curr_preview_image);
-        curr_preview_image->setFilteringOption(getSnapshotType() == LLSnapshotModel::SNAPSHOT_TEXTURE ? LLTexUnit::TFO_ANISOTROPIC : LLTexUnit::TFO_POINT);
+        curr_preview_image->setFilteringOption(getSnapshotType() == LLSnapshotModel::SNAPSHOT_TEXTURE ? LLTexUnit::TFO_ANISOTROPIC : LLTexUnit::TFO_TRILINEAR);
         curr_preview_image->setAddressMode(LLTexUnit::TAM_CLAMP);
 
 

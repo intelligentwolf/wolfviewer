@@ -26,6 +26,7 @@
 
 #include "llviewerprecompiledheaders.h"
 #include "llviewerwindow.h"
+#include "vk/wolfvkstate.h"
 #include "wolftooladventureplace.h"   // <WolfViewer 2026-10-16/> the Adventure Studio place overlay
 #include "wolffloatertunnels.h"   // <WolfViewer 2026-10-21/> the Tunnel tool's outlines
 #include "wolfgame.h"   // [WOLF GAME 2026-10-09/] Escape for the game's overlay, dialogs, effects
@@ -235,6 +236,7 @@
 #include "wolfvrscreen.h"   // [VR WORLD POINTER 2026-11-04/] WolfVRScreen::pointerActive
 #include "wolfvkbridge.h"   // [VULKAN BACKEND 2026-11-08/] the Vulkan renderer: set up after gGL.init, resize, shutdown
 #include "wolfvknative.h"   // [NATIVE VULKAN 2026-11-26/] native Vulkan renderer (zero OpenGL context)
+#include "wolfweather.h"    // prepareForSnapshot()
 
 #if LL_WINDOWS
 #include <tchar.h> // For Unicode conversion methods
@@ -4668,19 +4670,21 @@ const float offset_factor = -3.0;
 void renderMeshBaseHullPhysics(LLVOVolume* volume, U32 data_mask, LLColor4& color, LLColor4& line_color)
 {
             LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-            glPolygonOffset(offset_factor, offset_units);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            WolfVkState::polygonOffset(offset_factor, offset_units);
             gGL.diffuseColor4fv(color.mV);
             renderMeshBaseHullWithOutline(volume, data_mask, color, line_color);
+            WolfVkState::polygonOffset(0.f, 0.f);
 }
 
 
 void renderHullPhysics(LLModel::PhysicsMesh& mesh, const LLColor4& color, const LLColor4& line_color)
 {
     LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    glPolygonOffset(offset_factor, offset_units);
+    WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    WolfVkState::polygonOffset(offset_factor, offset_units);
     render_hull_with_outline(mesh, color, line_color);
+    WolfVkState::polygonOffset(0.f, 0.f);
 }
 
 // Draw a physics shape with the edges highlighted in 'line_color'
@@ -4708,16 +4712,16 @@ void renderMeshPhysicsTriangles(const LLColor4& color, const LLColor4& line_colo
         {
             {
                 LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-                glPolygonOffset(offset_factor, offset_units);
+                WolfVkState::polygonOffset(offset_factor, offset_units);
                 gGL.diffuseColor4fv(color.mV);
                 //decomp has physics mesh, render that mesh
-                glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
                 LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
             }
             {
                 LLGLEnable offset(GL_POLYGON_OFFSET_LINE);
-                glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-                glPolygonOffset(offset_factor, offset_units);
+                WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
+                WolfVkState::polygonOffset(offset_factor, offset_units);
                 gGL.diffuseColor4fv(line_color.mV);
                 LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
             }
@@ -4726,11 +4730,11 @@ void renderMeshPhysicsTriangles(const LLColor4& color, const LLColor4& line_colo
         {
             gGL.flush();
             {
-                glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
                 gGL.diffuseColor4fv(color.mV);
                 //decomp has physics mesh, render that mesh
                 LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
-                glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+                WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
                 gGL.diffuseColor4fv(line_color.mV);
                 LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
             }
@@ -4744,16 +4748,16 @@ void renderMeshPhysicsTriangles(const LLColor4& color, const LLColor4& line_colo
         {
             gGL.diffuseColor4fv(color.mV);
             LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-            glPolygonOffset(offset_factor, offset_units);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            WolfVkState::polygonOffset(offset_factor, offset_units);
             gGL.setLineWidth(1.f); // <FS> Line width OGL core profile fix by Rye Mutt
             LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
         }
         {
             gGL.diffuseColor4fv(line_color.mV);
             LLGLEnable offset(GL_POLYGON_OFFSET_LINE);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-            glPolygonOffset(offset_factor, offset_units);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
+            WolfVkState::polygonOffset(offset_factor, offset_units);
             gGL.setLineWidth(3.f); // <FS> Line width OGL core profile fix by Rye Mutt
             LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
         }
@@ -4762,11 +4766,11 @@ void renderMeshPhysicsTriangles(const LLColor4& color, const LLColor4& line_colo
     {
         gGL.flush();
         {
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
             gGL.diffuseColor4fv(color.mV);
             //decomp has physics mesh, render that mesh
             LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
             gGL.diffuseColor4fv(line_color.mV);
             gGL.setLineWidth(3.f); // <FS> Line width OGL core profile fix by Rye Mutt
             LLVertexBuffer::drawArrays(LLRender::TRIANGLES, decomp->mPhysicsShapeMesh.mPositions);
@@ -4774,7 +4778,8 @@ void renderMeshPhysicsTriangles(const LLColor4& color, const LLColor4& line_colo
     }
 
     gGL.setLineWidth(1.f); // <FS> Line width OGL core profile fix by Rye Mutt
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    WolfVkState::polygonOffset(0.f, 0.f);
+    WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
     gGL.popMatrix();
 
     //restore the previous shader
@@ -4890,7 +4895,7 @@ void renderNonMeshHullPhysics(LLVOVolume* vovolume, LLVolume* volume, LLColor4 c
         //render hull
         // TODO: (BEQ) Find out why is this not a call to render_hull? it probably could be if the data is in the right form
 
-        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
         gGL.diffuseColor4fv(line_color.mV);
         LLVertexBuffer::unbind();
@@ -4900,7 +4905,7 @@ void renderNonMeshHullPhysics(LLVOVolume* vovolume, LLVolume* volume, LLColor4 c
         LLVertexBuffer::drawElements(LLRender::TRIANGLES, phys_volume->mHullPoints, NULL, phys_volume->mNumHullIndices, phys_volume->mHullIndices);
 
         gGL.diffuseColor4fv(color.mV);
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
         LLVertexBuffer::drawElements(LLRender::TRIANGLES, phys_volume->mHullPoints, NULL, phys_volume->mNumHullIndices, phys_volume->mHullIndices);
     }
     else
@@ -5084,8 +5089,8 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
     else if (physicsShapeType == LLPhysicsShapeBuilderUtil::PhysicsShapeSpecification::BOX)
     {
         LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        glPolygonOffset(offset_factor, offset_units);
+        WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        WolfVkState::polygonOffset(offset_factor, offset_units);
         LLVector3 center = physics_spec.getCenter();
         LLVector3 scale = physics_spec.getScale();
         LLVector3 vscale = vovolume->getScale()*2.f;
@@ -5093,12 +5098,13 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
 
         gGL.diffuseColor4fv(color.mV);
         drawBox(center, scale);
+        WolfVkState::polygonOffset(0.f, 0.f);
     }
     else if (physicsShapeType == LLPhysicsShapeBuilderUtil::PhysicsShapeSpecification::SPHERE)
     {
         LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        glPolygonOffset(offset_factor, offset_units);
+        WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        WolfVkState::polygonOffset(offset_factor, offset_units);
 
         LLVolumeParams volume_params;
         volume_params.setType(LL_PCODE_PROFILE_CIRCLE_HALF, LL_PCODE_PATH_CIRCLE);
@@ -5111,12 +5117,13 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
         gGL.diffuseColor4fv(color.mV);
         pushVerts(sphere);
         LLPrimitive::sVolumeManager->unrefVolume(sphere);
+        WolfVkState::polygonOffset(0.f, 0.f);
     }
     else if (physicsShapeType == LLPhysicsShapeBuilderUtil::PhysicsShapeSpecification::CYLINDER)
     {
         LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        glPolygonOffset(offset_factor, offset_units);
+        WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        WolfVkState::polygonOffset(offset_factor, offset_units);
 
         LLVolumeParams volume_params;
         volume_params.setType(LL_PCODE_PROFILE_CIRCLE, LL_PCODE_PATH_LINE);
@@ -5129,6 +5136,7 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
         gGL.diffuseColor4fv(color.mV);
         pushVerts(cylinder);
         LLPrimitive::sVolumeManager->unrefVolume(cylinder);
+        WolfVkState::polygonOffset(0.f, 0.f);
     }
     else if (physicsShapeType == LLPhysicsShapeBuilderUtil::PhysicsShapeSpecification::PRIM_MESH)
     //PhysicsShapePrimTriangles - Physics shape for this prim is triangular mesh (typically when prim is cut/hollow etc)
@@ -5139,11 +5147,11 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
         LLVolume* phys_volume = LLPrimitive::sVolumeManager->refVolume(volume_params, detail);
 
         // TODO: (BEQ) We ought to be able to use a common draw call here too?
-        glPolygonOffset(offset_factor, offset_units);
+        WolfVkState::polygonOffset(offset_factor, offset_units);
 
         {
             LLGLEnable offset(GL_POLYGON_OFFSET_LINE);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
             gGL.diffuseColor4fv(line_color.mV);
             pushVerts(phys_volume); // draw the outlines
@@ -5151,9 +5159,10 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
         {
             LLGLEnable offset(GL_POLYGON_OFFSET_FILL);
             gGL.diffuseColor4fv(color.mV);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
             pushVerts(phys_volume); // draw the filled boxes
         }
+        WolfVkState::polygonOffset(0.f, 0.f);
         LLPrimitive::sVolumeManager->unrefVolume(phys_volume);
     }
     else if (physicsShapeType == LLPhysicsShapeBuilderUtil::PhysicsShapeSpecification::PRIM_CONVEX)
@@ -5181,11 +5190,11 @@ void renderOnePhysicsShape(LLViewerObject* objectp)
             //glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
             //glDrawElements(GL_TRIANGLES, phys_volume->mNumHullIndices, GL_UNSIGNED_SHORT, phys_volume->mHullIndices);
             gGL.diffuseColor4fv(line_color.mV);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_LINE);
             LLVertexBuffer::drawElements(LLRender::TRIANGLES, phys_volume->mHullPoints, NULL, phys_volume->mNumHullIndices, phys_volume->mHullIndices);
 
             gGL.diffuseColor4fv(color.mV);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            WolfVkState::polygonMode(GL_FRONT_AND_BACK, GL_FILL);
             LLVertexBuffer::drawElements(LLRender::TRIANGLES, phys_volume->mHullPoints, NULL, phys_volume->mNumHullIndices, phys_volume->mHullIndices);
             // </FS:Ansariel>
         }
@@ -5382,9 +5391,9 @@ void LLViewerWindow::renderSelections( bool for_gl_pick, bool pick_parcel_walls,
                         gSphere.render();
 
                         // Render Inside
-                        glCullFace(GL_FRONT);
+                        WolfVkState::cullFace(GL_FRONT);
                         gSphere.render();
-                        glCullFace(GL_BACK);
+                        WolfVkState::cullFace(GL_BACK);
 
                         gGL.popMatrix();
                     }
@@ -6358,6 +6367,7 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
     // Lambda to restore deferred if needed when finished or in the case of early return
     auto restore_deferred = [&]()
     {
+        LLPipeline::sSnapshotTarget = nullptr;
         if (reset_deferred)
         {
             mWorldViewRectRaw = window_rect;
@@ -6404,6 +6414,7 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
                     LLViewerCamera::getInstance()->setViewHeightInPixels( mWorldViewRectRaw.getHeight() );
                     LLViewerCamera::getInstance()->setAspect( getWorldViewAspectRatio() );
                     scratch_space.bindTarget();
+                    LLPipeline::sSnapshotTarget = &scratch_space;
                 }
                 else
                 {
@@ -6513,6 +6524,11 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
         }
     };
 
+    if (WolfWeather::instanceExists())
+    {
+        WolfWeather::instance().prepareForSnapshot();
+    }
+
     bool vk_read_ok = true;
     // Subimages are in fact partial rendering of the final view. This happens when the final view is bigger than the screen.
     // In most common cases, scale_factor is 1 and there's no more than 1 iteration on x and y
@@ -6546,6 +6562,11 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
                     // Call even if show_ui is false
                     render_ui(scale_factor, subfield);
                     swap();
+                }
+
+                if (LLPipeline::sSnapshotTarget && LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget)
+                {
+                    LLPipeline::sSnapshotTarget->bindTarget();
                 }
 
                 std::vector<U8> vk_bytes;
@@ -6728,12 +6749,18 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
             mWorldViewRectRaw.set(0, image_height, image_width, 0);
 
             scratch_space.bindTarget();
+            LLPipeline::sSnapshotTarget = &scratch_space;
         }
         else
         {
             scratch_space.release();
             gPipeline.allocateScreenBuffer(original_width, original_height);
         }
+    }
+
+    if (WolfWeather::instanceExists())
+    {
+        WolfWeather::instance().prepareForSnapshot();
     }
 
     // we render the scene more than once since this helps
@@ -6768,6 +6795,11 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
     }
 
     LLImageDataSharedLock lock(raw);
+
+    if (LLPipeline::sSnapshotTarget && LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget)
+    {
+        LLPipeline::sSnapshotTarget->bindTarget();
+    }
 
     bool ok_read = true;
     if (gGLManager.mIsNativeVulkan)
@@ -6825,6 +6857,7 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
 
     gPipeline.resetDrawOrders();
     mWorldViewRectRaw = window_rect;
+    LLPipeline::sSnapshotTarget = nullptr;
     scratch_space.flush();
     scratch_space.release();
     gPipeline.allocateScreenBuffer(original_width, original_height);

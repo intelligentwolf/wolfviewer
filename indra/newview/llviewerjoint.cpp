@@ -32,6 +32,7 @@
 #include "llviewerjoint.h"
 
 #include "llgl.h"
+#include "vk/wolfvkstate.h"
 #include "llrender.h"
 #include "llmath.h"
 #include "llglheaders.h"
@@ -119,13 +120,13 @@ U32 LLViewerJoint::render( F32 pixelArea, bool first_pass, bool is_dummy )
             else
             {
                 // Render Inside (no Z buffer write)
-                glCullFace(GL_FRONT);
+                WolfVkState::cullFace(GL_FRONT);
                 {
                     LLGLDepthTest gls_depth(GL_TRUE, GL_FALSE);
                     triangle_count += drawShape( pixelArea, first_pass, is_dummy  );
                 }
                 // Render Outside (write to the Z buffer)
-                glCullFace(GL_BACK);
+                WolfVkState::cullFace(GL_BACK);
                 {
                     triangle_count += drawShape( pixelArea, false, is_dummy  );
                 }

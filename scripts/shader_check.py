@@ -419,6 +419,25 @@ def settings_scenarios():
         replace(d, name="shadow0-probe1", shadow_detail=0, probe_level=1),
         replace(d, name="shadow0-probe0", shadow_detail=0, probe_level=0),
     ]
+    # Full cartesian product of Preferences -> Graphics shader controls (Ticket #1468):
+    # Shadows (0..2) x Reflections (off | ProbeLevel 0..3) x SSR (0..1) x Mirrors (0..1) x SSAO (0..1) x TransparentWater (0..1).
+    for sh in (0, 1, 2):
+        for rf, pl in ((False, 0), (True, 0), (True, 1), (True, 2), (True, 3)):
+            for ssr_on in (False, True):
+                for mir_on in (False, True):
+                    for ssao_on in (False, True):
+                        for tw_on in (False, True):
+                            out.append(replace(
+                                d,
+                                name=f"ui-s{sh}-r{int(rf)}p{pl}-ssr{int(ssr_on)}-m{int(mir_on)}-ao{int(ssao_on)}-w{int(tw_on)}",
+                                shadow_detail=sh,
+                                reflections_enabled=rf,
+                                probe_level=pl,
+                                ssr=ssr_on,
+                                mirrors=mir_on,
+                                ssao=ssao_on,
+                                transparent_water=tw_on,
+                            ))
     # Each setting on its own, away from the defaults.
     singles = [
         dict(shadow_detail=1), dict(shadow_detail=0), dict(ssr=True), dict(mirrors=True),

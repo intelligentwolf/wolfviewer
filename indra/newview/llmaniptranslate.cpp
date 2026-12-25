@@ -33,6 +33,7 @@
 #include "llmaniptranslate.h"
 
 #include "llgl.h"
+#include "vk/wolfvkstate.h"
 #include "llrender.h"
 
 #include "llagent.h"
@@ -1744,14 +1745,14 @@ void LLManipTranslate::highlightIntersection(LLVector3 normal,
 
         //stencil in volumes
         //glStencilOp(GL_INCR, GL_INCR, GL_INCR);
-        glCullFace(GL_FRONT);
+        WolfVkState::cullFace(GL_FRONT);
         for (U32 i = 0; i < num_types; i++)
         {
             gPipeline.renderObjects(types[i], LLVertexBuffer::MAP_VERTEX, false);
         }
 
         //glStencilOp(GL_DECR, GL_DECR, GL_DECR);
-        glCullFace(GL_BACK);
+        WolfVkState::cullFace(GL_BACK);
         for (U32 i = 0; i < num_types; i++)
         {
             gPipeline.renderObjects(types[i], LLVertexBuffer::MAP_VERTEX, false);

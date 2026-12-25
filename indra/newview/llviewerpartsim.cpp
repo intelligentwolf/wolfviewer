@@ -918,6 +918,41 @@ void LLViewerPartSim::addPartSource(LLPointer<LLViewerPartSource> sourcep)
     mViewerPartSources.push_back(sourcep);
 }
 
+S32 LLViewerPartSim::countSourcePartsInBox(const LLViewerPartSource* sourcep,
+                                           const LLVector3& center_agent,
+                                           F32 half_xy,
+                                           F32 min_dz,
+                                           F32 max_dz) const
+{
+    if (!sourcep)
+    {
+        return 0;
+    }
+    S32 count = 0;
+    for (const LLViewerPartGroup* group : mViewerPartGroups)
+    {
+        if (!group)
+        {
+            continue;
+        }
+        for (const LLViewerPart* part : group->mParticles)
+        {
+            if (!part || part->mPartSourcep.get() != sourcep || part->mFlags == LLViewerPart::LL_PART_DEAD_MASK)
+            {
+                continue;
+            }
+            const F32 dx = part->mPosAgent.mV[VX] - center_agent.mV[VX];
+            const F32 dy = part->mPosAgent.mV[VY] - center_agent.mV[VY];
+            const F32 dz = part->mPosAgent.mV[VZ] - center_agent.mV[VZ];
+            if (fabsf(dx) <= half_xy && fabsf(dy) <= half_xy && dz >= min_dz && dz <= max_dz)
+            {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
 void LLViewerPartSim::removeLastCreatedSource()
 {
     mViewerPartSources.pop_back();

@@ -72,6 +72,7 @@ using namespace llsd;
 #   include <mach/mach_host.h>
 #   include <mach/task.h>
 #   include <mach/task_info.h>
+#   include <mach/mach_port.h>
 #   include <sys/types.h>
 #   include <mach/mach_init.h>
 #elif LL_LINUX
@@ -826,6 +827,7 @@ void LLMemoryInfo::updateAvailableMemory()
     vm_size_t page_size;
     host_page_size(host, &page_size);
     kern_return_t result = host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info_t>(&vmstat), &count);
+    mach_port_deallocate(mach_task_self(), host);
     if (result == KERN_SUCCESS)
     {
         LLMemory::sAvailPhysicalMemInKB = U64Bytes((vmstat.free_count + vmstat.inactive_count) * page_size);

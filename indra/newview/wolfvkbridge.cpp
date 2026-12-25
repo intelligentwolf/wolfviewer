@@ -76,6 +76,8 @@
 #include <windows.h>          // wglGetProcAddress
 #endif
 
+extern bool gSnapshot;
+
 // [VULKAN G-BUFFER S2 2026-11-26] defined with the draw interceptor further down; tearDown and shutdown take it down
 namespace WolfVkBridge { namespace { void abandonBracket(); void installShaderHooks(bool on); } }
 
@@ -1763,7 +1765,7 @@ void onResize()
 
 void captureWorld()
 {
-    if (WolfVkNative::isActive()) return;   // [NATIVE VULKAN 2026-11-26] no GL readback or composite in native mode
+    if (::gSnapshot || WolfVkNative::isActive()) return;   // [NATIVE VULKAN 2026-11-26] no GL readback or composite in native mode or snapshot pass
     if (sState == State::VULKAN_ACTIVE && sScene)
     {
         sScene->poseCheckVertices();   // [POSE CHECK 2026-11-08] (WolfVulkanDebugPoseCheck) every pass of the frame is drawn now

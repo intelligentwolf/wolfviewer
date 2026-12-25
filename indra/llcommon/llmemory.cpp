@@ -32,6 +32,8 @@
 #if defined(LL_WINDOWS)
 # include <psapi.h>
 #elif defined(LL_DARWIN)
+# include <algorithm>
+# include <cstdint>
 # include <sys/types.h>
 # include <mach/task.h>
 # include <mach/mach_init.h>
@@ -135,11 +137,12 @@ void LLMemory::updateMemoryInfo()
         // Activity monitor => main window memory column appears to report phys_footprint, which spot checks as at least 30% less.
         //        I think that is because of compression, which isn't going to give us a consistent measurement. We want uncompressed totals.
         //
-        // In between is resident_size - reusable. This is what Chrome source code uses, with source comments saying it is 'the "Real Memory" value
-        // reported for the app by the Memory Monitor in Instruments.' It is still about 8% bigger than phys_footprint.
-        //
-        // (On Windows, we use WorkingSetSize.)
-        sAllocatedMemInKB = U32Kilobytes::convert(U64Bytes(info.resident_size - info.reusable));
+        // Activity Monitor => main window memory column reports phys_footprint. On Apple Silicon unified memory,
+        // Metal MTLTexture and MTLBuffer allocations are billed against phys_footprint even when omitted from
+        // resident_size, so track the larger of (resident_size - reusable) and phys_footprint.
+        const uint64_t real_mem = (info.resident_size > info.reusable) ? (info.resident_size - info.reusable) : 0ull;
+        const uint64_t effective_bytes = std::max<uint64_t>(real_mem, static_cast<uint64_t>(info.phys_footprint));
+        sAllocatedMemInKB = U32Kilobytes::convert(U64Bytes(effective_bytes));
      }
     else
     {
@@ -157,7 +160,14 @@ void LLMemory::updateMemoryInfo()
 #endif
     sample(sAllocatedMem, sAllocatedMemInKB);
 
+#if defined(LL_DARWIN)
+    const U32Kilobytes max_phys_headroom = (sMaxPhysicalMemInKB > sAllocatedMemInKB)
+        ? (sMaxPhysicalMemInKB - sAllocatedMemInKB)
+        : U32Kilobytes(0);
+    sAvailPhysicalMemInKB = llmin(sAvailPhysicalMemInKB, max_phys_headroom);
+#else
     sAvailPhysicalMemInKB = llmin(sAvailPhysicalMemInKB, sMaxHeapSizeInKB - sAllocatedMemInKB);
+#endif
 
     return ;
 }

@@ -4353,7 +4353,8 @@ namespace
         state.mCullFront = WolfVkState::current().mCullFront;
         state.mWireframe = WolfVkState::current().mWireframe;
         state.mDepthClamp = LLGLState::wolfVkIsEnabled(GL_DEPTH_CLAMP) && sDevice.depthClamp();
-        if (LLGLState::wolfVkIsEnabled(GL_POLYGON_OFFSET_FILL))
+        const GLenum poly_offset_cap = state.mWireframe ? GL_POLYGON_OFFSET_LINE : GL_POLYGON_OFFSET_FILL;
+        if (LLGLState::wolfVkIsEnabled(poly_offset_cap))
         {
             state.mDepthBiasSlope = WolfVkState::current().mPolyOffsetFactor;
             state.mDepthBiasConstant = WolfVkState::current().mPolyOffsetUnits;
@@ -4672,10 +4673,11 @@ namespace
         U32 detected_mb = static_cast<U32>(std::max<VkDeviceSize>(512, vram_bytes / (1024ull * 1024ull)));
         if (vk_apple)
         {
-            // MoltenVK reports Metal's recommendedMaxWorkingSetSize (~66-75% of unified RAM), and
-            // LLViewerTextureList::updateImages divides mVRAM by RenderTextureVRAMDivisor (2) again.
-            // Keep 75% up to 16 GB so 16-64 GB Apple Silicon Macs are not artificially choked at 4 GB.
-            detected_mb = std::min<U32>(16384u, std::max<U32>(2048u, (detected_mb * 3u) / 4u));
+            // MoltenVK reports 100% of physical unified RAM in memoryHeaps[0].size (e.g. 16384 MiB on a 16 GB Mac),
+            // and all Metal textures, VBOs, render targets, CPU caches, and macOS share that single pool.
+            // Budget 3/8 (37.5%) as VRAM (clamped to 2..16 GB): 8 GB -> 3 GB (Class 3), 16 GB -> 6 GB (Class 4 High),
+            // 24 GB -> 9 GB (Class 5 Ultra), 32 GB -> 12 GB, 64+ GB -> 16 GB.
+            detected_mb = std::min<U32>(16384u, std::max<U32>(2048u, (detected_mb * 3u) / 8u));
         }
         else if (info.isIntegrated())
         {

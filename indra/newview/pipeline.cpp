@@ -337,6 +337,7 @@ bool    gAvatarBacklight = false;
 
 bool    gDebugPipeline = false;
 LLPipeline gPipeline;
+LLRenderTarget* LLPipeline::sSnapshotTarget = nullptr;
 const LLMatrix4* gGLLastMatrix = NULL;
 
 LLTrace::BlockTimerStatHandle FTM_RENDER_GEOMETRY("Render Geometry");
@@ -10185,6 +10186,15 @@ void LLPipeline::renderFinalize()
                                   : (mRT->screen.isComplete() ? &mRT->screen : nullptr));
     if (presentSource)
     {
+        if (sSnapshotTarget)
+        {
+            sSnapshotTarget->bindTarget();
+            gGLViewport[0] = 0;
+            gGLViewport[1] = 0;
+            gGLViewport[2] = sSnapshotTarget->getWidth();
+            gGLViewport[3] = sSnapshotTarget->getHeight();
+            WolfVkState::viewport(0, 0, sSnapshotTarget->getWidth(), sSnapshotTarget->getHeight());
+        }
         gDeferredPostNoDoFNoiseProgram.bind(); // Add noise as part of final render to screen pass to avoid damaging other post effects
 
         // Whatever is last in the above post processing chain should _always_ be rendered directly here.  If not, expect problems.

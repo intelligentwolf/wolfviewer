@@ -80,6 +80,8 @@ public:
     void clear();
     /** Re-anchor on the camera (agent space), then ray the camera's own cell and `rays` more. */
     void update(const LLVector3& camera_agent, S32 rays);
+    /** Re-anchor on the camera and synchronously ray every UNKNOWN cell in the grid. */
+    void sweepUnknown(const LLVector3& camera_agent);
     bool ready() const { return mN > 0 && mAnchored; }
     S32  size() const { return mN; }
     F32  cell() const { return mCell; }
@@ -148,8 +150,11 @@ public:
     // <WolfViewer 2026-09-18/> 12 -> 24 cells (11.7 m -> 5.8 m over the box): Paul saw "a bit of
     // snowfall in the house" — a cell straddling a wall let flakes through. 24 rays a frame keeps
     // the sweep at 24 frames. wolfstorm environment_manager.js LANDING_N 24 same.
-    static constexpr S32 LANDING_N = 24;
-    static constexpr S32 LANDING_RAYS_PER_FRAME = 24;
+    // Raised 24 -> 32 to keep ~2.25-2.5 m cells across the wider snapshot-ready precipitation boxes.
+    static constexpr S32 LANDING_N = 32;
+    static constexpr S32 LANDING_RAYS_PER_FRAME = 32;
+    /** Pre-seed open-air falling weather around the camera (after camera jumps or before snapshots). */
+    void prewarmForCamera(const LLVector3& camera_pos, bool force_full = false);
     /**
      * [LIGHTNING 2026-09-13] Is there a roof over the camera? The landing grid's own answer for
      * the camera's cell: a surface above the camera means indoors. Used by WolfLightning so no
@@ -158,7 +163,8 @@ public:
     bool cameraUnderRoof() const;
 
 private:
-    void emit(const LLVector3& camera_pos);
+    void emit(const LLVector3& camera_pos, bool prewarm = false);
+    F32  prepareStateForCamera(const LLVector3& cam, F32& out_rate, F32& out_half_xy, F32& out_bottom_m, F32& out_top_m) ;
     /**
      * <WolfViewer 2026-10-02> How long a drop starting at `pos` with constant velocity `vel` may
      * live: until its own path first meets a roof or the ground, or `max_age`; 0 = do not spawn.
@@ -175,6 +181,8 @@ private:
     F32  mAge = 0.f;     // seconds this source has been alive, for the wind's rotation
     F32  mCarry = 0.f;   // fractional particles carried to the next frame
     F32  mBudgetSize = 1.f;   // [HURRICANE 2026-10-30/] each new drop's size x this: 1 / sqrt(the frame budget) (update())
+    LLVector3 mLastEmitCam;
+    bool mHasEmitCam = false;
     WolfRoofGrid mRoofs;   // <WolfViewer 2026-10-02/> was mLandingZ / mLandingNext / mLandingInit
     // [t613 2026-11-07] Jimmy: rain and snow fell under the sea. The water surface this frame (LLViewerCamera::underwaterLevel,
     // the same level cameraUnderWater uses): pathLife ends every drop there, as at a roof or the ground. -1e9 = no region.
@@ -342,6 +350,8 @@ public:
     }
     /** Every frame from LLAppViewer::idle(): the parcel sweep and the emitter's mode. */
     void idle();
+    /** Synchronously complete roof probes and pre-seed weather particles around the camera for snapshots. */
+    void prepareForSnapshot();
     // [FAR DRAW PERF 2026-11-14] The parcel sweep as a client of the shared object pass: the old sweep()'s loop body is
     // visit(), its tail endPass().
     void beginPass() override;

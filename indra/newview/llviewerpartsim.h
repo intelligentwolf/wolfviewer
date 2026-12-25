@@ -160,6 +160,11 @@ public:
     void cleanupRegion(LLViewerRegion *regionp);
 
     static bool shouldAddPart(); // Just decides whether this particle should be added or not (for particle count capping)
+    S32 countSourcePartsInBox(const LLViewerPartSource* sourcep,
+                              const LLVector3& center_agent,
+                              F32 half_xy,
+                              F32 min_dz,
+                              F32 max_dz) const;
     F32 maxRate() // Return maximum particle generation rate
     {
         if (sMaxParticleCount <= 0 || sParticleCount >= MAX_PART_COUNT)

@@ -57,7 +57,7 @@ def main() -> None:
     assert init_after.index("if (WolfVkNative::isActive())") < init_after.index("probeInfo(")
 
     cap = bridge[bridge.index("void captureWorld()"):bridge.index("void captureWorld()") + 200]
-    assert "if (WolfVkNative::isActive()) return;" in cap
+    assert "if (WolfVkNative::isActive()) return;" in cap or "if (::gSnapshot || WolfVkNative::isActive()) return;" in cap
 
     assert vb.count("if (!gGLManager.mIsApple || gGLManager.mIsNativeVulkan)") >= 2
     assert vb.count("if (gGLManager.mIsApple && !gGLManager.mIsNativeVulkan)") >= 2
@@ -211,6 +211,34 @@ def main() -> None:
     rs_screen = pipe_src[pipe_src.index("void LLPipeline::resizeScreenTexture()"):pipe_src.index("bool LLPipeline::allocateScreenBuffer(")]
     assert "WolfVkBridge::flushReleasedResources();" in rs_screen
     assert rs_screen.index("WolfVkBridge::flushReleasedResources();") < rs_screen.index("allocateScreenBuffer(")
+
+    assert "GL_POLYGON_OFFSET_LINE" in vk_native, "Native Vulkan must honour GL_POLYGON_OFFSET_LINE when wireframe is active"
+
+    raw_gl_pat = re.compile(r"\b(glPolygonMode|glPolygonOffset|glCullFace|glPointSize)\s*\(")
+    raw_gl_hits = []
+    for p in sorted((ROOT / "indra/newview").rglob("*")):
+        if p.suffix not in (".cpp", ".h", ".inl", ".mm"):
+            continue
+        for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith("//") or stripped.startswith("*"):
+                continue
+            code = line.split("//", 1)[0]
+            if raw_gl_pat.search(code):
+                raw_gl_hits.append(f"{p.relative_to(ROOT)}:{lineno}: {line.strip()}")
+    assert not raw_gl_hits, "Raw GL fixed-function state calls bypass WolfVkState:\n" + "\n".join(raw_gl_hits)
+
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        t1468_keys = (
+            "c8281e6960cd3e44e306c1972d6804ac",  # Deferred Soften Shader (SSR=1, Mirrors=0, ShadowDetail=1, ProbeLevel=1)
+            "b046a61ae8914da7ae04356e98ecea33",  # Water Shader (SSR=1, Mirrors=0, ShadowDetail=1, ProbeLevel=1)
+            "e90ffa4a828a466d12711638967c37f2",  # Deferred Avatar Alpha Shader
+            "7d9090407066e42f33c107c3f89f6e5d",  # Haze Shader
+            "a8991f9d70e0fa47e147ac5940370861",  # Water Haze Shader
+        )
+        for key in t1468_keys:
+            assert key in manifest, f"Missing ticket #1468 SSR-without-Mirrors SPIR-V key {key} in spv/manifest.json"
 
     print("PASS: all native Vulkan source-level guards verified")
 

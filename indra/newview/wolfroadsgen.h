@@ -16,6 +16,7 @@
 #ifndef WOLF_ROADS_GEN_H
 #define WOLF_ROADS_GEN_H
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -93,6 +94,7 @@ namespace WolfRoadsGen
         LLColor4 mLightColor = LLColor4(1.0f, 0.88f, 0.68f, 1.f);
         F32 mLightRadius = 12.f;
         F32 mLightIntensity = 1.f;
+        bool mNonColliding = false;
         std::string mName = "Wolf Road";
     };
 
@@ -113,6 +115,21 @@ namespace WolfRoadsGen
     {
         const auto* rd = WolfRoadsMath::api();
         return (rd && rd->is_trimmable_detail_name) ? (rd->is_trimmable_detail_name(name.c_str()) != 0u) : false;
+    }
+
+    inline bool isNonCollidingRoadDetailName(const std::string& name)
+    {
+        const auto* rd = WolfRoadsMath::api();
+        if (rd && rd->struct_size >= offsetof(WolfCoreRoadsApi, is_non_colliding_detail_name) + sizeof(rd->is_non_colliding_detail_name)
+            && rd->is_non_colliding_detail_name)
+        {
+            return rd->is_non_colliding_detail_name(name.c_str()) != 0u;
+        }
+        return name == "Wolf Road Marking"
+            || name == "Wolf Space Guide"
+            || name == "Wolf Track Crown"
+            || name == "Wolf Track Verge"
+            || name == "Wolf Track Rut";
     }
 
     inline WolfCoreRoadPrim toCPrim(const PrimSpec& p)
@@ -184,6 +201,7 @@ namespace WolfRoadsGen
                 p.mLightRadius = c.light_radius;
                 p.mLightIntensity = c.light_intensity;
                 p.mName = c.name;
+                p.mNonColliding = isNonCollidingRoadDetailName(p.mName);
                 (*vec)[i] = std::move(p);
             }
         };

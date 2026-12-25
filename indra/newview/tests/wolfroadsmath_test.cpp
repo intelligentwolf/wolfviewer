@@ -608,6 +608,141 @@ namespace
         }
         std::printf("[PASS] testCurvedSpaceTunnelAndNotchMerge: floorPies=%d, cutouts=%zu\n", tunnelFloorPies, cutouts.size());
     }
+
+    void testNonCollidingRoadMarkings()
+    {
+        auto flatQ = [](float, float, float& gz, float& wz) -> bool { wz = 18.f; gz = 20.f; return true; };
+
+        // 1. Asphalt road intersecting an existing road (creates dashed center stripes AND junction stop bars)
+        {
+            Params p;
+            p.mode = MODE_GROUND;
+            p.style = STYLE_ASPHALT;
+            p.widthM = 6.5f;
+            p.sidewalks = true;
+            p.streetLights = true;
+            p.regionSizeM = 256.f;
+
+            ExistingRoadSeg ex;
+            ex.a = { 128.f, 40.f, 20.f };
+            ex.b = { 128.f, 200.f, 20.f };
+            ex.widthM = 6.5f;
+            ex.kind = SPAN_GROUND;
+
+            Plan plan = buildPlan({ { 40.f, 120.f }, { 216.f, 120.f } }, p, flatQ, { ex });
+            assert(plan.valid && plan.crossJunctionCount == 1);
+            const auto prims = WolfRoadsGen::generatePrims(plan, p, { ex });
+            int markings = 0, stopBars = 0, decks = 0, junctions = 0, kerbs = 0, poles = 0;
+            for (const auto& pr : prims)
+            {
+                if (pr.mName == "Wolf Road Marking")
+                {
+                    assert(pr.mNonColliding);
+                    ++markings;
+                    if (pr.mScale.mV[0] < 0.5f && pr.mScale.mV[1] > 4.f) ++stopBars;
+                }
+                else if (pr.mName == "Wolf Road Deck") { assert(!pr.mNonColliding); ++decks; }
+                else if (pr.mName == "Wolf Road Junction") { assert(!pr.mNonColliding); ++junctions; }
+                else if (pr.mName == "Wolf Sidewalk Kerb") { assert(!pr.mNonColliding); ++kerbs; }
+                else if (pr.mName == "Wolf Streetlamp Pole") { assert(!pr.mNonColliding); ++poles; }
+                else if (pr.mName == "Wolf Bridge Parapet" || pr.mName == "Wolf Tunnel Wall" || pr.mName == "Wolf Tunnel Portal")
+                {
+                    assert(!pr.mNonColliding);
+                }
+            }
+            assert(markings > stopBars && stopBars >= 2 && decks >= 1 && kerbs >= 1 && poles >= 1);
+            (void)junctions;
+
+            // Also verify tee junction stop bar and bridge parapet / tunnel walls remain solid
+            Plan teePlan = buildPlan({ { 128.f, 120.f }, { 216.f, 120.f } }, p, flatQ, { ex });
+            assert(teePlan.valid && teePlan.teeJunctionCount == 1);
+            const auto teePrims = WolfRoadsGen::generatePrims(teePlan, p, { ex });
+            int teeStopBars = 0;
+            for (const auto& pr : teePrims)
+            {
+                if (pr.mName == "Wolf Road Marking")
+                {
+                    assert(pr.mNonColliding);
+                    if (pr.mScale.mV[0] < 0.5f && pr.mScale.mV[1] > 4.f) ++teeStopBars;
+                }
+            }
+            assert(teeStopBars >= 1);
+
+            p.mode = MODE_BRIDGE;
+            Plan brPlan = buildPlan({ { 40.f, 60.f }, { 120.f, 60.f } }, p, flatQ, {});
+            const auto brPrims = WolfRoadsGen::generatePrims(brPlan, p, {});
+            int parapets = 0;
+            for (const auto& pr : brPrims)
+            {
+                if (pr.mName == "Wolf Bridge Parapet") { assert(!pr.mNonColliding); ++parapets; }
+                if (pr.mName == "Wolf Road Marking") assert(pr.mNonColliding);
+            }
+            assert(parapets >= 2);
+
+            p.mode = MODE_TUNNEL;
+            auto hillQ = [](float, float, float& gz, float& wz) -> bool { wz = 18.f; gz = 45.f; return true; };
+            Plan tunPlan = buildPlan({ { 40.f, 60.f }, { 120.f, 60.f } }, p, hillQ, {});
+            const auto tunPrims = WolfRoadsGen::generatePrims(tunPlan, p, {});
+            int tunWalls = 0, tunPortals = 0;
+            for (const auto& pr : tunPrims)
+            {
+                if (pr.mName == "Wolf Tunnel Wall") { assert(!pr.mNonColliding); ++tunWalls; }
+                if (pr.mName == "Wolf Tunnel Portal") { assert(!pr.mNonColliding); ++tunPortals; }
+                if (pr.mName == "Wolf Road Marking") assert(pr.mNonColliding);
+            }
+            assert(tunWalls >= 2 && tunPortals >= 2);
+        }
+
+        // 2. Space road: Wolf Space Guide is non-colliding; Deck, Junction, and Space Edge stay solid
+        {
+            Params p;
+            p.mode = MODE_GROUND;
+            p.style = STYLE_SPACE_ROAD;
+            p.widthM = 6.5f;
+            p.sidewalks = true;
+            p.regionSizeM = 256.f;
+
+            Plan plan = buildPlan({ { 40.f, 80.f }, { 80.f, 80.f }, { 80.f, 120.f } }, p, flatQ, {});
+            assert(plan.valid);
+            const auto prims = WolfRoadsGen::generatePrims(plan, p, {});
+            int guides = 0, decks = 0, junctions = 0, edges = 0;
+            for (const auto& pr : prims)
+            {
+                if (pr.mName == "Wolf Space Guide") { assert(pr.mNonColliding); ++guides; }
+                else if (pr.mName == "Wolf Space Deck") { assert(!pr.mNonColliding); ++decks; }
+                else if (pr.mName == "Wolf Space Junction") { assert(!pr.mNonColliding); ++junctions; }
+                else if (pr.mName == "Wolf Space Edge") { assert(!pr.mNonColliding); ++edges; }
+            }
+            std::printf("  [INFO] space road prims: guides=%d decks=%d junctions=%d edges=%d\n", guides, decks, junctions, edges);
+            assert(guides >= 1 && decks >= 1 && junctions >= 1 && edges >= 1);
+        }
+
+        // 3. Farm track: Wolf Track Crown and Verge are non-colliding; Deck and Junction stay solid
+        {
+            Params p;
+            p.mode = MODE_GROUND;
+            p.style = STYLE_FARM_TRACK;
+            p.widthM = 6.0f;
+            p.sidewalks = false;
+            p.regionSizeM = 256.f;
+
+            Plan plan = buildPlan({ { 40.f, 80.f }, { 80.f, 80.f }, { 80.f, 120.f } }, p, flatQ, {});
+            assert(plan.valid);
+            const auto prims = WolfRoadsGen::generatePrims(plan, p, {});
+            int crowns = 0, verges = 0, decks = 0, junctions = 0;
+            for (const auto& pr : prims)
+            {
+                if (pr.mName == "Wolf Track Crown") { assert(pr.mNonColliding); ++crowns; }
+                else if (pr.mName == "Wolf Track Verge") { assert(pr.mNonColliding); ++verges; }
+                else if (pr.mName == "Wolf Road Deck") { assert(!pr.mNonColliding); ++decks; }
+                else if (pr.mName == "Wolf Road Junction") { assert(!pr.mNonColliding); ++junctions; }
+            }
+            std::printf("  [INFO] farm track prims: crowns=%d verges=%d decks=%d junctions=%d\n", crowns, verges, decks, junctions);
+            assert(crowns >= 1 && verges >= 1 && decks >= 1 && junctions >= 1);
+        }
+
+        std::printf("[PASS] testNonCollidingRoadMarkings\n");
+    }
 }
 
 int main()
@@ -628,6 +763,7 @@ int main()
     testWtAtlantic015RealTerrain();
     testPortalRocksAndEntranceClearance();
     testCurvedSpaceTunnelAndNotchMerge();
+    testNonCollidingRoadMarkings();
     std::printf("ALL TESTS PASSED\n");
     return 0;
 }

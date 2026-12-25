@@ -41,6 +41,7 @@
 #include "llinventorydefines.h"
 #include "llinventorymodel.h"
 #include "lllightconstants.h"
+#include "llmaterialtable.h"
 #include "llpanel.h"
 #include "llparcel.h"
 #include "llrender.h"
@@ -89,6 +90,7 @@ namespace
     using WolfRoadsGen::CutoutBoxSpec;
     using WolfRoadsGen::isDeckName;
     using WolfRoadsGen::isTrimmableRoadDetailName;
+    using WolfRoadsGen::isNonCollidingRoadDetailName;
     using WolfRoadsGen::partitionIntoLinkChunks;
     using WolfRoadsGen::generatePrims;
     using WolfRoadsGen::collectTunnelCutouts;
@@ -331,6 +333,65 @@ namespace
         WolfObjectProps::instance().note(o->getID(), spec.mName, desc);
     }
 
+    void applyNonCollidingPrimPhysics(LLViewerObject* o, U8 materialCode)
+    {
+        if (!o || o->isDead() || !o->getRegion() || o->getLocalID() == 0) return;
+        LLViewerRegion* rgn = o->getRegion();
+        LLMessageSystem* msg = gMessageSystem;
+
+        if (!o->isRoot())
+        {
+            F32 density = o->getPhysicsDensity();
+            F32 friction = o->getPhysicsFriction();
+            F32 restitution = o->getPhysicsRestitution();
+            F32 gravity = o->getPhysicsGravity();
+            if (density < 1.f)
+            {
+                density = DEFAULT_OBJECT_DENSITY;
+                friction = LLMaterialTable::basic.getFriction(materialCode);
+                restitution = LLMaterialTable::basic.getRestitution(materialCode);
+                gravity = 1.0f;
+            }
+            o->setPhysicsShapeType(LLViewerObject::PHYSICS_SHAPE_NONE);
+            o->setPhysicsDensity(density);
+            o->setPhysicsFriction(friction);
+            o->setPhysicsRestitution(restitution);
+            o->setPhysicsGravity(gravity);
+
+            msg->newMessageFast(_PREHASH_ObjectFlagUpdate);
+            msg->nextBlockFast(_PREHASH_AgentData);
+            msg->addUUIDFast(_PREHASH_AgentID, gAgent.getID());
+            msg->addUUIDFast(_PREHASH_SessionID, gAgent.getSessionID());
+            msg->addU32Fast(_PREHASH_ObjectLocalID, o->getLocalID());
+            msg->addBOOLFast(_PREHASH_UsePhysics, FALSE);
+            msg->addBOOL("IsTemporary", FALSE);
+            msg->addBOOL("IsPhantom", FALSE);
+            msg->addBOOL("CastsShadows", FALSE);
+            msg->nextBlock("ExtraPhysics");
+            msg->addU8("PhysicsShapeType", (U8)LLViewerObject::PHYSICS_SHAPE_NONE);
+            msg->addF32("Density", density);
+            msg->addF32("Friction", friction);
+            msg->addF32("Restitution", restitution);
+            msg->addF32("GravityMultiplier", gravity);
+            msg->sendReliable(rgn->getHost());
+        }
+        else if (o->numChildren() == 0)
+        {
+            o->setFlagsWithoutUpdate(FLAGS_PHANTOM, true);
+
+            msg->newMessageFast(_PREHASH_ObjectFlagUpdate);
+            msg->nextBlockFast(_PREHASH_AgentData);
+            msg->addUUIDFast(_PREHASH_AgentID, gAgent.getID());
+            msg->addUUIDFast(_PREHASH_SessionID, gAgent.getSessionID());
+            msg->addU32Fast(_PREHASH_ObjectLocalID, o->getLocalID());
+            msg->addBOOLFast(_PREHASH_UsePhysics, FALSE);
+            msg->addBOOL("IsTemporary", FALSE);
+            msg->addBOOL("IsPhantom", TRUE);
+            msg->addBOOL("CastsShadows", FALSE);
+            msg->sendReliable(rgn->getHost());
+        }
+    }
+
     bool spawnWaveBatch(const std::vector<PrimSpec>& wave,
                         const std::vector<size_t>& waveOrigIndices,
                         const LLUUID& regionId,
@@ -563,7 +624,7 @@ namespace
             {
                 msg->sendReliable(root->getRegion()->getHost());
                 // Wait briefly for children to reparent to root so any unlinked fallback is still tracked for Undo.
-                for (S32 t = 0; t < 15; ++t)
+                for (S32 t = 0; t < 25; ++t)
                 {
                     llcoro::suspendUntilTimeout(0.05f);
                     if (!sameRegion(regionId)) return;
@@ -750,6 +811,15 @@ namespace
             else
             {
                 chunkRoots = liveIds;
+            }
+
+            for (size_t i = 0; i < liveIds.size(); ++i)
+            {
+                const PrimSpec& srcSpec = chunk[liveSrcIndices[i]];
+                if (srcSpec.mNonColliding || isNonCollidingRoadDetailName(srcSpec.mName))
+                {
+                    applyNonCollidingPrimPhysics(liveObj(liveIds[i]), srcSpec.mMaterial);
+                }
             }
 
             for (const LLUUID& rootId : chunkRoots)
@@ -1442,6 +1512,7 @@ namespace
                     rep.mFullbright = fullbright;
                     rep.mGlow = glow;
                     rep.mName = props->mName;
+                    rep.mNonColliding = isNonCollidingRoadDetailName(rep.mName);
 
                     if (levelCz && !isHorizCylDetail)
                     {
@@ -1595,6 +1666,17 @@ namespace
             else
             {
                 newRoots = alive;
+            }
+            for (const LLUUID& id : alive)
+            {
+                const WolfObjectProps::Props* sibProps = propsMgr.get(id);
+                if (sibProps && isNonCollidingRoadDetailName(sibProps->mName))
+                {
+                    if (LLViewerObject* sibObj = liveObj(id))
+                    {
+                        applyNonCollidingPrimPhysics(sibObj, sibObj->getMaterial());
+                    }
+                }
             }
             if (WolfFloaterRoads* f = dynamic_cast<WolfFloaterRoads*>(floaterHandle.get()))
             {

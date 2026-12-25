@@ -1606,6 +1606,8 @@ typedef struct WolfCoreRoadsApi
         uint32_t                prim_count,
         WolfCoreRoadChunkSink   sink,
         void*                   sink_user);
+
+    uint8_t (WOLFCORE_CALL *is_non_colliding_detail_name)(const char* name);
 } WolfCoreRoadsApi;
 
 /* ============================================================================

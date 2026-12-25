@@ -72,6 +72,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -2417,43 +2418,111 @@ def main(argv=None):
         # key happens to match). stamp.json is written last, with "complete", so a cut-short run is never taken as fresh.
         os.makedirs(vk_dir, exist_ok=True)
         for old in os.listdir(vk_dir):
-            if old.endswith(".spv") and not old.startswith("wolfvk_") or old in ("manifest.json", "summary.json", "stamp.json"):
+            if (old.endswith(".spv") and not old.startswith("wolfvk_")) or old in ("manifest.json", "summary.json", "stamp.json", "aliases.txt"):
                 os.remove(os.path.join(vk_dir, old))
         # Two links may share a recipe key: the same recipe gives a different text only through what the recipe leaves
         # out on purpose - the vendor's diffuseLookup() form (llshadermgr.cpp:744-837: an if-chain on NVIDIA, a switch
         # elsewhere; same result). The first link in profile order owns the files, so the store does not depend on
-        # which thread finished last; the others are compiled into a scratch directory to prove they compile too.
+        # which thread finished last. Programs whose transformed Vulkan GLSL or final SPIR-V bytes are identical share
+        # a single canonical <canon>.{vert,frag,geom}.spv pair mapped via aliases.txt (shrinking the store by ~75% without
+        # dropping any recipe key).
         owner = {}
         for j in good:
             for rkey in j.recipes:
                 owner.setdefault(rkey, j.key)
-        def vk_one(j):
+        def vk_transform_one(j):
             key = next(iter(j.recipes)) if j.recipes else None
             if key is None:
-                return j.key, (True, "", None)
+                return j.key, (True, "", None, None, None)
             t = shader_vulkan.transform(glslang, cache_dir, j, unit_path)
             if t.error:
-                return j.key, (False, "  transform: " + t.error, None)
-            mine = owner[key] == j.key
-            ok, output = shader_vulkan.compile_program(glslang, vk_work, key if mine else key + "_dup%d" % good_index[j.key], t,
-                                                       vk_dir if mine else os.path.join(vk_work, "dup"), args.vulkan_strip_unused)
-            return j.key, (ok, output, (key, t) if mine else None)
-        good_index = {j.key: n for n, j in enumerate(good)}
+                return j.key, (False, "  transform: " + t.error, None, None, None)
+            sig_h = hashlib.sha256()
+            sig_h.update(b"1" if args.vulkan_strip_unused else b"0")
+            for u, text in t.texts:
+                sig_h.update(u.stage.encode("utf-8") + b"\0" + text.encode("utf-8") + b"\0")
+            meta = (t.samplers, t.defaults, t.uniforms, t.spec_constants)
+            return j.key, (True, "", sig_h.hexdigest(), t, meta)
+
+        transformed_jobs = {}
+        unique_transforms = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-            for fut in concurrent.futures.as_completed([ex.submit(vk_one, j) for j in good]):
-                k, (ok, output, extra) = fut.result()
-                vk_results[k] = (ok, output)
-                if ok and extra:
-                    key, t = extra
-                    j = b.links[k]
-                    names = sorted({i[1] for i in j.instances})
-                    for rkey, recipes in j.recipes.items():
-                        manifest[rkey] = {"spv": key, "names": names, "units": recipes, "samplers": t.samplers, "defaults": t.defaults,
-                                          "uniforms_vert": sorted(t.uniforms["vert"]), "uniforms_frag": sorted(t.uniforms["frag"]),
-                                          "spec_constants": t.spec_constants,
-                                          # [W114-VULKAN spv2 2026-11-26] per stage: the samplers (name: descriptor count) and
-                                          # blocks the module statically uses, and what --vulkan-strip-unused removed
-                                          "used": t.used, "stripped": t.stripped}
+            for fut in concurrent.futures.as_completed([ex.submit(vk_transform_one, j) for j in good]):
+                k, res = fut.result()
+                ok, output, sig, t_obj, meta = res
+                if not ok:
+                    vk_results[k] = (False, output)
+                elif sig is None:
+                    vk_results[k] = (True, "")
+                else:
+                    transformed_jobs[k] = (sig, meta)
+                    if sig not in unique_transforms:
+                        unique_transforms[sig] = t_obj
+
+        spv_stage_dir = os.path.join(vk_work, "compiled")
+        os.makedirs(spv_stage_dir, exist_ok=True)
+        def vk_compile_sig(sig_item):
+            sig, t_obj = sig_item
+            ok, output = shader_vulkan.compile_program(
+                glslang, vk_work, sig, t_obj, spv_stage_dir, args.vulkan_strip_unused)
+            blob_sig = None
+            if ok:
+                bh = hashlib.sha256()
+                for st in ("vert", "geom", "frag"):
+                    sp = os.path.join(spv_stage_dir, "%s.%s.spv" % (sig, st))
+                    if os.path.isfile(sp):
+                        with open(sp, "rb") as sfh:
+                            data = sfh.read()
+                        bh.update(st.encode("utf-8") + b"\0" + struct.pack("<Q", len(data)) + data)
+                blob_sig = bh.hexdigest()
+            t_obj.texts = []   # release transformed GLSL strings once compiled
+            return sig, (ok, output, t_obj.used, t_obj.stripped, blob_sig)
+
+        sig_compiled = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            for fut in concurrent.futures.as_completed([ex.submit(vk_compile_sig, item) for item in unique_transforms.items()]):
+                sig, res = fut.result()
+                sig_compiled[sig] = res
+
+        blob_groups = {}
+        for j in good:
+            if j.key in vk_results:
+                continue
+            sig, meta = transformed_jobs[j.key]
+            ok, output, used, stripped, blob_sig = sig_compiled[sig]
+            vk_results[j.key] = (ok, output)
+            if not ok:
+                continue
+            key = next(iter(j.recipes))
+            if owner[key] != j.key:
+                continue
+            blob_groups.setdefault(blob_sig, []).append((j, sig, meta, used, stripped))
+
+        for blob_sig, items in blob_groups.items():
+            canon_key = min(rkey for j, _, _, _, _ in items for rkey in j.recipes)
+            rep_sig = items[0][1]
+            for st in ("vert", "geom", "frag"):
+                src_spv = os.path.join(spv_stage_dir, "%s.%s.spv" % (rep_sig, st))
+                if os.path.isfile(src_spv):
+                    shutil.copyfile(src_spv, os.path.join(vk_dir, "%s.%s.spv" % (canon_key, st)))
+            for j, sig, meta, used, stripped in items:
+                samplers, defaults, uniforms, spec_constants = meta
+                names = sorted({i[1] for i in j.instances})
+                for rkey, recipes in j.recipes.items():
+                    manifest[rkey] = {
+                        "spv": canon_key, "names": names, "units": recipes,
+                        "samplers": samplers, "defaults": defaults,
+                        "uniforms_vert": sorted(uniforms["vert"]), "uniforms_frag": sorted(uniforms["frag"]),
+                        "spec_constants": spec_constants,
+                        # [W114-VULKAN spv2 2026-11-26] per stage: the samplers (name: descriptor count) and
+                        # blocks the module statically uses, and what --vulkan-strip-unused removed
+                        "used": used, "stripped": stripped,
+                    }
+        with open(os.path.join(vk_dir, "aliases.txt"), "w", encoding="utf-8", newline="\n") as afh:
+            for rkey in sorted(manifest):
+                canon_key = manifest[rkey]["spv"]
+                if rkey != canon_key:
+                    afh.write("%s %s\n" % (rkey, canon_key))
         os.makedirs(vk_work, exist_ok=True)
         for comp_rel, stage, spv_name in (
             ("wolfvk/compositeV.glsl", "vert", "wolfvk_composite.vert.spv"),

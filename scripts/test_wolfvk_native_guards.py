@@ -228,6 +228,10 @@ def main() -> None:
                 raw_gl_hits.append(f"{p.relative_to(ROOT)}:{lineno}: {line.strip()}")
     assert not raw_gl_hits, "Raw GL fixed-function state calls bypass WolfVkState:\n" + "\n".join(raw_gl_hits)
 
+    vk_shader = read("indra/llrender/vk/wolfvkshader.cpp")
+    assert "resolveSpvKey(spv_dir, key)" in vk_shader
+    assert '"aliases.txt"' in vk_shader
+
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         t1468_keys = (
@@ -239,6 +243,17 @@ def main() -> None:
         )
         for key in t1468_keys:
             assert key in manifest, f"Missing ticket #1468 SSR-without-Mirrors SPIR-V key {key} in spv/manifest.json"
+        aliased = {k: v["spv"] for k, v in manifest.items() if v.get("spv") != k}
+        if aliased:
+            alias_path = spv_dir / "aliases.txt"
+            assert alias_path.is_file(), "spv/aliases.txt must exist when manifest.json aliases recipes"
+            alias_map = dict(line.split() for line in alias_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            for key in t1468_keys:
+                canon = manifest[key]["spv"]
+                if key != canon:
+                    assert alias_map.get(key) == canon, f"Alias mismatch for {key}: {alias_map.get(key)} != {canon}"
+                assert (spv_dir / f"{canon}.vert.spv").is_file()
+                assert (spv_dir / f"{canon}.frag.spv").is_file()
 
     print("PASS: all native Vulkan source-level guards verified")
 

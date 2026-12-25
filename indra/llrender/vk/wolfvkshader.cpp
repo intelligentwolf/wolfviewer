@@ -28,7 +28,9 @@
 
 #include <cstring>
 #include <locale>    // std::locale::classic (spec constants)
+#include <mutex>
 #include <sstream>
+#include <unordered_map>
 
 #ifndef WOLFVK_TRANSFORM_MD5
 #define WOLFVK_TRANSFORM_MD5 ""
@@ -169,6 +171,29 @@ namespace
         in.seekg(0);
         in.read(reinterpret_cast<char*>(words.data()), size);
         return in.good() || in.eof();
+    }
+
+    std::string resolveSpvKey(const std::string& spv_dir, const std::string& key)
+    {
+        static std::mutex sAliasMutex;
+        static std::string sLoadedDir;
+        static std::unordered_map<std::string, std::string> sAliases;
+
+        std::lock_guard<std::mutex> lock(sAliasMutex);
+        if (sLoadedDir != spv_dir)
+        {
+            sAliases.clear();
+            sLoadedDir = spv_dir;
+            const std::string alias_path = spv_dir + gDirUtilp->getDirDelimiter() + "aliases.txt";
+            llifstream in(alias_path);
+            std::string recipe_key, spv_key;
+            while (in >> recipe_key >> spv_key)
+            {
+                sAliases.emplace(std::move(recipe_key), std::move(spv_key));
+            }
+        }
+        const auto it = sAliases.find(key);
+        return (it != sAliases.end()) ? it->second : key;
     }
 
     const WolfVkSpirv::BlockMember* findMemberInBlock(const WolfVkSpirv::UniformBlock* u, const std::string& name)
@@ -449,13 +474,16 @@ WolfVkShaderMirror* WolfVkShaderMirror::create(WolfVkDevice& device, LLGLSLShade
         recipes.push_back(it->second);
     }
     const std::string key = programKey(recipes);
-    const std::string vert_path = spv_dir + gDirUtilp->getDirDelimiter() + key + ".vert.spv";
-    const std::string frag_path = spv_dir + gDirUtilp->getDirDelimiter() + key + ".frag.spv";
-    const std::string geom_path = spv_dir + gDirUtilp->getDirDelimiter() + key + ".geom.spv";
+    const std::string spv_key = resolveSpvKey(spv_dir, key);
+    const std::string vert_path = spv_dir + gDirUtilp->getDirDelimiter() + spv_key + ".vert.spv";
+    const std::string frag_path = spv_dir + gDirUtilp->getDirDelimiter() + spv_key + ".frag.spv";
+    const std::string geom_path = spv_dir + gDirUtilp->getDirDelimiter() + spv_key + ".geom.spv";
     std::vector<uint32_t> vert, geom, frag;
     if (!readSpv(vert_path, vert) || !readSpv(frag_path, frag) || (has_geometry && !readSpv(geom_path, geom)))
     {
-        error = "no SPIR-V for \"" + shader->mName + "\" (key " + key + ", " + (has_geometry ? geom_path : vert_path) + "); recipe:";
+        error = "no SPIR-V for \"" + shader->mName + "\" (key " + key +
+                (spv_key != key ? " -> " + spv_key : "") + ", " +
+                (has_geometry ? geom_path : vert_path) + "); recipe:";
         for (const std::string& r : recipes) error += "\n    " + r;
         return nullptr;
     }

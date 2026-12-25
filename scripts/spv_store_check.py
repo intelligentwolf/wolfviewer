@@ -61,6 +61,21 @@ def check(spv_dir):
         errors.append("%d program file(s) named in manifest.json are missing or empty (first: %s)" % (len(missing), missing[0]))
     if len(keys) != spv_programs:
         errors.append("manifest.json names %d programs, the SPIR-V step wrote %d (summary.json): the store is not one run's output" % (len(keys), spv_programs))
+    aliased = {k: v["spv"] for k, v in manifest.items() if isinstance(v, dict) and v.get("spv") and v.get("spv") != k}
+    if aliased:
+        alias_path = os.path.join(spv_dir, "aliases.txt")
+        if not os.path.isfile(alias_path) or os.path.getsize(alias_path) == 0:
+            errors.append("manifest.json aliases %d recipe(s) to canonical .spv files but aliases.txt is missing or empty" % len(aliased))
+        else:
+            alias_map = {}
+            with open(alias_path, encoding="utf-8") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if len(parts) == 2:
+                        alias_map[parts[0]] = parts[1]
+            bad_aliases = [k for k, spv in aliased.items() if alias_map.get(k) != spv]
+            if bad_aliases:
+                errors.append("%d aliased recipe(s) missing or mismatched in aliases.txt (first: %s)" % (len(bad_aliases), bad_aliases[0]))
     line = "%d of %d linked programs with SPIR-V (%.0f%%), %d program files, %d recipe keys" % (compiled, programs, ratio * 100, len(keys), len(manifest))
     return errors, line
 

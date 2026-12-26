@@ -85,6 +85,7 @@ using namespace std;
 
 #if LL_DARWIN || LL_LINUX
     #include <signal.h>
+    #include <sys/resource.h>
 #endif
 
 /*
@@ -212,12 +213,22 @@ int main(int argc, char **argv)
         LL_ERRS("slplugin") << "port number must be numeric" << LL_ENDL;
     }
 
+    // Never leave a core dump behind from a media helper subprocess — on Ubuntu, Apport maps a
+    // core dump from /opt/wolfviewer/bin/SLPlugin back to wolfviewer.desktop and shows a scary
+    // "The application WolfViewer has closed unexpectedly" dialog even when the viewer is fine.
+    {
+        struct rlimit zero_core = { 0, 0 };
+        setrlimit(RLIMIT_CORE, &zero_core);
+    }
+
     // Catch signals that most kinds of crashes will generate, and exit cleanly so the system crash dialog isn't shown.
     signal(SIGILL, &crash_handler);     // illegal instruction
     signal(SIGFPE, &crash_handler);     // floating-point exception
     signal(SIGBUS, &crash_handler);     // bus error
     signal(SIGSEGV, &crash_handler);    // segmentation violation
     signal(SIGSYS, &crash_handler);     // non-existent system call invoked
+    signal(SIGTRAP, &crash_handler);    // Chromium CHECK/LOG(FATAL) trap
+    signal(SIGABRT, &crash_handler);    // abort() from nested helper failure
 #endif
 # if LL_DARWIN
     signal(SIGEMT, &crash_handler);     // emulate instruction executed

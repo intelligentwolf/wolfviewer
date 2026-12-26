@@ -302,6 +302,7 @@ public:
 
     static void onClickDownloadRaw(void*);
     static void onClickUploadRaw(void*);
+    static void onClickExportMesh(void*);
     // <FS:Ansariel> Threaded filepickers
     void onDownloadRawFilepickerCB(const std::vector<std::string>& filenames);
     void onUploadRawFilepickerCB(const std::vector<std::string>& filenames);
@@ -346,7 +347,7 @@ private:
     WolfPanelTerrainLayers* mWolfPanel = nullptr;   // panel_region_terrain.xml only (not the PBR transform variant)
     bool mWolfMode = false;                          // on Wolf Territories
     bool mWolfScreenShown = false;                   // what layoutWolfScreen last laid out
-    LLRect mStandardRect[5];                         // download/upload RAW, bake, apply, PBR switch: rects from the panel top
+    LLRect mStandardRect[6];                         // download/upload RAW, export mesh, bake, apply, PBR switch: rects from the panel top
 };
 
 /////////////////////////////////////////////////////////////////////////////

@@ -4738,6 +4738,7 @@ void LLPipeline::renderGeomDeferred(LLCamera& camera, bool do_occlusion)
             WolfSeaLife::instance().renderDeferred(); // [SEA LIFE 2026-11-03/] ticket 499: dolphins, whales and their spray
             WolfKraken::instance().renderDeferred();  // [KRAKEN 2026-11-17/] ticket 823: the Kraken, its foam and spray
             WolfUnderSea::instance().renderDeferred(); // [UNDERSEA 2026-11-09/] ticket 652: sea plants, fish and sharks
+            WolfTerrainPaint::instance().renderFineDeferred(); // fine-detail (< 0.60 m) & per-stroke-colour ground ribbons
             WolfTerrainGrass::instance().renderDeferred(); // [MESH GRASS 2026-12-10] 3D painted mesh grass & flowers
             WolfTerrainTrees::instance().renderDeferred(); // [PAINTED TREES 2026-12-21] 3D painted CC0 trees
             WolfSwimBubbles::instance().renderDeferred();   // [SWIM BUBBLES 2026-11-02/] ticket 346: bubbles under the water

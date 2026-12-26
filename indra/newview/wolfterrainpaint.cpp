@@ -25,15 +25,22 @@
 #include "llagent.h"
 #include "llbutton.h"
 #include "llcheckboxctrl.h"
+#include "llcolorswatch.h"
 #include "llcombobox.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
+#include "lldir.h"
 #include "llfloatertools.h"
+#include "llfocusmgr.h"
+#include "llfontfreetype.h"
+#include "llfontgl.h"
 #include "llframetimer.h"
 #include "llgl.h"
 #include "llglslshader.h"
 #include "llhttpconstants.h"
+#include "llimage.h"
 #include "llimagegl.h"
+#include "lllineeditor.h"
 #include "llnotificationsutil.h"
 #include "llradiogroup.h"
 #include "llrender.h"
@@ -54,6 +61,7 @@
 #include "llviewertexture.h"
 #include "llviewertexturelist.h"
 #include "llviewerwindow.h"
+#include "llvertexbuffer.h"
 #include "llvlcomposition.h"
 #include "llworld.h"
 #include "llviewerobjectlist.h"
@@ -61,11 +69,13 @@
 #include "llvowater.h"
 #include "m3math.h"
 #include "pipeline.h"
+#include "vk/wolfvkstate.h"
 #include "wolfcave.h"   // [WOLF CAVE 2026-10-12]
 #include "llfloaterreg.h"
 #include "vk/wolfcoreloader.h"
 #include "wolfgrid.h"
 #include "wolfnearbyregions.h"
+#include "wolfweather.h"
 
 // Source: wolfstorm/js/world/terrain_paint.js TerrainPaint.API — one host owns the data for every viewer.
 const char* WolfTerrainPaint::API_URL = "https://wolfstorm.app/php/terrain_paint.php";
@@ -91,6 +101,50 @@ namespace
     }
 
     F32 round2(F32 v) { return roundf(v * 100.f) / 100.f; }
+    F32 round3(F32 v) { return roundf(v * 1000.f) / 1000.f; }
+
+    inline bool pt_covered_by_erase(F32 px, F32 py, const WolfTerrainPaint::Stroke& er)
+    {
+        if (er.mPoints.size() < 2) return false;
+        const F32 r = WolfTerrainPaint::clampWidth(er.mWidth) * 0.5f;
+        const F32 r2 = r * r;
+        auto check_seg = [&](F32 ax, F32 ay, F32 bx, F32 by) -> bool
+        {
+            if (er.mSquare)
+            {
+                const F32 rx = px - ax, ry = py - ay, dx = bx - ax, dy = by - ay;
+                auto at = [&](F32 t) { return llmax(fabsf(rx - t * dx), fabsf(ry - t * dy)); };
+                F32 best = llmin(at(0.f), at(1.f));
+                auto try_t = [&](F32 num, F32 den) {
+                    if (fabsf(den) <= 1e-9f) return;
+                    const F32 t = num / den;
+                    if (t > 0.f && t < 1.f) best = llmin(best, at(t));
+                };
+                try_t(rx, dx);
+                try_t(ry, dy);
+                try_t(rx - ry, dx - dy);
+                try_t(rx + ry, dx + dy);
+                return best <= r;
+            }
+            const F32 vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+            const F32 t = l2 > 1e-9f ? llclamp(((px - ax) * vx + (py - ay) * vy) / l2, 0.f, 1.f) : 0.f;
+            const F32 qx = px - (ax + t * vx), qy = py - (ay + t * vy);
+            return (qx * qx + qy * qy) <= r2;
+        };
+        if (er.mPoints.size() == 2) return check_seg(er.mPoints[0], er.mPoints[1], er.mPoints[0], er.mPoints[1]);
+        for (size_t k = 2; k + 1 < er.mPoints.size(); k += 2)
+        {
+            if (check_seg(er.mPoints[k - 2], er.mPoints[k - 1], er.mPoints[k], er.mPoints[k + 1])) return true;
+        }
+        return false;
+    }
+
+    struct FineVert
+    {
+        LLVector3 mP, mN;
+        LLVector2 mUV;
+        LLColor4U mC;
+    };
 }
 
 // IEEE 754 binary16, round to nearest even — the same numbers THREE.DataUtils.toHalfFloat writes.
@@ -135,6 +189,7 @@ WolfTerrainPaint::WolfTerrainPaint() {}
 WolfTerrainPaint::~WolfTerrainPaint()
 {
     for (auto& kv : mLayers) releaseLayer(kv.second);
+    mTextCache.clear();
 }
 
 F32 WolfTerrainPaint::clampWidth(F32 w)   { return std::isfinite(w) ? llclamp(w, MIN_WIDTH, MAX_WIDTH) : 4.f; }
@@ -144,6 +199,154 @@ S32 WolfTerrainPaint::clampGrassPreset(S32 p) { return llclamp(p, 0, GRASS_PRESE
 F32 WolfTerrainPaint::clampGrassHeight(F32 h) { return std::isfinite(h) ? llclamp(h, GRASS_HEIGHT_MIN, GRASS_HEIGHT_MAX) : 0.42f; }
 S32 WolfTerrainPaint::clampTreePreset(S32 p) { return llclamp(p, 0, TREE_PRESETS - 1); }
 F32 WolfTerrainPaint::clampTreeHeight(F32 h) { return std::isfinite(h) ? llclamp(h, TREE_HEIGHT_MIN, TREE_HEIGHT_MAX) : 11.5f; }
+S32 WolfTerrainPaint::clampTextFont(S32 f) { return llclamp(f, 0, TEXT_FONTS - 1); }
+F32 WolfTerrainPaint::clampTextSize(F32 h) { return std::isfinite(h) ? llclamp(h, TEXT_SIZE_MIN, TEXT_SIZE_MAX) : 1.20f; }
+
+const WolfTerrainPaint::TextFontDef& WolfTerrainPaint::textFontDef(S32 font_idx)
+{
+    static const TextFontDef DEFS[TEXT_FONTS] = {
+        { "Clean Sans (Bold)",             "B612-Bold.ttf" },
+        { "Classic Carved (Roman)",        "Cinzel-Bold.ttf" },
+        { "Poetry & Calligraphy (Italic)", "DroidSerif-BoldItalic.ttf" },
+        { "Classic Serif (Bold)",          "DroidSerif-Bold.ttf" },
+        { "Storybook Display",             "CelestiaMediumRedux1.55.ttf" },
+        { "Rounded Friendly",              "Ubuntu-M.ttf" },
+        { "Technical / Runway Mono",       "B612Mono-Bold.ttf" },
+        { "Sci-Fi OCR",                    "ocra.ttf" },
+    };
+    return DEFS[clampTextFont(font_idx)];
+}
+
+std::string WolfTerrainPaint::sanitiseText(const std::string& raw)
+{
+    LLWString w = utf8str_to_wstring(raw);
+    LLWString out;
+    out.reserve(llmin((size_t)TEXT_MAX_CHARS, w.size()));
+    for (llwchar ch : w)
+    {
+        if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
+        else if (ch < 0x20 || ch == 0x7F) continue;
+        out.push_back(ch);
+    }
+    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+    while (!out.empty() && out.back() == ' ')  out.pop_back();
+    if (out.size() > (size_t)TEXT_MAX_CHARS) out.resize((size_t)TEXT_MAX_CHARS);
+    return wstring_to_utf8str(out);
+}
+
+namespace
+{
+    std::string resolve_bundled_font_path(const char* filename)
+    {
+        if (!filename || !*filename) return {};
+        const std::string sep = gDirUtilp->getDirDelimiter();
+        std::vector<std::string> candidates;
+        const std::string local = LLFontGL::getFontPathLocal();
+        if (!local.empty()) candidates.push_back(local + filename);
+        const std::string app_fonts = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "..", "fonts");
+        if (!app_fonts.empty()) candidates.push_back(app_fonts + sep + filename);
+        const std::string exe_fonts = gDirUtilp->getExpandedFilename(LL_PATH_EXECUTABLE, "fonts", filename);
+        if (!exe_fonts.empty()) candidates.push_back(exe_fonts);
+        for (const std::string& p : candidates)
+        {
+            if (gDirUtilp->fileExists(p)) return p;
+        }
+        return {};
+    }
+
+    S32 next_pot(S32 v, S32 min_v, S32 max_v)
+    {
+        S32 p = min_v;
+        while (p < v && p < max_v) p <<= 1;
+        return llclamp(p, min_v, max_v);
+    }
+}
+
+const WolfTerrainPaint::TextGlyphTex* WolfTerrainPaint::getOrBuildTextGlyphs(S32 font_idx, const std::string& text) const
+{
+    const S32 fi = clampTextFont(font_idx);
+    const std::string clean = sanitiseText(text);
+    if (clean.empty()) return nullptr;
+    const std::string key = llformat("%d|%s", fi, clean.c_str());
+    auto it = mTextCache.find(key);
+    if (it != mTextCache.end())
+    {
+        return it->second.mValid ? &it->second : nullptr;
+    }
+    if (mTextCache.size() >= 256)
+    {
+        mTextCache.clear();
+    }
+
+    TextGlyphTex entry;
+    const std::string primary = resolve_bundled_font_path(textFontDef(fi).mFile);
+    std::string fallback = resolve_bundled_font_path("NotoSansCombined-Regular.ttf");
+    if (fallback.empty()) fallback = resolve_bundled_font_path("LiberationSans-Regular.ttf");
+
+    std::vector<U8> alpha;
+    S32 tight_w = 0, tight_h = 0;
+    F32 cap_px = 0.f;
+    if (!primary.empty() &&
+        LLFontFreetype::rasterizeTextAlpha(clean, primary, fallback, 144, alpha, tight_w, tight_h, cap_px) &&
+        tight_w >= 4 && tight_h >= 4 && cap_px > 1.f)
+    {
+        const S32 pot_w = next_pot(tight_w, 16, 2048);
+        const S32 pot_h = next_pot(tight_h, 16, 512);
+        LLPointer<LLImageRaw> raw = new LLImageRaw((U16)pot_w, (U16)pot_h, 4);
+        U8* dst = raw->getData();
+        if (dst)
+        {
+            const size_t total = (size_t)pot_w * (size_t)pot_h;
+            for (size_t i = 0; i < total; ++i)
+            {
+                dst[i * 4 + 0] = 255;
+                dst[i * 4 + 1] = 255;
+                dst[i * 4 + 2] = 255;
+                dst[i * 4 + 3] = 0;
+            }
+            const S32 copy_w = llmin(tight_w, pot_w);
+            const S32 copy_h = llmin(tight_h, pot_h);
+            for (S32 y = 0; y < copy_h; ++y)
+            {
+                const U8* srow = alpha.data() + (size_t)y * (size_t)tight_w;
+                U8* drow = dst + (size_t)y * (size_t)pot_w * 4;
+                for (S32 x = 0; x < copy_w; ++x)
+                {
+                    drow[x * 4 + 3] = srow[x];
+                }
+            }
+            LLPointer<LLViewerTexture> tex = LLViewerTextureManager::getLocalTexture(raw.get(), true);
+            if (tex.notNull())
+            {
+                tex->setAddressMode(LLTexUnit::TAM_CLAMP);
+                entry.mValid = true;
+                entry.mTex = tex;
+                entry.mUMax = (F32)copy_w / (F32)pot_w;
+                entry.mVMax = (F32)copy_h / (F32)pot_h;
+                entry.mLenPerM = (F32)tight_w / cap_px;
+                entry.mHPerM = (F32)tight_h / cap_px;
+            }
+        }
+    }
+
+    auto inserted = mTextCache.emplace(key, std::move(entry)).first;
+    return inserted->second.mValid ? &inserted->second : nullptr;
+}
+
+bool WolfTerrainPaint::measureTextStrip(S32 font_idx, const std::string& text, F32 letter_size_m, F32& out_len_m, F32& out_h_m) const
+{
+    const F32 h = clampTextSize(letter_size_m);
+    const TextGlyphTex* g = getOrBuildTextGlyphs(font_idx, text);
+    if (!g)
+    {
+        out_len_m = 0.f;
+        out_h_m = 0.f;
+        return false;
+    }
+    out_len_m = llclamp(h * g->mLenPerM, 0.05f, 256.f);
+    out_h_m = llclamp(h * g->mHPerM, MIN_WIDTH, MAX_WIDTH);
+    return true;
+}
 
 const WolfTerrainPaint::GrassPresetDef& WolfTerrainPaint::grassPresetDef(S32 preset)
 {
@@ -195,15 +398,52 @@ std::string WolfTerrainPaint::normaliseTint(const std::string& hex)
     return out;
 }
 
+bool WolfTerrainPaint::parseTintRGB(const std::string& hex, F32 out_rgb[3])
+{
+    const std::string n = normaliseTint(hex);
+    if (n.empty())
+    {
+        out_rgb[0] = out_rgb[1] = out_rgb[2] = 1.f;
+        return false;
+    }
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        return 10 + (c - 'a');
+    };
+    out_rgb[0] = (F32)(nib(n[1]) * 16 + nib(n[2])) / 255.f;
+    out_rgb[1] = (F32)(nib(n[3]) * 16 + nib(n[4])) / 255.f;
+    out_rgb[2] = (F32)(nib(n[5]) * 16 + nib(n[6])) / 255.f;
+    return true;
+}
+
+std::string WolfTerrainPaint::colorToHex(const LLColor4& c)
+{
+    const S32 r = llclamp(ll_round(c.mV[VRED] * 255.f), 0, 255);
+    const S32 g = llclamp(ll_round(c.mV[VGREEN] * 255.f), 0, 255);
+    const S32 b = llclamp(ll_round(c.mV[VBLUE] * 255.f), 0, 255);
+    return llformat("#%02x%02x%02x", r, g, b);
+}
+
+bool WolfTerrainPaint::isFineRibbonStroke(const Stroke& s)
+{
+    return s.mSlot >= 0 && s.mSlot < SLOTS && (clampWidth(s.mWidth) < FINE_RIBBON_MAX_W || !s.mTint.empty());
+}
+
 // Source: terrain_paint.js TerrainPaint.strokeKey — the same rounding, so a stroke saved by one
 // viewer is "the same stroke" to the other on a 409 merge.
 std::string WolfTerrainPaint::strokeKey(const Stroke& s)
 {
-    std::string k = llformat("%d|%.2f|%.2f|", s.mSlot, round2(s.mWidth), round2(s.mOpacity));
-    for (F32 v : s.mPoints) k += llformat("%.2f,", round2(v));
+    const F32 sw = clampWidth(s.mWidth);
+    const bool fine = (s.mSlot >= -1 && sw < FINE_RIBBON_MAX_W);
+    std::string k = llformat("%d|%.2f|%.2f|", s.mSlot, round2(sw), round2(s.mOpacity));
+    for (F32 v : s.mPoints)
+    {
+        k += fine ? llformat("%.3f,", round3(v)) : llformat("%.2f,", round2(v));
+    }
     // [ticket 355] a square stroke is not the same stroke as a round one along the same line; a round stroke's key is unchanged
     // (terrain_paint.js strokeKey and php/terrain_paint.php paint_stroke_key add the shape the same way)
     if (s.mSquare && s.mSlot != -2) k += "|b:square";
+    if (s.mSlot >= 0 && !s.mTint.empty()) k += "|c:" + s.mTint;
     if (s.mSlot == -2)
     {
         k += "|z:";
@@ -213,10 +453,22 @@ std::string WolfTerrainPaint::strokeKey(const Stroke& s)
     else if (s.mSlot == -3)
     {
         k += llformat("|g:%d|h:%.2f|c:%s", clampGrassPreset(s.mGrassPreset), round2(s.mGrassHeight), s.mGrassTint.c_str());
+        if (s.mCustomTex.notNull()) k += "|tex:" + s.mCustomTex.asString();
     }
     else if (s.mSlot == -4)
     {
         k += llformat("|k:%d|h:%.2f", clampTreePreset(s.mTreePreset), round2(s.mTreeHeight));
+        if (!s.mTreeTint.empty()) k += "|c:" + s.mTreeTint;
+        if (s.mCustomTex.notNull()) k += "|tex:" + s.mCustomTex.asString();
+        if (s.mCustomBarkTex.notNull()) k += "|btex:" + s.mCustomBarkTex.asString();
+    }
+    else if (s.mSlot == -5)
+    {
+        k = llformat("-5|%.3f|%.2f|", round3(sw), round2(s.mOpacity));
+        for (size_t i = 0; i < s.mPoints.size() && i < 4; ++i) k += llformat("%.3f,", round3(s.mPoints[i]));
+        const std::string tc = normaliseTint(s.mTint);
+        k += llformat("|f:%d|h:%.2f|c:%s|txt:%s", clampTextFont(s.mTextFont), round2(clampTextSize(s.mTextSize)),
+                      tc.empty() ? "#ffffff" : tc.c_str(), sanitiseText(s.mText).c_str());
     }
     return k;
 }
@@ -437,6 +689,7 @@ WolfTerrainPaint::Stroke WolfTerrainPaint::parseStroke(const LLSD& s, bool& ok)
     ok = st.mPoints.size() >= 2;
     // [ticket 355] "b":"square" (absent in every older record: round). Water has no brush shape.
     st.mSquare = st.mSlot != -2 && s.has("b") && s["b"].asString() == "square";
+    if (st.mSlot >= 0 && s.has("c")) st.mTint = normaliseTint(s["c"].asString());
     if (st.mSlot == -2)
     {
         // Water: a surface height per point, the last one repeated where the record is short.
@@ -459,10 +712,12 @@ LLSD WolfTerrainPaint::strokeToLLSD(const Stroke& s)
     out["t"] = s.mSlot;
     out["w"] = (F64)round2(s.mWidth);
     out["o"] = (F64)round2(s.mOpacity);
+    const bool fine = (s.mSlot >= -1 && clampWidth(s.mWidth) < FINE_RIBBON_MAX_W);
     LLSD p = LLSD::emptyArray();
-    for (F32 v : s.mPoints) p.append((F64)round2(v));
+    for (F32 v : s.mPoints) p.append((F64)(fine ? round3(v) : round2(v)));
     out["p"] = p;
     if (s.mSquare && s.mSlot != -2) out["b"] = "square";   // [ticket 355] only when square: a round stroke is written as before
+    if (s.mSlot >= 0 && !s.mTint.empty()) out["c"] = normaliseTint(s.mTint);
     if (s.mSlot == -2)
     {
         LLSD z = LLSD::emptyArray();
@@ -500,6 +755,11 @@ WolfTerrainPaint::Record WolfTerrainPaint::parseRecord(const LLSD& r)
                 rec.mTextures[i].mId.set(tex[i]["id"].asString());
                 rec.mTextures[i].mScale = clampScale(tex[i].has("scale") ? (F32)tex[i]["scale"].asReal() : 4.f);
                 rec.mTextures[i].mWorld = !(tex[i].has("mode") && tex[i]["mode"].asString() == "road");
+                if (tex[i].has("c"))
+                {
+                    const std::string tc = normaliseTint(tex[i]["c"].asString());
+                    rec.mTextures[i].mTint = (tc == "#ffffff") ? std::string() : tc;
+                }
             }
         }
         for (const LLSD& s : llsd::inArray(r["layout"]["strokes"]))
@@ -508,9 +768,9 @@ WolfTerrainPaint::Record WolfTerrainPaint::parseRecord(const LLSD& r)
             Stroke st = parseStroke(s, ok);
             if (ok) rec.mStrokes.push_back(st);
         }
-        // [MESH GRASS 2026-12-10] & [PAINTED TREES 2026-12-21] Interleave sibling layout.grass and layout.trees
-        // against the single base_n count of layout.strokes so `at` indices stay exact for both layers.
-        if (r["layout"]["grass"].isArray() || r["layout"]["trees"].isArray())
+        // [MESH GRASS 2026-12-10], [PAINTED TREES 2026-12-21] & [TYPE ON THE GROUND 2026-12-26]
+        // Interleave sibling arrays against the single base_n count of layout.strokes so `at` indices stay exact.
+        if (r["layout"]["grass"].isArray() || r["layout"]["trees"].isArray() || r["layout"]["text"].isArray())
         {
             const size_t base_n = rec.mStrokes.size();
             std::vector<std::vector<Stroke>> buckets(base_n + 1);
@@ -537,6 +797,7 @@ WolfTerrainPaint::Record WolfTerrainPaint::parseRecord(const LLSD& r)
                     st.mGrassPreset = clampGrassPreset(gs.has("g") ? gs["g"].asInteger() : 1);
                     st.mGrassHeight = clampGrassHeight(gs.has("h") ? (F32)gs["h"].asReal() : grassPresetDef(st.mGrassPreset).mDefaultHeight);
                     if (gs.has("c")) st.mGrassTint = normaliseTint(gs["c"].asString());
+                    if (gs.has("tex")) st.mCustomTex.set(gs["tex"].asString());
                     const size_t at = (size_t)llclamp(gs.has("at") ? gs["at"].asInteger() : (S32)base_n, 0, (S32)base_n);
                     buckets[at].push_back(std::move(st));
                     any_extra = true;
@@ -563,7 +824,39 @@ WolfTerrainPaint::Record WolfTerrainPaint::parseRecord(const LLSD& r)
                     st.mSquare = ts.has("b") && ts["b"].asString() == "square";
                     st.mTreePreset = clampTreePreset(ts.has("k") ? ts["k"].asInteger() : 0);
                     st.mTreeHeight = clampTreeHeight(ts.has("h") ? (F32)ts["h"].asReal() : treePresetDef(st.mTreePreset).mDefaultHeight);
+                    if (ts.has("c")) st.mTreeTint = normaliseTint(ts["c"].asString());
+                    if (ts.has("tex")) st.mCustomTex.set(ts["tex"].asString());
+                    if (ts.has("btex")) st.mCustomBarkTex.set(ts["btex"].asString());
                     const size_t at = (size_t)llclamp(ts.has("at") ? ts["at"].asInteger() : (S32)base_n, 0, (S32)base_n);
+                    buckets[at].push_back(std::move(st));
+                    any_extra = true;
+                }
+            }
+            if (r["layout"]["text"].isArray())
+            {
+                for (const LLSD& xs : llsd::inArray(r["layout"]["text"]))
+                {
+                    if (!xs.isMap() || !xs["p"].isArray() || !xs["txt"].isString()) continue;
+                    const std::string txt = sanitiseText(xs["txt"].asString());
+                    if (txt.empty() || xs["p"].size() < 4) continue;
+                    Stroke st;
+                    st.mSlot = -5;
+                    st.mText = txt;
+                    st.mTextFont = clampTextFont(xs.has("f") ? xs["f"].asInteger() : 0);
+                    st.mTextSize = clampTextSize(xs.has("h") ? (F32)xs["h"].asReal() : 1.2f);
+                    st.mWidth = clampWidth(xs.has("w") ? (F32)xs["w"].asReal() : st.mTextSize);
+                    st.mOpacity = clampOpacity(xs.has("o") ? (F32)xs["o"].asReal() : 1.0f);
+                    const std::string tc = xs.has("c") ? normaliseTint(xs["c"].asString()) : std::string();
+                    st.mTint = tc.empty() ? std::string("#ffffff") : tc;
+                    const LLSD& xp = xs["p"];
+                    for (S32 i = 0; i < 4; ++i)
+                    {
+                        const F32 v = (F32)xp[i].asReal();
+                        if (!std::isfinite(v)) { st.mPoints.clear(); break; }
+                        st.mPoints.push_back(v);
+                    }
+                    if (st.mPoints.size() != 4) continue;
+                    const size_t at = (size_t)llclamp(xs.has("at") ? xs["at"].asInteger() : (S32)base_n, 0, (S32)base_n);
                     buckets[at].push_back(std::move(st));
                     any_extra = true;
                 }
@@ -1104,7 +1397,10 @@ void WolfTerrainPaint::updateLiveWater(Layer& L, LLViewerRegion* regionp)
 std::string WolfTerrainPaint::texSig(const std::string& key, const Slot* textures, const std::vector<Stroke>& strokes)
 {
     S32 n = 0; size_t pts = 0;
-    for (const Stroke& s : strokes) if (s.mSlot >= -1) { ++n; pts += s.mPoints.size(); }
+    for (const Stroke& s : strokes)
+    {
+        if (s.mSlot >= -1 && !isFineRibbonStroke(s)) { ++n; pts += s.mPoints.size(); }
+    }
     // The edit REVISION is dropped: it moves on every water/grass stroke, undo and toggle, none of
     // which should rebake the map (the counts and tiles catch the ones that should). terrain_paint.js same.
     std::string base = key;
@@ -1118,6 +1414,9 @@ void WolfTerrainPaint::releaseLayer(Layer& L)
 {
     killWater(L);
     L.mTexSig.clear();
+    L.mFineKey.clear();
+    L.mFineBatches.clear();
+    L.mTextBatches.clear();
     if (L.mTex) { LLImageGL::deleteTextures(1, &L.mTex); L.mTex = 0; }
     L.mMap.clear();
     L.mSDist.clear(); L.mSAlong.clear(); L.mSLat.clear();
@@ -1127,7 +1426,7 @@ void WolfTerrainPaint::releaseLayer(Layer& L)
     L.mPending.clear();
     L.mLive = false;
     L.mDirtyGL = false;
-    for (S32 i = 0; i < SLOTS; ++i) { L.mUsed[i] = false; L.mPalette[i] = nullptr; }
+    for (S32 i = 0; i < SLOTS; ++i) { L.mUsed[i] = false; L.mPalette[i] = nullptr; L.mTint[i].clear(); }
     L.mW = L.mH = 0;
 }
 
@@ -1139,6 +1438,7 @@ void WolfTerrainPaint::setPalette(Layer& L, const Slot* textures, bool& bakeChan
         const Slot& s = textures[i];
         const F32 scale = s.mId.isNull() ? 4.f : clampScale(s.mScale);
         const bool world = s.mId.isNull() ? true : s.mWorld;
+        L.mTint[i] = s.mId.isNull() ? std::string() : normaliseTint(s.mTint);
         if (scale != L.mScales[i]) { L.mScales[i] = scale; if (L.mUsed[i]) bakeChanged = true; }
         if (world != L.mWorld[i]) { L.mWorld[i] = world; if (L.mUsed[i]) bakeChanged = true; }
         if (s.mId.isNull())
@@ -1164,9 +1464,15 @@ void WolfTerrainPaint::startBake(Layer& L, const std::vector<Stroke>& strokes)
     L.mLive = false;
     std::fill(L.mMap.begin(), L.mMap.end(), 0);
     for (S32 i = 0; i < SLOTS; ++i) L.mUsed[i] = false;
-    for (const Stroke& s : strokes) if (s.mSlot >= 0 && s.mSlot < SLOTS) L.mUsed[s.mSlot] = true;
+    for (const Stroke& s : strokes)
+    {
+        if (s.mSlot >= 0 && s.mSlot < SLOTS) L.mUsed[s.mSlot] = true;
+    }
     L.mPending.clear();
-    for (const Stroke& s : strokes) if (s.mSlot >= -1) L.mPending.push_back(s);
+    for (const Stroke& s : strokes)
+    {
+        if (s.mSlot >= -1 && !isFineRibbonStroke(s)) L.mPending.push_back(s);
+    }
     L.mHasPaint = !L.mPending.empty();
     L.mPendingIndex = 0;
     L.mBaking = !L.mPending.empty();
@@ -1461,8 +1767,9 @@ void WolfTerrainPaint::bind(LLGLSLShader* shader, LLViewerRegion* regionp)
     static LLStaticHashedString s_tile("wolf_paint_tile");
     static LLStaticHashedString s_offx("wolf_paint_offx");
     static LLStaticHashedString s_offy("wolf_paint_offy");
+    static LLStaticHashedString s_tint("wolf_paint_tint");
     const LLVector3d origin = regionp->getOriginGlobal();
-    F32 mode[SLOTS], tile[SLOTS], offx[SLOTS], offy[SLOTS];
+    F32 mode[SLOTS], tile[SLOTS], offx[SLOTS], offy[SLOTS], tint[SLOTS * 3];
     for (S32 i = 0; i < SLOTS; ++i)
     {
         const F32 t = llmax(L->mScales[i], 0.01f);
@@ -1470,11 +1777,17 @@ void WolfTerrainPaint::bind(LLGLSLShader* shader, LLViewerRegion* regionp)
         tile[i] = t;
         offx[i] = (F32)fmod(origin.mdV[VX], (F64)t);
         offy[i] = (F32)fmod(origin.mdV[VY], (F64)t);
+        F32 rgb[3] = { 1.f, 1.f, 1.f };
+        parseTintRGB(L->mTint[i], rgb);
+        tint[i * 3 + 0] = rgb[0];
+        tint[i * 3 + 1] = rgb[1];
+        tint[i * 3 + 2] = rgb[2];
     }
     shader->uniform1fv(s_mode, SLOTS, mode);
     shader->uniform1fv(s_tile, SLOTS, tile);
     shader->uniform1fv(s_offx, SLOTS, offx);
     shader->uniform1fv(s_offy, SLOTS, offy);
+    shader->uniform3fv(s_tint, SLOTS, tint);
 }
 
 void WolfTerrainPaint::unbind(LLGLSLShader* shader)
@@ -1482,6 +1795,433 @@ void WolfTerrainPaint::unbind(LLGLSLShader* shader)
     if (!shader) return;
     shader->disableTexture(LLShaderMgr::WOLF_PAINT_MAP);
     for (S32 i = 0; i < SLOTS; ++i) shader->disableTexture((S32)LLShaderMgr::WOLF_PAINT_TEX0 + i);
+}
+
+void WolfTerrainPaint::rebuildFine(Layer& L, LLViewerRegion* regionp, const std::vector<Stroke>& strokes)
+{
+    L.mFineBatches.clear();
+    L.mTextBatches.clear();
+    if (!regionp) return;
+
+    std::vector<const Stroke*> all;
+    all.reserve(strokes.size() + 1);
+    for (const Stroke& s : strokes) all.push_back(&s);
+    const bool is_agent_rgn = gAgent.getRegion() && gAgent.getRegion()->getHandle() == regionp->getHandle();
+    if (mLiveStroke && is_agent_rgn)
+    {
+        if (mLiveIsText)
+        {
+            all.push_back(&mLiveText);
+        }
+        else if (!mLiveIsWater && !mLiveIsGrass && !mLiveIsTree && L.mLive
+                 && (isFineRibbonStroke(L.mLiveStroke) || L.mLiveStroke.mSlot == -1))
+        {
+            all.push_back(&L.mLiveStroke);
+        }
+    }
+
+    bool any_fine = false;
+    bool any_text = false;
+    for (const Stroke* s : all)
+    {
+        if (!s) continue;
+        if (isFineRibbonStroke(*s)) any_fine = true;
+        else if (s->mSlot == -5 && s->mPoints.size() >= 4 && !s->mText.empty()) any_text = true;
+        if (any_fine && any_text) break;
+    }
+    if (!any_fine && !any_text) return;
+
+    const LLSurface& land = regionp->getLand();
+    const F32 rsize = regionp->getWidth();
+    const F32 water_h = regionp->getWaterHeight();
+    const LLVector3d rgn_orig_g = regionp->getOriginGlobal();
+    const LLVector3 rgn_orig_a = regionp->getOriginAgent();
+
+    struct Bucket { std::vector<FineVert> mVerts; std::vector<U16> mIndices; };
+    std::vector<Bucket> buckets[SLOTS];
+    constexpr size_t MAX_VERTS = 56000;
+
+    auto ensure_bucket = [&](S32 slot, size_t need_v) -> Bucket&
+    {
+        auto& list = buckets[slot];
+        if (list.empty() || list.back().mVerts.size() + need_v > MAX_VERTS)
+        {
+            list.emplace_back();
+            list.back().mVerts.reserve(2048);
+            list.back().mIndices.reserve(4096);
+        }
+        return list.back();
+    };
+
+    auto push_vert = [&](S32 slot, F32 rx, F32 ry, F32 z_lift, F32 tile, bool world, F32 along, F32 across,
+                         const LLColor4U& col) -> U16
+    {
+        const F32 cx = llclamp(rx, 0.f, llmax(0.f, rsize - 0.01f));
+        const F32 cy = llclamp(ry, 0.f, llmax(0.f, rsize - 0.01f));
+        const F32 gz = safe_ground_z(land, water_h, cx, cy, rsize);
+        const LLVector3 sn = land.resolveNormalGlobal(
+            LLVector3d(rgn_orig_g.mdV[VX] + cx, rgn_orig_g.mdV[VY] + cy, gz));
+        const F32 u = world ? ((cx + (F32)fmod(rgn_orig_g.mdV[VX], (F64)tile)) / tile) : (across / tile);
+        const F32 v = world ? ((cy + (F32)fmod(rgn_orig_g.mdV[VY], (F64)tile)) / tile) : (along / tile);
+        Bucket& b = buckets[slot].back();
+        const U16 idx = (U16)b.mVerts.size();
+        b.mVerts.push_back({
+            rgn_orig_a + LLVector3(cx, cy, gz + z_lift),
+            sn.isFinite() && sn.lengthSquared() > 0.01f ? sn : LLVector3(0.f, 0.f, 1.f),
+            LLVector2(u, v),
+            col
+        });
+        return idx;
+    };
+
+    for (size_t si = 0; si < all.size(); ++si)
+    {
+        const Stroke& s = *all[si];
+        if (!isFineRibbonStroke(s) || s.mPoints.size() < 2) continue;
+        const S32 slot = s.mSlot;
+        const F32 w = clampWidth(s.mWidth);
+        const F32 half = w * 0.5f;
+        const F32 tile = llmax(L.mScales[slot], 0.01f);
+        const bool world = L.mWorld[slot];
+        F32 rgb[3] = { 1.f, 1.f, 1.f };
+        if (!s.mTint.empty()) parseTintRGB(s.mTint, rgb);
+        else parseTintRGB(L.mTint[slot], rgb);
+        const LLColor4U col((U8)llclamp(ll_round(rgb[0] * 255.f), 0, 255),
+                            (U8)llclamp(ll_round(rgb[1] * 255.f), 0, 255),
+                            (U8)llclamp(ll_round(rgb[2] * 255.f), 0, 255),
+                            255);
+        // Tiny layered lift keeps overlapping fine colours deterministic without floating visibly.
+        const F32 z_lift = 0.012f + (F32)(si % 32) * 0.0006f;
+
+        auto erased_at = [&](F32 px, F32 py) -> bool
+        {
+            for (size_t ei = si + 1; ei < all.size(); ++ei)
+            {
+                if (all[ei]->mSlot == -1 && pt_covered_by_erase(px, py, *all[ei])) return true;
+            }
+            return false;
+        };
+
+        auto emit_disc = [&](F32 cx, F32 cy, F32 along)
+        {
+            if (erased_at(cx, cy)) return;
+            if (s.mSquare)
+            {
+                Bucket& b = ensure_bucket(slot, 4);
+                const U16 i0 = push_vert(slot, cx - half, cy - half, z_lift, tile, world, along, 0.f, col);
+                const U16 i1 = push_vert(slot, cx + half, cy - half, z_lift, tile, world, along, w,   col);
+                const U16 i2 = push_vert(slot, cx + half, cy + half, z_lift, tile, world, along, w,   col);
+                const U16 i3 = push_vert(slot, cx - half, cy + half, z_lift, tile, world, along, 0.f, col);
+                b.mIndices.push_back(i0);
+                b.mIndices.push_back(i1);
+                b.mIndices.push_back(i2);
+                b.mIndices.push_back(i0);
+                b.mIndices.push_back(i2);
+                b.mIndices.push_back(i3);
+                return;
+            }
+            const S32 segs = (w < 0.25f) ? 8 : 12;
+            Bucket& b = ensure_bucket(slot, (size_t)segs + 1);
+            const U16 center = push_vert(slot, cx, cy, z_lift, tile, world, along, half, col);
+            U16 ring[12];
+            for (S32 k = 0; k < segs; ++k)
+            {
+                const F32 a = (F32)k / (F32)segs * TAU;
+                const F32 ox = cosf(a) * half, oy = sinf(a) * half;
+                ring[k] = push_vert(slot, cx + ox, cy + oy, z_lift, tile, world, along, half + ox, col);
+            }
+            for (S32 k = 0; k < segs; ++k)
+            {
+                b.mIndices.push_back(center);
+                b.mIndices.push_back(ring[k]);
+                b.mIndices.push_back(ring[(k + 1) % segs]);
+            }
+        };
+
+        if (s.mPoints.size() == 2)
+        {
+            emit_disc(s.mPoints[0], s.mPoints[1], 0.f);
+            continue;
+        }
+
+        F32 along_acc = 0.f;
+        const F32 sub_step = llmax(0.15f, llmin(1.0f, w * 2.0f));
+        for (size_t k = 2; k + 1 < s.mPoints.size(); k += 2)
+        {
+            const F32 ax = s.mPoints[k - 2], ay = s.mPoints[k - 1];
+            const F32 bx = s.mPoints[k],     by = s.mPoints[k + 1];
+            const F32 dx = bx - ax, dy = by - ay;
+            const F32 len = sqrtf(dx * dx + dy * dy);
+            if (len < 1e-4f) continue;
+            const F32 nx = -dy / len, ny = dx / len;
+            const S32 steps = llmax(1, (S32)ceilf(len / sub_step));
+            for (S32 step = 0; step < steps; ++step)
+            {
+                const F32 t0 = (F32)step / (F32)steps;
+                const F32 t1 = (F32)(step + 1) / (F32)steps;
+                const F32 x0 = ax + dx * t0, y0 = ay + dy * t0;
+                const F32 x1 = ax + dx * t1, y1 = ay + dy * t1;
+                const F32 mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
+                if (erased_at(mx, my)) continue;
+                const F32 a0 = along_acc + len * t0;
+                const F32 a1 = along_acc + len * t1;
+                Bucket& b = ensure_bucket(slot, 4);
+                const U16 i0 = push_vert(slot, x0 + nx * half, y0 + ny * half, z_lift, tile, world, a0, 0.f, col);
+                const U16 i1 = push_vert(slot, x0 - nx * half, y0 - ny * half, z_lift, tile, world, a0, w, col);
+                const U16 i2 = push_vert(slot, x1 - nx * half, y1 - ny * half, z_lift, tile, world, a1, w, col);
+                const U16 i3 = push_vert(slot, x1 + nx * half, y1 + ny * half, z_lift, tile, world, a1, 0.f, col);
+                b.mIndices.push_back(i0);
+                b.mIndices.push_back(i1);
+                b.mIndices.push_back(i2);
+                b.mIndices.push_back(i0);
+                b.mIndices.push_back(i2);
+                b.mIndices.push_back(i3);
+            }
+            emit_disc(ax, ay, along_acc);
+            along_acc += len;
+        }
+        emit_disc(s.mPoints[s.mPoints.size() - 2], s.mPoints[s.mPoints.size() - 1], along_acc);
+    }
+
+    const U32 mask = LLVertexBuffer::MAP_VERTEX | LLVertexBuffer::MAP_NORMAL |
+                     LLVertexBuffer::MAP_TEXCOORD0 | LLVertexBuffer::MAP_COLOR;
+    for (S32 slot = 0; slot < SLOTS; ++slot)
+    {
+        if (!buckets[slot].empty()) L.mUsed[slot] = true;
+        for (const Bucket& b : buckets[slot])
+        {
+            if (b.mVerts.empty() || b.mIndices.empty()) continue;
+            LLPointer<LLVertexBuffer> vb = new LLVertexBuffer(mask);
+            const U32 vc = (U32)b.mVerts.size();
+            const U32 ic = (U32)b.mIndices.size();
+            if (!vb->allocateBuffer(vc, ic)) continue;
+            LLStrider<LLVector4a> pos;
+            LLStrider<LLVector3> nrm;
+            LLStrider<LLVector2> uv;
+            LLStrider<LLColor4U> col;
+            LLStrider<U16> idx;
+            if (!vb->getVertexStrider(pos, 0, vc) || !vb->getNormalStrider(nrm, 0, vc)
+                || !vb->getTexCoord0Strider(uv, 0, vc) || !vb->getColorStrider(col, 0, vc)
+                || !vb->getIndexStrider(idx, 0, ic))
+            {
+                vb->unmapBuffer();
+                continue;
+            }
+            for (const FineVert& v : b.mVerts)
+            {
+                (*pos++).set(v.mP.mV[VX], v.mP.mV[VY], v.mP.mV[VZ], 0.f);
+                *nrm++ = v.mN;
+                *uv++ = v.mUV;
+                *col++ = v.mC;
+            }
+            std::memcpy(idx.get(), b.mIndices.data(), (size_t)ic * sizeof(U16));
+            vb->unmapBuffer();
+            L.mFineBatches.push_back({ slot, vb, vc, ic });
+        }
+    }
+
+    // [TYPE ON THE GROUND 2026-12-26] Terrain-conforming text stamps (slot == -5).
+    if (any_text)
+    {
+        for (size_t si = 0; si < all.size(); ++si)
+        {
+            const Stroke& s = *all[si];
+            if (s.mSlot != -5 || s.mPoints.size() < 4 || s.mText.empty()) continue;
+            const TextGlyphTex* g = getOrBuildTextGlyphs(s.mTextFont, s.mText);
+            if (!g || g->mTex.isNull()) continue;
+
+            const F32 ax = s.mPoints[0], ay = s.mPoints[1];
+            const F32 bx = s.mPoints[2], by = s.mPoints[3];
+            const F32 dx = bx - ax, dy = by - ay;
+            const F32 strip_len = sqrtf(dx * dx + dy * dy);
+            if (strip_len < 0.02f) continue;
+            const F32 strip_h = clampWidth(s.mWidth);
+            const F32 rx_u = dx / strip_len, ry_u = dy / strip_len;
+            const F32 ux_u = -ry_u, uy_u = rx_u;
+
+            F32 rgb[3] = { 1.f, 1.f, 1.f };
+            parseTintRGB(s.mTint, rgb);
+            // Alpha stays 255 in vertex colour so alpha-mask shader tests only the glyph texture alpha.
+            const LLColor4U col((U8)llclamp(ll_round(rgb[0] * 255.f), 0, 255),
+                                (U8)llclamp(ll_round(rgb[1] * 255.f), 0, 255),
+                                (U8)llclamp(ll_round(rgb[2] * 255.f), 0, 255),
+                                255);
+            const F32 z_lift = 0.014f + (F32)(si % 32) * 0.0006f;
+
+            auto erased_at = [&](F32 px, F32 py) -> bool
+            {
+                for (size_t ei = si + 1; ei < all.size(); ++ei)
+                {
+                    if (all[ei]->mSlot == -1 && pt_covered_by_erase(px, py, *all[ei])) return true;
+                }
+                return false;
+            };
+
+            const F32 cell_m = llclamp(strip_h * 0.25f, 0.18f, 0.75f);
+            const S32 cols = llclamp((S32)ceilf(strip_len / cell_m), 1, 160);
+            const S32 rows = llclamp((S32)ceilf(strip_h / cell_m), 1, 32);
+
+            std::vector<FineVert> verts;
+            std::vector<U16> indices;
+            verts.reserve((size_t)cols * (size_t)rows * 4);
+            indices.reserve((size_t)cols * (size_t)rows * 6);
+
+            auto push_tvert = [&](F32 local_x, F32 local_y, F32 u, F32 v)
+            {
+                const F32 cx = llclamp(ax + rx_u * local_x + ux_u * local_y, 0.f, llmax(0.f, rsize - 0.01f));
+                const F32 cy = llclamp(ay + ry_u * local_x + uy_u * local_y, 0.f, llmax(0.f, rsize - 0.01f));
+                const F32 gz = safe_ground_z(land, water_h, cx, cy, rsize);
+                const LLVector3 sn = land.resolveNormalGlobal(
+                    LLVector3d(rgn_orig_g.mdV[VX] + cx, rgn_orig_g.mdV[VY] + cy, gz));
+                verts.push_back({
+                    rgn_orig_a + LLVector3(cx, cy, gz + z_lift),
+                    sn.isFinite() && sn.lengthSquared() > 0.01f ? sn : LLVector3(0.f, 0.f, 1.f),
+                    LLVector2(u, v),
+                    col
+                });
+            };
+
+            for (S32 r = 0; r < rows; ++r)
+            {
+                const F32 f0 = (F32)r / (F32)rows;
+                const F32 f1 = (F32)(r + 1) / (F32)rows;
+                const F32 y0 = (f0 - 0.5f) * strip_h;
+                const F32 y1 = (f1 - 0.5f) * strip_h;
+                const F32 v0 = f0 * g->mVMax;
+                const F32 v1 = f1 * g->mVMax;
+                for (S32 c = 0; c < cols; ++c)
+                {
+                    if (verts.size() + 4 > MAX_VERTS) break;
+                    const F32 e0 = (F32)c / (F32)cols;
+                    const F32 e1 = (F32)(c + 1) / (F32)cols;
+                    const F32 x0 = e0 * strip_len;
+                    const F32 x1 = e1 * strip_len;
+                    const F32 mx = ax + rx_u * ((x0 + x1) * 0.5f) + ux_u * ((y0 + y1) * 0.5f);
+                    const F32 my = ay + ry_u * ((x0 + x1) * 0.5f) + uy_u * ((y0 + y1) * 0.5f);
+                    if (erased_at(mx, my)) continue;
+                    const F32 u0 = e0 * g->mUMax;
+                    const F32 u1 = e1 * g->mUMax;
+                    const U16 base = (U16)verts.size();
+                    push_tvert(x0, y0, u0, v0);
+                    push_tvert(x1, y0, u1, v0);
+                    push_tvert(x1, y1, u1, v1);
+                    push_tvert(x0, y1, u0, v1);
+                    indices.push_back(base);
+                    indices.push_back(base + 1);
+                    indices.push_back(base + 2);
+                    indices.push_back(base);
+                    indices.push_back(base + 2);
+                    indices.push_back(base + 3);
+                }
+            }
+            if (verts.empty() || indices.empty()) continue;
+            LLPointer<LLVertexBuffer> vb = new LLVertexBuffer(mask);
+            const U32 vc = (U32)verts.size();
+            const U32 ic = (U32)indices.size();
+            if (!vb->allocateBuffer(vc, ic)) continue;
+            LLStrider<LLVector4a> pos;
+            LLStrider<LLVector3> nrm;
+            LLStrider<LLVector2> uv;
+            LLStrider<LLColor4U> col_s;
+            LLStrider<U16> idx;
+            if (!vb->getVertexStrider(pos, 0, vc) || !vb->getNormalStrider(nrm, 0, vc)
+                || !vb->getTexCoord0Strider(uv, 0, vc) || !vb->getColorStrider(col_s, 0, vc)
+                || !vb->getIndexStrider(idx, 0, ic))
+            {
+                vb->unmapBuffer();
+                continue;
+            }
+            for (const FineVert& v : verts)
+            {
+                (*pos++).set(v.mP.mV[VX], v.mP.mV[VY], v.mP.mV[VZ], 0.f);
+                *nrm++ = v.mN;
+                *uv++ = v.mUV;
+                *col_s++ = v.mC;
+            }
+            std::memcpy(idx.get(), indices.data(), (size_t)ic * sizeof(U16));
+            vb->unmapBuffer();
+            L.mTextBatches.push_back({ g->mTex, vb, vc, ic });
+        }
+    }
+}
+
+void WolfTerrainPaint::renderFineDeferred()
+{
+    if (!WolfGrid::showsWolfRegion() || mLayers.empty()) return;
+    bool any = false;
+    for (const auto& kv : mLayers)
+    {
+        if (!kv.second.mFineBatches.empty() || !kv.second.mTextBatches.empty()) { any = true; break; }
+    }
+    if (!any) return;
+
+    LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL;
+    LLGLDisable blend(GL_BLEND);
+    LLGLDisable cull(GL_CULL_FACE);
+    LLGLEnable polyOffset(GL_POLYGON_OFFSET_FILL);
+    WolfVkState::polygonOffset(-0.15f, -2.0f);
+
+    LLGLSLShader& shader = gDeferredNonIndexedDiffuseAlphaMaskProgram;
+    shader.bind();
+    shader.setMinimumAlpha(0.35f);
+    WolfWeather::instance().bindSnowCover(&shader, gAgent.getRegion());
+    const GLint diff_ch = shader.enableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
+    gGLLastMatrix = nullptr;
+    gGL.matrixMode(LLRender::MM_TEXTURE0);
+    gGL.loadIdentity();
+    gGL.matrixMode(LLRender::MM_MODELVIEW);
+    gGL.loadMatrix(gGLModelView);
+
+    for (auto& kv : mLayers)
+    {
+        Layer& L = kv.second;
+        if (L.mFineBatches.empty()) continue;
+        LLViewerRegion* rgn = LLWorld::getInstance()->getRegionFromHandle(kv.first);
+        if (!rgn || !rgn->isAlive()) continue;
+        for (Layer::FineBatch& fb : L.mFineBatches)
+        {
+            if (fb.mVB.isNull() || fb.mIndices == 0) continue;
+            LLViewerTexture* tex = (fb.mSlot >= 0 && fb.mSlot < SLOTS && L.mPalette[fb.mSlot].notNull() && L.mPalette[fb.mSlot]->hasGLTexture())
+                ? (LLViewerTexture*)L.mPalette[fb.mSlot].get()
+                : (LLViewerTexture*)LLViewerFetchedTexture::sDefaultDiffuseImagep.get();
+            if (diff_ch >= 0)
+            {
+                gGL.getTexUnit(diff_ch)->bindFast(tex);
+                gGL.getTexUnit(diff_ch)->setTextureAddressMode(LLTexUnit::TAM_WRAP);
+            }
+            fb.mVB->setBuffer();
+            fb.mVB->drawRange(LLRender::TRIANGLES, 0, fb.mVerts - 1, fb.mIndices, 0);
+        }
+    }
+
+    shader.setMinimumAlpha(0.42f);
+    for (auto& kv : mLayers)
+    {
+        Layer& L = kv.second;
+        if (L.mTextBatches.empty()) continue;
+        LLViewerRegion* rgn = LLWorld::getInstance()->getRegionFromHandle(kv.first);
+        if (!rgn || !rgn->isAlive()) continue;
+        for (Layer::TextBatch& tb : L.mTextBatches)
+        {
+            if (tb.mVB.isNull() || tb.mTex.isNull() || tb.mIndices == 0) continue;
+            if (diff_ch >= 0)
+            {
+                gGL.getTexUnit(diff_ch)->bindFast(tb.mTex);
+                gGL.getTexUnit(diff_ch)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+            }
+            tb.mVB->setBuffer();
+            tb.mVB->drawRange(LLRender::TRIANGLES, 0, tb.mVerts - 1, tb.mIndices, 0);
+        }
+    }
+
+    WolfWeather::instance().unbindSnowCover(&shader);
+    if (diff_ch >= 0)
+    {
+        gGL.getTexUnit(diff_ch)->unbindFast(LLTexUnit::TT_TEXTURE);
+        shader.disableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
+    }
+    shader.unbind();
+    WolfVkState::polygonOffset(0.f, 0.f);
 }
 
 void WolfTerrainPaint::idle()
@@ -1492,6 +2232,7 @@ void WolfTerrainPaint::idle()
         // unsaved draft are kept for the way back, where the loop below rebuilds the layers.
         for (auto& kv : mLayers) releaseLayer(kv.second);
         mLayers.clear();
+        mTextCache.clear();
         return;
     }
     LLViewerRegion* agent_rgn = gAgent.getRegion();
@@ -1554,6 +2295,39 @@ void WolfTerrainPaint::idle()
             bool scale_changed = false;
             setPalette(L, textures, scale_changed);
             startBake(L, *strokes);
+        }
+        std::string fine_key = key;
+        for (S32 i = 0; i < SLOTS; ++i)
+        {
+            fine_key += "|" + textures[i].mId.asString() + ":" + textures[i].mTint + llformat(":%.2f:%d", textures[i].mScale, textures[i].mWorld ? 1 : 0);
+        }
+        if (mLiveStroke && agent_rgn && agent_rgn->getHandle() == rgn->getHandle())
+        {
+            if (mLiveIsText && mLiveText.mPoints.size() >= 4)
+            {
+                fine_key += llformat("|lx:%d:%.3f,%.3f,%.3f,%.3f:%.3f:%s:%s",
+                                     mLiveText.mTextFont, mLiveText.mPoints[0], mLiveText.mPoints[1],
+                                     mLiveText.mPoints[2], mLiveText.mPoints[3], mLiveText.mWidth,
+                                     mLiveText.mTint.c_str(), mLiveText.mText.c_str());
+            }
+            else if (!mLiveIsWater && !mLiveIsGrass && !mLiveIsTree && L.mLive
+                     && (isFineRibbonStroke(L.mLiveStroke) || L.mLiveStroke.mSlot == -1))
+            {
+                fine_key += llformat("|lf:%d:%s:%d", L.mLiveStroke.mSlot, L.mLiveStroke.mTint.c_str(), (S32)L.mLiveStroke.mPoints.size());
+                if (!L.mLiveStroke.mPoints.empty())
+                {
+                    fine_key += llformat(":%.3f,%.3f",
+                                         L.mLiveStroke.mPoints[L.mLiveStroke.mPoints.size() - 2],
+                                         L.mLiveStroke.mPoints[L.mLiveStroke.mPoints.size() - 1]);
+                }
+            }
+        }
+        if (L.mFineKey != fine_key)
+        {
+            bool dummy = false;
+            setPalette(L, textures, dummy);
+            rebuildFine(L, rgn, *strokes);
+            L.mFineKey = fine_key;
         }
         std::string water_key = key;
         if (L.mLive && L.mLiveStroke.mSlot == -1)
@@ -1646,6 +2420,44 @@ bool WolfTerrainPaint::canPaintSegment(F32 x0, F32 y0, F32 x1, F32 y1, F32 w) co
         if (!canPaintAt(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, w)) return false;
     }
     return true;
+}
+
+bool WolfTerrainPaint::canPaintText(F32 x0, F32 y0, F32 x1, F32 y1, F32 strip_h) const
+{
+    return canPaintAt(x0, y0, strip_h) && canPaintSegment(x0, y0, x1, y1, strip_h);
+}
+
+bool WolfTerrainPaint::beginTextStamp(const std::string& text, S32 font_idx, F32 letter_size_m, const std::string& colour_hex,
+                                      F32 x0, F32 y0, F32 x1, F32 y1, F32 strip_h)
+{
+    Edit* ed = beginEdit();
+    LLViewerRegion* rgn = gAgent.getRegion();
+    if (!ed || !rgn || !ed->mEnabled) return false;
+    const std::string clean = sanitiseText(text);
+    if (clean.empty()) return false;
+    mLiveText = Stroke();
+    mLiveText.mSlot = -5;
+    mLiveText.mText = clean;
+    mLiveText.mTextFont = clampTextFont(font_idx);
+    mLiveText.mTextSize = clampTextSize(letter_size_m);
+    const std::string c = normaliseTint(colour_hex);
+    mLiveText.mTint = c.empty() ? std::string("#ffffff") : c;
+    mLiveText.mWidth = clampWidth(strip_h);
+    mLiveText.mOpacity = 1.f;
+    mLiveText.mPoints = { round3(x0), round3(y0), round3(x1), round3(y1) };
+    mLiveIsWater = false;
+    mLiveIsGrass = false;
+    mLiveIsTree = false;
+    mLiveIsText = true;
+    mLiveStroke = true;
+    return true;
+}
+
+void WolfTerrainPaint::updateTextStamp(F32 x0, F32 y0, F32 x1, F32 y1, F32 strip_h)
+{
+    if (!mLiveStroke || !mLiveIsText) return;
+    mLiveText.mWidth = clampWidth(strip_h);
+    mLiveText.mPoints = { round3(x0), round3(y0), round3(x1), round3(y1) };
 }
 
 // ── editing ────────────────────────────────────────────────────────────────────────────
@@ -1760,7 +2572,9 @@ bool WolfTerrainPaint::activeStrokesFor(U64 handle, std::vector<Stroke>& out_str
 
 bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 level, F32 depth, bool square,
                                    S32 grass_preset, F32 grass_height, const std::string& grass_tint,
-                                   S32 tree_preset, F32 tree_height)
+                                   S32 tree_preset, F32 tree_height,
+                                   const std::string& stroke_tint, const std::string& tree_tint,
+                                   const LLUUID& custom_tex, const LLUUID& custom_bark_tex)
 {
     Edit* ed = beginEdit();
     LLViewerRegion* rgn = gAgent.getRegion();
@@ -1789,12 +2603,13 @@ bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 lev
         mLiveIsWater = true;
         mLiveIsGrass = false;
         mLiveIsTree = false;
+        mLiveIsText = false;
         mLiveStroke = true;
         return true;
     }
     if (slot == -3)
     {
-        // Mesh grass & flowers: rubber-band polyline with preset, height, density, optional colour tint, and brush shape.
+        // Mesh grass & flowers: rubber-band polyline with preset, height, density, optional colour tint, optional custom texture.
         mLiveGrass = Stroke();
         mLiveGrass.mSlot = -3;
         mLiveGrass.mWidth = clampWidth(w);
@@ -1803,14 +2618,16 @@ bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 lev
         mLiveGrass.mGrassPreset = clampGrassPreset(grass_preset);
         mLiveGrass.mGrassHeight = clampGrassHeight(grass_height);
         mLiveGrass.mGrassTint = normaliseTint(grass_tint);
+        mLiveGrass.mCustomTex = custom_tex;
         mLiveGrass.mPoints = { round2(x), round2(y) };
         mBandAnchors = { round2(x), round2(y) };
         mBandRaw.clear();
         mBandHasCursor = false;
-        mBandTol = llmax(0.3f, clampWidth(w) * 0.12f);
+        mBandTol = llmax(0.15f, clampWidth(w) * 0.12f);
         mLiveIsWater = false;
         mLiveIsGrass = true;
         mLiveIsTree = false;
+        mLiveIsText = false;
         mLiveStroke = true;
         return true;
     }
@@ -1824,49 +2641,57 @@ bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 lev
         mLiveTree.mSquare = square;
         mLiveTree.mTreePreset = clampTreePreset(tree_preset);
         mLiveTree.mTreeHeight = clampTreeHeight(tree_height);
+        mLiveTree.mTreeTint = normaliseTint(tree_tint);
+        mLiveTree.mCustomTex = custom_tex;
+        mLiveTree.mCustomBarkTex = custom_bark_tex;
         mLiveTree.mPoints = { round2(x), round2(y) };
         mBandAnchors = { round2(x), round2(y) };
         mBandRaw.clear();
         mBandHasCursor = false;
-        mBandTol = llmax(0.3f, clampWidth(w) * 0.12f);
+        mBandTol = llmax(0.2f, clampWidth(w) * 0.12f);
         mLiveIsWater = false;
         mLiveIsGrass = false;
         mLiveIsTree = true;
+        mLiveIsText = false;
         mLiveStroke = true;
         return true;
     }
     mLiveIsWater = false;
     mLiveIsGrass = false;
     mLiveIsTree = false;
-    mBandAnchors = { round2(x), round2(y) };
+    mLiveIsText = false;
+    const F32 cw = clampWidth(w);
+    const std::string norm_tint = (slot >= 0) ? normaliseTint(stroke_tint) : std::string();
+    const bool is_fine = (slot >= 0) && (cw < FINE_RIBBON_MAX_W || !norm_tint.empty());
+    const F32 x0 = is_fine ? round3(x) : round2(x);
+    const F32 y0 = is_fine ? round3(y) : round2(y);
+    mBandAnchors = { x0, y0 };
     mBandRaw.clear();
     mBandHasCursor = false;
-    mBandTol = llmax(0.3f, clampWidth(w) * 0.12f);
+    mBandTol = is_fine ? llclamp(cw * 0.08f, 0.004f, 0.04f) : llmax(0.20f, cw * 0.12f);
     Layer& L = layerFor(rgn);
     ensureBuffers(L, rgn);
-    // A bake still in progress: the drag would composite onto a half-built picture, and
-    // finishing it here would stall the mouse-down for seconds on a heavily painted region.
-    // The tool reports "still loading" (agentLayerBaking) and the user tries again.
     if (L.mBaking) return false;
     bool scale_changed = false;
     setPalette(L, ed->mTextures, scale_changed);
-    L.mHasPaint = true;
+    if (!is_fine) L.mHasPaint = true;
     if (slot >= 0) L.mUsed[slot] = true;
-    ensureScratch(L);
-    clearScratch(L);
     L.mLive = true;
     L.mLiveStroke = Stroke();
     L.mLiveStroke.mSlot = slot;
-    L.mLiveStroke.mWidth = clampWidth(w);
+    L.mLiveStroke.mWidth = cw;
     L.mLiveStroke.mOpacity = clampOpacity(o);
     L.mLiveStroke.mSquare = square;   // [ticket 355] (water returned above: never square)
-    L.mLiveStroke.mPoints = { round2(x), round2(y) };
+    L.mLiveStroke.mTint = norm_tint;
+    L.mLiveStroke.mPoints = { x0, y0 };
     L.mLiveBoxSet = false;
-    // Two buffers, as terrain_paint.js: mLiveBase is the committed picture under the drag; the
-    // whole stroke is re-rasterised over it on every update (the rubber-band segments move
-    // until a corner is fixed), and an erase never erases twice.
-    L.mLiveBase = L.mMap;
-    updateLiveStroke(L);
+    if (!is_fine)
+    {
+        ensureScratch(L);
+        clearScratch(L);
+        L.mLiveBase = L.mMap;
+        updateLiveStroke(L);
+    }
     mLiveStroke = true;
     return true;
 }
@@ -1874,7 +2699,7 @@ bool WolfTerrainPaint::beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 lev
 /** Re-rasterise the live stroke over the committed picture; pixels it no longer reaches go back. */
 void WolfTerrainPaint::updateLiveStroke(Layer& L)
 {
-    if (!L.mLive) return;
+    if (!L.mLive || isFineRibbonStroke(L.mLiveStroke)) return;
     ensureScratch(L);
     clearScratch(L);
     Box box; bool set = false;
@@ -1918,7 +2743,15 @@ void WolfTerrainPaint::extendStroke(F32 x, F32 y)
 {
     LLViewerRegion* rgn = gAgent.getRegion();
     if (!rgn || !mLiveStroke) return;
-    const F32 cx = round2(x), cy = round2(y);
+    bool is_fine = false;
+    if (!mLiveIsWater && !mLiveIsGrass && !mLiveIsTree)
+    {
+        auto fit = mLayers.find(rgn->getHandle());
+        if (fit != mLayers.end() && fit->second.mLive && isFineRibbonStroke(fit->second.mLiveStroke))
+            is_fine = true;
+    }
+    const F32 cx = is_fine ? round3(x) : round2(x);
+    const F32 cy = is_fine ? round3(y) : round2(y);
     const F32 cz = mLiveIsWater
         ? round2(safe_ground_z(rgn->getLand(), rgn->getWaterHeight(), x, y, rgn->getWidth()) + mLiveWater.mLevel)
         : 0.f;
@@ -1989,6 +2822,14 @@ const WolfTerrainPaint::Stroke* WolfTerrainPaint::endStroke()
     mLiveStroke = false;
     LLViewerRegion* rgn = gAgent.getRegion();
     if (!rgn || !mEdit) return nullptr;
+    if (mLiveIsText)
+    {
+        mLiveIsText = false;
+        if (!was_live) return nullptr;
+        mEdit->mStrokes.push_back(mLiveText);
+        editChanged();
+        return &mEdit->mStrokes.back();
+    }
     if (mLiveIsWater)
     {
         mLiveIsWater = false;
@@ -2017,6 +2858,15 @@ const WolfTerrainPaint::Stroke* WolfTerrainPaint::endStroke()
     auto it = mLayers.find(rgn->getHandle());
     if (it == mLayers.end() || !it->second.mLive) return nullptr;
     Layer& L = it->second;
+    if (isFineRibbonStroke(L.mLiveStroke))
+    {
+        L.mLive = false;
+        L.mLiveBase.clear();
+        L.mLiveBase.shrink_to_fit();
+        mEdit->mStrokes.push_back(L.mLiveStroke);
+        editChanged();
+        return &mEdit->mStrokes.back();
+    }
     // Final, clean rasterisation of the stroke as it stands over the committed picture.
     updateLiveStroke(L);
     L.mLive = false;
@@ -2093,12 +2943,21 @@ LLSD WolfTerrainPaint::editLayoutLLSD() const
     LLSD strokes = LLSD::emptyArray();
     LLSD grass = LLSD::emptyArray();
     LLSD trees = LLSD::emptyArray();
+    LLSD text = LLSD::emptyArray();
     if (mEdit)
     {
         for (S32 i = 0; i < SLOTS; ++i)
         {
             if (mEdit->mTextures[i].mId.isNull()) tex.append(LLSD());
-            else tex.append(LLSD().with("id", mEdit->mTextures[i].mId.asString()).with("scale", (F64)mEdit->mTextures[i].mScale).with("mode", mEdit->mTextures[i].mWorld ? "world" : "road"));
+            else
+            {
+                LLSD slot = LLSD().with("id", mEdit->mTextures[i].mId.asString())
+                                  .with("scale", (F64)mEdit->mTextures[i].mScale)
+                                  .with("mode", mEdit->mTextures[i].mWorld ? "world" : "road");
+                const std::string st = normaliseTint(mEdit->mTextures[i].mTint);
+                if (!st.empty() && st != "#ffffff") slot["c"] = st;
+                tex.append(slot);
+            }
         }
         S32 base_stroke_count = 0;
         for (const Stroke& s : mEdit->mStrokes)
@@ -2115,6 +2974,7 @@ LLSD WolfTerrainPaint::editLayoutLLSD() const
                 g["g"] = clampGrassPreset(s.mGrassPreset);
                 g["h"] = (F64)round2(s.mGrassHeight);
                 if (!s.mGrassTint.empty()) g["c"] = s.mGrassTint;
+                if (s.mCustomTex.notNull()) g["tex"] = s.mCustomTex.asString();
                 g["at"] = base_stroke_count;
                 grass.append(g);
             }
@@ -2129,8 +2989,31 @@ LLSD WolfTerrainPaint::editLayoutLLSD() const
                 if (s.mSquare) t["b"] = "square";
                 t["k"] = clampTreePreset(s.mTreePreset);
                 t["h"] = (F64)round2(s.mTreeHeight);
+                if (!s.mTreeTint.empty()) t["c"] = s.mTreeTint;
+                if (s.mCustomTex.notNull()) t["tex"] = s.mCustomTex.asString();
+                if (s.mCustomBarkTex.notNull()) t["btex"] = s.mCustomBarkTex.asString();
                 t["at"] = base_stroke_count;
                 trees.append(t);
+            }
+            else if (s.mSlot == -5)
+            {
+                const std::string clean = sanitiseText(s.mText);
+                if (!clean.empty() && s.mPoints.size() >= 4)
+                {
+                    LLSD x;
+                    x["txt"] = clean;
+                    LLSD p = LLSD::emptyArray();
+                    for (S32 i = 0; i < 4; ++i) p.append((F64)round3(s.mPoints[i]));
+                    x["p"] = p;
+                    x["w"] = (F64)round3(clampWidth(s.mWidth));
+                    x["h"] = (F64)round2(clampTextSize(s.mTextSize));
+                    x["f"] = clampTextFont(s.mTextFont);
+                    const std::string tc = normaliseTint(s.mTint);
+                    x["c"] = tc.empty() ? std::string("#ffffff") : tc;
+                    x["o"] = (F64)round2(clampOpacity(s.mOpacity));
+                    x["at"] = base_stroke_count;
+                    text.append(x);
+                }
             }
             else
             {
@@ -2143,6 +3026,7 @@ LLSD WolfTerrainPaint::editLayoutLLSD() const
     layout["strokes"] = strokes;
     layout["grass"] = grass;
     layout["trees"] = trees;
+    layout["text"] = text;
     // [ticket 355] this viewer writes every stroke's shape: the service takes a stroke without "b" as round. Without this flag
     // (an older viewer) it keeps the shape of a stored square stroke posted back unchanged, which that viewer cannot write.
     layout["shapes"] = 1;
@@ -2288,31 +3172,146 @@ bool WolfToolTerrainPaint::hit(S32 x, S32 y, F32& rx, F32& ry, F32& rz) const
     return true;
 }
 
+bool WolfToolTerrainPaint::computeTextPlacement(F32 hit_x, F32 hit_y, F32 anchor_x, F32 anchor_y, bool dragging,
+                                                F32& out_x0, F32& out_y0, F32& out_x1, F32& out_y1, F32& out_strip_h,
+                                                std::string& out_err) const
+{
+    out_err.clear();
+    const std::string raw = gSavedSettings.getString("WolfTerrainPaintTextString");
+    const std::string text = WolfTerrainPaint::sanitiseText(raw);
+    if (text.empty())
+    {
+        out_err = "Type a line of text in the Text box first.";
+        return false;
+    }
+    const S32 font_idx = WolfTerrainPaint::clampTextFont(gSavedSettings.getS32("WolfTerrainPaintTextFont"));
+    const F32 letter_h = WolfTerrainPaint::clampTextSize(gSavedSettings.getF32("WolfTerrainPaintTextSize"));
+    F32 strip_len = 0.f;
+    if (!WolfTerrainPaint::instance().measureTextStrip(font_idx, text, letter_h, strip_len, out_strip_h))
+    {
+        out_err = "Could not render that text with the selected font.";
+        return false;
+    }
+
+    F32 rx = 1.f, ry = 0.f;
+    const std::string facing = gSavedSettings.getString("WolfTerrainPaintTextFacing");
+    if (facing == "east")       { rx = 1.f;  ry = 0.f; }
+    else if (facing == "north") { rx = 0.f;  ry = 1.f; }
+    else if (facing == "west")  { rx = -1.f; ry = 0.f; }
+    else if (facing == "south") { rx = 0.f;  ry = -1.f; }
+    else if (facing == "custom")
+    {
+        const F32 rad = gSavedSettings.getF32("WolfTerrainPaintTextAngle") * DEG_TO_RAD;
+        rx = cosf(rad);
+        ry = sinf(rad);
+    }
+    else
+    {
+        // "camera": right vector on horizontal plane so text reads upright from current viewpoint.
+        const LLVector3 fwd = LLViewerCamera::getInstance()->getAtAxis();
+        const F32 fx = fwd.mV[VX], fy = fwd.mV[VY];
+        const F32 fl = sqrtf(fx * fx + fy * fy);
+        if (fl > 1e-4f) { rx = fy / fl; ry = -fx / fl; }
+    }
+
+    const F32 aim_thresh = llmax(0.35f, letter_h * 0.35f);
+    if (dragging)
+    {
+        const F32 dx = hit_x - anchor_x, dy = hit_y - anchor_y;
+        const F32 dl = sqrtf(dx * dx + dy * dy);
+        if (dl >= aim_thresh)
+        {
+            const F32 drx = dx / dl, dry = dy / dl;
+            out_x0 = anchor_x;
+            out_y0 = anchor_y;
+            out_x1 = anchor_x + drx * strip_len;
+            out_y1 = anchor_y + dry * strip_len;
+            return true;
+        }
+        out_x0 = anchor_x - rx * (strip_len * 0.5f);
+        out_y0 = anchor_y - ry * (strip_len * 0.5f);
+        out_x1 = anchor_x + rx * (strip_len * 0.5f);
+        out_y1 = anchor_y + ry * (strip_len * 0.5f);
+        return true;
+    }
+
+    out_x0 = hit_x - rx * (strip_len * 0.5f);
+    out_y0 = hit_y - ry * (strip_len * 0.5f);
+    out_x1 = hit_x + rx * (strip_len * 0.5f);
+    out_y1 = hit_y + ry * (strip_len * 0.5f);
+    return true;
+}
+
 bool WolfToolTerrainPaint::handleMouseDown(S32 x, S32 y, MASK mask)
 {
+    gFocusMgr.setKeyboardFocus(nullptr);
     F32 rx, ry, rz;
     if (!hit(x, y, rx, ry, rz)) return false;
     WolfTerrainPaint& tp = WolfTerrainPaint::instance();
+    const S32 slot = mErase ? -1 : mSlot;
+    if (slot == -5)
+    {
+        F32 x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f, strip_h = 0.f;
+        std::string err;
+        if (!computeTextPlacement(rx, ry, rx, ry, false, x0, y0, x1, y1, strip_h, err))
+        {
+            mMessage = err;
+            return true;
+        }
+        if (!tp.canPaintText(x0, y0, x1, y1, strip_h))
+        {
+            mMessage = "The whole text must fit on land you own (or group land with Edit Terrain).";
+            return true;
+        }
+        const std::string text = gSavedSettings.getString("WolfTerrainPaintTextString");
+        const S32 font_idx = WolfTerrainPaint::clampTextFont(gSavedSettings.getS32("WolfTerrainPaintTextFont"));
+        const F32 letter_h = WolfTerrainPaint::clampTextSize(gSavedSettings.getF32("WolfTerrainPaintTextSize"));
+        const std::string col = gSavedSettings.getString("WolfTerrainPaintTextColour");
+        if (!tp.beginTextStamp(text, font_idx, letter_h, col, x0, y0, x1, y1, strip_h))
+        {
+            WolfTerrainPaint::Edit* ed = tp.edit();
+            if (ed && !ed->mEnabled) mMessage = "Tick \"Show ground paint in region\" before painting.";
+            else mMessage = "Could not place text — the region record is not ready.";
+            return true;
+        }
+        mDragging = true;
+        mStoppedOnce = false;
+        mLastX = rx; mLastY = ry;
+        mMouseX = x; mMouseY = y;
+        setMouseCapture(true);
+        return true;
+    }
     const F32 w = brushWidth();
     if (!tp.canPaintAt(rx, ry, w))
     {
         mMessage = "You can only paint on land you own, or group land where your group role has \"Always allow Edit Terrain\".";
         return true;
     }
-    const S32 slot = mErase ? -1 : mSlot;
     static LLCachedControl<F32> water_level(gSavedSettings, "WolfTerrainPaintWaterLevel", WolfTerrainPaint::WATER_LEVEL_DEFAULT);
     static LLCachedControl<F32> water_depth(gSavedSettings, "WolfTerrainPaintWaterDepth", WolfTerrainPaint::WATER_DEPTH_DEFAULT);
     static LLCachedControl<S32> grass_preset(gSavedSettings, "WolfTerrainPaintGrassPreset", 1);
     static LLCachedControl<F32> grass_height(gSavedSettings, "WolfTerrainPaintGrassHeight", 0.42f);
     static LLCachedControl<F32> grass_density(gSavedSettings, "WolfTerrainPaintGrassDensity", 0.75f);
+    static LLCachedControl<std::string> grass_tint(gSavedSettings, "WolfTerrainPaintGrassTint", "");
+    static LLCachedControl<std::string> grass_tex(gSavedSettings, "WolfTerrainPaintGrassTex", "");
+    static LLCachedControl<std::string> stroke_tint(gSavedSettings, "WolfTerrainPaintStrokeTint", "");
     static LLCachedControl<S32> tree_preset(gSavedSettings, "WolfTerrainPaintTreePreset", 0);
     static LLCachedControl<F32> tree_height(gSavedSettings, "WolfTerrainPaintTreeHeight", 11.5f);
     static LLCachedControl<F32> tree_density(gSavedSettings, "WolfTerrainPaintTreeDensity", 0.65f);
+    static LLCachedControl<std::string> tree_tint(gSavedSettings, "WolfTerrainPaintTreeTint", "");
+    static LLCachedControl<std::string> tree_tex(gSavedSettings, "WolfTerrainPaintTreeTex", "");
+    static LLCachedControl<std::string> tree_bark_tex(gSavedSettings, "WolfTerrainPaintTreeBarkTex", "");
     const F32 opacity = (slot == -1) ? 1.f
                       : ((slot == -3) ? WolfTerrainPaint::clampOpacity((F32)grass_density)
                       : ((slot == -4) ? WolfTerrainPaint::clampOpacity((F32)tree_density) : brushOpacity()));
+    const LLUUID custom_tex = (slot == -3) ? LLUUID(std::string(grass_tex))
+                            : ((slot == -4) ? LLUUID(std::string(tree_tex)) : LLUUID::null);
+    const LLUUID custom_bark = (slot == -4) ? LLUUID(std::string(tree_bark_tex)) : LLUUID::null;
     if (!tp.beginStroke(slot, w, opacity, rx, ry, (F32)water_level, (F32)water_depth, slot != -2 && brushSquare(),
-                        (S32)grass_preset, (F32)grass_height, std::string(), (S32)tree_preset, (F32)tree_height))
+                        (S32)grass_preset, (F32)grass_height, std::string(grass_tint),
+                        (S32)tree_preset, (F32)tree_height,
+                        std::string(stroke_tint), std::string(tree_tint),
+                        custom_tex, custom_bark))
     {
         WolfTerrainPaint::Edit* ed = tp.edit();
         if (tp.agentLayerBaking()) mMessage = "The region's paint is still loading — try again in a moment.";
@@ -2337,9 +3336,24 @@ bool WolfToolTerrainPaint::handleHover(S32 x, S32 y, MASK mask)
     if (!mDragging || !hasMouseCapture()) return true;
     F32 rx, ry, rz;
     if (!hit(x, y, rx, ry, rz)) return true;
+    if (!mErase && mSlot == -5)
+    {
+        F32 x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f, strip_h = 0.f;
+        std::string err;
+        if (computeTextPlacement(rx, ry, mLastX, mLastY, true, x0, y0, x1, y1, strip_h, err))
+        {
+            if (WolfTerrainPaint::instance().canPaintText(x0, y0, x1, y1, strip_h))
+            {
+                WolfTerrainPaint::instance().updateTextStamp(x0, y0, x1, y1, strip_h);
+            }
+        }
+        return true;
+    }
     const F32 w = brushWidth();
-    // Sample the drag no closer than a fraction of the brush (tighter for smooth water streams).
-    const F32 step = (!mErase && mSlot == -2) ? llclamp(w * 0.06f, 0.20f, 0.65f) : llmax(0.25f, w * 0.15f);
+    // Sample the drag no closer than a fraction of the brush (tighter for smooth water streams & fine calligraphy).
+    const F32 step = (!mErase && mSlot == -2) ? llclamp(w * 0.06f, 0.20f, 0.65f)
+                   : ((!mErase && mSlot >= 0 && w < WolfTerrainPaint::FINE_RIBBON_MAX_W) ? llclamp(w * 0.18f, 0.015f, 0.10f)
+                   : llmax(0.25f, w * 0.15f));
     if (sqrtf((rx - mLastX) * (rx - mLastX) + (ry - mLastY) * (ry - mLastY)) < step) return true;
     if (!WolfTerrainPaint::instance().canPaintSegment(mLastX, mLastY, rx, ry, w))
     {
@@ -2366,9 +3380,17 @@ void WolfToolTerrainPaint::finishStroke()
     if (s)
     {
         const WolfTerrainPaint::Edit* ed = WolfTerrainPaint::instance().edit();
-        const char* what = s->mSlot == -2 ? "Water" : (s->mSlot == -3 ? "Grass/flowers" : (s->mSlot == -4 ? "Trees" : "Stroke"));
-        mMessage = llformat("%s of %d point%s laid — %d in all. Save to keep it.", what,
-                            (S32)(s->mPoints.size() / 2), s->mPoints.size() == 2 ? "" : "s", ed ? (S32)ed->mStrokes.size() : 0);
+        if (s->mSlot == -5)
+        {
+            mMessage = llformat("Text \"%s\" stamped — %d in all. Undo removes the whole line. Save to keep it.",
+                                s->mText.c_str(), ed ? (S32)ed->mStrokes.size() : 0);
+        }
+        else
+        {
+            const char* what = s->mSlot == -2 ? "Water" : (s->mSlot == -3 ? "Grass/flowers" : (s->mSlot == -4 ? "Trees" : "Stroke"));
+            mMessage = llformat("%s of %d point%s laid — %d in all. Save to keep it.", what,
+                                (S32)(s->mPoints.size() / 2), s->mPoints.size() == 2 ? "" : "s", ed ? (S32)ed->mStrokes.size() : 0);
+        }
     }
     if (hasMouseCapture()) setMouseCapture(false);
 }
@@ -2422,6 +3444,67 @@ void WolfToolTerrainPaint::render()
     LLViewerRegion* rgn = gAgent.getRegion();
     if (!rgn) return;
     const LLSurface& land = rgn->getLand();
+    if (!mErase && mSlot == -5)
+    {
+        F32 x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f, strip_h = 0.f;
+        std::string err;
+        if (!computeTextPlacement(rx, ry, mDragging ? mLastX : rx, mDragging ? mLastY : ry, mDragging,
+                                  x0, y0, x1, y1, strip_h, err))
+        {
+            return;
+        }
+        const F32 dx = x1 - x0, dy = y1 - y0;
+        const F32 len = sqrtf(dx * dx + dy * dy);
+        if (len < 0.02f) return;
+        const F32 rx_u = dx / len, ry_u = dy / len;
+        const F32 ux_u = -ry_u, uy_u = rx_u;
+        const F32 hh = strip_h * 0.5f;
+        const bool ok = WolfTerrainPaint::instance().canPaintText(x0, y0, x1, y1, strip_h);
+        F32 rgb[3] = { 0.96f, 0.94f, 0.90f };
+        if (ok) WolfTerrainPaint::parseTintRGB(gSavedSettings.getString("WolfTerrainPaintTextColour"), rgb);
+        else { rgb[0] = 1.00f; rgb[1] = 0.34f; rgb[2] = 0.36f; }
+
+        gGL.matrixMode(LLRender::MM_MODELVIEW);
+        gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+        LLGLDepthTest depth(GL_TRUE);
+        gGL.color4f(rgb[0], rgb[1], rgb[2], mDragging ? 1.f : 0.88f);
+        auto emit_pt = [&](F32 lx, F32 ly)
+        {
+            const F32 px = llclamp(lx, 0.f, rgn->getWidth() - 0.01f);
+            const F32 py = llclamp(ly, 0.f, rgn->getWidth() - 0.01f);
+            const F32 pz = land.resolveHeightRegion(px, py) + 0.14f;
+            const LLVector3 agent = rgn->getPosAgentFromRegion(LLVector3(px, py, pz));
+            gGL.vertex3fv(agent.mV);
+        };
+        auto emit_seg = [&](F32 ax, F32 ay, F32 bx, F32 by, S32 segs)
+        {
+            for (S32 k = 0; k < segs; ++k)
+            {
+                const F32 t0 = (F32)k / (F32)segs;
+                const F32 t1 = (F32)(k + 1) / (F32)segs;
+                emit_pt(ax + (bx - ax) * t0, ay + (by - ay) * t0);
+                emit_pt(ax + (bx - ax) * t1, ay + (by - ay) * t1);
+            }
+        };
+        gGL.begin(LLRender::LINES);
+        const F32 c0x = x0 - ux_u * hh, c0y = y0 - uy_u * hh;
+        const F32 c1x = x1 - ux_u * hh, c1y = y1 - uy_u * hh;
+        const F32 c2x = x1 + ux_u * hh, c2y = y1 + uy_u * hh;
+        const F32 c3x = x0 + ux_u * hh, c3y = y0 + uy_u * hh;
+        const S32 hsegs = llclamp((S32)ceilf(len / 0.8f), 2, 24);
+        const S32 vsegs = llclamp((S32)ceilf(strip_h / 0.8f), 1, 8);
+        emit_seg(c0x, c0y, c1x, c1y, hsegs);
+        emit_seg(c1x, c1y, c2x, c2y, vsegs);
+        emit_seg(c2x, c2y, c3x, c3y, hsegs);
+        emit_seg(c3x, c3y, c0x, c0y, vsegs);
+        // Reading direction chevron arrow along the bottom edge
+        const F32 tip_x = x1, tip_y = y1;
+        const F32 ar = llclamp(strip_h * 0.25f, 0.12f, 0.8f);
+        emit_seg(tip_x, tip_y, tip_x - rx_u * ar + ux_u * ar * 0.6f, tip_y - ry_u * ar + uy_u * ar * 0.6f, 1);
+        emit_seg(tip_x, tip_y, tip_x - rx_u * ar - ux_u * ar * 0.6f, tip_y - ry_u * ar - uy_u * ar * 0.6f, 1);
+        gGL.end();
+        return;
+    }
     const F32 r = brushWidth() * 0.5f;
     const bool square = brushSquare() && (mErase || mSlot != -2);
     gGL.matrixMode(LLRender::MM_MODELVIEW);
@@ -2436,7 +3519,18 @@ void WolfToolTerrainPaint::render()
         else gGL.color4f(0.38f, 0.88f, 0.42f, mDragging ? 1.f : 0.88f);
     }
     else if (mSlot == -4) gGL.color4f(0.18f, 0.74f, 0.34f, mDragging ? 1.f : 0.88f);
-    else gGL.color4f(1.f, 0.70f, 0.28f, mDragging ? 1.f : 0.85f);
+    else
+    {
+        F32 rgb[3] = { 1.f, 0.70f, 0.28f };
+        const std::string st = WolfTerrainPaint::normaliseTint(gSavedSettings.getString("WolfTerrainPaintStrokeTint"));
+        if (!st.empty()) WolfTerrainPaint::parseTintRGB(st, rgb);
+        else if (const WolfTerrainPaint::Edit* ed = WolfTerrainPaint::instance().edit())
+        {
+            if (mSlot >= 0 && mSlot < WolfTerrainPaint::SLOTS && !ed->mTextures[mSlot].mTint.empty())
+                WolfTerrainPaint::parseTintRGB(ed->mTextures[mSlot].mTint, rgb);
+        }
+        gGL.color4f(rgb[0], rgb[1], rgb[2], mDragging ? 1.f : 0.88f);
+    }
     gGL.begin(LLRender::LINES);
     const S32 N = 48;
     for (S32 k = 0; k < N; ++k)
@@ -2478,7 +3572,7 @@ void WolfToolTerrainPaint::render()
 namespace
 {
     const char* const PAINT_MODE_NAMES[WolfPanelTerrainPaint::MODE_COUNT] = {
-        "textures", "grass", "flowers", "trees", "water", "erase"
+        "textures", "text", "grass", "flowers", "trees", "water", "erase"
     };
 }
 
@@ -2525,6 +3619,73 @@ bool WolfPanelTerrainPaint::postBuild()
     if (mActiveTexScale) mActiveTexScale->setCommitCallback([this](LLUICtrl*, const LLSD&) { onActiveTexScale(); });
     if (mTexModeGrid)    mTexModeGrid->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTexMode(true); });
     if (mTexModePath)    mTexModePath->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTexMode(false); });
+    mSlotTint        = getChild<LLColorSwatchCtrl>("slot_tint_swatch");
+    mSlotTintReset   = getChild<LLButton>("slot_tint_reset");
+    mSlotSolidBtn    = getChild<LLButton>("slot_solid_btn");
+    mStrokeTint      = getChild<LLColorSwatchCtrl>("paint_stroke_tint_swatch");
+    mStrokeTintReset = getChild<LLButton>("paint_stroke_tint_reset");
+    if (mSlotTint)        mSlotTint->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSlotTint(); });
+    if (mSlotTintReset)   mSlotTintReset->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSlotTintReset(); });
+    if (mSlotSolidBtn)    mSlotSolidBtn->setCommitCallback([this](LLUICtrl*, const LLSD&) { onSolidColourSlot(); });
+    if (mStrokeTint)      mStrokeTint->setCommitCallback([this](LLUICtrl*, const LLSD&) { onStrokeTint(); });
+    if (mStrokeTintReset) mStrokeTintReset->setCommitCallback([this](LLUICtrl*, const LLSD&) { onStrokeTintReset(); });
+
+    // Text mode (Type on the Ground)
+    mTextInput    = getChild<LLLineEditor>("paint_text_input");
+    mTextChars    = getChild<LLTextBox>("paint_text_chars");
+    mTextFont     = getChild<LLComboBox>("paint_text_font");
+    mTextColour   = getChild<LLColorSwatchCtrl>("paint_text_colour");
+    mTextSizeSpin = getChild<LLSpinCtrl>("paint_text_size_spin");
+    mTextSize     = getChild<LLSliderCtrl>("paint_text_size");
+    mTextFacing   = getChild<LLComboBox>("paint_text_facing");
+    mTextAngle    = getChild<LLSpinCtrl>("paint_text_angle");
+    if (mTextInput)
+    {
+        mTextInput->setText(gSavedSettings.getString("WolfTerrainPaintTextString"));
+        mTextInput->setCommitOnFocusLost(true);
+        mTextInput->setKeystrokeCallback([this](LLLineEditor*, void*) { onTextInputChanged(); }, nullptr);
+        mTextInput->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextInputChanged(); });
+    }
+    if (mTextFont)
+    {
+        mTextFont->setValue(WolfTerrainPaint::clampTextFont(gSavedSettings.getS32("WolfTerrainPaintTextFont")));
+        mTextFont->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextFontChanged(); });
+    }
+    if (mTextColour)
+    {
+        F32 trgb[3] = { 0.96f, 0.94f, 0.90f };
+        WolfTerrainPaint::parseTintRGB(gSavedSettings.getString("WolfTerrainPaintTextColour"), trgb);
+        mTextColour->set(LLColor4(trgb[0], trgb[1], trgb[2], 1.f), false, true);
+        mTextColour->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextColourChanged(); });
+    }
+    getChild<LLButton>("paint_text_colour_white")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextColourPreset("#f5f0e6"); });
+    getChild<LLButton>("paint_text_colour_gold")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextColourPreset("#f5d061"); });
+    if (mTextSizeSpin)
+    {
+        mTextSizeSpin->set(WolfTerrainPaint::clampTextSize(gSavedSettings.getF32("WolfTerrainPaintTextSize")));
+        mTextSizeSpin->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeSpin(); });
+    }
+    if (mTextSize)
+    {
+        mTextSize->setValue(llmin(WolfTerrainPaint::clampTextSize(gSavedSettings.getF32("WolfTerrainPaintTextSize")), 16.f));
+        mTextSize->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeSlider(); });
+    }
+    getChild<LLButton>("text_size_chip_020")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeChip(0.20f); });
+    getChild<LLButton>("text_size_chip_050")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeChip(0.50f); });
+    getChild<LLButton>("text_size_chip_120")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeChip(1.20f); });
+    getChild<LLButton>("text_size_chip_300")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeChip(3.00f); });
+    getChild<LLButton>("text_size_chip_800")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeChip(8.00f); });
+    getChild<LLButton>("text_size_chip_1600")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextSizeChip(16.00f); });
+    if (mTextFacing)
+    {
+        mTextFacing->setValue(gSavedSettings.getString("WolfTerrainPaintTextFacing"));
+        mTextFacing->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextFacingChanged(); });
+    }
+    if (mTextAngle)
+    {
+        mTextAngle->set(llclamp(gSavedSettings.getF32("WolfTerrainPaintTextAngle"), 0.f, 359.f));
+        mTextAngle->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTextAngleChanged(); });
+    }
 
     // Grass mode (presets 0..4)
     const S32 saved_gp = WolfTerrainPaint::clampGrassPreset(gSavedSettings.getS32("WolfTerrainPaintGrassPreset"));
@@ -2548,6 +3709,12 @@ bool WolfPanelTerrainPaint::postBuild()
         mGrassDensity->setValue(WolfTerrainPaint::clampOpacity(gSavedSettings.getF32("WolfTerrainPaintGrassDensity")));
         mGrassDensity->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassParam(false); });
     }
+    mGrassTint = getChild<LLColorSwatchCtrl>("paint_grass_tint");
+    mGrassTex  = getChild<LLTextureCtrl>("paint_grass_tex");
+    if (mGrassTint) mGrassTint->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTint(false); });
+    if (mGrassTex)  { mGrassTex->setAllowNoTexture(true); mGrassTex->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTex(false); }); }
+    getChild<LLButton>("paint_grass_tint_reset")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTintReset(); });
+    getChild<LLButton>("paint_grass_tex_reset")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTexReset(); });
 
     // Flowers mode (presets 5..12)
     for (S32 f = 0; f < 8; ++f)
@@ -2568,6 +3735,12 @@ bool WolfPanelTerrainPaint::postBuild()
         mFlowerDensity->setValue(WolfTerrainPaint::clampOpacity(gSavedSettings.getF32("WolfTerrainPaintGrassDensity")));
         mFlowerDensity->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassParam(true); });
     }
+    mFlowerTint = getChild<LLColorSwatchCtrl>("paint_flower_tint");
+    mFlowerTex  = getChild<LLTextureCtrl>("paint_flower_tex");
+    if (mFlowerTint) mFlowerTint->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTint(true); });
+    if (mFlowerTex)  { mFlowerTex->setAllowNoTexture(true); mFlowerTex->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTex(true); }); }
+    getChild<LLButton>("paint_flower_tint_reset")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTintReset(); });
+    getChild<LLButton>("paint_flower_tex_reset")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGrassTexReset(); });
 
     // Trees mode (presets 0..7)
     for (S32 t = 0; t < WolfTerrainPaint::TREE_PRESETS; ++t)
@@ -2587,6 +3760,14 @@ bool WolfPanelTerrainPaint::postBuild()
         mTreeDensity->setValue(WolfTerrainPaint::clampOpacity(gSavedSettings.getF32("WolfTerrainPaintTreeDensity")));
         mTreeDensity->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTreeParam(); });
     }
+    mTreeTint    = getChild<LLColorSwatchCtrl>("paint_tree_tint");
+    mTreeTex     = getChild<LLTextureCtrl>("paint_tree_tex");
+    mTreeBarkTex = getChild<LLTextureCtrl>("paint_tree_bark_tex");
+    if (mTreeTint)    mTreeTint->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTreeTint(); });
+    if (mTreeTex)     { mTreeTex->setAllowNoTexture(true); mTreeTex->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTreeTex(); }); }
+    if (mTreeBarkTex) { mTreeBarkTex->setAllowNoTexture(true); mTreeBarkTex->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTreeBarkTex(); }); }
+    getChild<LLButton>("paint_tree_tint_reset")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTreeTintReset(); });
+    getChild<LLButton>("paint_tree_tex_reset")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onTreeTexReset(); });
 
     // Water mode
     mWaterLevel = getChild<LLSpinCtrl>("paint_water_level");
@@ -2610,6 +3791,7 @@ bool WolfPanelTerrainPaint::postBuild()
 
     // Brush controls
     mWidth           = getChild<LLSliderCtrl>("paint_width");
+    mWidthSpin       = getChild<LLSpinCtrl>("paint_width_spin");
     mShapeRound      = getChild<LLButton>("shape_btn_round");
     mShapeSquare     = getChild<LLButton>("shape_btn_square");
     mTransparencyLbl = getChild<LLTextBox>("paint_transparency_lbl");
@@ -2617,9 +3799,16 @@ bool WolfPanelTerrainPaint::postBuild()
     mBrushContextTip = getChild<LLTextBox>("brush_context_tip");
     if (mWidth)
     {
-        mWidth->setValue(gSavedSettings.getF32("WolfTerrainPaintBrushWidth"));
+        mWidth->setValue(WolfTerrainPaint::clampWidth(gSavedSettings.getF32("WolfTerrainPaintBrushWidth")));
         mWidth->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidth(); });
     }
+    if (mWidthSpin)
+    {
+        mWidthSpin->set(WolfTerrainPaint::clampWidth(gSavedSettings.getF32("WolfTerrainPaintBrushWidth")));
+        mWidthSpin->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidthSpin(); });
+    }
+    getChild<LLButton>("width_chip_005")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidthChip(0.05f); });
+    getChild<LLButton>("width_chip_025")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidthChip(0.25f); });
     getChild<LLButton>("width_chip_2")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidthChip(2.f); });
     getChild<LLButton>("width_chip_5")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidthChip(5.f); });
     getChild<LLButton>("width_chip_10")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onWidthChip(10.f); });
@@ -2675,6 +3864,8 @@ std::string WolfPanelTerrainPaint::activeBrushName() const
     {
         case MODE_TEXTURES:
             return llformat("Texture Slot %d", mActiveTexSlot + 1);
+        case MODE_TEXT:
+            return "Text";
         case MODE_GRASS:
             return WolfTerrainPaint::grassPresetDef(mLastGrassPreset).mName;
         case MODE_FLOWERS:
@@ -2708,8 +3899,10 @@ void WolfPanelTerrainPaint::updateModeVisibility()
         mBrushContextTip->setVisible(!is_tex);
         if (mMode == MODE_TREES)
             mBrushContextTip->setText(std::string("Click once to plant a hero tree. Drag to grow a woodland. Alt+drag orbits camera."));
+        else if (mMode == MODE_TEXT)
+            mBrushContextTip->setText(std::string("Click once to stamp centred text. Drag to aim along a path or dune. Alt+drag orbits camera."));
         else if (mMode == MODE_ERASE)
-            mBrushContextTip->setText(std::string("Eraser removes textures, grass, flowers, trees & water. Alt+drag orbits camera."));
+            mBrushContextTip->setText(std::string("Eraser removes textures, text, grass, flowers, trees & water. Alt+drag orbits camera."));
         else
             mBrushContextTip->setText(std::string("Tip: Alt+drag orbits the camera while painting. Press Esc any time to stop."));
     }
@@ -2724,6 +3917,10 @@ void WolfPanelTerrainPaint::setMode(Mode mode, bool announce)
         case MODE_TEXTURES:
             tool->setErase(false);
             tool->setSlot(mActiveTexSlot);
+            break;
+        case MODE_TEXT:
+            tool->setErase(false);
+            tool->setSlot(-5);
             break;
         case MODE_GRASS:
             tool->setErase(false);
@@ -2763,8 +3960,10 @@ void WolfPanelTerrainPaint::setMode(Mode mode, bool announce)
     {
         if (mMode == MODE_TREES)
             setStatus(llformat("Ready: %s. Click once for a single tree, or drag for a woodland.", activeBrushName().c_str()), false);
+        else if (mMode == MODE_TEXT)
+            setStatus(std::string("Type your text, pick a font & size, then click the ground to stamp (or drag to aim)."), false);
         else if (mMode == MODE_ERASE)
-            setStatus("Eraser ready — drag across the ground to remove paint inside your brush.", false);
+            setStatus(std::string("Eraser ready — drag across the ground to remove paint inside your brush."), false);
         else
             setStatus(llformat("Tool selected: %s.", activeBrushName().c_str()), false);
     }
@@ -2895,7 +4094,7 @@ void WolfPanelTerrainPaint::rebuild()
     if (mRegionHdr) mRegionHdr->setText(r->mName);
     for (S32 m = 0; m < MODE_COUNT; ++m) if (mModeBtn[m]) mModeBtn[m]->setEnabled(true);
 
-    S32 n_tex = 0, n_grass = 0, n_flowers = 0, n_trees = 0, n_water = 0, n_erase = 0;
+    S32 n_tex = 0, n_text = 0, n_grass = 0, n_flowers = 0, n_trees = 0, n_water = 0, n_erase = 0;
     for (const WolfTerrainPaint::Stroke& st : ed->mStrokes)
     {
         if (st.mSlot >= 0) ++n_tex;
@@ -2907,12 +4106,14 @@ void WolfPanelTerrainPaint::rebuild()
             else ++n_grass;
         }
         else if (st.mSlot == -4) ++n_trees;
+        else if (st.mSlot == -5) ++n_text;
     }
     auto set_cnt = [](LLTextBox* tb, S32 n)
     {
         if (tb) tb->setText(n > 0 ? llformat("%d", n) : std::string());
     };
     set_cnt(mModeCnt[MODE_TEXTURES], n_tex);
+    set_cnt(mModeCnt[MODE_TEXT], n_text);
     set_cnt(mModeCnt[MODE_GRASS], n_grass);
     set_cnt(mModeCnt[MODE_FLOWERS], n_flowers);
     set_cnt(mModeCnt[MODE_TREES], n_trees);
@@ -2929,7 +4130,9 @@ void WolfPanelTerrainPaint::rebuild()
         if (mClearSlot[i]) mClearSlot[i]->setEnabled(has_tex);
         if (mSlotMeta[i])
         {
-            mSlotMeta[i]->setText(has_tex ? llformat("%.1fm %s %s", s.mScale, "•", s.mWorld ? "Grid" : "Path") : "Empty");
+            if (!has_tex) mSlotMeta[i]->setText(std::string("Empty"));
+            else if (s.mId == IMG_WHITE) mSlotMeta[i]->setText(s.mTint.empty() ? std::string("Solid #ffffff") : ("Solid " + s.mTint));
+            else mSlotMeta[i]->setText(llformat("%.1fm • %s%s", s.mScale, s.mWorld ? "Grid" : "Path", s.mTint.empty() ? "" : " • Tinted"));
         }
         if (mSlotUsed[i])
         {
@@ -2944,6 +4147,40 @@ void WolfPanelTerrainPaint::rebuild()
     if (mActiveTexScale) { mActiveTexScale->setEnabled(active_has_tex); mActiveTexScale->set(active_has_tex ? active_s.mScale : 4.f); }
     if (mTexModeGrid)    { mTexModeGrid->setEnabled(active_has_tex); mTexModeGrid->setToggleState(active_has_tex && active_s.mWorld); }
     if (mTexModePath)    { mTexModePath->setEnabled(active_has_tex); mTexModePath->setToggleState(active_has_tex && !active_s.mWorld); }
+    {
+        F32 srgb[3] = { 1.f, 1.f, 1.f };
+        WolfTerrainPaint::parseTintRGB(active_s.mTint, srgb);
+        if (mSlotTint)      { mSlotTint->setEnabled(active_has_tex); mSlotTint->set(LLColor4(srgb[0], srgb[1], srgb[2], 1.f), false, true); }
+        if (mSlotTintReset) mSlotTintReset->setEnabled(active_has_tex && !active_s.mTint.empty());
+        if (mSlotSolidBtn)  mSlotSolidBtn->setEnabled(true);
+        F32 brgb[3] = { 1.f, 1.f, 1.f };
+        const std::string bhex = WolfTerrainPaint::normaliseTint(gSavedSettings.getString("WolfTerrainPaintStrokeTint"));
+        if (!bhex.empty()) WolfTerrainPaint::parseTintRGB(bhex, brgb);
+        else { brgb[0] = srgb[0]; brgb[1] = srgb[1]; brgb[2] = srgb[2]; }
+        if (mStrokeTint)      mStrokeTint->set(LLColor4(brgb[0], brgb[1], brgb[2], 1.f), false, true);
+        if (mStrokeTintReset) mStrokeTintReset->setEnabled(!bhex.empty());
+    }
+
+    // Sync text mode controls
+    {
+        const std::string tstr = gSavedSettings.getString("WolfTerrainPaintTextString");
+        const S32 tlen = (S32)utf8str_to_wstring(WolfTerrainPaint::sanitiseText(tstr)).size();
+        if (mTextChars) mTextChars->setText(llformat("%d / %d chars", tlen, WolfTerrainPaint::TEXT_MAX_CHARS));
+        if (mTextFont) mTextFont->setValue(WolfTerrainPaint::clampTextFont(gSavedSettings.getS32("WolfTerrainPaintTextFont")));
+        F32 trgb[3] = { 0.96f, 0.94f, 0.90f };
+        WolfTerrainPaint::parseTintRGB(gSavedSettings.getString("WolfTerrainPaintTextColour"), trgb);
+        if (mTextColour) mTextColour->set(LLColor4(trgb[0], trgb[1], trgb[2], 1.f), false, true);
+        const F32 th = WolfTerrainPaint::clampTextSize(gSavedSettings.getF32("WolfTerrainPaintTextSize"));
+        if (mTextSizeSpin) mTextSizeSpin->set(th);
+        if (mTextSize) mTextSize->setValue(llmin(th, 16.f));
+        const std::string tfacing = gSavedSettings.getString("WolfTerrainPaintTextFacing");
+        if (mTextFacing) mTextFacing->setValue(tfacing.empty() ? std::string("camera") : tfacing);
+        if (mTextAngle)
+        {
+            mTextAngle->set(llclamp(gSavedSettings.getF32("WolfTerrainPaintTextAngle"), 0.f, 359.f));
+            mTextAngle->setEnabled(tfacing == "custom");
+        }
+    }
 
     // Highlight active grass / flower / tree cards
     const S32 cur_gp = WolfTerrainPaint::clampGrassPreset(gSavedSettings.getS32("WolfTerrainPaintGrassPreset"));
@@ -2962,11 +4199,33 @@ void WolfPanelTerrainPaint::rebuild()
     if (mGrassDensity)  mGrassDensity->setValue(gd);
     if (mFlowerHeight)  mFlowerHeight->set(gh);
     if (mFlowerDensity) mFlowerDensity->setValue(gd);
+    {
+        F32 grgb[3] = { 1.f, 1.f, 1.f };
+        WolfTerrainPaint::parseTintRGB(gSavedSettings.getString("WolfTerrainPaintGrassTint"), grgb);
+        const LLColor4 gcol(grgb[0], grgb[1], grgb[2], 1.f);
+        const LLUUID gtex(gSavedSettings.getString("WolfTerrainPaintGrassTex"));
+        if (mGrassTint)  mGrassTint->set(gcol, false, true);
+        if (mFlowerTint) mFlowerTint->set(gcol, false, true);
+        if (mGrassTex)   mGrassTex->setImageAssetID(gtex);
+        if (mFlowerTex)  mFlowerTex->setImageAssetID(gtex);
+    }
 
     const S32 cur_tp = WolfTerrainPaint::clampTreePreset(gSavedSettings.getS32("WolfTerrainPaintTreePreset"));
     for (S32 t = 0; t < WolfTerrainPaint::TREE_PRESETS; ++t)
     {
         if (mTreeCard[t]) mTreeCard[t]->setToggleState(t == cur_tp);
+    }
+    {
+        F32 trgb[3] = { 1.f, 1.f, 1.f };
+        WolfTerrainPaint::parseTintRGB(gSavedSettings.getString("WolfTerrainPaintTreeTint"), trgb);
+        if (mTreeTint)    mTreeTint->set(LLColor4(trgb[0], trgb[1], trgb[2], 1.f), false, true);
+        if (mTreeTex)     mTreeTex->setImageAssetID(LLUUID(gSavedSettings.getString("WolfTerrainPaintTreeTex")));
+        if (mTreeBarkTex) mTreeBarkTex->setImageAssetID(LLUUID(gSavedSettings.getString("WolfTerrainPaintTreeBarkTex")));
+    }
+    {
+        const F32 bw = WolfTerrainPaint::clampWidth(gSavedSettings.getF32("WolfTerrainPaintBrushWidth"));
+        if (mWidth)     mWidth->setValue(llmin(bw, 32.f));
+        if (mWidthSpin) mWidthSpin->set(bw);
     }
 
     // Brush shape buttons
@@ -2980,8 +4239,9 @@ void WolfPanelTerrainPaint::rebuild()
         if (ed->mStrokes.empty())
             mEraseSummary->setText(std::string("Nothing is painted in this region yet. Pick Textures, Grass, Flowers, Trees or Water above to start."));
         else
-            mEraseSummary->setText(llformat("Current paint on %s:\n  • %d texture stroke%s\n  • %d grass & %d flower bed%s\n  • %d tree stroke%s  •  %d water stream%s",
+            mEraseSummary->setText(llformat("Current paint on %s:\n  • %d texture stroke%s  •  %d text stamp%s\n  • %d grass & %d flower bed%s\n  • %d tree stroke%s  •  %d water stream%s",
                                             r->mName.c_str(), n_tex, n_tex == 1 ? "" : "s",
+                                            n_text, n_text == 1 ? "" : "s",
                                             n_grass, n_flowers, n_flowers == 1 ? "" : "s",
                                             n_trees, n_trees == 1 ? "" : "s",
                                             n_water, n_water == 1 ? "" : "s"));
@@ -3069,11 +4329,144 @@ void WolfPanelTerrainPaint::onTexMode(bool world)
     rebuild();
 }
 
+void WolfPanelTerrainPaint::onSlotTint()
+{
+    WolfTerrainPaint::Edit* ed = WolfTerrainPaint::instance().beginEdit();
+    if (!ed || !mSlotTint || ed->mTextures[mActiveTexSlot].mId.isNull()) return;
+    const std::string hex = WolfTerrainPaint::colorToHex(mSlotTint->get());
+    ed->mTextures[mActiveTexSlot].mTint = (hex == "#ffffff") ? std::string() : hex;
+    WolfTerrainPaint::instance().editPaletteChanged();
+    setStatus(llformat("Slot %d tint set to %s.", mActiveTexSlot + 1, hex.c_str()), false);
+    rebuild();
+}
+
+void WolfPanelTerrainPaint::onSlotTintReset()
+{
+    WolfTerrainPaint::Edit* ed = WolfTerrainPaint::instance().beginEdit();
+    if (!ed || ed->mTextures[mActiveTexSlot].mId.isNull()) return;
+    ed->mTextures[mActiveTexSlot].mTint.clear();
+    WolfTerrainPaint::instance().editPaletteChanged();
+    setStatus(llformat("Slot %d tint reset to natural texture colour.", mActiveTexSlot + 1), false);
+    rebuild();
+}
+
+void WolfPanelTerrainPaint::onSolidColourSlot()
+{
+    WolfTerrainPaint::Edit* ed = WolfTerrainPaint::instance().beginEdit();
+    if (!ed) return;
+    ed->mTextures[mActiveTexSlot].mId = IMG_WHITE;
+    if (ed->mTextures[mActiveTexSlot].mScale <= 0.f) ed->mTextures[mActiveTexSlot].mScale = 4.f;
+    if (ed->mTextures[mActiveTexSlot].mTint.empty())
+    {
+        const std::string cur = WolfTerrainPaint::normaliseTint(gSavedSettings.getString("WolfTerrainPaintStrokeTint"));
+        if (!cur.empty() && cur != "#ffffff") ed->mTextures[mActiveTexSlot].mTint = cur;
+    }
+    WolfTerrainPaint::instance().editPaletteChanged();
+    setMode(MODE_TEXTURES, false);
+    setStatus(llformat("Slot %d set to Solid Colour — pick any colour with Slot Tint or Brush Colour!", mActiveTexSlot + 1), false);
+    rebuild();
+}
+
+void WolfPanelTerrainPaint::onStrokeTint()
+{
+    if (!mStrokeTint) return;
+    const std::string hex = WolfTerrainPaint::colorToHex(mStrokeTint->get());
+    gSavedSettings.setString("WolfTerrainPaintStrokeTint", hex);
+    setStatus(llformat("Brush colour set to %s (new strokes paint in this colour).", hex.c_str()), false);
+    rebuild();
+}
+
+void WolfPanelTerrainPaint::onStrokeTintReset()
+{
+    gSavedSettings.setString("WolfTerrainPaintStrokeTint", "");
+    setStatus("Brush colour reset to use the selected slot's colour.", false);
+    rebuild();
+}
+
 void WolfPanelTerrainPaint::onSelectTexSlot(S32 slot)
 {
     mActiveTexSlot = llclamp(slot, 0, WolfTerrainPaint::SLOTS - 1);
     setMode(MODE_TEXTURES, false);
     rebuild();
+}
+
+void WolfPanelTerrainPaint::onTextInputChanged()
+{
+    if (!mTextInput) return;
+    const std::string raw = mTextInput->getText();
+    gSavedSettings.setString("WolfTerrainPaintTextString", raw);
+    if (mTextChars)
+    {
+        const S32 len = (S32)utf8str_to_wstring(WolfTerrainPaint::sanitiseText(raw)).size();
+        mTextChars->setText(llformat("%d / %d chars", len, WolfTerrainPaint::TEXT_MAX_CHARS));
+    }
+}
+
+void WolfPanelTerrainPaint::onTextFontChanged()
+{
+    if (!mTextFont) return;
+    const S32 fi = WolfTerrainPaint::clampTextFont(mTextFont->getValue().asInteger());
+    gSavedSettings.setS32("WolfTerrainPaintTextFont", fi);
+    setStatus(llformat("Font set to %s.", WolfTerrainPaint::textFontDef(fi).mLabel), false);
+}
+
+void WolfPanelTerrainPaint::onTextSizeSlider()
+{
+    if (!mTextSize) return;
+    const F32 h = WolfTerrainPaint::clampTextSize(mTextSize->getValueF32());
+    gSavedSettings.setF32("WolfTerrainPaintTextSize", h);
+    if (mTextSizeSpin) mTextSizeSpin->set(h);
+}
+
+void WolfPanelTerrainPaint::onTextSizeSpin()
+{
+    if (!mTextSizeSpin) return;
+    const F32 h = WolfTerrainPaint::clampTextSize(mTextSizeSpin->get());
+    gSavedSettings.setF32("WolfTerrainPaintTextSize", h);
+    if (mTextSize) mTextSize->setValue(llmin(h, 16.f));
+}
+
+void WolfPanelTerrainPaint::onTextSizeChip(F32 h)
+{
+    const F32 ch = WolfTerrainPaint::clampTextSize(h);
+    gSavedSettings.setF32("WolfTerrainPaintTextSize", ch);
+    if (mTextSizeSpin) mTextSizeSpin->set(ch);
+    if (mTextSize) mTextSize->setValue(llmin(ch, 16.f));
+    setStatus(llformat("Letter height set to %.2f m.", ch), false);
+}
+
+void WolfPanelTerrainPaint::onTextColourChanged()
+{
+    if (!mTextColour) return;
+    const std::string hex = WolfTerrainPaint::colorToHex(mTextColour->get());
+    gSavedSettings.setString("WolfTerrainPaintTextColour", hex);
+    setStatus(llformat("Text colour set to %s.", hex.c_str()), false);
+}
+
+void WolfPanelTerrainPaint::onTextColourPreset(const std::string& hex)
+{
+    const std::string norm = WolfTerrainPaint::normaliseTint(hex);
+    if (norm.empty()) return;
+    gSavedSettings.setString("WolfTerrainPaintTextColour", norm);
+    F32 rgb[3] = { 1.f, 1.f, 1.f };
+    WolfTerrainPaint::parseTintRGB(norm, rgb);
+    if (mTextColour) mTextColour->set(LLColor4(rgb[0], rgb[1], rgb[2], 1.f), false, true);
+    setStatus(llformat("Text colour set to %s.", norm.c_str()), false);
+}
+
+void WolfPanelTerrainPaint::onTextFacingChanged()
+{
+    if (!mTextFacing) return;
+    const std::string facing = mTextFacing->getValue().asString();
+    gSavedSettings.setString("WolfTerrainPaintTextFacing", facing.empty() ? std::string("camera") : facing);
+    if (mTextAngle) mTextAngle->setEnabled(facing == "custom");
+}
+
+void WolfPanelTerrainPaint::onTextAngleChanged()
+{
+    if (!mTextAngle) return;
+    const F32 deg = llclamp(mTextAngle->get(), 0.f, 359.f);
+    gSavedSettings.setF32("WolfTerrainPaintTextAngle", deg);
 }
 
 void WolfPanelTerrainPaint::onWaterParam()
@@ -3130,6 +4523,45 @@ void WolfPanelTerrainPaint::onGrassParam(bool from_flower)
     }
 }
 
+void WolfPanelTerrainPaint::onGrassTint(bool from_flower)
+{
+    LLColorSwatchCtrl* sw = from_flower ? mFlowerTint : mGrassTint;
+    if (!sw) return;
+    const std::string hex = WolfTerrainPaint::colorToHex(sw->get());
+    gSavedSettings.setString("WolfTerrainPaintGrassTint", (hex == "#ffffff") ? std::string() : hex);
+    const LLColor4 c = sw->get();
+    if (mGrassTint)  mGrassTint->set(c, false, true);
+    if (mFlowerTint) mFlowerTint->set(c, false, true);
+    setStatus(llformat("Grass/flower colour tint set to %s.", hex.c_str()), false);
+}
+
+void WolfPanelTerrainPaint::onGrassTintReset()
+{
+    gSavedSettings.setString("WolfTerrainPaintGrassTint", "");
+    if (mGrassTint)  mGrassTint->set(LLColor4::white, false, true);
+    if (mFlowerTint) mFlowerTint->set(LLColor4::white, false, true);
+    setStatus("Grass/flower tint reset to natural preset colour.", false);
+}
+
+void WolfPanelTerrainPaint::onGrassTex(bool from_flower)
+{
+    LLTextureCtrl* tc = from_flower ? mFlowerTex : mGrassTex;
+    if (!tc) return;
+    const LLUUID id = tc->getImageAssetID();
+    gSavedSettings.setString("WolfTerrainPaintGrassTex", id.notNull() ? id.asString() : std::string());
+    if (mGrassTex)  mGrassTex->setImageAssetID(id);
+    if (mFlowerTex) mFlowerTex->setImageAssetID(id);
+    setStatus(id.notNull() ? "Custom grass/flower texture set." : "Using preset grass/flower atlas.", false);
+}
+
+void WolfPanelTerrainPaint::onGrassTexReset()
+{
+    gSavedSettings.setString("WolfTerrainPaintGrassTex", "");
+    if (mGrassTex)  mGrassTex->setImageAssetID(LLUUID::null);
+    if (mFlowerTex) mFlowerTex->setImageAssetID(LLUUID::null);
+    setStatus("Using preset grass/flower atlas.", false);
+}
+
 void WolfPanelTerrainPaint::onTreePresetCard(S32 preset)
 {
     const S32 p = WolfTerrainPaint::clampTreePreset(preset);
@@ -3151,17 +4583,69 @@ void WolfPanelTerrainPaint::onTreeParam()
     if (mTreeDensity) gSavedSettings.setF32("WolfTerrainPaintTreeDensity", WolfTerrainPaint::clampOpacity(mTreeDensity->getValueF32()));
 }
 
+void WolfPanelTerrainPaint::onTreeTint()
+{
+    if (!mTreeTint) return;
+    const std::string hex = WolfTerrainPaint::colorToHex(mTreeTint->get());
+    gSavedSettings.setString("WolfTerrainPaintTreeTint", (hex == "#ffffff") ? std::string() : hex);
+    setStatus(llformat("Tree canopy tint set to %s.", hex.c_str()), false);
+}
+
+void WolfPanelTerrainPaint::onTreeTintReset()
+{
+    gSavedSettings.setString("WolfTerrainPaintTreeTint", "");
+    if (mTreeTint) mTreeTint->set(LLColor4::white, false, true);
+    setStatus("Tree canopy tint reset to natural preset colour.", false);
+}
+
+void WolfPanelTerrainPaint::onTreeTex()
+{
+    if (!mTreeTex) return;
+    const LLUUID id = mTreeTex->getImageAssetID();
+    gSavedSettings.setString("WolfTerrainPaintTreeTex", id.notNull() ? id.asString() : std::string());
+    setStatus(id.notNull() ? "Custom tree leaf texture set." : "Using preset tree leaf atlas.", false);
+}
+
+void WolfPanelTerrainPaint::onTreeBarkTex()
+{
+    if (!mTreeBarkTex) return;
+    const LLUUID id = mTreeBarkTex->getImageAssetID();
+    gSavedSettings.setString("WolfTerrainPaintTreeBarkTex", id.notNull() ? id.asString() : std::string());
+    setStatus(id.notNull() ? "Custom tree bark texture set." : "Using preset bark textures.", false);
+}
+
+void WolfPanelTerrainPaint::onTreeTexReset()
+{
+    gSavedSettings.setString("WolfTerrainPaintTreeTex", "");
+    gSavedSettings.setString("WolfTerrainPaintTreeBarkTex", "");
+    if (mTreeTex)     mTreeTex->setImageAssetID(LLUUID::null);
+    if (mTreeBarkTex) mTreeBarkTex->setImageAssetID(LLUUID::null);
+    setStatus("Using preset tree leaf and bark textures.", false);
+}
+
 void WolfPanelTerrainPaint::onWidth()
 {
-    if (mWidth) gSavedSettings.setF32("WolfTerrainPaintBrushWidth", WolfTerrainPaint::clampWidth(mWidth->getValueF32()));
+    if (!mWidth) return;
+    const F32 cw = WolfTerrainPaint::clampWidth(mWidth->getValueF32());
+    gSavedSettings.setF32("WolfTerrainPaintBrushWidth", cw);
+    if (mWidthSpin) mWidthSpin->set(cw);
+}
+
+void WolfPanelTerrainPaint::onWidthSpin()
+{
+    if (!mWidthSpin) return;
+    const F32 cw = WolfTerrainPaint::clampWidth(mWidthSpin->get());
+    gSavedSettings.setF32("WolfTerrainPaintBrushWidth", cw);
+    if (mWidth) mWidth->setValue(llmin(cw, 32.f));
 }
 
 void WolfPanelTerrainPaint::onWidthChip(F32 w)
 {
     const F32 cw = WolfTerrainPaint::clampWidth(w);
     gSavedSettings.setF32("WolfTerrainPaintBrushWidth", cw);
-    if (mWidth) mWidth->setValue(cw);
-    setStatus(llformat("Brush width set to %.0f m.", cw), false);
+    if (mWidth)     mWidth->setValue(llmin(cw, 32.f));
+    if (mWidthSpin) mWidthSpin->set(cw);
+    setStatus(cw < 1.f ? llformat("Brush width set to %.2f m (fine detail).", cw) : llformat("Brush width set to %.0f m.", cw), false);
 }
 
 void WolfPanelTerrainPaint::onShapeBtn(bool square)

@@ -137,10 +137,42 @@ namespace
         std::vector<U16> mIndices;
     };
 
+    struct TintRGB
+    {
+        bool mHas = false;
+        F32 mR = 1.f, mG = 1.f, mB = 1.f;
+    };
+
+    void remap_uv_unit(std::vector<GV>& verts, size_t start_idx, F32 u0, F32 u1, F32 v0, F32 v1)
+    {
+        const F32 du = u1 - u0;
+        const F32 dv = v1 - v0;
+        if (du < 1e-4f || dv < 1e-4f) return;
+        for (size_t i = start_idx; i < verts.size(); ++i)
+        {
+            verts[i].mUV.mV[VX] = llclamp((verts[i].mUV.mV[VX] - u0) / du, 0.f, 1.f);
+            verts[i].mUV.mV[VY] = llclamp((verts[i].mUV.mV[VY] - v0) / dv, 0.f, 1.f);
+        }
+    }
+
+    void apply_tint_verts(std::vector<GV>& verts, size_t start_idx, const TintRGB& t)
+    {
+        if (!t.mHas) return;
+        for (size_t i = start_idx; i < verts.size(); ++i)
+        {
+            LLColor4U& c = verts[i].mC;
+            c.mV[0] = (U8)llclamp(ll_round((F32)c.mV[0] * t.mR), 0, 255);
+            c.mV[1] = (U8)llclamp(ll_round((F32)c.mV[1] * t.mG), 0, 255);
+            c.mV[2] = (U8)llclamp(ll_round((F32)c.mV[2] * t.mB), 0, 255);
+        }
+    }
+
     void stamp_proto(const WolfCoreWorldMeshApi* wm,
                      std::vector<MeshBatchData>& batches,
                      const WolfTerrainGrass::MeshProto& proto,
-                     const WolfCoreWmGrassPlacement& pl)
+                     const WolfCoreWmGrassPlacement& pl,
+                     const TintRGB& tint,
+                     bool remap_unit_uv)
     {
         if (!wm || !wm->grass_transform_proto || proto.mVerts.empty() || proto.mIndices.empty()) return;
         if (batches.empty() || (batches.back().mVerts.size() + proto.mVerts.size()) > BATCH_MAX_VERTS)
@@ -156,9 +188,15 @@ namespace
         wm->grass_transform_proto(
             reinterpret_cast<const WolfCoreWmGrassProtoVert*>(proto.mVerts.data()),
             vc, &pl, out_v.data());
+        F32 u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
         for (uint32_t i = 0; i < vc; ++i)
         {
             const WolfCoreWmTreeOutVert& ov = out_v[i];
+            if (remap_unit_uv)
+            {
+                u0 = llmin(u0, ov.u); u1 = llmax(u1, ov.u);
+                v0 = llmin(v0, ov.v); v1 = llmax(v1, ov.v);
+            }
             b.mVerts.push_back({
                 LLVector3(ov.px, ov.py, ov.pz),
                 LLVector3(ov.nx, ov.ny, ov.nz),
@@ -168,10 +206,25 @@ namespace
                 LLColor4U(ov.r, ov.g, ov.b, ov.a)
             });
         }
+        if (remap_unit_uv) remap_uv_unit(b.mVerts, vbase, u0, u1, v0, v1);
+        apply_tint_verts(b.mVerts, vbase, tint);
         for (U16 idx : proto.mIndices)
         {
             b.mIndices.push_back((U16)(vbase + idx));
         }
+    }
+
+    LLPointer<LLViewerTexture> flat_normal_tex()
+    {
+        static LLPointer<LLViewerTexture> s_flat;
+        if (s_flat.isNull())
+        {
+            LLPointer<LLImageRaw> raw = new LLImageRaw(4, 4, 3);
+            U8* d = raw->getData();
+            for (int i = 0; i < 4 * 4; ++i) { d[i * 3 + 0] = 128; d[i * 3 + 1] = 128; d[i * 3 + 2] = 255; }
+            s_flat = LLViewerTextureManager::getLocalTexture(raw.get(), false);
+        }
+        return s_flat;
     }
 }
 
@@ -464,9 +517,14 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
     const F32 ry0 = (F32)c.mCy * CHUNK_M;
     const F32 rsize = rgn->getWidth();
 
-    std::vector<WolfCoreWmGrassStroke> wstrokes;
-    wstrokes.reserve(rs.mStrokes.size());
-    bool has_grass = false;
+    struct StyleGroup
+    {
+        std::string mTintHex;
+        LLUUID mCustomTex;
+        std::vector<WolfCoreWmGrassStroke> mStrokes;
+        bool mHasGrass = false;
+    };
+    std::vector<StyleGroup> groups;
     for (const auto& s : rs.mStrokes)
     {
         if (s.mPoints.size() < 2) continue;
@@ -480,10 +538,40 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         ws.slot = s.mSlot;
         ws.preset = WolfTerrainPaint::clampGrassPreset(s.mGrassPreset);
         ws.is_square = s.mSquare ? 1u : 0u;
-        if (s.mSlot == -3) has_grass = true;
-        wstrokes.push_back(ws);
+        if (s.mSlot == -3)
+        {
+            const std::string tnorm = WolfTerrainPaint::normaliseTint(s.mGrassTint);
+            StyleGroup* dst = nullptr;
+            for (auto& g : groups)
+            {
+                if (g.mTintHex == tnorm && g.mCustomTex == s.mCustomTex) { dst = &g; break; }
+            }
+            if (!dst)
+            {
+                groups.push_back({ tnorm, s.mCustomTex, {}, true });
+                dst = &groups.back();
+            }
+            dst->mStrokes.push_back(ws);
+        }
     }
-    if (!has_grass || wstrokes.empty()) return true;
+    if (groups.empty()) return true;
+
+    // Include erase strokes in every group so erasing cuts across tinted/custom strokes properly.
+    for (const auto& s : rs.mStrokes)
+    {
+        if (s.mPoints.size() < 2 || s.mSlot == -3) continue;
+        WolfCoreWmGrassStroke ws{};
+        ws.pts_xy = s.mPoints.data();
+        ws.pt_count = static_cast<uint32_t>(s.mPoints.size() / 2);
+        ws.width_m = WolfTerrainPaint::clampWidth(s.mWidth);
+        ws.opacity = WolfTerrainPaint::clampOpacity(s.mOpacity);
+        ws.height_m = WolfTerrainPaint::clampGrassHeight(s.mGrassHeight);
+        ws.density = ws.opacity;
+        ws.slot = s.mSlot;
+        ws.preset = WolfTerrainPaint::clampGrassPreset(s.mGrassPreset);
+        ws.is_square = s.mSquare ? 1u : 0u;
+        for (auto& g : groups) g.mStrokes.push_back(ws);
+    }
 
     const LLSurface& land = rgn->getLand();
     const F32 water_h = rgn->getWaterHeight();
@@ -495,7 +583,8 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
     c.mZBase = std::isfinite(z_base) ? z_base : 20.f;
     F32 zmin = 1e9f, zmax = -1e9f;
 
-    std::vector<MeshBatchData> batches;
+    struct StyledBatch { LLUUID mCustomTex; MeshBatchData mData; };
+    std::vector<StyledBatch> all_batches;
     S32 total_verts = 0;
     uint8_t incomplete_turf = 0u, incomplete_scatter = 0u;
 
@@ -533,73 +622,6 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         return 1u;
     };
 
-    struct TurfSinkCtx
-    {
-        std::vector<MeshBatchData>* batches;
-        S32* total_verts;
-        F32* zmin;
-        F32* zmax;
-    } turf_ctx { &batches, &total_verts, &zmin, &zmax };
-
-    auto turf_cb = [](const WolfCoreWmTreeOutVert* verts, uint32_t vcount,
-                      const uint16_t* idxs, uint32_t icount, void* user)
-    {
-        if (!verts || !idxs || vcount == 0 || icount == 0) return;
-        auto* ctx = static_cast<TurfSinkCtx*>(user);
-        for (uint32_t off = 0; off + 3 < vcount && *ctx->total_verts < MAX_CHUNK_VERTS; off += 4)
-        {
-            const uint32_t ioff = (off / 4u) * 6u;
-            if (ioff + 5 >= icount) break;
-            if (ctx->batches->empty() || (ctx->batches->back().mVerts.size() + 4) > BATCH_MAX_VERTS)
-            {
-                ctx->batches->emplace_back();
-                ctx->batches->back().mVerts.reserve(16384);
-                ctx->batches->back().mIndices.reserve(24576);
-            }
-            MeshBatchData& mb = ctx->batches->back();
-            const U32 vbase = (U32)mb.mVerts.size();
-            for (uint32_t ci = 0; ci < 4; ++ci)
-            {
-                const WolfCoreWmTreeOutVert& ov = verts[off + ci];
-                mb.mVerts.push_back({
-                    LLVector3(ov.px, ov.py, ov.pz),
-                    LLVector3(ov.nx, ov.ny, ov.nz),
-                    LLVector4a(ov.tx, ov.ty, ov.tz, ov.tw),
-                    LLVector2(ov.u, ov.v),
-                    LLVector2(ov.s0, ov.s1),
-                    LLColor4U(ov.r, ov.g, ov.b, ov.a)
-                });
-                *ctx->zmin = llmin(*ctx->zmin, ov.pz);
-                *ctx->zmax = llmax(*ctx->zmax, ov.pz + 0.05f);
-            }
-            mb.mIndices.push_back((U16)(vbase + 0));
-            mb.mIndices.push_back((U16)(vbase + 1));
-            mb.mIndices.push_back((U16)(vbase + 2));
-            mb.mIndices.push_back((U16)(vbase + 0));
-            mb.mIndices.push_back((U16)(vbase + 2));
-            mb.mIndices.push_back((U16)(vbase + 3));
-            *ctx->total_verts += 4;
-        }
-    };
-
-    // Pass 1: Ground-conforming feathered turf carpet
-    wm->grass_build_turf_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
-                               wstrokes.data(), static_cast<uint32_t>(wstrokes.size()),
-                               sample_cb, &sctx, turf_cb, &turf_ctx, &incomplete_turf);
-
-    // Pass 2: Dense interlocking photographed tufts & 3D hero flora
-    std::vector<WolfCoreWmGrassPlacement> placements;
-    auto scatter_cb = [](const WolfCoreWmGrassPlacement* items, uint32_t count, void* user)
-    {
-        if (!items || count == 0) return;
-        auto* dst = static_cast<std::vector<WolfCoreWmGrassPlacement>*>(user);
-        dst->assign(items, items + count);
-    };
-
-    wm->grass_scatter_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
-                            wstrokes.data(), static_cast<uint32_t>(wstrokes.size()),
-                            sample_cb, &sctx, scatter_cb, &placements, &incomplete_scatter);
-
     auto pick_proto = [&](S32 grp, F32 proto_u, S32 sub_lo, S32 sub_hi) -> const MeshProto*
     {
         const auto& list = mGroupProtos[llclamp(grp, 0, GROUP_COUNT - 1)];
@@ -610,21 +632,117 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         return &mProtos[list[pick]];
     };
 
-    for (const WolfCoreWmGrassPlacement& pl : placements)
+    for (const StyleGroup& grp : groups)
     {
         if (total_verts >= MAX_CHUNK_VERTS) break;
-        const MeshProto* mp = pick_proto(pl.group_id, pl.proto_u, pl.variant_lo, pl.variant_hi);
-        if (mp && (total_verts + (S32)mp->mVerts.size()) <= MAX_CHUNK_VERTS)
+        TintRGB tint;
+        F32 rgb[3] = { 1.f, 1.f, 1.f };
+        if (!grp.mTintHex.empty() && WolfTerrainPaint::parseTintRGB(grp.mTintHex, rgb))
         {
-            stamp_proto(wm, batches, *mp, pl);
-            total_verts += (S32)mp->mVerts.size();
+            tint = { true, rgb[0], rgb[1], rgb[2] };
         }
-        zmin = llmin(zmin, pl.pz);
-        zmax = llmax(zmax, pl.pz + pl.draw_h * 1.45f);
+        const bool is_custom = grp.mCustomTex.notNull();
+        std::vector<MeshBatchData> batches;
+
+        struct TurfSinkCtx
+        {
+            std::vector<MeshBatchData>* batches;
+            S32* total_verts;
+            F32* zmin;
+            F32* zmax;
+            TintRGB tint;
+            bool is_custom;
+        } turf_ctx { &batches, &total_verts, &zmin, &zmax, tint, is_custom };
+
+        auto turf_cb = [](const WolfCoreWmTreeOutVert* verts, uint32_t vcount,
+                          const uint16_t* idxs, uint32_t icount, void* user)
+        {
+            if (!verts || !idxs || vcount == 0 || icount == 0) return;
+            auto* ctx = static_cast<TurfSinkCtx*>(user);
+            for (uint32_t off = 0; off + 3 < vcount && *ctx->total_verts < MAX_CHUNK_VERTS; off += 4)
+            {
+                const uint32_t ioff = (off / 4u) * 6u;
+                if (ioff + 5 >= icount) break;
+                if (ctx->batches->empty() || (ctx->batches->back().mVerts.size() + 4) > BATCH_MAX_VERTS)
+                {
+                    ctx->batches->emplace_back();
+                    ctx->batches->back().mVerts.reserve(16384);
+                    ctx->batches->back().mIndices.reserve(24576);
+                }
+                MeshBatchData& mb = ctx->batches->back();
+                const U32 vbase = (U32)mb.mVerts.size();
+                F32 u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+                for (uint32_t ci = 0; ci < 4; ++ci)
+                {
+                    const WolfCoreWmTreeOutVert& ov = verts[off + ci];
+                    if (ctx->is_custom)
+                    {
+                        u0 = llmin(u0, ov.u); u1 = llmax(u1, ov.u);
+                        v0 = llmin(v0, ov.v); v1 = llmax(v1, ov.v);
+                    }
+                    mb.mVerts.push_back({
+                        LLVector3(ov.px, ov.py, ov.pz),
+                        LLVector3(ov.nx, ov.ny, ov.nz),
+                        LLVector4a(ov.tx, ov.ty, ov.tz, ov.tw),
+                        LLVector2(ov.u, ov.v),
+                        LLVector2(ov.s0, ov.s1),
+                        LLColor4U(ov.r, ov.g, ov.b, ov.a)
+                    });
+                    *ctx->zmin = llmin(*ctx->zmin, ov.pz);
+                    *ctx->zmax = llmax(*ctx->zmax, ov.pz + 0.05f);
+                }
+                if (ctx->is_custom) remap_uv_unit(mb.mVerts, vbase, u0, u1, v0, v1);
+                apply_tint_verts(mb.mVerts, vbase, ctx->tint);
+                mb.mIndices.push_back((U16)(vbase + 0));
+                mb.mIndices.push_back((U16)(vbase + 1));
+                mb.mIndices.push_back((U16)(vbase + 2));
+                mb.mIndices.push_back((U16)(vbase + 0));
+                mb.mIndices.push_back((U16)(vbase + 2));
+                mb.mIndices.push_back((U16)(vbase + 3));
+                *ctx->total_verts += 4;
+            }
+        };
+
+        wm->grass_build_turf_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
+                                   grp.mStrokes.data(), static_cast<uint32_t>(grp.mStrokes.size()),
+                                   sample_cb, &sctx, turf_cb, &turf_ctx, &incomplete_turf);
+
+        std::vector<WolfCoreWmGrassPlacement> placements;
+        auto scatter_cb = [](const WolfCoreWmGrassPlacement* items, uint32_t count, void* user)
+        {
+            if (!items || count == 0) return;
+            auto* dst = static_cast<std::vector<WolfCoreWmGrassPlacement>*>(user);
+            dst->assign(items, items + count);
+        };
+
+        wm->grass_scatter_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
+                                grp.mStrokes.data(), static_cast<uint32_t>(grp.mStrokes.size()),
+                                sample_cb, &sctx, scatter_cb, &placements, &incomplete_scatter);
+
+        for (const WolfCoreWmGrassPlacement& pl : placements)
+        {
+            if (total_verts >= MAX_CHUNK_VERTS) break;
+            const MeshProto* mp = pick_proto(pl.group_id, pl.proto_u, pl.variant_lo, pl.variant_hi);
+            if (mp && (total_verts + (S32)mp->mVerts.size()) <= MAX_CHUNK_VERTS)
+            {
+                stamp_proto(wm, batches, *mp, pl, tint, is_custom);
+                total_verts += (S32)mp->mVerts.size();
+            }
+            zmin = llmin(zmin, pl.pz);
+            zmax = llmax(zmax, pl.pz + pl.draw_h * 1.45f);
+        }
+
+        for (auto& mb : batches)
+        {
+            if (!mb.mVerts.empty() && !mb.mIndices.empty())
+            {
+                all_batches.push_back({ grp.mCustomTex, std::move(mb) });
+            }
+        }
     }
 
     if (incomplete_turf || incomplete_scatter) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
-    if (batches.empty()) return true;
+    if (all_batches.empty()) return true;
 
     c.mZMin = zmin;
     c.mZMax = zmax;
@@ -633,8 +751,9 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
                           LLVertexBuffer::MAP_TANGENT | LLVertexBuffer::MAP_TEXCOORD0 |
                           LLVertexBuffer::MAP_TEXCOORD1 | LLVertexBuffer::MAP_COLOR;
 
-    for (const auto& mb : batches)
+    for (const auto& sb : all_batches)
     {
+        const auto& mb = sb.mData;
         if (mb.mVerts.empty() || mb.mIndices.empty()) continue;
         LLPointer<LLVertexBuffer> vb = new LLVertexBuffer(data_mask);
         const U32 vcount = (U32)mb.mVerts.size();
@@ -673,6 +792,7 @@ bool WolfTerrainGrass::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         cb.mVB = vb;
         cb.mVerts = vcount;
         cb.mIndices = icount;
+        cb.mCustomTex = sb.mCustomTex;
         c.mBatches.push_back(std::move(cb));
         c.mTotalVerts += vcount;
     }
@@ -856,6 +976,25 @@ void WolfTerrainGrass::renderDeferred()
         for (auto& b : c.mBatches)
         {
             if (b.mVB.isNull() || b.mIndices == 0) continue;
+            if (b.mCustomTex.notNull())
+            {
+                LLViewerFetchedTexture* ct = LLViewerTextureManager::getFetchedTexture(b.mCustomTex, FTT_DEFAULT, true, LLGLTexture::BOOST_TERRAIN);
+                if (ct && ct->hasGLTexture())
+                {
+                    if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(ct);
+                    if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(flat_normal_tex());
+                }
+                else
+                {
+                    if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(mDiffAtlas);
+                    if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(mNormAtlas);
+                }
+            }
+            else
+            {
+                if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(mDiffAtlas);
+                if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(mNormAtlas);
+            }
             b.mVB->setBuffer();
             b.mVB->drawRange(LLRender::TRIANGLES, 0, b.mVerts - 1, b.mIndices, 0);
         }
@@ -916,6 +1055,15 @@ void WolfTerrainGrass::renderShadow(LLCamera& shadow_cam)
         for (auto& b : c.mBatches)
         {
             if (b.mVB.isNull() || b.mIndices == 0) continue;
+            if (b.mCustomTex.notNull())
+            {
+                LLViewerFetchedTexture* ct = LLViewerTextureManager::getFetchedTexture(b.mCustomTex, FTT_DEFAULT, true, LLGLTexture::BOOST_TERRAIN);
+                gGL.getTexUnit(0)->bindFast((ct && ct->hasGLTexture()) ? (LLViewerTexture*)ct : (LLViewerTexture*)mDiffAtlas.get());
+            }
+            else
+            {
+                gGL.getTexUnit(0)->bindFast(mDiffAtlas);
+            }
             b.mVB->setBuffer();
             b.mVB->drawRange(LLRender::TRIANGLES, 0, b.mVerts - 1, b.mIndices, 0);
         }

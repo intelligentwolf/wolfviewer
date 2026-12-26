@@ -284,6 +284,7 @@ uniform float wolf_paint_mode[6];  // per slot (WolfTerrainPaint::SLOTS): 0 foll
 uniform float wolf_paint_tile[6];  // per slot: metres per repeat (world grid)
 uniform float wolf_paint_offx[6];  // per slot: region origin mod tile (metres)
 uniform float wolf_paint_offy[6];
+uniform vec3  wolf_paint_tint[6];  // per slot: RGB colour tint (1,1,1 = untinted)
 vec4 wolfPaintSample(int slot, vec2 uv, vec2 ddx, vec2 ddy)
 {
     if (slot == 0) return textureGrad(wolfPaintTex0, uv, ddx, ddy);
@@ -359,6 +360,7 @@ vec3 wolfTerrainPaint(vec3 ground, vec2 region_xy)
         float tile = max(wolf_paint_tile[k], 0.01);
         vec2 uvWorld = (region_xy + vec2(wolf_paint_offx[k], wolf_paint_offy[k])) / tile;
         vec4 c = wolfPaintSample(k, world ? uvWorld : uvRoad, world ? dwx / tile : dRx, world ? dwy / tile : dRy);
+        c.rgb *= wolf_paint_tint[k];
         // The texture's own alpha is respected on top of the stroke's opacity in the weight.
         float a = pw[k] * c.a;
         acc += a * c.rgb;

@@ -67,6 +67,7 @@
 #include "wolfborder.h"   // [BORDER GUARD 2026-10-16/] Wolf World > Teleport Across the Border Ahead
 #include "wolfradiostations.h"   // [WOLF STATIONS 2026-10-25/] Wolf World > Music & Radio > Add Your Radio Station...
 #include "wolfterrainlayers.h"   // [WOLF TERRAIN SCREEN 2026-11-04/] Wolf World > Wolf Terrain Textures... opens Region / Estate > Terrain
+#include "wolfterrainmeshexport.h"
 #include "wolfmiddaysky.h"   // [WolfViewer 2026-10-30/] World > Environment > Midday: the Midday sky with fill light
 #include "wolfvrstream.h"   // [VR MENU 2026-11-04/] WolfVRStream::headsetActive: the VR menu ticks show what is happening now
 #include "wolfregiongroups.h" // [REGION GROUPS 2026-12-16/] ticket 1384: per-region active group switcher
@@ -13527,6 +13528,14 @@ void initialize_menus()
     commit.add("WolfRegionWeather.SetPreset", [](LLUICtrl*, const LLSD& param)
     {
         WolfRegionWeather::instance().setQuickPreset(param.asString());
+    });
+    enable.add("WolfTerrainMesh.CanExport", [](LLUICtrl*, const LLSD&) -> bool
+    {
+        return WolfTerrainMeshExport::canExportCurrentRegion();
+    });
+    commit.add("WolfTerrainMesh.Export", [](LLUICtrl*, const LLSD&)
+    {
+        WolfTerrainMeshExport::promptAndExportCurrentRegion();
     });
     // <WolfViewer 2026-09-18> World > Photo Effects
     view_listener_t::addMenu(new WolfPhotoSetFilter(), "WolfPhoto.SetFilter");

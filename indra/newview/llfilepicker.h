@@ -132,7 +132,10 @@ public:
         // Firestorm additions
         FFSAVE_BEAM = 50,
         FFSAVE_EXPORT = 51,
-        FFSAVE_CSV = 52
+        FFSAVE_CSV = 52,
+
+        // WolfViewer: region terrain 3D mesh export (.glb / .obj)
+        FFSAVE_WOLF_TERRAIN_MESH = 53
     };
 
     // open the dialog. This is a modal operation

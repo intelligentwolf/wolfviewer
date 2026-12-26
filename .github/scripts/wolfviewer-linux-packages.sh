@@ -149,6 +149,9 @@ POSTINST='if [ -d /opt/wolfviewer ]; then
         chmod 4755 /opt/wolfviewer/bin/chrome-sandbox || true
     fi
 fi
+if [ -f /etc/apparmor.d/wolfviewer ] && [ -f /etc/apparmor.d/abi/4.0 ] && command -v apparmor_parser >/dev/null 2>&1; then
+    apparmor_parser -r -W /etc/apparmor.d/wolfviewer >/dev/null 2>&1 || true
+fi
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi'
 
@@ -158,9 +161,29 @@ DESC_LONG="WolfViewer is the Wolf Territories Grid's viewer for OpenSimulator vi
 case "$KIND" in
 deb)
     PKG="$WORK/root"
+    # Verify CEF helper binaries resolve all shared libraries even when ld.so strips LD_LIBRARY_PATH (AT_SECURE=1).
+    for elf in "$APP/bin/dullahan_host" "$APP/bin/SLPlugin" "$APP/bin/llplugin/libmedia_plugin_cef.so"; do
+        missing="$(env -u LD_LIBRARY_PATH ldd "$elf" 2>&1 | grep 'not found' || true)"
+        if [ -n "$missing" ]; then
+            echo "$elf has unresolved libraries without LD_LIBRARY_PATH:" >&2
+            echo "$missing" >&2
+            exit 1
+        fi
+    done
+    # Ubuntu 24.04+ / 26.04 AppArmor profile allowing Chromium/CEF unprivileged user namespaces.
+    install -Dm644 /dev/stdin "$PKG/etc/apparmor.d/wolfviewer" <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile wolfviewer /opt/wolfviewer/bin/{SLPlugin,dullahan_host,do-not-directly-run-wolfviewer-bin,do-not-directly-run-wolfviewer-bin-avx2} flags=(unconfined) {
+  userns,
+  include if exists <local/wolfviewer>
+}
+EOF
     # DEBIAN/ first: dpkg-shlibdeps finds the package root (and so resolves $ORIGIN RPATHs, as
     # libcef.so has) by that folder.
     mkdir -p "$PKG/DEBIAN"
+    printf '/etc/apparmor.d/wolfviewer\n' > "$PKG/DEBIAN/conffiles"
     # dpkg-shlibdeps reads debian/control from its working folder.
     mkdir -p "$WORK/shlib/debian"
     printf 'Source: wolfviewer\n\nPackage: wolfviewer\nArchitecture: amd64\n' > "$WORK/shlib/debian/control"
@@ -184,7 +207,18 @@ Description: ${DESC_SHORT}
  ${DESC_LONG}
 EOF
     printf '#!/bin/sh\nset -e\n%s\nexit 0\n' "$POSTINST" > "$PKG/DEBIAN/postinst"
-    printf '#!/bin/sh\nset -e\n%s\nexit 0\n' "$POSTINST" > "$PKG/DEBIAN/postrm"
+    cat > "$PKG/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "purge" ] || [ "$1" = "remove" ]; then
+    if [ -f /etc/apparmor.d/wolfviewer ] && command -v apparmor_parser >/dev/null 2>&1; then
+        apparmor_parser -R /etc/apparmor.d/wolfviewer >/dev/null 2>&1 || true
+    fi
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi
+exit 0
+EOF
     chmod 755 "$PKG/DEBIAN/postinst" "$PKG/DEBIAN/postrm"
     dpkg-deb --root-owner-group -Zxz --build "$PKG" "$OUT/wolfviewer_${VERSION}_amd64.deb"
     dpkg-deb -c "$OUT/wolfviewer_${VERSION}_amd64.deb" > "$WORK/deb-contents.txt"

@@ -13784,6 +13784,28 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <string></string>
     </map>
+    <key>WolfTerrainPaintGrassTex</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: optional custom inventory texture UUID for grass/flowers (empty = preset atlas).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
+    <key>WolfTerrainPaintStrokeTint</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: optional per-stroke hex colour tint for ground paint (#rrggbb, empty = use slot colour).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
     <key>WolfTerrainPaintTreePreset</key>
     <map>
       <key>Comment</key>
@@ -13816,6 +13838,105 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>F32</string>
       <key>Value</key>
       <real>0.65</real>
+    </map>
+    <key>WolfTerrainPaintTreeTint</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: optional hex tint for painted tree canopies (#rrggbb, empty = natural preset colour).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
+    <key>WolfTerrainPaintTreeTex</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: optional custom inventory foliage texture UUID for trees (empty = preset atlas).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
+    <key>WolfTerrainPaintTreeBarkTex</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: optional custom inventory bark texture UUID for trees (empty = preset bark).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
+    <key>WolfTerrainPaintTextString</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: text string to stamp onto the terrain.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
+    <key>WolfTerrainPaintTextFont</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: font index (0-7) for Type on the Ground.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>S32</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>WolfTerrainPaintTextSize</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: letter height in metres (0.10-32.0) for Type on the Ground.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>1.2</real>
+    </map>
+    <key>WolfTerrainPaintTextColour</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: hex colour (#rrggbb) for Type on the Ground.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>#f5f0e6</string>
+    </map>
+    <key>WolfTerrainPaintTextFacing</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: reading direction preset (camera, east, south, west, north, custom).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>camera</string>
+    </map>
+    <key>WolfTerrainPaintTextAngle</key>
+    <map>
+      <key>Comment</key>
+      <string>Paint the Ground: custom reading angle in degrees (0-359) for Type on the Ground.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.0</real>
     </map>
     <key>WolfMoveControlsButtons</key>
     <map>

@@ -1093,3 +1093,325 @@ void LLFontManager::unloadAllFonts()
 {
     m_LoadedFonts.clear();
 }
+
+// static
+bool LLFontFreetype::rasterizeTextAlpha(const std::string& utf8_text,
+                                        const std::string& primary_font_path,
+                                        const std::string& fallback_font_path,
+                                        S32 target_cap_px,
+                                        std::vector<U8>& out_alpha,
+                                        S32& out_width,
+                                        S32& out_height,
+                                        F32& out_cap_px)
+{
+    out_alpha.clear();
+    out_width = 0;
+    out_height = 0;
+    out_cap_px = 0.f;
+
+    if (!gFTLibrary || !gFontManagerp || primary_font_path.empty())
+    {
+        return false;
+    }
+
+    LLWString wstr = utf8str_to_wstring(utf8_text);
+    for (llwchar& ch : wstr)
+    {
+        if (ch == '\r' || ch == '\n' || ch == '\t')
+        {
+            ch = ' ';
+        }
+    }
+    while (!wstr.empty() && wstr.front() == ' ') wstr.erase(wstr.begin());
+    while (!wstr.empty() && wstr.back() == ' ')  wstr.pop_back();
+    if (wstr.empty())
+    {
+        return false;
+    }
+    if (wstr.size() > 120)
+    {
+        wstr.resize(120);
+    }
+
+    struct FaceHolder
+    {
+        FT_Face mFace = nullptr;
+        ~FaceHolder()
+        {
+            if (mFace)
+            {
+                FT_Done_Face(mFace);
+                mFace = nullptr;
+            }
+        }
+    };
+
+    auto open_face = [](const std::string& path, FaceHolder& holder) -> bool
+    {
+        if (path.empty()) return false;
+        FT_Open_Args args;
+        memset(&args, 0, sizeof(args));
+        args.memory_base = gFontManagerp->loadFont(path, args.memory_size);
+        if (!args.memory_base || args.memory_size <= 0) return false;
+        args.flags = FT_OPEN_MEMORY;
+        if (FT_Open_Face(gFTLibrary, &args, 0, &holder.mFace) != 0 || !holder.mFace)
+        {
+            holder.mFace = nullptr;
+            return false;
+        }
+        if (FT_Select_Charmap(holder.mFace, FT_ENCODING_UNICODE) != 0 && holder.mFace->num_charmaps > 0)
+        {
+            FT_Set_Charmap(holder.mFace, holder.mFace->charmaps[0]);
+        }
+        return true;
+    };
+
+    FaceHolder primary;
+    if (!open_face(primary_font_path, primary))
+    {
+        return false;
+    }
+    FaceHolder fallback;
+    if (!fallback_font_path.empty() && fallback_font_path != primary_font_path)
+    {
+        open_face(fallback_font_path, fallback);
+    }
+
+    auto set_px = [](FT_Face face, S32 px) -> bool
+    {
+        return face && FT_Set_Pixel_Sizes(face, 0, (FT_UInt)llmax(12, px)) == 0;
+    };
+
+    S32 px_h = llclamp(target_cap_px, 24, 160);
+    if (!set_px(primary.mFace, px_h))
+    {
+        return false;
+    }
+    if (fallback.mFace)
+    {
+        set_px(fallback.mFace, px_h);
+    }
+
+    // Pass 1: measure total horizontal advance so the final POT texture stays <= 2048 px wide.
+    auto measure_advance = [&](S32& out_min_x, S32& out_max_x) -> S32
+    {
+        F32 pen_x = 0.f;
+        FT_Face prev_face = nullptr;
+        FT_UInt prev_gi = 0;
+        bool has_x = false;
+        F32 min_x = 0.f, max_x = 0.f;
+        for (llwchar wc : wstr)
+        {
+            FT_Face face = primary.mFace;
+            FT_UInt gi = FT_Get_Char_Index(face, (FT_ULong)wc);
+            if (gi == 0 && fallback.mFace)
+            {
+                FT_UInt fgi = FT_Get_Char_Index(fallback.mFace, (FT_ULong)wc);
+                if (fgi != 0)
+                {
+                    face = fallback.mFace;
+                    gi = fgi;
+                }
+            }
+            if (prev_face && prev_face == face && prev_gi != 0 && gi != 0 && FT_HAS_KERNING(face))
+            {
+                FT_Vector kern;
+                if (FT_Get_Kerning(face, prev_gi, gi, FT_KERNING_DEFAULT, &kern) == 0)
+                {
+                    pen_x += (F32)kern.x / 64.f;
+                }
+            }
+            if (FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT) == 0)
+            {
+                const F32 gx0 = pen_x + (F32)face->glyph->metrics.horiBearingX / 64.f;
+                const F32 gx1 = gx0 + (F32)face->glyph->metrics.width / 64.f;
+                if (!has_x) { min_x = gx0; max_x = gx1; has_x = true; }
+                else { min_x = llmin(min_x, gx0); max_x = llmax(max_x, gx1); }
+                pen_x += (F32)face->glyph->advance.x / 64.f;
+            }
+            prev_face = face;
+            prev_gi = gi;
+        }
+        out_min_x = (S32)floorf(llmin(0.f, min_x));
+        out_max_x = (S32)ceilf(llmax(pen_x, max_x));
+        return out_max_x - out_min_x;
+    };
+
+    S32 est_min_x = 0, est_max_x = 0;
+    S32 est_w = measure_advance(est_min_x, est_max_x);
+    if (est_w > 2020)
+    {
+        px_h = llmax(16, (S32)((F64)px_h * 2000.0 / (F64)est_w));
+        if (!set_px(primary.mFace, px_h))
+        {
+            return false;
+        }
+        if (fallback.mFace)
+        {
+            set_px(fallback.mFace, px_h);
+        }
+    }
+
+    // Measure cap height from 'H' or 'M', falling back to font ascender.
+    F32 cap_px = 0.f;
+    for (FT_ULong ref_ch : { (FT_ULong)'H', (FT_ULong)'M' })
+    {
+        const FT_UInt rgi = FT_Get_Char_Index(primary.mFace, ref_ch);
+        if (rgi != 0 && FT_Load_Glyph(primary.mFace, rgi, FT_LOAD_DEFAULT) == 0 &&
+            FT_Render_Glyph(primary.mFace->glyph, FT_RENDER_MODE_NORMAL) == 0 &&
+            primary.mFace->glyph->bitmap.rows > 4)
+        {
+            cap_px = (F32)primary.mFace->glyph->bitmap.rows;
+            break;
+        }
+    }
+    if (cap_px <= 4.f)
+    {
+        const F32 em = primary.mFace->units_per_EM > 0 ? (F32)primary.mFace->units_per_EM : 1000.f;
+        const F32 asc = (F32)primary.mFace->ascender * ((F32)px_h / em);
+        cap_px = asc > 4.f ? asc : ((F32)px_h * 0.75f);
+    }
+
+    // Pass 2: render glyphs into CPU buffers.
+    struct RenderedGlyph
+    {
+        S32 mX = 0;
+        S32 mTop = 0;      // Y-up offset from baseline to top bitmap row
+        S32 mW = 0;
+        S32 mH = 0;
+        std::vector<U8> mBuf;
+    };
+    std::vector<RenderedGlyph> glyphs;
+    glyphs.reserve(wstr.size());
+
+    const F32 em = primary.mFace->units_per_EM > 0 ? (F32)primary.mFace->units_per_EM : 1000.f;
+    const F32 desc_px = (F32)(-primary.mFace->descender) * ((F32)px_h / em);
+
+    S32 min_x = 0, max_x = 0;
+    bool has_x = false;
+    S32 min_y = (S32)floorf(-llmax(0.f, desc_px) * 0.35f);
+    S32 max_y = (S32)ceilf(cap_px);
+
+    F32 pen_x = 0.f;
+    FT_Face prev_face = nullptr;
+    FT_UInt prev_gi = 0;
+    for (llwchar wc : wstr)
+    {
+        FT_Face face = primary.mFace;
+        FT_UInt gi = FT_Get_Char_Index(face, (FT_ULong)wc);
+        if (gi == 0 && fallback.mFace)
+        {
+            FT_UInt fgi = FT_Get_Char_Index(fallback.mFace, (FT_ULong)wc);
+            if (fgi != 0)
+            {
+                face = fallback.mFace;
+                gi = fgi;
+            }
+        }
+        if (prev_face && prev_face == face && prev_gi != 0 && gi != 0 && FT_HAS_KERNING(face))
+        {
+            FT_Vector kern;
+            if (FT_Get_Kerning(face, prev_gi, gi, FT_KERNING_DEFAULT, &kern) == 0)
+            {
+                pen_x += (F32)kern.x / 64.f;
+            }
+        }
+        if (FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT) == 0 &&
+            FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0)
+        {
+            const FT_Bitmap& bmp = face->glyph->bitmap;
+            const S32 bw = (S32)bmp.width;
+            const S32 bh = (S32)bmp.rows;
+            const S32 gx = ll_round(pen_x) + face->glyph->bitmap_left;
+            const S32 gt = face->glyph->bitmap_top;
+            if (bw > 0 && bh > 0 && bmp.buffer)
+            {
+                RenderedGlyph rg;
+                rg.mX = gx;
+                rg.mTop = gt;
+                rg.mW = bw;
+                rg.mH = bh;
+                rg.mBuf.assign((size_t)bw * (size_t)bh, 0);
+                for (S32 row = 0; row < bh; ++row)
+                {
+                    const U8* src = bmp.pitch >= 0
+                        ? (bmp.buffer + (size_t)row * (size_t)bmp.pitch)
+                        : (bmp.buffer + (size_t)(bh - 1 - row) * (size_t)(-bmp.pitch));
+                    U8* dst = rg.mBuf.data() + (size_t)row * (size_t)bw;
+                    if (bmp.pixel_mode == FT_PIXEL_MODE_MONO)
+                    {
+                        for (S32 col = 0; col < bw; ++col)
+                        {
+                            const U8 byte = src[col >> 3];
+                            const U8 bit = (byte >> (7 - (col & 7))) & 1;
+                            dst[col] = bit ? 255 : 0;
+                        }
+                    }
+                    else if (bmp.pixel_mode == FT_PIXEL_MODE_GRAY)
+                    {
+                        for (S32 col = 0; col < bw; ++col)
+                        {
+                            dst[col] = src[col];
+                        }
+                    }
+                }
+                if (!has_x) { min_x = gx; max_x = gx + bw; has_x = true; }
+                else { min_x = llmin(min_x, gx); max_x = llmax(max_x, gx + bw); }
+                min_y = llmin(min_y, gt - bh);
+                max_y = llmax(max_y, gt);
+                glyphs.push_back(std::move(rg));
+            }
+            pen_x += (F32)face->glyph->advance.x / 64.f;
+        }
+        prev_face = face;
+        prev_gi = gi;
+    }
+
+    if (glyphs.empty() || !has_x)
+    {
+        return false;
+    }
+
+    constexpr S32 PAD = 2;
+    const S32 crop_min_x = min_x - PAD;
+    const S32 crop_min_y = min_y - PAD;
+    const S32 raw_w = (max_x - min_x) + PAD * 2;
+    const S32 raw_h = (max_y - min_y) + PAD * 2;
+    const S32 w = llclamp(raw_w, 4, 2048);
+    const S32 h = llclamp(raw_h, 4, 512);
+
+    out_alpha.assign((size_t)w * (size_t)h, 0);
+    // Blit with row 0 = bottom (v = 0 in OpenGL/Vulkan LLImageRaw).
+    for (const RenderedGlyph& rg : glyphs)
+    {
+        for (S32 r = 0; r < rg.mH; ++r)
+        {
+            const S32 gy = rg.mTop - r;
+            const S32 dy = gy - crop_min_y;
+            if (dy < 0 || dy >= h) continue;
+            const U8* src = rg.mBuf.data() + (size_t)r * (size_t)rg.mW;
+            U8* dst_row = out_alpha.data() + (size_t)dy * (size_t)w;
+            for (S32 c = 0; c < rg.mW; ++c)
+            {
+                const S32 dx = (rg.mX + c) - crop_min_x;
+                if (dx < 0 || dx >= w) continue;
+                const U8 a = src[c];
+                if (a > dst_row[dx]) dst_row[dx] = a;
+            }
+        }
+    }
+
+    // Gentle edge sharpening so alpha-cutout mipmaps stay crisp at distance.
+    for (U8& a : out_alpha)
+    {
+        if (a > 0 && a < 255)
+        {
+            a = (U8)llclamp(ll_round(powf((F32)a / 255.f, 0.80f) * 255.f), 0, 255);
+        }
+    }
+
+    out_width = w;
+    out_height = h;
+    out_cap_px = cap_px;
+    return true;
+}

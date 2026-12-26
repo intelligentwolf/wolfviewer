@@ -648,6 +648,17 @@ bool LLFilePicker::getSaveFile(ESaveFilter filter, const std::string& filename, 
         L"Comma seperated values (*.csv)\0*.csv\0" \
         L"\0";
         break;
+    case FFSAVE_WOLF_TERRAIN_MESH:
+        if (filename.empty())
+        {
+            wcsncpy(mFilesW, L"terrain.glb", FILENAME_BUFFER_SIZE);
+        }
+        mOFN.lpstrDefExt = L"glb";
+        mOFN.lpstrFilter =
+            L"glTF Binary (*.glb)\0*.glb\0" \
+            L"Wavefront OBJ (*.obj)\0*.obj\0" \
+            L"\0";
+        break;
 // </Firestorm>
     default:
         return false;
@@ -943,6 +954,11 @@ void set_nav_save_data(LLFilePicker::ESaveFilter filter, std::string &extension,
             type = "CSV ";
             creator = "\?\?\?\?";
             extension = "csv";
+            break;
+        case LLFilePicker::FFSAVE_WOLF_TERRAIN_MESH:
+            type = "\?\?\?\?";
+            creator = "\?\?\?\?";
+            extension = "glb";
             break;
         // </FS:CR>
         case LLFilePicker::FFSAVE_BEAM:
@@ -1668,7 +1684,15 @@ bool LLFilePicker::getSaveFile( ESaveFilter filter, const std::string& filename,
         case FFSAVE_CSV:
             caption += add_simple_pattern_filter_to_gtkchooser
                 (picker, "*.csv", LLTrans::getString("csv_files") + " (*.csv)");
+            break;
 // </FS:CR>
+        case FFSAVE_WOLF_TERRAIN_MESH:
+            caption += add_simple_pattern_filter_to_gtkchooser
+                (picker, "*.glb", LLTrans::getString("terrain_mesh_files") + " (*.glb)");
+            add_simple_pattern_filter_to_gtkchooser
+                (picker, "*.obj", "Wavefront OBJ (*.obj)");
+            suggest_ext = ".glb";
+            break;
         default:;
             break;
         }
@@ -2491,6 +2515,10 @@ bool LLFilePicker::openFileDialog( int32_t filter, bool blocking, EType aType,
             case FFSAVE_CSV:
                 file_type = "csv_files";
                 file_dialog_filter = "*.csv";
+                break;
+            case FFSAVE_WOLF_TERRAIN_MESH:
+                file_type = "terrain_mesh_files";
+                file_dialog_filter = "*.{glb,obj}";
                 break;
 
 #ifdef _CORY_TESTING

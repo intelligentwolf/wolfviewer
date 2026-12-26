@@ -243,8 +243,42 @@ static bool wolfCheckLinuxCefSandbox(std::string& out_error)
 
     if (valid_suid)
     {
-        setenv("CHROME_DEVEL_SANDBOX", sandbox_path.c_str(), 1);
-        return true;
+        // Under a setuid-root chrome-sandbox helper the dynamic loader clears LD_LIBRARY_PATH
+        // (AT_SECURE=1). If dullahan_host's ELF RUNPATH does not contain $ORIGIN (e.g. an older
+        // prebuilt helper whose $ORIGIN was stripped at link time), spawning it through
+        // chrome-sandbox fails with "libcef.so => not found" and takes SLPlugin down with it.
+        // Detect that cleanly here and fall back to non-SUID mode rather than crashing login.
+        std::string bin_dir = ".";
+        const size_t slash = sandbox_path.find_last_of('/');
+        if (slash != std::string::npos)
+        {
+            bin_dir = sandbox_path.substr(0, slash);
+        }
+        const std::string host_bin = bin_dir + "/dullahan_host";
+        bool host_rpath_ok = false;
+        if (FILE* hf = fopen(host_bin.c_str(), "rb"))
+        {
+            fseek(hf, 0, SEEK_END);
+            const long fsz = ftell(hf);
+            if (fsz > 0 && fsz < 64L * 1024L * 1024L)
+            {
+                std::string buf(static_cast<size_t>(fsz), '\0');
+                fseek(hf, 0, SEEK_SET);
+                if (fread(&buf[0], 1, buf.size(), hf) == buf.size())
+                {
+                    host_rpath_ok = (buf.find("$ORIGIN/../lib") != std::string::npos);
+                }
+            }
+            fclose(hf);
+        }
+        if (host_rpath_ok)
+        {
+            setenv("CHROME_DEVEL_SANDBOX", sandbox_path.c_str(), 1);
+            return true;
+        }
+        std::cerr << "media_plugin_cef: WARNING: '" << host_bin
+                  << "' lacks $ORIGIN/../lib RUNPATH; skipping SUID chrome-sandbox so LD_LIBRARY_PATH stays intact."
+                  << std::endl;
     }
 
     unsetenv("CHROME_DEVEL_SANDBOX");

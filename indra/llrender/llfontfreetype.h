@@ -34,6 +34,7 @@
 #include "llfontbitmapcache.h"
 
 #include <unordered_map>
+#include <vector>
 
 // Hack.  FT_Face is just a typedef for a pointer to a struct,
 // but there's no simple forward declarations file for FreeType,
@@ -172,6 +173,16 @@ public:
 
     void setStyle(U8 style);
     U8 getStyle() const;
+
+    // Pure-CPU FreeType text rasteriser for world decals (row 0 = bottom / v = 0).
+    static bool rasterizeTextAlpha(const std::string& utf8_text,
+                                   const std::string& primary_font_path,
+                                   const std::string& fallback_font_path,
+                                   S32 target_cap_px,
+                                   std::vector<U8>& out_alpha,
+                                   S32& out_width,
+                                   S32& out_height,
+                                   F32& out_cap_px);
 
 private:
     void resetBitmapCache();

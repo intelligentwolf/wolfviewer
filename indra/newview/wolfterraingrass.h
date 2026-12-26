@@ -109,6 +109,7 @@ private:
             LLPointer<LLVertexBuffer> mVB;
             U32 mVerts = 0;
             U32 mIndices = 0;
+            LLUUID mCustomTex;
         };
         U64 mHandle = 0;
         S32 mCx = 0;

@@ -96,6 +96,7 @@
 #include "wolfwavezones.h"
 #include "wolfgrid.h"   // [WOLF TERRAIN TEXTURES 2026-10-16] the Terrain tab's Wolf button
 #include "wolfterrainlayers.h"   // [WOLF TERRAIN SCREEN 2026-11-04/] the Terrain tab's Wolf terrain screen
+#include "wolfterrainmeshexport.h"
 #include "wolfadultcontent.h"   // [ADULT CONTENT 2026-10-26] the Region tab's Adult Content line and link
 #include "llweb.h"   // [ADULT CONTENT 2026-10-26/] Region type on wolf-grid.com...
 #include "wolfpassingplanes.h"   // [PASSING PLANES 2026-11-01] the Region tab's "Passing planes over this region"
@@ -2051,6 +2052,7 @@ bool LLPanelRegionTerrainInfo::postBuild()
 
     childSetAction("download_raw_btn", onClickDownloadRaw, this);
     childSetAction("upload_raw_btn", onClickUploadRaw, this);
+    childSetAction("export_mesh_btn", onClickExportMesh, this);
     childSetAction("bake_terrain_btn", onClickBakeTerrain, this);
 
     // [WOLF TERRAIN SCREEN 2026-11-04] panel_region_terrain.xml wolf_terrain_layers_panel; a change there arms Apply exactly as
@@ -2059,10 +2061,10 @@ bool LLPanelRegionTerrainInfo::postBuild()
     if (mWolfPanel)
     {
         mWolfPanel->setChangedCallback([this]() { onChangeAnything(); });
-        static const char* const moved[5] = { "download_raw_btn", "upload_raw_btn", "bake_terrain_btn", "apply_btn", "terrain_material_type" };
+        static const char* const moved[6] = { "download_raw_btn", "upload_raw_btn", "export_mesh_btn", "bake_terrain_btn", "apply_btn", "terrain_material_type" };
         // Kept as distances from the panel's top: the tab container reshapes this panel after postBuild (lltabcontainer.cpp
         // addTabPanel) and these controls follow the top, so a raw rect from here would be off by the height change.
-        for (S32 i = 0; i < 5; ++i)
+        for (S32 i = 0; i < 6; ++i)
         {
             if (LLView* v = findChildView(moved[i])) mStandardRect[i] = v->getRect();
             mStandardRect[i].translate(0, -getRect().getHeight());
@@ -2196,10 +2198,10 @@ void LLPanelRegionTerrainInfo::layoutWolfScreen()
     mWolfPanel->setVisible(wolf);
     // Below the Wolf screen (top 94, 372 high): the RAW / bake row from top 390 to 470, Apply from 430 to 494, and the PBR
     // switch from top 106, left 190 to top 496, left 10 (on the Apply row).
-    static const char* const moved[5] = { "download_raw_btn", "upload_raw_btn", "bake_terrain_btn", "apply_btn", "terrain_material_type" };
-    static const S32 drop[5] = { 80, 80, 80, 64, 390 };
-    static const S32 shift[5] = { 0, 0, 0, 0, -180 };
-    for (S32 i = 0; i < 5; ++i)
+    static const char* const moved[6] = { "download_raw_btn", "upload_raw_btn", "export_mesh_btn", "bake_terrain_btn", "apply_btn", "terrain_material_type" };
+    static const S32 drop[6] = { 80, 80, 80, 80, 64, 390 };
+    static const S32 shift[6] = { 0, 0, 0, 0, 0, -180 };
+    for (S32 i = 0; i < 6; ++i)
     {
         LLView* v = findChildView(moved[i]);
         if (!v) continue;
@@ -2713,6 +2715,12 @@ void LLPanelRegionTerrainInfo::onUploadRawFilepickerCB(const std::vector<std::st
     LLNotificationsUtil::add("RawUploadStarted");
 }
 // </FS:Ansariel> Threaded filepickers
+
+// static
+void LLPanelRegionTerrainInfo::onClickExportMesh(void*)
+{
+    WolfTerrainMeshExport::promptAndExportCurrentRegion();
+}
 
 // static
 void LLPanelRegionTerrainInfo::onClickBakeTerrain(void* data)

@@ -483,6 +483,33 @@ jobs:
           echo "ymm instructions: standard $L, avx2 $A"
           [ "$A" -gt $(( L * 2 + 1000 )) ] || { echo "::error::avx2 binary does not look AVX2-compiled"; exit 1; }
 
+          # [2026-12-26 #1489] Prebuilt dullahan_host shipped with a broken RUNPATH (":/../lib:...")
+          # missing $ORIGIN, and libaprutil-1.so* lacked $ORIGIN. When packaged with a setuid-root
+          # chrome-sandbox (4755), ld.so clears LD_LIBRARY_PATH (AT_SECURE=1), so dullahan_host
+          # failed to load libcef.so and crashed SLPlugin on Ubuntu 24.04/26.04. Patch RUNPATHs
+          # in the bundle itself and verify with `env -i ldd`.
+          if ! command -v patchelf >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=5 update >/dev/null
+            sudo apt-get -o Acquire::Retries=5 install -y patchelf >/dev/null
+          fi
+          patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib' "work/$TOP/bin/dullahan_host"
+          patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib' "work/$TOP/bin/SLPlugin"
+          for pso in "work/$TOP/bin/llplugin/"*.so; do
+            [ -f "$pso" ] && patchelf --set-rpath '$ORIGIN:$ORIGIN/../../lib' "$pso"
+          done
+          for apr in "work/$TOP/lib/libaprutil-1.so"*; do
+            [ -f "$apr" ] && [ ! -L "$apr" ] && patchelf --set-rpath '$ORIGIN' "$apr"
+          done
+          for elf in "work/$TOP/bin/dullahan_host" "work/$TOP/bin/SLPlugin" "work/$TOP/bin/llplugin/libmedia_plugin_cef.so"; do
+            missing="$(env -u LD_LIBRARY_PATH ldd "$elf" 2>&1 | grep 'not found' || true)"
+            if [ -n "$missing" ]; then
+              echo "::error::$elf has unresolved libraries without LD_LIBRARY_PATH:"
+              echo "$missing"
+              exit 1
+            fi
+          done
+          echo "Verified RUNPATHs and env -i ldd clean for dullahan_host, SLPlugin, and libmedia_plugin_cef.so"
+
           mkdir -p dist
           # Same tar options as viewer_manifest.py LinuxManifest.package_finish().
           XZ_OPT=-T0 tar -C work --numeric-owner -caf "dist/$TOP.tar.xz" "$TOP"

@@ -129,18 +129,40 @@ namespace
     {
         std::vector<TV> mVerts;
         std::vector<U16> mIndices;
+        LLUUID mCustomTex;
     };
+
+    struct TreeTintRGB
+    {
+        bool mHas = false;
+        F32 mR = 1.f, mG = 1.f, mB = 1.f;
+    };
+
+    LLPointer<LLViewerTexture> tree_flat_normal_tex()
+    {
+        static LLPointer<LLViewerTexture> s_flat;
+        if (s_flat.isNull())
+        {
+            LLPointer<LLImageRaw> raw = new LLImageRaw(4, 4, 3);
+            U8* d = raw->getData();
+            for (int i = 0; i < 4 * 4; ++i) { d[i * 3 + 0] = 128; d[i * 3 + 1] = 128; d[i * 3 + 2] = 255; }
+            s_flat = LLViewerTextureManager::getLocalTexture(raw.get(), false);
+        }
+        return s_flat;
+    }
 
     void append_submesh(const WolfCoreWorldMeshApi* wm,
                         std::vector<BatchData>& batches, const WolfTerrainTrees::SubMesh& sm,
                         const WolfCoreWmTreePlacement& pl, bool is_leaf, S32& total_verts,
-                        F32& zmin, F32& zmax)
+                        F32& zmin, F32& zmax, const TreeTintRGB& leaf_tint, const LLUUID& custom_tex)
     {
         if (!wm || !wm->tree_transform_submesh || sm.mVerts.empty() || sm.mIndices.empty()) return;
         if (total_verts + (S32)sm.mVerts.size() > WolfTerrainTrees::MAX_CHUNK_VERTS) return;
-        if (batches.empty() || (batches.back().mVerts.size() + sm.mVerts.size()) > BATCH_MAX_VERTS)
+        if (batches.empty() || batches.back().mCustomTex != custom_tex
+            || (batches.back().mVerts.size() + sm.mVerts.size()) > BATCH_MAX_VERTS)
         {
             batches.emplace_back();
+            batches.back().mCustomTex = custom_tex;
             batches.back().mVerts.reserve(llmin((size_t)BATCH_MAX_VERTS, sm.mVerts.size() * 4));
             batches.back().mIndices.reserve(llmin((size_t)BATCH_MAX_VERTS * 2, sm.mIndices.size() * 4));
         }
@@ -155,13 +177,20 @@ namespace
         for (uint32_t i = 0; i < vc; ++i)
         {
             const WolfCoreWmTreeOutVert& ov = out_v[i];
+            U8 r = ov.r, g = ov.g, b = ov.b;
+            if (is_leaf && leaf_tint.mHas)
+            {
+                r = (U8)llclamp(ll_round((F32)r * leaf_tint.mR), 0, 255);
+                g = (U8)llclamp(ll_round((F32)g * leaf_tint.mG), 0, 255);
+                b = (U8)llclamp(ll_round((F32)b * leaf_tint.mB), 0, 255);
+            }
             bd.mVerts.push_back({
                 LLVector3(ov.px, ov.py, ov.pz),
                 LLVector3(ov.nx, ov.ny, ov.nz),
                 LLVector4a(ov.tx, ov.ty, ov.tz, ov.tw),
                 LLVector2(ov.u, ov.v),
                 LLVector2(ov.s0, ov.s1),
-                LLColor4U(ov.r, ov.g, ov.b, ov.a)
+                LLColor4U(r, g, b, ov.a)
             });
         }
         for (U16 idx : sm.mIndices)
@@ -213,7 +242,7 @@ namespace
                 vidx[i] = bd.mIndices[i];
             }
             vb->unmapBuffer();
-            dst.push_back({ vb, vc, ic });
+            dst.push_back({ vb, vc, ic, bd.mCustomTex });
         }
     }
 }
@@ -501,8 +530,14 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
     const F32 ry0 = (F32)c.mCy * CHUNK_M;
     const F32 rsize = rgn->getWidth();
 
-    std::vector<WolfCoreWmTreeStroke> wstrokes;
-    wstrokes.reserve(rs.mStrokes.size());
+    struct TreeGroup
+    {
+        std::string mTintHex;
+        LLUUID mLeafTex;
+        LLUUID mBarkTex;
+        std::vector<WolfCoreWmTreeStroke> mStrokes;
+    };
+    std::vector<TreeGroup> groups;
     for (const auto& s : rs.mStrokes)
     {
         if (s.mPoints.size() < 2) continue;
@@ -516,9 +551,38 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         ws.preset = WolfTerrainPaint::clampTreePreset(s.mTreePreset);
         ws.is_water = 0u;
         ws.is_square = s.mSquare ? 1u : 0u;
-        wstrokes.push_back(ws);
+        if (s.mSlot == -4)
+        {
+            const std::string tnorm = WolfTerrainPaint::normaliseTint(s.mTreeTint);
+            TreeGroup* dst = nullptr;
+            for (auto& g : groups)
+            {
+                if (g.mTintHex == tnorm && g.mLeafTex == s.mCustomTex && g.mBarkTex == s.mCustomBarkTex) { dst = &g; break; }
+            }
+            if (!dst)
+            {
+                groups.push_back({ tnorm, s.mCustomTex, s.mCustomBarkTex, {} });
+                dst = &groups.back();
+            }
+            dst->mStrokes.push_back(ws);
+        }
     }
-    if (wstrokes.empty()) return true;
+    if (groups.empty()) return true;
+    for (const auto& s : rs.mStrokes)
+    {
+        if (s.mPoints.size() < 2 || s.mSlot == -4) continue;
+        WolfCoreWmTreeStroke ws{};
+        ws.pts_xy = s.mPoints.data();
+        ws.pt_count = static_cast<uint32_t>(s.mPoints.size() / 2);
+        ws.width_m = WolfTerrainPaint::clampWidth(s.mWidth);
+        ws.opacity = WolfTerrainPaint::clampOpacity(s.mOpacity);
+        ws.height_m = WolfTerrainPaint::clampTreeHeight(s.mTreeHeight);
+        ws.slot = s.mSlot;
+        ws.preset = WolfTerrainPaint::clampTreePreset(s.mTreePreset);
+        ws.is_water = 0u;
+        ws.is_square = s.mSquare ? 1u : 0u;
+        for (auto& g : groups) g.mStrokes.push_back(ws);
+    }
 
     const LLSurface& land = rgn->getLand();
     const F32 water_h = rgn->getWaterHeight();
@@ -562,27 +626,53 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         return 1u;
     };
 
-    struct SinkCtx
+    struct StyledTreePlacements
     {
-        std::vector<WolfCoreWmTreePlacement> placements;
-        bool incomplete = false;
-    } sink_ctx;
-
-    auto sink_cb = [](const WolfCoreWmTreePlacement* items, uint32_t count, uint8_t incomplete, void* user)
-    {
-        auto* ctx = static_cast<SinkCtx*>(user);
-        if (incomplete) ctx->incomplete = true;
-        if (items && count > 0) ctx->placements.assign(items, items + count);
+        TreeTintRGB mTint;
+        LLUUID mLeafTex;
+        LLUUID mBarkTex;
+        std::vector<WolfCoreWmTreePlacement> mItems;
     };
+    std::vector<StyledTreePlacements> all_groups;
+    bool any_incomplete = false;
+    bool any_placements = false;
 
-    wm->tree_scatter_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
-                           wstrokes.data(), static_cast<uint32_t>(wstrokes.size()),
-                           &PRESET_PROTOS[0][0], WolfTerrainPaint::TREE_PRESETS,
-                           static_cast<uint32_t>(mProtos.size()),
-                           sample_cb, &sctx, sink_cb, &sink_ctx);
+    for (const TreeGroup& grp : groups)
+    {
+        struct SinkCtx
+        {
+            std::vector<WolfCoreWmTreePlacement> placements;
+            bool incomplete = false;
+        } sink_ctx;
 
-    if (sink_ctx.incomplete) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
-    if (sink_ctx.placements.empty()) return true;
+        auto sink_cb = [](const WolfCoreWmTreePlacement* items, uint32_t count, uint8_t incomplete, void* user)
+        {
+            auto* ctx = static_cast<SinkCtx*>(user);
+            if (incomplete) ctx->incomplete = true;
+            if (items && count > 0) ctx->placements.assign(items, items + count);
+        };
+
+        wm->tree_scatter_chunk(rx0, ry0, CHUNK_M, rsize, water_h, c.mZBase,
+                               grp.mStrokes.data(), static_cast<uint32_t>(grp.mStrokes.size()),
+                               &PRESET_PROTOS[0][0], WolfTerrainPaint::TREE_PRESETS,
+                               static_cast<uint32_t>(mProtos.size()),
+                               sample_cb, &sctx, sink_cb, &sink_ctx);
+        if (sink_ctx.incomplete) any_incomplete = true;
+        if (!sink_ctx.placements.empty())
+        {
+            any_placements = true;
+            TreeTintRGB tint;
+            F32 rgb[3] = { 1.f, 1.f, 1.f };
+            if (!grp.mTintHex.empty() && WolfTerrainPaint::parseTintRGB(grp.mTintHex, rgb))
+            {
+                tint = { true, rgb[0], rgb[1], rgb[2] };
+            }
+            all_groups.push_back({ tint, grp.mLeafTex, grp.mBarkTex, std::move(sink_ctx.placements) });
+        }
+    }
+
+    if (any_incomplete) c.mRetryAt = LLFrameTimer::getElapsedSeconds() + INCOMPLETE_RETRY_S;
+    if (!any_placements) return true;
 
     F32 zmin = 1e9f, zmax = -1e9f;
     for (S32 lod = 0; lod < 2; ++lod)
@@ -590,12 +680,15 @@ bool WolfTerrainTrees::buildChunk(Chunk& c, LLViewerRegion* rgn, const RegionStr
         std::vector<BatchData> wood_data[BARK_COUNT];
         std::vector<BatchData> leaf_data;
         S32 total_verts = 0;
-        for (const WolfCoreWmTreePlacement& pl : sink_ctx.placements)
+        for (const StyledTreePlacements& gp : all_groups)
         {
-            const S32 pid = llclamp(pl.proto_id, 0, (S32)mProtos.size() - 1);
-            const TreeProto& pr = mProtos[pid];
-            append_submesh(wm, wood_data[pr.mBarkId], pr.mLod[lod].mWood, pl, false, total_verts, zmin, zmax);
-            append_submesh(wm, leaf_data, pr.mLod[lod].mLeaf, pl, true, total_verts, zmin, zmax);
+            for (const WolfCoreWmTreePlacement& pl : gp.mItems)
+            {
+                const S32 pid = llclamp(pl.proto_id, 0, (S32)mProtos.size() - 1);
+                const TreeProto& pr = mProtos[pid];
+                append_submesh(wm, wood_data[pr.mBarkId], pr.mLod[lod].mWood, pl, false, total_verts, zmin, zmax, TreeTintRGB{}, gp.mBarkTex);
+                append_submesh(wm, leaf_data, pr.mLod[lod].mLeaf, pl, true, total_verts, zmin, zmax, gp.mTint, gp.mLeafTex);
+            }
         }
         for (S32 b = 0; b < BARK_COUNT; ++b)
         {
@@ -755,6 +848,25 @@ void WolfTerrainTrees::renderDeferred()
             for (Batch& bt : list)
             {
                 if (bt.mVB.isNull() || bt.mIndices == 0) continue;
+                if (bt.mCustomTex.notNull())
+                {
+                    LLViewerFetchedTexture* ct = LLViewerTextureManager::getFetchedTexture(bt.mCustomTex, FTT_DEFAULT, true, LLGLTexture::BOOST_TERRAIN);
+                    if (ct && ct->hasGLTexture())
+                    {
+                        if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(ct);
+                        if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(tree_flat_normal_tex());
+                    }
+                    else
+                    {
+                        if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(mBarkDiff[b]);
+                        if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(mBarkNorm[b]);
+                    }
+                }
+                else
+                {
+                    if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(mBarkDiff[b]);
+                    if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(mBarkNorm[b]);
+                }
                 bt.mVB->setBuffer();
                 bt.mVB->drawRange(LLRender::TRIANGLES, 0, bt.mVerts - 1, bt.mIndices, 0);
             }
@@ -778,6 +890,25 @@ void WolfTerrainTrees::renderDeferred()
             for (Batch& bt : list)
             {
                 if (bt.mVB.isNull() || bt.mIndices == 0) continue;
+                if (bt.mCustomTex.notNull())
+                {
+                    LLViewerFetchedTexture* ct = LLViewerTextureManager::getFetchedTexture(bt.mCustomTex, FTT_DEFAULT, true, LLGLTexture::BOOST_TERRAIN);
+                    if (ct && ct->hasGLTexture())
+                    {
+                        if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(ct);
+                        if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(tree_flat_normal_tex());
+                    }
+                    else
+                    {
+                        if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(mLeafDiff);
+                        if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(mLeafNorm);
+                    }
+                }
+                else
+                {
+                    if (diff_ch >= 0) gGL.getTexUnit(diff_ch)->bindFast(mLeafDiff);
+                    if (bump_ch >= 0) gGL.getTexUnit(bump_ch)->bindFast(mLeafNorm);
+                }
                 bt.mVB->setBuffer();
                 bt.mVB->drawRange(LLRender::TRIANGLES, 0, bt.mVerts - 1, bt.mIndices, 0);
             }
@@ -844,6 +975,15 @@ void WolfTerrainTrees::renderShadow(LLCamera& shadow_cam)
             for (Batch& bt : sc.mC->mLod[sc.mLod].mWood[b])
             {
                 if (bt.mVB.isNull() || bt.mIndices == 0) continue;
+                if (bt.mCustomTex.notNull())
+                {
+                    LLViewerFetchedTexture* ct = LLViewerTextureManager::getFetchedTexture(bt.mCustomTex, FTT_DEFAULT, true, LLGLTexture::BOOST_TERRAIN);
+                    gGL.getTexUnit(0)->bindFast((ct && ct->hasGLTexture()) ? (LLViewerTexture*)ct : (LLViewerTexture*)mBarkDiff[b].get());
+                }
+                else if (mBarkDiff[b].notNull())
+                {
+                    gGL.getTexUnit(0)->bindFast(mBarkDiff[b]);
+                }
                 bt.mVB->setBuffer();
                 bt.mVB->drawRange(LLRender::TRIANGLES, 0, bt.mVerts - 1, bt.mIndices, 0);
             }
@@ -866,6 +1006,15 @@ void WolfTerrainTrees::renderShadow(LLCamera& shadow_cam)
             for (Batch& bt : list)
             {
                 if (bt.mVB.isNull() || bt.mIndices == 0) continue;
+                if (bt.mCustomTex.notNull())
+                {
+                    LLViewerFetchedTexture* ct = LLViewerTextureManager::getFetchedTexture(bt.mCustomTex, FTT_DEFAULT, true, LLGLTexture::BOOST_TERRAIN);
+                    gGL.getTexUnit(0)->bindFast((ct && ct->hasGLTexture()) ? (LLViewerTexture*)ct : (LLViewerTexture*)mLeafDiff.get());
+                }
+                else
+                {
+                    gGL.getTexUnit(0)->bindFast(mLeafDiff);
+                }
                 bt.mVB->setBuffer();
                 bt.mVB->drawRange(LLRender::TRIANGLES, 0, bt.mVerts - 1, bt.mIndices, 0);
             }

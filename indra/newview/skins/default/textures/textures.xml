@@ -1406,6 +1406,7 @@ with the same filename but different name
 <texture name="WolfGame_Figure" file_name="wolfgame/wolfgame_figure.png" preload="false" />
 <!-- [PAINT FLOATER REDESIGN 2026-12-21] 32 illustrated icons & real 3D/CC0 preset thumbnails (scripts/build_wolfpaint_ui_assets.py) -->
 <texture name="WolfPaint_ToolTextures" file_name="wolfpaint/tool_textures.png" preload="false" use_mips="true" />
+<texture name="WolfPaint_ToolText" file_name="wolfpaint/tool_text.png" preload="false" use_mips="true" />
 <texture name="WolfPaint_ToolGrass" file_name="wolfpaint/tool_grass.png" preload="false" use_mips="true" />
 <texture name="WolfPaint_ToolFlowers" file_name="wolfpaint/tool_flowers.png" preload="false" use_mips="true" />
 <texture name="WolfPaint_ToolTrees" file_name="wolfpaint/tool_trees.png" preload="false" use_mips="true" />

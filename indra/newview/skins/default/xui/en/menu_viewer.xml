@@ -2023,6 +2023,10 @@
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_terrain_paint" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
+            <menu_item_call label="Export Region Terrain Mesh..." name="WolfWorldExportTerrainMesh">
+                <menu_item_call.on_click function="WolfTerrainMesh.Export" />
+                <menu_item_call.on_enable function="WolfTerrainMesh.CanExport" />
+            </menu_item_call>
             <menu_item_call label="Terraform..." name="WolfWorldTerraform">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_terraform" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />

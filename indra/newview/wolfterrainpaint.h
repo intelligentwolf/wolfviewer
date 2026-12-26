@@ -30,7 +30,9 @@
 
 class LLButton;
 class LLCheckBoxCtrl;
+class LLColorSwatchCtrl;
 class LLComboBox;
+class LLLineEditor;
 class LLRadioGroup;
 class LLGLSLShader;
 class LLSliderCtrl;
@@ -101,7 +103,8 @@ public:
     static constexpr F32 MAP_WINDOW_PX_PER_M = 2.f;
     static constexpr S32 WINDOW_FADE_PX = 48;
     static constexpr F64 WINDOW_CHECK_SECS = 0.5;
-    static constexpr F32 MIN_WIDTH = 0.25f;
+    static constexpr F32 MIN_WIDTH = 0.05f;
+    static constexpr F32 FINE_RIBBON_MAX_W = 0.60f;   // strokes narrower than this (or per-stroke tinted) render as crisp 3D terrain ribbons
     static constexpr F32 MAX_WIDTH = 64.f;
     static constexpr F32 MIN_SCALE = 0.5f;
     static constexpr F32 MAX_SCALE = 64.f;
@@ -118,10 +121,11 @@ public:
         LLUUID mId;          // null = empty slot
         F32    mScale = 4.f; // metres per texture repeat
         bool   mWorld = true;    // true: the world grid (the default — Paul 09-10); false: square tiles following the stroke ("road")
+        std::string mTint;       // "" (untinted #ffffff) or lowercase "#rrggbb"
     };
     struct Stroke
     {
-        S32 mSlot = 0;       // 0-5, -1 = erase, -2 = water, -3 = mesh grass/flowers, -4 = painted 3D trees
+        S32 mSlot = 0;       // 0-5, -1 = erase, -2 = water, -3 = mesh grass/flowers, -4 = painted 3D trees, -5 = ground text
         F32 mWidth = 4.f;
         F32 mOpacity = 1.f;
         std::vector<F32> mPoints;   // x0, y0, x1, y1, ... region metres
@@ -132,13 +136,22 @@ public:
         // a square on the region's grid, w a side, swept along the line ("b":"square" in the record). Never on water,
         // which is a ribbon along its line whatever the brush.
         bool mSquare = false;
+        // Optional per-stroke colour tint on ground strokes (slot >= 0), or text colour on slot == -5.
+        std::string mTint;
         // [MESH GRASS 2026-12-10] slot == -3
         S32 mGrassPreset = 1;       // 0..4 grass/reeds/wildflowers, 5..12 distinct CC0 3D flowers
         F32 mGrassHeight = 0.42f;   // blade/bloom height, m (0.08..2.0)
         std::string mGrassTint;     // "" (preset natural colour) or lowercase "#rrggbb"
+        LLUUID mCustomTex;          // slot -3: custom grass/flower cutout texture; slot -4: custom leaf texture
         // [PAINTED TREES 2026-12-21] slot == -4
         S32 mTreePreset = 0;        // 0..7 Poly Haven CC0 tree & woodland presets
         F32 mTreeHeight = 11.5f;    // average tree height, m (2.0..28.0)
+        std::string mTreeTint;      // "" (preset natural colour) or lowercase "#rrggbb"
+        LLUUID mCustomBarkTex;      // slot -4: optional custom bark texture UUID
+        // [TYPE ON THE GROUND 2026-12-26] slot == -5
+        std::string mText;          // sanitised single-line UTF-8 text (1..120 chars)
+        S32 mTextFont = 0;          // 0..TEXT_FONTS-1 bundled cross-platform font index
+        F32 mTextSize = 1.20f;      // letter cap height, m (0.10..32.0)
     };
     struct Record
     {
@@ -194,6 +207,9 @@ public:
     static S32  clampGrassPreset(S32 p);
     static F32  clampGrassHeight(F32 h);
     static std::string normaliseTint(const std::string& hex);
+    static bool parseTintRGB(const std::string& hex, F32 out_rgb[3]);
+    static std::string colorToHex(const LLColor4& c);
+    static bool isFineRibbonStroke(const Stroke& s);
     // [PAINTED TREES 2026-12-21] Painted 3D CC0 Poly Haven tree presets & limits
     static constexpr S32 TREE_PRESETS = 8;
     static constexpr F32 TREE_HEIGHT_MIN = 2.0f;
@@ -208,6 +224,25 @@ public:
     static const TreePresetDef& treePresetDef(S32 preset);
     static S32  clampTreePreset(S32 p);
     static F32  clampTreeHeight(F32 h);
+    // [TYPE ON THE GROUND 2026-12-26] Ground text stamp presets & limits
+    static constexpr S32 TEXT_FONTS = 8;
+    static constexpr F32 TEXT_SIZE_MIN = 0.10f;
+    static constexpr F32 TEXT_SIZE_MAX = 32.0f;
+    static constexpr S32 TEXT_MAX_CHARS = 120;
+    struct TextFontDef
+    {
+        const char* mLabel;
+        const char* mFile;
+    };
+    static const TextFontDef& textFontDef(S32 font_idx);
+    static S32  clampTextFont(S32 f);
+    static F32  clampTextSize(F32 h);
+    static std::string sanitiseText(const std::string& raw);
+    bool measureTextStrip(S32 font_idx, const std::string& text, F32 letter_size_m, F32& out_len_m, F32& out_h_m) const;
+    bool canPaintText(F32 x0, F32 y0, F32 x1, F32 y1, F32 strip_h) const;
+    bool beginTextStamp(const std::string& text, S32 font_idx, F32 letter_size_m, const std::string& colour_hex,
+                        F32 x0, F32 y0, F32 x1, F32 y1, F32 strip_h);
+    void updateTextStamp(F32 x0, F32 y0, F32 x1, F32 y1, F32 strip_h);
     /** Active stroke stream + signature for a live region (includes edits + in-progress grass/erase drag). */
     bool activeStrokesFor(U64 handle, std::vector<Stroke>& out_strokes, std::string& out_sig, bool& out_enabled) const;
     /** [SWIM BUBBLES 2026-11-02] Append every live painted-water surface mesh (every region's layer). */
@@ -241,6 +276,8 @@ public:
     /** lldrawpoolterrain.cpp: bind the map + palette for the region being drawn (or switch the paint off). */
     void bind(LLGLSLShader* shader, LLViewerRegion* regionp);
     void unbind(LLGLSLShader* shader);
+    /** pipeline.cpp deferred pass: render fine-detail (< 0.60 m) & per-stroke-colour ground paint ribbons. */
+    void renderFineDeferred();
 
     // ── editing ────────────────────────────────────────────────────────────────────
     Edit* beginEdit();
@@ -257,7 +294,9 @@ public:
     /** slot -2 = water: `level` m above ground, `depth` m deep. slot -3 = mesh grass/flowers. slot -4 = painted 3D trees. */
     bool  beginStroke(S32 slot, F32 w, F32 o, F32 x, F32 y, F32 level = WATER_LEVEL_DEFAULT, F32 depth = WATER_DEPTH_DEFAULT,
                       bool square = false, S32 grass_preset = 1, F32 grass_height = 0.42f, const std::string& grass_tint = "",
-                      S32 tree_preset = 0, F32 tree_height = 11.5f);
+                      S32 tree_preset = 0, F32 tree_height = 11.5f,
+                      const std::string& stroke_tint = "", const std::string& tree_tint = "",
+                      const LLUUID& custom_tex = LLUUID::null, const LLUUID& custom_bark_tex = LLUUID::null);
     void  extendStroke(F32 x, F32 y);
     const Stroke* endStroke();
     bool  strokeInProgress() const { return mLiveStroke; }
@@ -297,10 +336,28 @@ private:
         bool mUsed[SLOTS] = {};
         F32  mScales[SLOTS] = { 4.f, 4.f, 4.f, 4.f, 4.f, 4.f };
         bool mWorld[SLOTS] = { true, true, true, true, true, true };
+        std::string mTint[SLOTS];
         LLPointer<LLViewerFetchedTexture> mPalette[SLOTS];
         std::string mKey;               // the layout the layer follows (edit revision / record version)
         std::string mTexSig;            // what the paint MAP was baked from (texture strokes + tiles)
         std::string mSigKey;   // <WolfViewer 2026-10-02/> the stored record's key mTexSig was computed for (idle)
+        std::string mFineKey;           // what the fine-detail / per-stroke-colour ribbon meshes were built from
+        struct FineBatch
+        {
+            S32 mSlot = 0;
+            LLPointer<class LLVertexBuffer> mVB;
+            U32 mVerts = 0;
+            U32 mIndices = 0;
+        };
+        std::vector<FineBatch> mFineBatches;
+        struct TextBatch
+        {
+            LLPointer<class LLViewerTexture> mTex;
+            LLPointer<class LLVertexBuffer> mVB;
+            U32 mVerts = 0;
+            U32 mIndices = 0;
+        };
+        std::vector<TextBatch> mTextBatches;
         std::string mWaterKey;          // what the water ribbons were built from
         std::vector<LLPointer<LLVOWater>> mWater;   // conforming ribbon/pond meshes
         std::vector<Stroke> mWaterStrokes;          // surviving strokes matching mWater (for waterAt/waterDistance)
@@ -354,6 +411,7 @@ private:
     void startBake(Layer& L, const std::vector<Stroke>& strokes);
     static std::string texSig(const std::string& key, const Slot* textures, const std::vector<Stroke>& strokes);
     void rebuildWater(Layer& L, LLViewerRegion* regionp, const std::vector<Stroke>& strokes);
+    void rebuildFine(Layer& L, LLViewerRegion* regionp, const std::vector<Stroke>& strokes);
     void updateLiveWater(Layer& L, LLViewerRegion* regionp);
     void killWater(Layer& L);
     void bakeSlice(Layer& L, F64 budget_secs);
@@ -375,13 +433,26 @@ private:
     std::map<U64, Record> mByHandle;
     std::map<U64, Layer>  mLayers;
     std::unique_ptr<Edit> mEdit;
+    struct TextGlyphTex
+    {
+        bool mValid = false;
+        LLPointer<class LLViewerTexture> mTex;
+        F32 mUMax = 1.f;
+        F32 mVMax = 1.f;
+        F32 mLenPerM = 1.f;
+        F32 mHPerM = 1.f;
+    };
+    const TextGlyphTex* getOrBuildTextGlyphs(S32 font_idx, const std::string& text) const;
+    mutable std::map<std::string, TextGlyphTex> mTextCache;
     bool mLiveStroke = false;
     bool mLiveIsWater = false;
     bool mLiveIsGrass = false;
     bool mLiveIsTree = false;
+    bool mLiveIsText = false;
     Stroke mLiveWater;
     Stroke mLiveGrass;
     Stroke mLiveTree;
+    Stroke mLiveText;
     std::string mLastRefusal;
     // Rubber band (terrain_paint.js extendStroke): fixed corners, the hand's path since the last
     // one, the cursor, and the deviation that fixes a corner.
@@ -433,6 +504,9 @@ public:
 
 private:
     bool hit(S32 x, S32 y, F32& rx, F32& ry, F32& rz) const;
+    bool computeTextPlacement(F32 hit_x, F32 hit_y, F32 anchor_x, F32 anchor_y, bool dragging,
+                              F32& out_x0, F32& out_y0, F32& out_x1, F32& out_y1, F32& out_strip_h,
+                              std::string& out_err) const;
     void finishStroke();
     F32  brushWidth() const;
     F32  brushOpacity() const;
@@ -456,12 +530,13 @@ public:
     enum Mode
     {
         MODE_TEXTURES = 0,
-        MODE_GRASS = 1,
-        MODE_FLOWERS = 2,
-        MODE_TREES = 3,
-        MODE_WATER = 4,
-        MODE_ERASE = 5,
-        MODE_COUNT = 6
+        MODE_TEXT = 1,
+        MODE_GRASS = 2,
+        MODE_FLOWERS = 3,
+        MODE_TREES = 4,
+        MODE_WATER = 5,
+        MODE_ERASE = 6,
+        MODE_COUNT = 7
     };
 
     WolfPanelTerrainPaint();
@@ -479,14 +554,38 @@ private:
     void onActiveTexScale();
     void onClearSlot(S32 slot);
     void onTexMode(bool world);
+    void onSlotTint();
+    void onSlotTintReset();
+    void onSolidColourSlot();
+    void onStrokeTint();
+    void onStrokeTintReset();
     void onSelectTexSlot(S32 slot);
+    void onTextInputChanged();
+    void onTextFontChanged();
+    void onTextSizeSlider();
+    void onTextSizeSpin();
+    void onTextSizeChip(F32 h);
+    void onTextColourChanged();
+    void onTextColourPreset(const std::string& hex);
+    void onTextFacingChanged();
+    void onTextAngleChanged();
     void onWaterParam();
     void onWaterPreset(F32 level, F32 depth, const char* name);
     void onGrassPresetCard(S32 preset);
     void onGrassParam(bool from_flower);
+    void onGrassTint(bool from_flower);
+    void onGrassTintReset();
+    void onGrassTex(bool from_flower);
+    void onGrassTexReset();
     void onTreePresetCard(S32 preset);
     void onTreeParam();
+    void onTreeTint();
+    void onTreeTintReset();
+    void onTreeTex();
+    void onTreeBarkTex();
+    void onTreeTexReset();
     void onWidth();
+    void onWidthSpin();
     void onWidthChip(F32 w);
     void onShapeBtn(bool square);
     void onTransparency();
@@ -523,19 +622,41 @@ private:
     LLSpinCtrl*     mActiveTexScale = nullptr;
     LLButton*       mTexModeGrid = nullptr;
     LLButton*       mTexModePath = nullptr;
+    LLColorSwatchCtrl* mSlotTint = nullptr;
+    LLButton*       mSlotTintReset = nullptr;
+    LLButton*       mSlotSolidBtn = nullptr;
+    LLColorSwatchCtrl* mStrokeTint = nullptr;
+    LLButton*       mStrokeTintReset = nullptr;
+
+    // Text mode (Type on the Ground)
+    LLLineEditor*   mTextInput = nullptr;
+    LLTextBox*      mTextChars = nullptr;
+    LLComboBox*     mTextFont = nullptr;
+    LLColorSwatchCtrl* mTextColour = nullptr;
+    LLSpinCtrl*     mTextSizeSpin = nullptr;
+    LLSliderCtrl*   mTextSize = nullptr;
+    LLComboBox*     mTextFacing = nullptr;
+    LLSpinCtrl*     mTextAngle = nullptr;
 
     // Grass mode (presets 0..4) & Flowers mode (presets 5..12)
     LLButton*       mGrassCard[5] = {};
     LLSpinCtrl*     mGrassHeight = nullptr;
     LLSliderCtrl*   mGrassDensity = nullptr;
+    LLColorSwatchCtrl* mGrassTint = nullptr;
+    LLTextureCtrl*  mGrassTex = nullptr;
     LLButton*       mFlowerCard[8] = {};
     LLSpinCtrl*     mFlowerHeight = nullptr;
     LLSliderCtrl*   mFlowerDensity = nullptr;
+    LLColorSwatchCtrl* mFlowerTint = nullptr;
+    LLTextureCtrl*  mFlowerTex = nullptr;
 
     // Trees mode (presets 0..7)
     LLButton*       mTreeCard[WolfTerrainPaint::TREE_PRESETS] = {};
     LLSpinCtrl*     mTreeHeight = nullptr;
     LLSliderCtrl*   mTreeDensity = nullptr;
+    LLColorSwatchCtrl* mTreeTint = nullptr;
+    LLTextureCtrl*  mTreeTex = nullptr;
+    LLTextureCtrl*  mTreeBarkTex = nullptr;
 
     // Water mode
     LLSpinCtrl*     mWaterLevel = nullptr;
@@ -546,6 +667,7 @@ private:
 
     // Brush controls
     LLSliderCtrl*   mWidth = nullptr;
+    LLSpinCtrl*     mWidthSpin = nullptr;
     LLButton*       mShapeRound = nullptr;
     LLButton*       mShapeSquare = nullptr;
     LLTextBox*      mTransparencyLbl = nullptr;

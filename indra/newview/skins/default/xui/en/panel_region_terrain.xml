@@ -468,7 +468,7 @@
      name="height_range_spin_2"
      top_delta="0"
      width="105" />
-<!-- Terrain Download/Upload/Bake buttons -->
+<!-- Terrain Download/Upload/Export/Bake buttons -->
     <button
      follows="left|top"
      height="20"
@@ -478,26 +478,36 @@
      name="download_raw_btn"
      tool_tip="Available only to estate owners, not managers"
      top="390"
-     width="160" />
+     width="136" />
     <button
      follows="left|top"
      height="20"
      label="Upload RAW terrain..."
      layout="topleft"
-     left_pad="10"
+     left_pad="6"
      top_delta="0"
      name="upload_raw_btn"
      tool_tip="Available only to estate owners, not managers"
-     width="160" />
+     width="130" />
+    <button
+     follows="left|top"
+     height="20"
+     label="Export Mesh..."
+     layout="topleft"
+     left_pad="6"
+     top_delta="0"
+     name="export_mesh_btn"
+     tool_tip="Export the region heightmap as a 1:1 metre 3D mesh (.glb or .obj) for Blender or other 3D tools"
+     width="96" />
     <button
      follows="left|top"
      height="20"
      label="Bake Terrain"
      layout="topleft"
-     left_pad="10"
+     left_pad="6"
      name="bake_terrain_btn"
      tool_tip="Set current terrain as mid-point for raise/lower limits"
-     width="100" />
+     width="80" />
     <button
      enabled="true"
      follows="left|top"

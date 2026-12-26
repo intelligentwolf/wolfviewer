@@ -51,8 +51,10 @@ private:
     // Territories stations and the user's own 10 presets (wolfradiostations.h).
     void onBtnClearMusic();
     void onWolfStationSet(S32 index);
+    void onPresetKeystroke(S32 index);
     void onPresetCommit(S32 index);
     void onPresetSet(S32 index);
+    void refreshPresets(bool can_change_media);
     void refreshStations();
     static void migrateSavedStreams();
 

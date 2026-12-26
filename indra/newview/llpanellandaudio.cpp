@@ -128,13 +128,14 @@ bool LLPanelLandAudio::postBuild()
         mWolfStationName[i] = getChild<LLTextBox>(llformat("wolf_station_%d", i));
         mPresetEdit[i] = getChild<LLLineEditor>(llformat("my_preset_%d", i));
         mPresetEdit[i]->setCommitOnFocusLost(true);
+        mPresetEdit[i]->setKeystrokeCallback([this, i](LLLineEditor*, void*) { onPresetKeystroke(i); }, nullptr);
         mPresetEdit[i]->setCommitCallback(boost::bind(&LLPanelLandAudio::onPresetCommit, this, i));
-        mPresetEdit[i]->setText(WolfRadioStations::preset(i));
         mPresetSet[i] = getChild<LLButton>(llformat("my_preset_set_%d", i));
         mPresetSet[i]->setCommitCallback(boost::bind(&LLPanelLandAudio::onPresetSet, this, i));
     }
     mStationsChanged = WolfRadioStations::instance().onChanged([this]() { refreshStations(); });
     WolfRadioStations::instance().load();
+    refreshPresets(false);
     refreshStations();
     // </WolfViewer>
 
@@ -159,10 +160,10 @@ void LLPanelLandAudio::refresh()
     if (!parcel)
     {
         clearCtrls();
-        // <WolfViewer 2026-10-05> clearCtrls() disables EVERY control; the radio and the user's own
-        // presets need no parcel (Paul: "none of the buttons work"), only the Set buttons do.
+        // <WolfViewer 2026-10-05> clearCtrls() disables EVERY control and clears every line editor;
+        // restore the user's saved presets and re-enable the radio/preset inputs (only Set needs a parcel).
         mBtnRadioStations->setEnabled(true);
-        for (S32 i = 0; i < ROWS; ++i) mPresetEdit[i]->setEnabled(true);
+        refreshPresets(false);
         refreshStations();
         // </WolfViewer>
     }
@@ -211,11 +212,7 @@ void LLPanelLandAudio::refresh()
         mBtnStreamCopyToClipboard->setEnabled(true);
         mBtnClearMusic->setEnabled(can_change_media);
         mBtnRadioStations->setEnabled(true);
-        for (S32 i = 0; i < ROWS; ++i)
-        {
-            mPresetEdit[i]->setEnabled(true);
-            mPresetSet[i]->setEnabled(can_change_media && !mPresetEdit[i]->getText().empty());
-        }
+        refreshPresets(can_change_media);
         refreshStations();
         // </WolfViewer>
 
@@ -332,8 +329,33 @@ void LLPanelLandAudio::onWolfStationSet(S32 index)
     }
 }
 
+void LLPanelLandAudio::refreshPresets(bool can_change_media)
+{
+    for (S32 i = 0; i < ROWS; ++i)
+    {
+        if (!mPresetEdit[i]->hasFocus())
+        {
+            mPresetEdit[i]->setText(WolfRadioStations::preset(i));
+        }
+        mPresetEdit[i]->setEnabled(true);
+        std::string url = mPresetEdit[i]->getText();
+        LLStringUtil::trim(url);
+        mPresetSet[i]->setEnabled(can_change_media && !url.empty());
+    }
+}
+
+void LLPanelLandAudio::onPresetKeystroke(S32 index)
+{
+    if (index < 0 || index >= ROWS) return;
+    std::string url = mPresetEdit[index]->getText();
+    LLStringUtil::trim(url);
+    LLParcel* parcel = mParcel->getParcel();
+    mPresetSet[index]->setEnabled(!url.empty() && parcel && LLViewerParcelMgr::isParcelModifiableByAgent(parcel, GP_LAND_CHANGE_MEDIA));
+}
+
 void LLPanelLandAudio::onPresetCommit(S32 index)
 {
+    if (index < 0 || index >= ROWS) return;
     std::string url = mPresetEdit[index]->getText();
     LLStringUtil::trim(url);
     if (url != WolfRadioStations::preset(index)) WolfRadioStations::setPreset(index, url);

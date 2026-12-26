@@ -120,8 +120,18 @@ void WolfRadioStations::setPreset(S32 index, const std::string& url)
     LLSD p = gSavedSettings.getLLSD("WolfMusicPresets");
     if (!p.isArray()) p = LLSD::emptyArray();
     while ((S32)p.size() < PRESET_COUNT) p.append(std::string());
+    if (p[index].asString() == url) return;
     p[index] = url;
     gSavedSettings.setLLSD("WolfMusicPresets", p);
+    // Flush immediately so presets survive even if the viewer exits abnormally.
+    if (gSavedSettings.controlExists("ClientSettingsFile"))
+    {
+        const std::string settings_file = gSavedSettings.getString("ClientSettingsFile");
+        if (!settings_file.empty())
+        {
+            gSavedSettings.saveToFile(settings_file, true);
+        }
+    }
 }
 
 // static

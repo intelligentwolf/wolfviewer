@@ -282,6 +282,7 @@ const std::vector<WolfWeatherProfile::Preset>& WolfWeatherProfile::presets()
         { "thunderstorm", "Thunderstorm"  },
         { "lightsnow",    "Light Snow"    },
         { "snowfall",     "Snowfall"      },
+        { "heavysnow",    "Heavy Snow"    },
         { "blizzard",     "Blizzard"      },
         { "sanddust",     "Sand / Dust"   },
         { "sandstorm",    "Sandstorm"     },
@@ -365,6 +366,7 @@ WolfWeatherProfile WolfWeatherProfile::applyPreset(const WolfWeatherProfile& bas
     else if (id == "thunderstorm") set(RAIN, 4, 100, "#808080", 100, 180, 170, 140, 120, true, 85, "thunder", "heavy");
     else if (id == "lightsnow")    set(SNOW, 1, 100, "#ffffff", 100,  50,  90,  80, 100, true, 30, "wind",    "none");
     else if (id == "snowfall")     set(SNOW, 2, 100, "#ffffff", 100,  70, 110, 100, 110, true, 40, "wind",    "none");
+    else if (id == "heavysnow")  { set(SNOW, 3, 100, "#ffffff", 100, 220, 175, 130, 115, true, 60, "wind",    "none"); p.mFog = 18; }
     else if (id == "blizzard")   { set(SNOW, 4, 100, "#ffffff", 100, 600, 300, 160, 120, true, 80, "wind",    "none"); p.mFog = 45; }
     else if (id == "sanddust")   { set(DUST, 2, 100, "#d2a86e", 100, 525, 220, 140, 115, true, 55, "wind",    "none"); p.mFog = 28; }
     else if (id == "sandstorm")  { set(DUST, 4, 100, "#d2a86e", 100, 975, 420, 230, 145, true, 85, "wind",    "none"); p.mFog = 72; }

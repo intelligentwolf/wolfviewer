@@ -20,7 +20,28 @@ def verify(xui):
     water = land.find(".//panel[@name='land_water_panel']")
     assert water is not None, "About Land Water tab missing"
     assert water.find(".//button[@name='land_open_wave_painter']") is not None
-    print(f"PASS: {len(positioned)} explicit Weather layouts, radio spacing and Water entry")
+    expected_presets = {
+        "off", "lightsnow", "snowfall", "heavysnow", "blizzard",
+        "drizzle", "steady", "downpour", "thunderstorm",
+        "thickfog", "sandstorm", "aurorastorm", "clear",
+    }
+    menus = ET.parse(xui / "menu_viewer.xml").getroot()
+    for menu_name in ("WorldRegionWeatherMenu", "WolfWorldRegionWeatherMenu", "WolfSkyRegionWeatherMenu"):
+        menu = menus.find(f".//menu[@name='{menu_name}']")
+        assert menu is not None, f"Region Weather menu missing: {menu_name}"
+        found = set()
+        for item in menu.findall("menu_item_check"):
+            on_click = item.find("menu_item_check.on_click")
+            on_check = item.find("menu_item_check.on_check")
+            on_enable = item.find("menu_item_check.on_enable")
+            on_visible = item.find("menu_item_check.on_visible")
+            assert on_click is not None and on_click.get("function") == "WolfRegionWeather.SetPreset"
+            assert on_check is not None and on_check.get("function") == "WolfRegionWeather.IsPreset"
+            assert on_enable is not None and on_enable.get("function") == "WolfRegionWeather.CanManage"
+            assert on_visible is not None and on_visible.get("function") == "WolfGrid.IsOnWolfTerritories"
+            found.add(on_click.get("parameter"))
+        assert found == expected_presets, f"{menu_name} presets mismatch: {found ^ expected_presets}"
+    print(f"PASS: {len(positioned)} explicit Weather layouts, radio spacing, Water entry and 3 Region Weather menus")
 
 
 if __name__ == "__main__":

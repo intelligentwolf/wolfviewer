@@ -1260,6 +1260,89 @@
              function="Floater.CanShow"
              parameter="region_info" />
         </menu_item_call>
+        <menu create_jump_keys="true" label="Region Weather" name="WorldRegionWeatherMenu" tear_off="true">
+            <menu_item_check label="Off (Follow Region Environment)" name="WorldRegWx_off">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="off" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="off" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Light Snow" name="WorldRegWx_lightsnow">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="lightsnow" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="lightsnow" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Snow" name="WorldRegWx_snowfall">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="snowfall" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="snowfall" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Heavy Snow" name="WorldRegWx_heavysnow">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="heavysnow" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="heavysnow" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Blizzard" name="WorldRegWx_blizzard">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="blizzard" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="blizzard" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Light Rain" name="WorldRegWx_drizzle">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="drizzle" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="drizzle" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Rain" name="WorldRegWx_steady">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="steady" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="steady" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Heavy Rain" name="WorldRegWx_downpour">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="downpour" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="downpour" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Thunderstorm" name="WorldRegWx_thunderstorm">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="thunderstorm" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="thunderstorm" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Fog" name="WorldRegWx_thickfog">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="thickfog" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="thickfog" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Sandstorm" name="WorldRegWx_sandstorm">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="sandstorm" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="sandstorm" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Northern Lights (Night)" name="WorldRegWx_aurorastorm">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="aurorastorm" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="aurorastorm" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Clear Skies" name="WorldRegWx_clear">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="clear" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="clear" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+        </menu>
 
 
 
@@ -2168,11 +2251,177 @@
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
         </menu>
+        <menu create_jump_keys="true" label="Region Weather" name="WolfWorldRegionWeatherMenu" tear_off="true">
+            <menu_item_check label="Off (Follow Region Environment)" name="WWRegWx_off">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="off" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="off" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Light Snow" name="WWRegWx_lightsnow">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="lightsnow" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="lightsnow" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Snow" name="WWRegWx_snowfall">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="snowfall" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="snowfall" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Heavy Snow" name="WWRegWx_heavysnow">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="heavysnow" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="heavysnow" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Blizzard" name="WWRegWx_blizzard">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="blizzard" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="blizzard" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Light Rain" name="WWRegWx_drizzle">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="drizzle" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="drizzle" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Rain" name="WWRegWx_steady">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="steady" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="steady" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Heavy Rain" name="WWRegWx_downpour">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="downpour" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="downpour" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Thunderstorm" name="WWRegWx_thunderstorm">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="thunderstorm" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="thunderstorm" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_separator />
+            <menu_item_check label="Fog" name="WWRegWx_thickfog">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="thickfog" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="thickfog" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Sandstorm" name="WWRegWx_sandstorm">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="sandstorm" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="sandstorm" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Northern Lights (Night)" name="WWRegWx_aurorastorm">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="aurorastorm" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="aurorastorm" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+            <menu_item_check label="Clear Skies" name="WWRegWx_clear">
+                <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="clear" />
+                <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="clear" />
+                <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_check>
+        </menu>
         <menu create_jump_keys="true" label="Sky, Weather &amp; Wildlife" name="WolfGroupSky" tear_off="true">
             <menu_item_call label="Wolf Environment..." name="WolfEnvironment">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_environment" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
+            <menu create_jump_keys="true" label="Region Weather" name="WolfSkyRegionWeatherMenu" tear_off="true">
+                <menu_item_check label="Off (Follow Region Environment)" name="SkyRegWx_off">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="off" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="off" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_separator />
+                <menu_item_check label="Light Snow" name="SkyRegWx_lightsnow">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="lightsnow" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="lightsnow" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Snow" name="SkyRegWx_snowfall">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="snowfall" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="snowfall" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Heavy Snow" name="SkyRegWx_heavysnow">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="heavysnow" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="heavysnow" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Blizzard" name="SkyRegWx_blizzard">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="blizzard" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="blizzard" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_separator />
+                <menu_item_check label="Light Rain" name="SkyRegWx_drizzle">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="drizzle" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="drizzle" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Rain" name="SkyRegWx_steady">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="steady" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="steady" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Heavy Rain" name="SkyRegWx_downpour">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="downpour" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="downpour" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Thunderstorm" name="SkyRegWx_thunderstorm">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="thunderstorm" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="thunderstorm" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_separator />
+                <menu_item_check label="Fog" name="SkyRegWx_thickfog">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="thickfog" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="thickfog" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Sandstorm" name="SkyRegWx_sandstorm">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="sandstorm" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="sandstorm" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Northern Lights (Night)" name="SkyRegWx_aurorastorm">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="aurorastorm" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="aurorastorm" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+                <menu_item_check label="Clear Skies" name="SkyRegWx_clear">
+                    <menu_item_check.on_check function="WolfRegionWeather.IsPreset" parameter="clear" />
+                    <menu_item_check.on_click function="WolfRegionWeather.SetPreset" parameter="clear" />
+                    <menu_item_check.on_enable function="WolfRegionWeather.CanManage" />
+                    <menu_item_check.on_visible function="WolfGrid.IsOnWolfTerritories" />
+                </menu_item_check>
+            </menu>
             <menu create_jump_keys="true" label="Weather" name="WolfWeather" tear_off="true">
                 <menu_item_check label="Weather" name="WolfWeatherEnabled">
                     <on_check function="WolfWeather.IsEnabled" />

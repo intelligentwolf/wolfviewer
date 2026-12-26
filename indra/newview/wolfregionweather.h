@@ -108,6 +108,11 @@ public:
     /** "" when the region has no row's worth of opinion about what falls. */
     const std::string& kind() const { return mKind; }
     bool allowParcel() const { return mAllowParcel; }
+    bool overrideEnv() const { return mHaveRow && mOverrideEnv && mProfile.mEnabled; }
+    bool canManageRegionWeather() const;
+    std::string activeQuickPresetId() const;
+    bool isQuickPreset(const std::string& id) const { return activeQuickPresetId() == id; }
+    void setQuickPreset(const std::string& id);
 
     bool haveParcel() const { return mHaveParcel; }
     const WolfWeatherProfile& parcelStored() const { return mParcelProfile; }
@@ -276,6 +281,21 @@ private:
     static void saveCoro(std::string body, std::string scope, std::string region_id,
                          std::string parcel_id, WolfWeatherAsyncGate::generation_t target_generation,
                          U64 save_serial);
+    struct QuickPresetRollback
+    {
+        bool mHadRow = false;
+        bool mAllowParcel = true;
+        bool mOverrideEnv = false;
+        S32  mVersion = 0;
+        std::string mKind;
+        WolfWeatherProfile mProfile;
+    };
+    static void quickPresetCoro(std::string preset_id, std::string preset_label,
+                                std::string region_id, WolfWeatherProfile target_profile,
+                                bool want_override, QuickPresetRollback prev,
+                                WolfWeatherAsyncGate::generation_t target_generation,
+                                U64 save_serial);
+    void syncMenuBranches();
     void applyToWeather();
     void onRegionChanged();
     void onParcelChanged();
@@ -328,6 +348,7 @@ private:
     WolfWeatherProfile mProfile;
     std::string        mKind;         // "" = no opinion; NOT the same as "clear"
     bool               mAllowParcel = true;
+    bool               mOverrideEnv = false;
     S32                mVersion = 0;
     std::string        mRegionName;
     std::string        mFetchedFor;   // region uuid already asked about

@@ -61,6 +61,7 @@
 #include "wolfspeech.h"
 #include "wolfscreenshare.h"
 #include "wolfweather.h"  // <WolfViewer> World > Weather
+#include "wolfregionweather.h"  // [REGION WEATHER 2026-12-26/] quick region weather override menu
 #include "wolfupdate.h"       // [BETA CHANNEL 2026-11-12/] Help > Check for WolfViewer Updates
 #include "wolfspanscreens.h"  // <WolfViewer 2026-10-10/> Wolf World > Spread Across All Screens
 #include "wolfborder.h"   // [BORDER GUARD 2026-10-16/] Wolf World > Teleport Across the Border Ahead
@@ -13514,6 +13515,19 @@ void initialize_menus()
     view_listener_t::addMenu(new WolfWeatherSetAurora(), "WolfWeather.SetAurora");   // <WolfViewer 2026-09-18/>
     view_listener_t::addMenu(new WolfWeatherIsAurora(), "WolfWeather.IsAurora");     // <WolfViewer 2026-09-18/>
     commit.add("WolfWeather.Clear", boost::bind(&wolf_weather_clear));
+    // [REGION WEATHER 2026-12-26] Estate manager / owner quick region weather override menu
+    enable.add("WolfRegionWeather.CanManage", [](LLUICtrl*, const LLSD&) -> bool
+    {
+        return WolfRegionWeather::instance().canManageRegionWeather();
+    });
+    enable.add("WolfRegionWeather.IsPreset", [](LLUICtrl*, const LLSD& param) -> bool
+    {
+        return WolfRegionWeather::instance().isQuickPreset(param.asString());
+    });
+    commit.add("WolfRegionWeather.SetPreset", [](LLUICtrl*, const LLSD& param)
+    {
+        WolfRegionWeather::instance().setQuickPreset(param.asString());
+    });
     // <WolfViewer 2026-09-18> World > Photo Effects
     view_listener_t::addMenu(new WolfPhotoSetFilter(), "WolfPhoto.SetFilter");
     view_listener_t::addMenu(new WolfPhotoIsFilter(), "WolfPhoto.IsFilter");

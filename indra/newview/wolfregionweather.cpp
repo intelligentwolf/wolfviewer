@@ -51,6 +51,8 @@
 #include "llviewerinventory.h"
 #include "llviewerparcelmgr.h"
 #include "llviewergenericmessage.h"
+#include "llviewermenu.h"
+#include "llmenugl.h"
 #include "llviewerregion.h"
 #include "pipeline.h"
 #include "rlvactions.h"
@@ -254,6 +256,7 @@ void WolfRegionWeather::onRegionChanged()
     mRegionName.clear();
     mVersion = 0;
     mAllowParcel = true;
+    mOverrideEnv = false;
     mHasTemp = false;
     mTempC = 0.f;
     mFeelsLikeC = 0.f;
@@ -307,8 +310,43 @@ bool WolfRegionWeather::parcelForcedProfile(WolfWeatherProfile& out) const
     return true;
 }
 
+void WolfRegionWeather::syncMenuBranches()
+{
+    static LLMenuBarGL* s_lastBar = nullptr;
+    static bool s_lastOnWolf = false;
+    static bool s_lastCanManage = false;
+    static bool s_init = false;
+
+    LLMenuBarGL* bar = gMenuBarView;
+    if (!bar) return;
+
+    const bool on_wolf = WolfGrid::isOnWolfTerritories();
+    const bool can_manage = canManageRegionWeather();
+    if (s_init && bar == s_lastBar && on_wolf == s_lastOnWolf && can_manage == s_lastCanManage)
+    {
+        return;
+    }
+    s_init = true;
+    s_lastBar = bar;
+    s_lastOnWolf = on_wolf;
+    s_lastCanManage = can_manage;
+
+    auto update_branch = [bar, on_wolf, can_manage](const char* parent_name, const char* branch_name)
+    {
+        if (LLMenuGL* parent = bar->findChildMenuByName(parent_name, true))
+        {
+            parent->setItemVisible(branch_name, on_wolf);
+            parent->setItemEnabled(branch_name, can_manage);
+        }
+    };
+    update_branch("WolfWorld", "WolfWorldRegionWeatherMenu");
+    update_branch("WolfGroupSky", "WolfSkyRegionWeatherMenu");
+    update_branch("World", "WorldRegionWeatherMenu");
+}
+
 void WolfRegionWeather::idle()
 {
+    syncMenuBranches();
     if (mSharedEnvPending && WolfGrid::isOnWolfRegionConfirmed())   // [WOLF GRID GATE 2026-10-17] see onRegionChanged [WOLF VISITOR SEES 2026-10-18/] a visitor's too
     {
         mSharedEnvPending = false;
@@ -477,6 +515,7 @@ void WolfRegionWeather::fetchCoro(std::string region_id, bool include_parcel, F3
     self.mRegionName = r["name"].asString();
     self.mVersion    = region_version;
     self.mAllowParcel = !r.has("allowParcel") || r["allowParcel"].asBoolean();
+    self.mOverrideEnv = r.has("overrideEnv") && r["overrideEnv"].asBoolean();
     // A null kind is "the region has no opinion" — deliberately not turned into "clear". The
     // rest of the profile (the look and the sound) is always complete, because those are the
     // estate owner's art direction and apply even when the region is not forcing the weather.
@@ -931,6 +970,7 @@ void WolfRegionWeather::applyPush(const LLSD& row)
     mKind = (!row.has("kind") || row["kind"].isUndefined()) ? std::string() : row["kind"].asString();
     if (row.has("version")) mVersion = pushed_version;
     if (row.has("allowParcel")) mAllowParcel = row["allowParcel"].asBoolean();
+    if (row.has("overrideEnv")) mOverrideEnv = row["overrideEnv"].asBoolean();
     mProfile = WolfWeatherProfile();
     mProfile.fromLLSD(row);
     if (row.has("autoEnv")) readAutoEnv(row);
@@ -983,6 +1023,7 @@ U64 WolfRegionWeather::saveRegion(const WolfWeatherProfile& profile, bool allow_
     body["region"]  = id;
     body["version"] = captured_target.mVersion;
     body["allowParcel"] = allow_parcel;
+    body["overrideEnv"] = mOverrideEnv && p.mEnabled;
     const std::string text = boost::json::serialize(LlsdToJson(body));
     const U64 save_serial = ++mRegionSaveSerial;
     const auto generation = captured_target.mVisitGeneration;
@@ -1096,6 +1137,7 @@ void WolfRegionWeather::saveCoro(std::string body, std::string scope, std::strin
             self.mVersion = reply_version;
             self.mKind = (!reply.has("kind") || !reply["kind"].isDefined()) ? std::string() : reply["kind"].asString();
             self.mAllowParcel = reply["allowParcel"].asBoolean();
+            self.mOverrideEnv = reply.has("overrideEnv") && reply["overrideEnv"].asBoolean();
             self.mProfile = WolfWeatherProfile();
             self.mProfile.fromLLSD(reply);
             self.readAutoEnv(reply);
@@ -1131,6 +1173,275 @@ void WolfRegionWeather::saveCoro(std::string body, std::string scope, std::strin
         self.mLastError.clear();
         self.mGeneration++;
         if ((scope == "region" && same_region) || (scope == "parcel" && same_parcel)) self.applyToWeather();
+    }
+}
+
+namespace
+{
+    std::string quick_preset_label(const std::string& id)
+    {
+        if (id == "off")          return "Off (following region environment)";
+        if (id == "lightsnow")    return "Light Snow";
+        if (id == "snowfall")     return "Snow";
+        if (id == "heavysnow")    return "Heavy Snow";
+        if (id == "blizzard")     return "Blizzard";
+        if (id == "drizzle")      return "Light Rain";
+        if (id == "steady")       return "Rain";
+        if (id == "downpour")     return "Heavy Rain";
+        if (id == "thunderstorm") return "Thunderstorm";
+        if (id == "thickfog")     return "Fog";
+        if (id == "sandstorm")    return "Sandstorm";
+        if (id == "aurorastorm")  return "Northern Lights";
+        if (id == "clear")        return "Clear Skies";
+        return id;
+    }
+}
+
+bool WolfRegionWeather::canManageRegionWeather() const
+{
+    if (!WolfGrid::isOnWolfTerritories() || visitingAnotherRegion()) return false;
+    LLViewerRegion* region = gAgent.getRegion();
+    return region && region->canManageEstate();
+}
+
+std::string WolfRegionWeather::activeQuickPresetId() const
+{
+    if (!overrideEnv() || mKind.empty()) return "off";
+    switch (mProfile.mKind)
+    {
+        case WolfWeatherProfile::SNOW:
+            if (mProfile.mLevel <= 1) return "lightsnow";
+            if (mProfile.mLevel == 2) return "snowfall";
+            if (mProfile.mLevel == 3) return "heavysnow";
+            return "blizzard";
+        case WolfWeatherProfile::RAIN:
+            if (mProfile.mLevel <= 1) return "drizzle";
+            if (mProfile.mLevel == 2) return "steady";
+            if (mProfile.mLevel == 3) return "downpour";
+            return "thunderstorm";
+        case WolfWeatherProfile::DUST:
+            return "sandstorm";
+        case WolfWeatherProfile::CLEAR:
+        default:
+            if (mProfile.mAurora >= 35) return "aurorastorm";
+            if (mProfile.mFog >= 25) return "thickfog";
+            return "clear";
+    }
+}
+
+void WolfRegionWeather::setQuickPreset(const std::string& id)
+{
+    if (!canManageRegionWeather()) return;
+    const std::string region_id = currentRegionId();
+    if (region_id.empty()) return;
+
+    const std::string effective_id = (id != "off" && activeQuickPresetId() == id) ? std::string("off") : id;
+    const std::string preset_label = quick_preset_label(effective_id);
+
+    if (WolfWeather::instanceExists())
+    {
+        WolfWeather::instance().forgetOwnChoice();
+    }
+
+    QuickPresetRollback prev;
+    prev.mHadRow = mHaveRow;
+    prev.mAllowParcel = mAllowParcel;
+    prev.mOverrideEnv = mOverrideEnv;
+    prev.mVersion = mVersion;
+    prev.mKind = mKind;
+    prev.mProfile = mProfile;
+
+    WolfWeatherProfile target = mProfile;
+    bool want_override = false;
+    if (effective_id == "off")
+    {
+        target.mEnabled = false;
+        if (target.mKind == WolfWeatherProfile::CLEAR && mKind.empty())
+        {
+            target.mKind = WolfWeatherProfile::CLEAR;
+        }
+        want_override = false;
+    }
+    else
+    {
+        target = WolfWeatherProfile::applyPreset(mProfile, effective_id);
+        target.mEnabled = true;
+        want_override = true;
+    }
+    target.clampAll();
+
+    // Optimistic local state so the region manager sees the weather immediately on click.
+    mHaveRow = true;
+    mProfile = target;
+    mKind = WolfWeatherProfile::kindName(target.mKind);
+    mOverrideEnv = want_override;
+    mSavingRegion = true;
+    mLastError.clear();
+    recomputeParcelApplies();
+    ++mGeneration;
+    applyToWeather();
+
+    const U64 save_serial = ++mRegionSaveSerial;
+    const auto visit_gen = mRegionGate.current();
+    LLCoros::instance().launch("WolfRegionWeatherQuick",
+        [effective_id, preset_label, region_id, target, want_override, prev, visit_gen, save_serial]()
+        {
+            WolfRegionWeather::quickPresetCoro(effective_id, preset_label, region_id, target,
+                                               want_override, prev, visit_gen, save_serial);
+        });
+}
+
+// static
+void WolfRegionWeather::quickPresetCoro(std::string preset_id, std::string preset_label,
+                                        std::string region_id, WolfWeatherProfile target_profile,
+                                        bool want_override, QuickPresetRollback prev,
+                                        WolfWeatherAsyncGate::generation_t target_generation,
+                                        U64 save_serial)
+{
+    LLCoreHttpUtil::HttpCoroutineAdapter::ptr_t adapter =
+        std::make_shared<LLCoreHttpUtil::HttpCoroutineAdapter>("WolfRegionWeather", LLCore::HttpRequest::DEFAULT_POLICY_ID);
+    LLCore::HttpOptions::ptr_t options = WolfGrid::makeVerifiedHttpOptions();
+    options->setTimeout(30);
+
+    S32 version = prev.mVersion;
+    bool allow_parcel = prev.mAllowParcel;
+    if (!prev.mHadRow)
+    {
+        std::string get_url = std::string(API_URL) + "?aurora=2&region=" + region_id;
+        LLCore::HttpRequest::ptr_t get_req = std::make_shared<LLCore::HttpRequest>();
+        LLCore::HttpHeaders::ptr_t get_headers = std::make_shared<LLCore::HttpHeaders>();
+        get_headers->append(HTTP_OUT_HEADER_ACCEPT, "application/json");
+        get_headers->append("X-Wolf-Agent", gAgentID.asString());
+        get_headers->append("X-Wolf-Session", gAgentSessionID.asString());
+        LLSD get_result = adapter->getRawAndSuspend(get_req, get_url, options, get_headers);
+        LLCore::HttpStatus get_status = LLCoreHttpUtil::HttpCoroutineAdapter::getStatusFromLLSD(
+            get_result[LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS]);
+        if (get_status && get_result.has(LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS_RAW))
+        {
+            LLSD get_reply = json_to_llsd(get_result[LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS_RAW].asBinary());
+            if (get_reply.isMap() && get_reply["success"].asBoolean() && get_reply["regions"].isArray()
+                && get_reply["regions"].size() > 0)
+            {
+                const LLSD& r0 = get_reply["regions"][0];
+                if (r0.has("version")) version = r0["version"].asInteger();
+                if (r0.has("allowParcel")) allow_parcel = r0["allowParcel"].asBoolean();
+            }
+        }
+    }
+
+    auto do_post = [&](S32 post_version, LLCore::HttpStatus& out_status, LLSD& out_reply)
+    {
+        LLSD body = target_profile.toLLSD();
+        body["scope"] = "region";
+        body["region"] = region_id;
+        body["version"] = post_version;
+        body["allowParcel"] = allow_parcel;
+        body["overrideEnv"] = want_override;
+        const std::string text = boost::json::serialize(LlsdToJson(body));
+
+        LLCore::HttpRequest::ptr_t post_req = std::make_shared<LLCore::HttpRequest>();
+        LLCore::HttpHeaders::ptr_t post_headers = std::make_shared<LLCore::HttpHeaders>();
+        post_headers->append(HTTP_OUT_HEADER_CONTENT_TYPE, "application/json");
+        post_headers->append("X-Wolf-Agent", gAgentID.asString());
+        post_headers->append("X-Wolf-Session", gAgentSessionID.asString());
+        LLCore::BufferArray::ptr_t raw(new LLCore::BufferArray());
+        raw->append(text.data(), text.size());
+
+        LLSD post_result = adapter->postRawAndSuspend(post_req, std::string(API_URL) + "?aurora=2", raw, options, post_headers);
+        out_status = LLCoreHttpUtil::HttpCoroutineAdapter::getStatusFromLLSD(
+            post_result[LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS]);
+        out_reply = LLSD();
+        if (post_result.has(LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS_RAW))
+        {
+            out_reply = json_to_llsd(post_result[LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS_RAW].asBinary());
+        }
+    };
+
+    LLCore::HttpStatus status;
+    LLSD reply;
+    do_post(version, status, reply);
+
+    // Retry once if another edit or background poll bumped the row version.
+    if (status == LLCore::HttpStatus(HTTP_CONFLICT)
+        && reply.isMap() && reply.has("version") && reply["version"].isInteger())
+    {
+        do_post(reply["version"].asInteger(), status, reply);
+    }
+
+    WolfRegionWeather& self = WolfRegionWeather::instance();
+    const bool current_save = (save_serial == self.mRegionSaveSerial);
+    if (current_save) self.mSavingRegion = false;
+
+    const bool same_region = (currentRegionId() == region_id) && self.mRegionGate.accepts(target_generation);
+    if (!status || !reply.isMap() || !reply["success"].asBoolean())
+    {
+        const std::string error = reply.isMap() && reply.has("error") ? reply["error"].asString()
+                                  : !status ? status.toString()
+                                            : "The weather service returned an unreadable reply.";
+        if (current_save && same_region)
+        {
+            self.mHaveRow = prev.mHadRow;
+            self.mAllowParcel = prev.mAllowParcel;
+            self.mOverrideEnv = prev.mOverrideEnv;
+            self.mVersion = prev.mVersion;
+            self.mKind = prev.mKind;
+            self.mProfile = prev.mProfile;
+            self.mLastError = error;
+            self.recomputeParcelApplies();
+            ++self.mGeneration;
+            self.applyToWeather();
+            // Re-sync with authoritative server state in case an earlier rapid click failed or shifted version.
+            self.refresh(true);
+        }
+        LLNotificationsUtil::add("GenericAlertOK",
+            LLSD().with("MESSAGE", "Could not change Region Weather: " + error));
+        return;
+    }
+
+    if (current_save && same_region)
+    {
+        const S32 reply_version = reply["version"].asInteger();
+        if (!self.mHaveRow || reply_version >= self.mVersion)
+        {
+            self.mHaveRow = true;
+            self.mVersion = reply_version;
+            self.mKind = (!reply.has("kind") || !reply["kind"].isDefined()) ? std::string() : reply["kind"].asString();
+            self.mAllowParcel = !reply.has("allowParcel") || reply["allowParcel"].asBoolean();
+            self.mOverrideEnv = reply.has("overrideEnv") && reply["overrideEnv"].asBoolean();
+            self.mProfile = WolfWeatherProfile();
+            self.mProfile.fromLLSD(reply);
+            self.readAutoEnv(reply);
+            self.readHurricane(reply);
+            self.readBirds(reply);
+            self.readSounds(reply);
+            self.readSeaLife(reply);
+            self.readUnderSea(reply);
+            self.readKraken(reply);
+            self.readMeteors(reply);
+            self.recomputeParcelApplies();
+        }
+        self.mRegionSaveResult.record(save_serial, true, std::string());
+        self.mLastError.clear();
+        ++self.mGeneration;
+        self.applyToWeather();
+
+        const std::string rname = !self.mRegionName.empty() ? self.mRegionName
+                                : (gAgent.getRegion() ? gAgent.getRegion()->getName() : std::string("this region"));
+        std::string tip;
+        if (preset_id == "off")
+        {
+            tip = "Region Weather override turned off on " + rname + " (following region environment).";
+        }
+        else if (self.mAutoEnvOn)
+        {
+            const std::string place = !self.mAutoEnvPlace.empty() ? self.mAutoEnvPlace : std::string("region environment");
+            tip = "Region Weather: " + preset_label + " active on " + rname + " (sky continues following " + place + ").";
+        }
+        else
+        {
+            tip = "Region Weather: " + preset_label + " active on " + rname + ".";
+        }
+        LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE", tip));
     }
 }
 
@@ -1238,7 +1549,8 @@ bool WolfPanelWeather::canEdit() const
     if (!WolfGrid::isOnWolfTerritories() || !region) return false;
     // <WolfViewer 2026-10-03> While Jimmy Olsen's Automatic Environment drives this region's
     // weather, weather.php refuses a hand-set region value (409), so the region scope is locked.
-    if (mScope == REGION && WolfRegionWeather::instance().autoEnvWeather()) return false;
+    if (mScope == REGION && WolfRegionWeather::instance().autoEnvWeather()
+        && !WolfRegionWeather::instance().overrideEnv()) return false;
     if (region->canManageEstate()) return true;
     if (mScope == REGION) return false;
     // Source: weather.php:396-417 and llviewerparcelmgr.h:162. Courtesy-only permission uses
@@ -1629,7 +1941,7 @@ void WolfPanelWeather::draw()
         }
         if (mRegionLine) mRegionLine->setText(getString(mScope == REGION ? "str_region" : "str_parcel", args));
 
-        if (mScope == REGION && rw.autoEnvWeather())
+        if (mScope == REGION && rw.autoEnvWeather() && !rw.overrideEnv())
         {
             // <WolfViewer 2026-10-03> Say WHY it is locked and where to change it.
             LLStringUtil::format_map_t aargs;

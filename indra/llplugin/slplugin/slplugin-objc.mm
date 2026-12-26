@@ -31,6 +31,7 @@
 
 #include <AppKit/AppKit.h>
 #import <Cocoa/Cocoa.h>
+#include <cstdlib>
 
 #include "slplugin-objc.h"
 
@@ -51,6 +52,9 @@ void LLCocoaPlugin::setupCocoa()
 
         // This is a bit of voodoo taken from the Apple sample code "CarbonCocoa_PictureCursor":
         //   http://developer.apple.com/samplecode/CarbonCocoa_PictureCursor/index.html
+
+        // Ensure CEF/DullahanHelper subprocesses cannot inherit a parent bundle identifier either.
+        unsetenv("__CFBundleIdentifier");
 
         //  Needed for Carbon based applications which call into Cocoa
         NSApplicationLoad();

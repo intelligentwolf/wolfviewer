@@ -275,7 +275,19 @@ void LLPluginProcessParent::errorState(void)
 
 void LLPluginProcessParent::init(const std::string &launcher_filename, const std::string &plugin_dir, const std::string &plugin_filename, bool debug)
 {
+    // <FS:Beq> FIRE-36985 - move the env changes higher up the process stack.
+#if LL_DARWIN
+    // Ensure SLPlugin is exec'd without inheriting the viewer's bundle
+    // identifier. macOS 27.2 otherwise associates SLPlugin with the parent
+    // viewer application and shows multiple Dock icons.
+    mProcessParams.executable = "/usr/bin/env";
+    mProcessParams.args.add("-u");
+    mProcessParams.args.add("__CFBundleIdentifier");
+    mProcessParams.args.add(launcher_filename);
+#else
     mProcessParams.executable = launcher_filename;
+#endif
+    // </FS:Beq>
     mProcessParams.cwd = plugin_dir;
     mPluginFile = plugin_filename;
     mPluginDir = plugin_dir;
@@ -513,12 +525,10 @@ void LLPluginProcessParent::idle(void)
 
             case STATE_LISTENING:
                 {
-                    // Only argument to the launcher is the port number we're listening on
-                    mProcessParams.args.add(stringize(mBoundPort));
-
                     // Launch the plugin process.
                     if (mDebug && !mProcess)
                     {
+                        mProcessParams.args.add(stringize(mBoundPort));
                         if (!(mProcess = LLProcess::create(mProcessParams)))
                         {
                             errorState();
@@ -526,6 +536,7 @@ void LLPluginProcessParent::idle(void)
                     }
                     else if (!mProcess && !mProcessCreationRequested)
                     {
+                        mProcessParams.args.add(stringize(mBoundPort));
                         mProcessCreationRequested = true;
                         LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
                         // *NOTE: main_queue->postTo casts this refcounted smart pointer to a weak

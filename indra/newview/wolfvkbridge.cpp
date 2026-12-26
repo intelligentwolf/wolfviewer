@@ -1400,6 +1400,13 @@ void decideBackend()
                 }
                 LL_WARNS("Vulkan") << "Cleared Vulkan pipeline cache after previous session crash (" << last_run << ")" << LL_ENDL;
             }
+#if LL_DARWIN
+            // macOS 12+ ships MoltenVK in-bundle; Apple's deprecated OpenGL 4.1 (16-sampler limit) cannot link
+            // deferred shaders and runs at ~1 FPS, so never auto-lock macOS onto OpenGL after a crash.
+            clearAutomaticFailures();
+            gSavedSettings.setBOOL("WolfVulkanStartOK", true);
+            LL_WARNS("Vulkan") << "macOS 12+: keeping Native Vulkan (MoltenVK/Metal) enabled after clearing pipeline cache" << LL_ENDL;
+#else
             recordAutomaticFailure(WolfVkRetryRule::Failure::PER_VERSION);
             if (!nextStartRetries())
             {
@@ -1411,6 +1418,7 @@ void decideBackend()
                 gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
                 return;
             }
+#endif
         }
     }
     // [G5 2026-11-11] the bounded retry (rule at recordAutomaticFailure): an "opengl" the viewer saved itself goes back to
@@ -1423,6 +1431,14 @@ void decideBackend()
     // locked on OpenGL after a single automatic fallback despite the dialog promising a next-start retry.
     if (auto_failures > 0 && gSavedSettings.getString("WolfRenderBackend") == "opengl" && !LLAppViewer::instance()->isSecondInstance())
     {
+#if LL_DARWIN
+        LL_INFOS("Vulkan") << "macOS 12+: clearing " << auto_failures
+                           << " automatic failure(s) and restoring Native Vulkan (MoltenVK/Metal)" << LL_ENDL;
+        clearAutomaticFailures();
+        gSavedSettings.setString("WolfRenderBackend", "vulkan");
+        gSavedSettings.setBOOL("WolfVulkanStartOK", true);
+        retrying = true;
+#else
         const std::string saved = gSavedSettings.getString("WolfVulkanAutoFailStamp");
         const WolfVkRetryRule::Start start = WolfVkRetryRule::atStart(savedFailureRecord(), LLVersionInfo::instance().getVersion(),
                                                                       gSavedSettings.getString("WolfVulkanLastGLDriver"));
@@ -1442,6 +1458,7 @@ void decideBackend()
             gSavedSettings.setBOOL("WolfVulkanStartOK", true);
             retrying = true;
         }
+#endif
     }
     // the last run's stop, when its message box could not be shown: with what this start does about it
     if (!stopped.empty()) rememberNotice(retrying ? "WolfVulkanStoppedLastRunRetry" : "WolfVulkanStoppedLastRun", stopped);
@@ -1459,6 +1476,25 @@ void decideBackend()
     }
     if (!gSavedSettings.getBOOL("WolfVulkanStartOK"))
     {
+#if LL_DARWIN
+        // Clear any corrupted Metal/SPIR-V pipeline cache and retry MoltenVK instead of locking macOS onto broken OpenGL 4.1.
+        {
+            const std::string cache_dir = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "");
+            LLDirIterator it(cache_dir, "wolfvk_pipelines*.bin");
+            std::string name;
+            while (it.next(name))
+            {
+                LLFile::remove(gDirUtilp->getExpandedFilename(LL_PATH_CACHE, name));
+            }
+        }
+        LL_WARNS("Vulkan") << "The previous macOS Metal/Vulkan start did not reach a confirmed login screen; cleared pipeline cache and retrying MoltenVK" << LL_ENDL;
+        gSavedSettings.setBOOL("WolfVulkanStartOK", true);
+        if (!LLAppViewer::instance()->isSecondInstance())
+        {
+            clearAutomaticFailures();
+            gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
+        }
+#else
         // The last Vulkan start never confirmed its login screen (crash or hang before it, or [G2] a login screen that
         // was never shown as a picture): OpenGL this time, and say so. [G5] counted like any automatic failure.
         // [W106 VKRETRY] it CRASHED in the shared-layer self-test (crash evidence, review W2): counted for this OpenGL
@@ -1479,6 +1515,7 @@ void decideBackend()
             gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
         }
         return;
+#endif
     }
     // [W116 2026-11-28] Pre-window Vulkan device check: before opening a GL-free Vulkan window, verify a usable Vulkan GPU
     // exists, and keep legacy Intel HD/UHD integrated laptops on OpenGL by default unless the resident explicitly chose Vulkan.
@@ -2872,10 +2909,18 @@ void onLoginScreenShown()
 {
     if (WolfVkNative::isActive())
     {
+        sLoginShown = true;
         if (sRequested && !gSavedSettings.getBOOL("WolfVulkanStartOK") && !LLAppViewer::instance()->isSecondInstance())
         {
             gSavedSettings.setBOOL("WolfVulkanStartOK", true);
             gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
+        }
+        if (!sPendingNotice.empty())
+        {
+            LLSD args;
+            args["REASON"] = sPendingReason;
+            LLNotificationsUtil::add(sPendingNotice, args);
+            sPendingNotice.clear();
         }
         return;
     }
@@ -2910,6 +2955,11 @@ void shutdown()
         if (sRequested && !LLAppViewer::instance()->isSecondInstance())
         {
             gSavedSettings.setString("WolfVulkanSessionRun", "");
+            if ((sLoginShown || gSavedSettings.getBOOL("WolfVulkanStartOK")) && gSavedSettings.getU32("WolfVulkanAutoFailures") > 0)
+            {
+                LL_INFOS("Vulkan") << "Native Vulkan session completed cleanly: automatic failure count cleared" << LL_ENDL;
+                clearAutomaticFailures();
+            }
             gSavedSettings.setBOOL("WolfVulkanStartOK", true);
             gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
         }

@@ -3544,8 +3544,15 @@ bool LLAppViewer::initConfiguration()
         c->setValue(true, false);
     }
 
-    gSavedSettings.setBOOL("QAMode", true);
-    gSavedSettings.setS32("WatchdogEnabled", 0);
+    if (LLControlVariable* c = gSavedSettings.getControl("QAMode"))
+    {
+        c->setValue(true, false);
+    }
+
+    if (LLControlVariable* c = gSavedSettings.getControl("WatchdogEnabled"))
+    {
+        c->setValue(0, false);
+    }
 #endif
 
     // These are warnings that appear on the first experience of that condition.
@@ -3686,6 +3693,72 @@ bool LLAppViewer::initConfiguration()
     // <FS:AO> Re-read user settings again. This is a Firestorm hack to get user settings to override modes
     //Todo, find a cleaner way of doing this via the various set_default arguments.
     loadSettingsFromDirectory("User");
+
+#ifdef LL_RELEASE_FOR_DOWNLOAD
+    // Production builds always run with internal Wolf diagnostic, tracing, profiling,
+    // and test switches forced off and non-persistent, even if an older settings or
+    // session file had them enabled.
+    static constexpr const char* kWolfProdDisabledDebugControls[] = {
+        "WolfLogFrameRate",
+        "WolfLogFrameRateOnly",
+        "WolfEnvironmentTrace",
+        "WolfOverlayWatch",
+        "WolfVulkanValidation",
+        "WolfVulkanShowSceneOnly",
+        "WolfVulkanOverlayFullbright",
+        "WolfVulkanPresentMode",
+        "WolfDebugGLDepth32F",
+        "WolfVRDebugStats",
+        "WolfVRStereoCheck",
+        "WolfVulkanDebugNoDepth",
+        "WolfVulkanDebugNoScenePass",
+        "WolfVulkanDebugNoShare",
+        "WolfVulkanDebugNoGBuffer",
+        "WolfVulkanDebugGLSimple",
+        "WolfVulkanDebugGLBump",
+        "WolfVulkanDebugGLMaterials",
+        "WolfVulkanDebugGLAvatar",
+        "WolfVulkanDebugGLShadow",
+        "WolfVulkanDebugGLRigged",
+        "WolfVulkanDebugNoShadowMaps",
+        "WolfVulkanDebugGLPBR",
+        "WolfVulkanDebugGBufferGLOnly",
+        "WolfVulkanDebugSharedWindow",
+        "WolfVulkanDebugWaylandAnyDriver",
+        "WolfVulkanDebugFallBack",
+        "WolfVulkanDebugCompressionQuery",
+        "WolfVulkanDebugPoseCheck",
+        "WolfVulkanDebugNoCull",
+        "WolfVulkanDebugProbe",
+        "WolfVulkanDebugTint",
+        "WolfEnvironmentDebugCapture",
+        "WolfPipelineSelfTest",
+        "WolfStaticShadowBatchSelfTest",
+        "WolfVulkanDebugDumpGBuffer",
+        "WolfVulkanDebugSkyTablesDump",
+        "WolfVulkanDebugBlackLogin",
+        "WolfVulkanDebugFailRebuild",
+        "WolfVulkanDebugHangNow",
+        "WolfVulkanDebugHangAtStart",
+        "WolfVulkanDebugStoreFailAfterFrames",
+        "WolfVRDebugUIAlphaOff",
+        "WolfVRDebugEyeDump",
+        "WolfViewerKrakenForce",
+        "WolfViewerMeteorShowerForce",
+        "WolfViewerFallingLeavesTestDay",
+        "WolfGreedyDebugDelaySecs",
+        "WolfAirPreviewFile",
+    };
+    for (const char* control_name : kWolfProdDisabledDebugControls)
+    {
+        if (LLControlVariable* c = gSavedSettings.getControl(control_name))
+        {
+            c->setPersist(LLControlVariable::PERSIST_NO);
+            c->setBackupable(false);
+            c->resetToDefault(false);
+        }
+    }
+#endif
 
     // <FS:Ansariel> Debug setting to disable log throttle
     nd::logging::setThrottleEnabled(gSavedSettings.getBOOL("FSEnableLogThrottle"));

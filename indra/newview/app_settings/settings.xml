@@ -20767,10 +20767,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Comment</key>
 			<string>[VULKAN BACKEND 2026-11-08] Debugging: run the Vulkan renderer with the Khronos validation layer (VK_LAYER_KHRONOS_validation) when it is installed; every warning and error goes to the log under "VulkanValidation" and is counted in the Vulkan Renderer window. Slower. Takes effect at the next start.</string>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDevice</key>
@@ -20802,10 +20804,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Comment</key>
 			<string>[VULKAN BACKEND 2026-11-08] Debugging: write the real frame rate (frames presented over wall-clock time, the top-right figure) to the log once a second under "WolfFrameRate", so OpenGL and Vulkan runs can be compared by the test rig. Off by default.</string>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanShowSceneOnly</key>
@@ -20815,10 +20819,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugNoDepth</key>
@@ -20828,10 +20834,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugNoScenePass</key>
@@ -20841,10 +20849,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugNoShare</key>
@@ -20854,10 +20864,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugNoGBuffer</key>
@@ -20867,10 +20879,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLSimple</key>
@@ -20880,10 +20894,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLBump</key>
@@ -20893,10 +20909,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLMaterials</key>
@@ -20906,10 +20924,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLAvatar</key>
@@ -20919,10 +20939,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLShadow</key>
@@ -20932,10 +20954,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLRigged</key>
@@ -20945,10 +20969,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugNoShadowMaps</key>
@@ -20958,10 +20984,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugGLPBR</key>
@@ -20971,10 +20999,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanOverlayFullbright</key>
@@ -20984,10 +21014,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugDumpGBuffer</key>
@@ -21010,10 +21042,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanGLDepthRewrite</key>
@@ -21034,11 +21068,13 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>String</string>
 			<key>Value</key>
 			<string>auto</string>
+			<key>Backup</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfVulkanStoppedReason</key>
 		<map>
@@ -21148,10 +21184,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugSkyTablesDump</key>
@@ -21174,10 +21212,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanShareSelfTest</key>
@@ -21336,10 +21376,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanShareGBuffer</key>
@@ -21360,10 +21402,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugCompressionQuery</key>
@@ -21373,10 +21417,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfDebugGLDepth32F</key>
@@ -21386,10 +21432,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugStoreFailAfterFrames</key>
@@ -21412,10 +21460,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugNoCull</key>
@@ -21425,10 +21475,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugProbe</key>
@@ -21438,10 +21490,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVulkanDebugTint</key>
@@ -21451,10 +21505,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>HideFromEditor</key>
 			<integer>1</integer>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVRStreamEnabled</key>
@@ -21858,10 +21914,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Comment</key>
 			<string>[VR LEAN 2026-11-04] Measure and show the VR numbers (frame times, encode, delays) in the log, the VR floater and the headset's numbers panel. Off: none of it is measured (Paul: "everything affects performance"). Read when the headset stream starts.</string>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVRPauseDesktop</key>
@@ -21946,10 +22004,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Comment</key>
 			<string>[VR 3D FIX 2026-11-04] Debug: the headset page shows a check card 1 m in front of you, drawn by the headset itself in true 3D, beside the world, with which eye gets which half of the picture.</string>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfVRStreamMode</key>
@@ -23790,10 +23850,12 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Comment</key>
       <string>Wolf native sky: log every input that moves the clouds four times a second (#WolfEnvTrace# lines in the log), for diagnosing cloud motion. Off by default.</string>
       <key>Persist</key>
-      <integer>1</integer>
+      <integer>0</integer>
       <key>Type</key>
       <string>Boolean</string>
       <key>Value</key>
+      <integer>0</integer>
+      <key>Backup</key>
       <integer>0</integer>
     </map>
     <key>WolfEnvironmentNativeSky</key>
@@ -23834,10 +23896,12 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Comment</key>
 			<string>[WOLF ENV 2026-11-02, tickets 442 / 439] Set to TRUE to catch the one-frame sky flash: each frame a few columns of the Wolf sky's clouds pass are read back (no stall) and a line is written to the log (#WolfOverlayWatch) only when the clouds call a far surface sky or the overlay jumps with the camera still, with the window focus, snapshot, texture purge and frame size changes beside them. At most 1000 lines a session, then it stops until the viewer restarts. FALSE (the default) costs nothing. The environment variable WOLF_OVERLAY_WATCH=1 does the same.</string>
 			<key>Persist</key>
-			<integer>1</integer>
+			<integer>0</integer>
 			<key>Type</key>
 			<string>Boolean</string>
 			<key>Value</key>
+			<integer>0</integer>
+			<key>Backup</key>
 			<integer>0</integer>
 		</map>
 		<key>WolfEnvironmentDebugCapture</key>

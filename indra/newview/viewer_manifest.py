@@ -81,6 +81,61 @@ class ViewerManifest(LLManifest,FSViewerManifest):
             raise ManifestError("WOLF_WOLFCORE_DIR=%r is set, but %s is missing" % (d, full))
         return d
 
+    def _discover_wolfcore_dir(self):
+        d = os.environ.get("WOLF_WOLFCORE_DIR", "").strip()
+        if d and os.path.isfile(os.path.join(d, "tools", "shader_vulkan.py")):
+            return d
+        src = self.args.get('source', '')
+        for rel in (
+            (os.pardir, os.pardir, os.pardir, "wolfcore", "dist"),
+            (os.pardir, os.pardir, os.pardir, os.pardir, "wolfcore", "dist"),
+            (os.pardir, os.pardir, "wolfcore", "dist"),
+        ):
+            cand = os.path.abspath(os.path.join(src, *rel))
+            if os.path.isfile(os.path.join(cand, "tools", "shader_vulkan.py")):
+                return cand
+        return ""
+
+    def verify_packaged_vulkan_spv(self, shaders_rel, binary_rel=None):
+        """Fail packaging when a Vulkan-enabled viewer would ship with a missing, stale, or mismatched SPIR-V store."""
+        scripts_dir = os.path.abspath(os.path.join(self.args['source'], os.pardir, os.pardir, "scripts"))
+        sys.path.insert(0, scripts_dir)
+        try:
+            import spv_store_check
+        finally:
+            sys.path.pop(0)
+
+        shaders_dir = self.dst_path_of(shaders_rel)
+        spv_dir = os.path.join(shaders_dir, "spv")
+        env_wc = os.environ.get("WOLF_WOLFCORE_DIR", "").strip()
+        wc_dir = self._discover_wolfcore_dir()
+        binaries = []
+        bin_md5 = ""
+        if binary_rel:
+            exe_path = self.dst_path_of(binary_rel)
+            if os.path.isfile(exe_path):
+                bin_md5, bin_err = spv_store_check.extract_binary_transform_md5(exe_path)
+                if bin_err:
+                    raise ManifestError("could not verify Vulkan shader transform tag in %s: %s" % (exe_path, bin_err))
+                binaries.append(exe_path)
+
+        # Enforce whenever WolfCore is configured explicitly OR the viewer binary embeds a non-empty transform MD5.
+        if not env_wc and not bin_md5:
+            return
+
+        spv_errors, spv_line = spv_store_check.check(
+            spv_dir,
+            shaders_dir=shaders_dir,
+            wolfcore_dir=wc_dir or None,
+            shader_check_path=os.path.join(scripts_dir, "shader_check.py"),
+            binaries=binaries,
+            require_release=True,
+        )
+        if spv_errors:
+            raise ManifestError("the package's Vulkan SPIR-V store (app_settings/shaders/spv) must not ship: "
+                                + "; ".join(spv_errors) + " (was glslang installed? indra/cmake/VulkanShaders.cmake)")
+        print("SPIR-V store: " + spv_line)
+
     def construct(self):
         super(ViewerManifest, self).construct()
         self.path(src="../../scripts/messages/message_template.msg", dst="app_settings/message_template.msg")
@@ -150,30 +205,18 @@ class ViewerManifest(LLManifest,FSViewerManifest):
                 # [VR PIPE 2026-11-03] the headset page WolfViewer serves on the home network (wolfvrpipe.cpp) + three.js r185
                 self.path("wolfvr")
 
+                # Remove any previous destination spv/ store before copying so stale/deduplicated-out .spv files never linger.
+                if "copy" in self.args.get('actions', ()):
+                    stale_dst_spv = self.dst_path_of(os.path.join("shaders", "spv"))
+                    if os.path.isdir(stale_dst_spv):
+                        shutil.rmtree(stale_dst_spv)
                 # include the entire shaders directory recursively
                 self.path("shaders")
-                # [2026-11-10] ...and it must hold the Vulkan renderer's SPIR-V (indra/cmake/VulkanShaders.cmake). W101 was
-                # packaged without it on every platform (glslang never installed on CI), and every resident's Vulkan
-                # start fell back to OpenGL. The composite pair is what WolfVkScene::init reads (wolfvkscene.cpp), the
-                # <key>.spv files are the program variants (wolfvkshader.cpp), manifest.json is the variant step's record
-                # (scripts/shader_check.py --vulkan-out). Every platform: macOS packages app_settings the same way, under
-                # Contents/Resources (Darwin construct: super().construct() inside prefix "Resources"), and the
-                # mac build makes the same SPIR-V (install-glslang.sh has a macOS archive), so the check costs it nothing.
-                # [G7 2026-11-11] ...and not just one file of it: scripts/spv_store_check.py (the composite pair, manifest.json,
-                # summary.json with at least MIN_RATIO of the linked programs compiled, every program in the manifest present)
-                # [WOLFCORE 2026-12-07] Only enforced when building with proprietary WolfCore; open-source builds run OpenGL.
-                if os.environ.get("WOLF_WOLFCORE_DIR", "").strip():
-                    spv_dir = self.dst_path_of(os.path.join("shaders", "spv"))
-                    sys.path.insert(0, os.path.join(self.args['source'], os.pardir, os.pardir, "scripts"))
-                    try:
-                        import spv_store_check
-                    finally:
-                        sys.path.pop(0)
-                    spv_errors, spv_line = spv_store_check.check(spv_dir)
-                    if spv_errors:
-                        raise ManifestError("the package's Vulkan SPIR-V store (app_settings/shaders/spv) must not ship: "
-                                            + "; ".join(spv_errors) + " (was glslang installed? indra/cmake/VulkanShaders.cmake)")
-                    print("SPIR-V store: " + spv_line)
+                # [2026-11-10] ...and it must hold the Vulkan renderer's SPIR-V (indra/cmake/VulkanShaders.cmake).
+                # [G7 2026-11-11] scripts/spv_store_check.py checks composite pair, manifest.json, summary.json,
+                # stamp.json (complete, non-quick, fresh transform & shader tree MD5), aliases.txt, and zero orphan .spv.
+                # Platform subclasses re-run verify_packaged_vulkan_spv with the viewer binary path once copied/stripped.
+                self.verify_packaged_vulkan_spv("shaders")
                 # include the extracted list of contributors
                 contributions_path = os.path.join(self.args['source'], "..", "..", "doc", "contributions.txt")
                 contributor_names = self.extract_names(contributions_path)
@@ -947,6 +990,8 @@ class Windows_x86_64_Manifest(ViewerManifest):
             self.package_file = "copied_deps"
 
         self.fs_copy_windows_manifest( )
+        if self.is_packaging_viewer():
+            self.verify_packaged_vulkan_spv("app_settings/shaders", self.final_exe())
 
     def nsi_file_commands(self, install=True):
         # <FS:Ansariel> Undo Github-Build stuff - I don't think we need this
@@ -1058,6 +1103,7 @@ class Windows_x86_64_Manifest(ViewerManifest):
         
 
     def package_finish(self):
+        self.verify_packaged_vulkan_spv("app_settings/shaders", self.final_exe())
         # Check if we should use Velopack instead of NSIS
         # Note: as of 2026.01's release, we will be building with Velopack's one click install.
         # We maintain the legacy NSIS packaging mainly for TPVs at this point.
@@ -1894,9 +1940,11 @@ class Darwin_x86_64_Manifest(ViewerManifest):
             "unpacked" in self.args['actions']):
             self.run_command_shell('strip -S %(viewer_binary)r' %
                             { 'viewer_binary' : self.dst_path_of('Contents/MacOS/WolfViewer')})
+        self.verify_packaged_vulkan_spv("Contents/Resources/app_settings/shaders", "Contents/MacOS/WolfViewer")
 # </FS:Ansariel> construct method VMP trampoline crazy VMP launcher juggling shamelessly replaced with old version
 
     def package_finish(self):
+        self.verify_packaged_vulkan_spv("Contents/Resources/app_settings/shaders", "Contents/MacOS/WolfViewer")
         global CHANNEL_VENDOR_BASE
         # MBW -- If the mounted volume name changes, it breaks the .DS_Store's background image and icon positioning.
         #  If we really need differently named volumes, we'll need to create multiple DS_Store file images, or use some other trick.
@@ -2506,6 +2554,7 @@ class LinuxManifest(ViewerManifest):
                 self.path("libsndfile*")
                 self.path("*.crt")
         # </FS:TJ>
+        self.verify_packaged_vulkan_spv("app_settings/shaders", "bin/do-not-directly-run-wolfviewer-bin")
 
     def package_finish(self):
         # a standard map of strings for replacing in the templates
@@ -2519,6 +2568,7 @@ class LinuxManifest(ViewerManifest):
         self.fs_delete_linux_symbols() # <FS:ND/> Delete old syms
         self.strip_binaries()
         self.fs_save_linux_symbols() # <FS:ND/> Package symbols, add debug link
+        self.verify_packaged_vulkan_spv("app_settings/shaders", "bin/do-not-directly-run-wolfviewer-bin")
 
         # Fix access permissions
         self.run_command(['find', self.get_dst_prefix(),

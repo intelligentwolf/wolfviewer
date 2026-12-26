@@ -35,7 +35,7 @@ env:
   # compares it with the signed latest.json's "revision" — but it is no longer the thing anyone is
   # asked to quote. Tags were v7.2.4-wN up to w112 and are v7.2.5-wN from w113 (Firestorm 7.2.5): w28-w52 viewers read
   # the GitHub tag but take only the digits after its last "-w" (wolfupdate.cpp revisionFromTag), so the prefix is free.
-  release_name: "Christmas Day"
+  release_name: "Boxing Day"
   # [2026-09-29] Windows code signing (Azure Artifact Signing, account in Paul's Azure subscription,
   # resource group wolfviewer-signing). None of these are secrets. The endpoint must be the one for
   # the account's region, North Europe (how-to-signing-integrations endpoint table), and the
@@ -382,26 +382,97 @@ jobs:
           tar -xOf "$AVX" "$ATOP/bin/do-not-directly-run-wolfviewer-bin" > "$BIN-avx2"
           chmod 755 "$BIN-avx2"
 
-          # [2026-11-10] The Linux download must carry the Vulkan renderer's SPIR-V (W101's had none). The composite pair
-          # is what WolfVkScene::init reads (wolfvkscene.cpp), the <key>.spv files are every program variant
-          # (wolfvkshader.cpp), manifest.json is the variant step's own record (scripts/shader_check.py --vulkan-out).
+          # [2026-11-10] The Linux download must carry a complete, fresh Vulkan SPIR-V store matching BOTH binaries.
           SPV="work/$TOP/app_settings/shaders/spv"
-          for f in wolfvk_composite.vert.spv wolfvk_composite.frag.spv manifest.json summary.json; do
+          for f in wolfvk_composite.vert.spv wolfvk_composite.frag.spv manifest.json summary.json stamp.json; do
             test -s "$SPV/$f" || { echo "::error::$TOP has no app_settings/shaders/spv/$f"; exit 1; }
           done
-          # [G7 2026-11-11] the rules of scripts/spv_store_check.py (this job has no checkout): at least 60% of the linked
-          # programs compiled (summary.json), and every program manifest.json names present as .vert.spv and .frag.spv
-          python3 - "$SPV" <<'PYCHECK' || { echo "::error::$TOP's SPIR-V store is incomplete (see above)"; exit 1; }
-          import json, os, sys
-          d = sys.argv[1]
-          m = json.load(open(os.path.join(d, "manifest.json")))
-          s = json.load(open(os.path.join(d, "summary.json")))
+          # [G7 2026-11-11 / 2026-12-26] Enforce spv_store_check.py invariants inline (this job has no checkout):
+          # stamp.json complete/non-quick/valid hex MD5s, >= 60% ratio, all manifest .vert/.frag files present,
+          # zero orphan .spv files, aliases.txt complete, and BOTH legacy + AVX2 binaries embed matching transform MD5.
+          python3 - "$SPV" "$BIN" "$BIN-avx2" <<'PYCHECK' || { echo "::error::$TOP's SPIR-V store or binary transform tag is invalid (see above)"; exit 1; }
+          import json, os, re, sys
+          d, bin_leg, bin_avx = sys.argv[1], sys.argv[2], sys.argv[3]
+          hex32 = re.compile(r"^[0-9a-f]{32}$")
+          spv_re = re.compile(r"^([0-9a-f]{32})\.(vert|frag|geom)\.spv$")
+          m = json.load(open(os.path.join(d, "manifest.json"), encoding="utf-8"))
+          s = json.load(open(os.path.join(d, "summary.json"), encoding="utf-8"))
+          st = json.load(open(os.path.join(d, "stamp.json"), encoding="utf-8"))
+          errs = []
+          if st.get("complete") is not True:
+              errs.append("stamp.json complete=%r" % (st.get("complete"),))
+          st_t, st_s = st.get("transform"), st.get("shaders")
+          if not isinstance(st_t, str) or not hex32.match(st_t):
+              errs.append("stamp.json invalid transform=%r" % (st_t,))
+          if not isinstance(st_s, str) or not hex32.match(st_s):
+              errs.append("stamp.json invalid shaders=%r" % (st_s,))
+          opts = st.get("options") if isinstance(st.get("options"), dict) else {}
+          if s.get("quick") or opts.get("quick"):
+              errs.append("quick SPIR-V store cannot ship")
+          if opts.get("filter") or opts.get("scenarios"):
+              errs.append("filtered/scenario-restricted SPIR-V store cannot ship")
           need = max(0.6, float(s.get("min_ratio", 0)))
           ratio = s["compiled"] / s["programs"] if s["programs"] else 0.0
-          keys = {v["spv"] for v in m.values()}
-          missing = [k for k in keys for st in ("vert", "frag") if not os.path.isfile(os.path.join(d, "%s.%s.spv" % (k, st))) or os.path.getsize(os.path.join(d, "%s.%s.spv" % (k, st))) == 0]
-          print("SPIR-V store: %d of %d linked programs (%.0f%%), %d program files, %d missing" % (s["compiled"], s["programs"], ratio * 100, len(keys), len(missing)))
-          sys.exit(0 if ratio >= need and not missing and len(keys) == s["spv_programs"] else 1)
+          keys = {v.get("spv") for v in m.values() if isinstance(v, dict) and v.get("spv")}
+          missing = ["%s.%s.spv" % (k, stage) for k in sorted(keys) for stage in ("vert", "frag")
+                     if not os.path.isfile(os.path.join(d, "%s.%s.spv" % (k, stage))) or os.path.getsize(os.path.join(d, "%s.%s.spv" % (k, stage))) == 0]
+          if s["programs"] <= 0 or ratio < need:
+              errs.append("ratio %.1f%% < %.1f%%" % (ratio * 100, need * 100))
+          if missing:
+              errs.append("%d missing .spv files (first: %s)" % (len(missing), missing[0]))
+          if len(keys) != s["spv_programs"]:
+              errs.append("manifest has %d keys vs summary spv_programs=%d" % (len(keys), s["spv_programs"]))
+          orphans = [fn for fn in sorted(os.listdir(d))
+                     if fn.endswith(".spv") and fn not in ("wolfvk_composite.vert.spv", "wolfvk_composite.frag.spv")
+                     and (not spv_re.match(fn) or spv_re.match(fn).group(1) not in keys)]
+          if orphans:
+              errs.append("%d orphan .spv files (first: %s)" % (len(orphans), orphans[0]))
+          aliased = {k: v["spv"] for k, v in m.items() if isinstance(v, dict) and v.get("spv") and v.get("spv") != k}
+          if aliased:
+              ap = os.path.join(d, "aliases.txt")
+              if not os.path.isfile(ap) or os.path.getsize(ap) == 0:
+                  errs.append("aliases.txt missing/empty for %d aliased recipes" % len(aliased))
+              else:
+                  amap = {}
+                  for line in open(ap, encoding="utf-8"):
+                      parts = line.split()
+                      if len(parts) == 2:
+                          amap[parts[0]] = parts[1]
+                  bad = [k for k, spv in aliased.items() if amap.get(k) != spv]
+                  if bad:
+                      errs.append("%d mismatched aliases.txt entries (first: %s)" % (len(bad), bad[0]))
+          prefix = b"WOLFVK_EXPECTED_TRANSFORM_MD5="
+          hex_bytes = frozenset(b"0123456789abcdefABCDEF")
+          for bp in (bin_leg, bin_avx):
+              found = set()
+              tail = b""
+              with open(bp, "rb") as fh:
+                  while True:
+                      chunk = fh.read(4 * 1024 * 1024)
+                      if not chunk:
+                          break
+                      buf = tail + chunk
+                      pos = 0
+                      while True:
+                          idx = buf.find(prefix, pos)
+                          if idx < 0:
+                              break
+                          vs = idx + len(prefix)
+                          if len(buf) - vs < 33 and len(chunk) == 4 * 1024 * 1024:
+                              break
+                          end = vs
+                          while end < len(buf) and buf[end] in hex_bytes:
+                              end += 1
+                          found.add(buf[vs:end].decode("ascii"))
+                          pos = end + 1
+                      tail = buf[-(len(prefix) + 64):]
+              if found != {st_t}:
+                  errs.append("binary %s transform tags %r != stamp.json %r" % (bp, sorted(found), st_t))
+          print("SPIR-V store: %d of %d linked programs (%.0f%%), %d program files, %d orphans, transform=%s shaders=%s"
+                % (s["compiled"], s["programs"], ratio * 100, len(keys), len(orphans), st_t, st_s))
+          for e in errs:
+              print("ERROR: " + e, file=sys.stderr)
+          sys.exit(1 if errs else 0)
           PYCHECK
 
           # The AVX2 build must really be the AVX2 build: a different file, with far more

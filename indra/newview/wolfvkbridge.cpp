@@ -1417,7 +1417,11 @@ void decideBackend()
     // Vulkan while fewer than AUTO_RETRY_LIMIT failures are counted for this viewer version and OpenGL driver
     const U32 auto_failures = gSavedSettings.getU32("WolfVulkanAutoFailures");
     bool retrying = false;
-    if (auto_failures > 0 && !gSavedSettings.getBOOL("WolfRenderBackendUserChosen") && gSavedSettings.getString("WolfRenderBackend") == "opengl" && !LLAppViewer::instance()->isSecondInstance())
+    // auto_failures > 0 is only non-zero after recordAutomaticFailure switched WolfRenderBackend to "opengl";
+    // an explicit OpenGL choice in chooseBackend always clears WolfVulkanAutoFailures to 0. Do not gate this
+    // retry on !WolfRenderBackendUserChosen, or anyone who ever clicked the V button to use Vulkan stays
+    // locked on OpenGL after a single automatic fallback despite the dialog promising a next-start retry.
+    if (auto_failures > 0 && gSavedSettings.getString("WolfRenderBackend") == "opengl" && !LLAppViewer::instance()->isSecondInstance())
     {
         const std::string saved = gSavedSettings.getString("WolfVulkanAutoFailStamp");
         const WolfVkRetryRule::Start start = WolfVkRetryRule::atStart(savedFailureRecord(), LLVersionInfo::instance().getVersion(),
@@ -3056,6 +3060,7 @@ void chooseBackend(const std::string& choice)
     if (choice == gSavedSettings.getString("WolfRenderBackend"))
     {
         gSavedSettings.setBOOL("WolfRenderBackendUserChosen", true);
+        clearAutomaticFailures();
         return;
     }
     gSavedSettings.setBOOL("WolfRenderBackendUserChosen", true);

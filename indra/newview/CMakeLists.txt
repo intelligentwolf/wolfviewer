@@ -2982,6 +2982,10 @@ if (WINDOWS)
           )
     endif ()
 
+    if (DEFINED WOLFVK_STAMP)
+      list(APPEND COPY_INPUT_DEPENDENCIES "${WOLFVK_STAMP}")
+    endif ()
+
     add_custom_command(
       OUTPUT  ${CMAKE_CFG_INTDIR}/copy_touched.bat
       COMMAND ${PYTHON_EXECUTABLE}
@@ -3331,6 +3335,9 @@ if (LINUX)
     llcommon
     linux-crash-logger
     )
+  if (DEFINED WOLFVK_STAMP)
+    list(APPEND COPY_INPUT_DEPENDENCIES "${WOLFVK_STAMP}")
+  endif ()
 
   add_dependencies(${VIEWER_BINARY_NAME} SLPlugin media_plugin_gstreamer10 media_plugin_cef linux-crash-logger)
   
@@ -3492,6 +3499,9 @@ if (DARWIN)
 
   if (PACKAGE)
       add_custom_target(llpackage ALL DEPENDS ${VIEWER_BINARY_NAME})
+      if (TARGET wolfvk_shaders)
+        add_dependencies(llpackage wolfvk_shaders)
+      endif ()
 
       add_custom_command(
         TARGET llpackage POST_BUILD

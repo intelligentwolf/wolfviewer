@@ -36,6 +36,16 @@
 #define WOLFVK_TRANSFORM_MD5 ""
 #endif
 
+namespace
+{
+// Referenced directly by checkStore() below so compilers, LTO, and strip/strip -S
+// cannot discard it; packaging and CI verify it matches app_settings/shaders/spv/stamp.json.
+// Use an integer length (no separate prefix literal) so only this single tagged string exists in .rodata.
+const char sWolfVkExpectedTransformTag[] = "WOLFVK_EXPECTED_TRANSFORM_MD5=" WOLFVK_TRANSFORM_MD5;
+constexpr size_t WOLFVK_EXPECTED_TRANSFORM_PREFIX_LEN = 30u; // len("WOLFVK_EXPECTED_TRANSFORM_MD5=")
+static_assert(sizeof(sWolfVkExpectedTransformTag) - 1u >= WOLFVK_EXPECTED_TRANSFORM_PREFIX_LEN, "prefix length");
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // WolfVkFrameUniforms
 
@@ -378,7 +388,8 @@ bool WolfVkShaderMirror::checkStore(const std::string& spv_dir, std::string& lin
         return false;
     }
     char buf[2048] = {};
-    const bool ok = vk->shader_check_store(spv_dir.c_str(), WOLFVK_TRANSFORM_MD5, buf, sizeof(buf)) != 0u;
+    const char* expected_transform = sWolfVkExpectedTransformTag + WOLFVK_EXPECTED_TRANSFORM_PREFIX_LEN;
+    const bool ok = vk->shader_check_store(spv_dir.c_str(), expected_transform, buf, sizeof(buf)) != 0u;
     line = buf;
     return ok;
 }

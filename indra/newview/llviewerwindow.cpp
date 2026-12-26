@@ -6374,7 +6374,16 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
             LLViewerCamera::getInstance()->setViewNoBroadcast(original_fov);
             LLViewerCamera::getInstance()->setViewHeightInPixels(mWorldViewRectRaw.getHeight());
             LLViewerCamera::getInstance()->setAspect(getWorldViewAspectRatio());
-            scratch_space.flush();
+            while (LLRenderTarget::sBoundTarget &&
+                   LLRenderTarget::sBoundTarget != &scratch_space &&
+                   scratch_space.isBoundInStack())
+            {
+                LLRenderTarget::sBoundTarget->flush();
+            }
+            if (LLRenderTarget::sBoundTarget == &scratch_space)
+            {
+                scratch_space.flush();
+            }
             scratch_space.release();
             gPipeline.allocateScreenBuffer(original_width, original_height);
         }
@@ -6566,7 +6575,16 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
 
                 if (LLPipeline::sSnapshotTarget && LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget)
                 {
-                    LLPipeline::sSnapshotTarget->bindTarget();
+                    while (LLRenderTarget::sBoundTarget &&
+                           LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget &&
+                           LLPipeline::sSnapshotTarget->isBoundInStack())
+                    {
+                        LLRenderTarget::sBoundTarget->flush();
+                    }
+                    if (LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget)
+                    {
+                        LLPipeline::sSnapshotTarget->bindTarget();
+                    }
                 }
 
                 std::vector<U8> vk_bytes;
@@ -6741,6 +6759,7 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
     S32 original_height = LLPipeline::sRenderDeferred ? gPipeline.mRT->deferredScreen.getHeight() : gViewerWindow->getWorldViewHeightRaw();
 
     LLRenderTarget scratch_space;
+    bool bound_scratch = false;
     U32 color_fmt = GL_RGBA;
     if (scratch_space.allocate(image_width, image_height, color_fmt, true))
     {
@@ -6749,6 +6768,7 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
             mWorldViewRectRaw.set(0, image_height, image_width, 0);
 
             scratch_space.bindTarget();
+            bound_scratch = true;
             LLPipeline::sSnapshotTarget = &scratch_space;
         }
         else
@@ -6798,7 +6818,16 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
 
     if (LLPipeline::sSnapshotTarget && LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget)
     {
-        LLPipeline::sSnapshotTarget->bindTarget();
+        while (LLRenderTarget::sBoundTarget &&
+               LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget &&
+               LLPipeline::sSnapshotTarget->isBoundInStack())
+        {
+            LLRenderTarget::sBoundTarget->flush();
+        }
+        if (LLRenderTarget::sBoundTarget != LLPipeline::sSnapshotTarget)
+        {
+            LLPipeline::sSnapshotTarget->bindTarget();
+        }
     }
 
     bool ok_read = true;
@@ -6858,7 +6887,19 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
     gPipeline.resetDrawOrders();
     mWorldViewRectRaw = window_rect;
     LLPipeline::sSnapshotTarget = nullptr;
-    scratch_space.flush();
+    if (bound_scratch)
+    {
+        while (LLRenderTarget::sBoundTarget &&
+               LLRenderTarget::sBoundTarget != &scratch_space &&
+               scratch_space.isBoundInStack())
+        {
+            LLRenderTarget::sBoundTarget->flush();
+        }
+        if (LLRenderTarget::sBoundTarget == &scratch_space)
+        {
+            scratch_space.flush();
+        }
+    }
     scratch_space.release();
     gPipeline.allocateScreenBuffer(original_width, original_height);
 

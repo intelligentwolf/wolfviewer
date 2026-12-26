@@ -235,6 +235,7 @@ public:
     static LLRenderTarget* sBoundTarget;
 
 protected:
+    void unlinkFromBoundStack();
     U32 mResX;
     U32 mResY;
     std::vector<U32> mTex;

@@ -10230,7 +10230,22 @@ void LLPipeline::renderFinalize()
     {
         if (sSnapshotTarget)
         {
-            sSnapshotTarget->bindTarget();
+            while (LLRenderTarget::sBoundTarget &&
+                   LLRenderTarget::sBoundTarget != sSnapshotTarget &&
+                   sSnapshotTarget->isBoundInStack())
+            {
+                LLRenderTarget::sBoundTarget->flush();
+            }
+            if (LLRenderTarget::sBoundTarget != sSnapshotTarget)
+            {
+                sSnapshotTarget->bindTarget();
+            }
+            else if (!gGLManager.mIsNativeVulkan)
+            {
+                glViewport(0, 0, sSnapshotTarget->getWidth(), sSnapshotTarget->getHeight());
+            }
+            LLRenderTarget::sCurResX = sSnapshotTarget->getWidth();
+            LLRenderTarget::sCurResY = sSnapshotTarget->getHeight();
             gGLViewport[0] = 0;
             gGLViewport[1] = 0;
             gGLViewport[2] = sSnapshotTarget->getWidth();

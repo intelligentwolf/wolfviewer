@@ -612,6 +612,12 @@ void LLRenderTarget::release()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DISPLAY;
     llassert(!isBoundInStack());
+    if (isBoundInStack())
+    {
+        LL_WARNS() << "LLRenderTarget::release called while still bound in stack; unlinking." << LL_ENDL;
+        unlinkFromBoundStack();
+    }
+    mPreviousRT = nullptr;
 
     // [VULKAN G-BUFFER 2026-11-08] textures from the provider belong to it: it hears of the release and deletes them itself
     // [G8 2026-11-11] only those: every texture the target made itself is deleted here as before
@@ -649,9 +655,9 @@ void LLRenderTarget::release()
         if (mFBO)
         {
             if (mFBO == sCurFBO) sCurFBO = 0;
-            if (sWolfVkNativeOwner) sWolfVkNativeOwner->onReleaseTarget(*this);
             mFBO = 0;
         }
+        if (sWolfVkNativeOwner) sWolfVkNativeOwner->onReleaseTarget(*this);
     }
     else
     {
@@ -713,8 +719,28 @@ void LLRenderTarget::bindTarget()
 {
     if (sWolfVkBeforeTargetChange) sWolfVkBeforeTargetChange();   // [VULKAN G-BUFFER S2 2026-11-26/] llrendertarget.h
     LL_PROFILE_GPU_ZONE("bindTarget");
+    const bool already_top = (sBoundTarget == this);
     llassert(mFBO);
-    llassert(!isBoundInStack());
+    llassert(already_top || !isBoundInStack());
+    if (!mFBO)
+    {
+        return;
+    }
+    if (!already_top && isBoundInStack())
+    {
+        LL_WARNS() << "LLRenderTarget::bindTarget called on target already in bound stack; unlinking cycle." << LL_ENDL;
+        constexpr size_t kMaxStackDepth = 64;
+        size_t steps = 0;
+        for (LLRenderTarget* cur = sBoundTarget; cur && steps < kMaxStackDepth; cur = cur->mPreviousRT, ++steps)
+        {
+            if (cur->mPreviousRT == this)
+            {
+                cur->mPreviousRT = (mPreviousRT != this && mPreviousRT != cur) ? mPreviousRT : nullptr;
+                break;
+            }
+        }
+        mPreviousRT = nullptr;
+    }
 
     if (gGLManager.mIsNativeVulkan)
     {
@@ -722,8 +748,11 @@ void LLRenderTarget::bindTarget()
         sCurFBO = mFBO;
         sCurResX = mResX;
         sCurResY = mResY;
-        mPreviousRT = sBoundTarget;
-        sBoundTarget = this;
+        if (!already_top)
+        {
+            mPreviousRT = sBoundTarget;
+            sBoundTarget = this;
+        }
         return;
     }
 
@@ -752,8 +781,11 @@ void LLRenderTarget::bindTarget()
     sCurResX = mResX;
     sCurResY = mResY;
 
-    mPreviousRT = sBoundTarget;
-    sBoundTarget = this;
+    if (!already_top)
+    {
+        mPreviousRT = sBoundTarget;
+        sBoundTarget = this;
+    }
 }
 
 void LLRenderTarget::clear(U32 mask_in)
@@ -819,9 +851,38 @@ void LLRenderTarget::flush()
     llassert(sCurFBO == mFBO);
     llassert(sBoundTarget == this);
 
+    if (sBoundTarget != this)
+    {
+        if (!isBoundInStack())
+        {
+            LL_WARNS() << "LLRenderTarget::flush called on target not bound in stack; ignoring." << LL_ENDL;
+            mPreviousRT = nullptr;
+            return;
+        }
+        LL_WARNS() << "LLRenderTarget::flush called while child targets remain bound; flushing children first." << LL_ENDL;
+        constexpr size_t kMaxStackDepth = 64;
+        size_t steps = 0;
+        while (sBoundTarget && sBoundTarget != this && isBoundInStack() && steps < kMaxStackDepth)
+        {
+            LLRenderTarget* top = sBoundTarget;
+            top->flush();
+            if (sBoundTarget == top)
+            {
+                break;
+            }
+            ++steps;
+        }
+        if (sBoundTarget != this)
+        {
+            unlinkFromBoundStack();
+            return;
+        }
+    }
+
     if (gGLManager.mIsNativeVulkan)
     {
-        LLRenderTarget* prev = mPreviousRT;
+        LLRenderTarget* prev = (mPreviousRT != this) ? mPreviousRT : nullptr;
+        mPreviousRT = nullptr;
         if (sWolfVkNativeOwner)
         {
             sWolfVkNativeOwner->onFlushTarget(*this, prev);
@@ -855,12 +916,14 @@ void LLRenderTarget::flush()
         glGenerateMipmap(GL_TEXTURE_2D);
     }
 
-    if (mPreviousRT)
+    LLRenderTarget* prev = (mPreviousRT != this) ? mPreviousRT : nullptr;
+    mPreviousRT = nullptr;
+    if (prev)
     {
         // a bit hacky -- pop the RT stack back two frames and push
         // the previous frame back on to play nice with the GL state machine
-        sBoundTarget = mPreviousRT->mPreviousRT;
-        mPreviousRT->bindTarget();
+        sBoundTarget = prev->mPreviousRT;
+        prev->bindTarget();
     }
     else
     {
@@ -888,12 +951,83 @@ void LLRenderTarget::getViewport(S32* viewport)
     viewport[3] = mResY;
 }
 
+void LLRenderTarget::unlinkFromBoundStack()
+{
+    constexpr size_t kMaxStackDepth = 64;
+    if (sBoundTarget == this)
+    {
+        LLRenderTarget* next = (mPreviousRT != this) ? mPreviousRT : nullptr;
+        mPreviousRT = nullptr;
+        size_t steps = 0;
+        for (LLRenderTarget* cur = next; cur && steps < kMaxStackDepth; cur = cur->mPreviousRT, ++steps)
+        {
+            if (cur->mPreviousRT == this)
+            {
+                cur->mPreviousRT = nullptr;
+            }
+        }
+        while (next && !next->mFBO && steps < kMaxStackDepth)
+        {
+            LLRenderTarget* dead = next;
+            next = (dead->mPreviousRT != dead && dead->mPreviousRT != this) ? dead->mPreviousRT : nullptr;
+            dead->mPreviousRT = nullptr;
+            ++steps;
+        }
+        sBoundTarget = next;
+        if (next && next->mFBO)
+        {
+            sCurFBO = next->mFBO;
+            sCurResX = next->mResX;
+            sCurResY = next->mResY;
+            if (gGLManager.mIsNativeVulkan)
+            {
+                if (sWolfVkNativeOwner) sWolfVkNativeOwner->onBindTarget(*next);
+            }
+            else if (sCurFBO)
+            {
+                glBindFramebuffer(GL_FRAMEBUFFER, sCurFBO);
+                glViewport(0, 0, sCurResX, sCurResY);
+            }
+        }
+        else
+        {
+            sBoundTarget = nullptr;
+            sCurFBO = 0;
+            sCurResX = gGLViewport[2];
+            sCurResY = gGLViewport[3];
+            if (!gGLManager.mIsNativeVulkan && mFBO != 0)
+            {
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glViewport(gGLViewport[0], gGLViewport[1], gGLViewport[2], gGLViewport[3]);
+                glReadBuffer(GL_BACK);
+                glDrawBuffer(GL_BACK);
+            }
+        }
+    }
+    else
+    {
+        size_t steps = 0;
+        for (LLRenderTarget* cur = sBoundTarget; cur && steps < kMaxStackDepth; cur = cur->mPreviousRT, ++steps)
+        {
+            if (cur->mPreviousRT == this)
+            {
+                cur->mPreviousRT = (mPreviousRT != this && mPreviousRT != cur) ? mPreviousRT : nullptr;
+                break;
+            }
+        }
+        mPreviousRT = nullptr;
+    }
+}
+
 bool LLRenderTarget::isBoundInStack() const
 {
+    constexpr size_t kMaxStackDepth = 64;
     LLRenderTarget* cur = sBoundTarget;
-    while (cur && cur != this)
+    size_t steps = 0;
+    while (cur && cur != this && steps < kMaxStackDepth)
     {
         cur = cur->mPreviousRT;
+        ++steps;
     }
 
     return cur == this;

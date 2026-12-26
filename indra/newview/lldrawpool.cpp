@@ -543,11 +543,16 @@ void LLRenderPass::pushMaskBatches(U32 type, bool texture, bool batch_textures)
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL;
     auto* begin = gPipeline.beginRenderMap(type);
     auto* end = gPipeline.endRenderMap(type);
+    F32 last_cutoff = -1.f;
     for (LLCullResult::drawinfo_iterator i = begin; i != end; )
     {
         LLDrawInfo* pparams = *i;
         LLCullResult::increment_iterator(i, end);
-        LLGLSLShader::sCurBoundShaderPtr->setMinimumAlpha(pparams->mAlphaMaskCutoff);
+        if (pparams->mAlphaMaskCutoff != last_cutoff)
+        {
+            LLGLSLShader::sCurBoundShaderPtr->setMinimumAlpha(pparams->mAlphaMaskCutoff);
+            last_cutoff = pparams->mAlphaMaskCutoff;
+        }
         pushBatch(*pparams, texture, batch_textures);
     }
 }
@@ -560,6 +565,7 @@ void LLRenderPass::pushRiggedMaskBatches(U32 type, bool texture, bool batch_text
     bool skipLastSkin = false;
     auto* begin = gPipeline.beginRenderMap(type);
     auto* end = gPipeline.endRenderMap(type);
+    F32 last_cutoff = -1.f;
     for (LLCullResult::drawinfo_iterator i = begin; i != end; )
     {
         LLDrawInfo* pparams = *i;
@@ -568,7 +574,11 @@ void LLRenderPass::pushRiggedMaskBatches(U32 type, bool texture, bool batch_text
 
         llassert(pparams);
 
-        LLGLSLShader::sCurBoundShaderPtr->setMinimumAlpha(pparams->mAlphaMaskCutoff);
+        if (pparams->mAlphaMaskCutoff != last_cutoff)
+        {
+            LLGLSLShader::sCurBoundShaderPtr->setMinimumAlpha(pparams->mAlphaMaskCutoff);
+            last_cutoff = pparams->mAlphaMaskCutoff;
+        }
 
         if (uploadMatrixPalette(pparams->mAvatar, pparams->mSkinInfo, lastAvatar, lastMeshId, skipLastSkin))
         {
@@ -611,18 +621,24 @@ namespace
 void LLRenderPass::applyModelMatrix(const LLDrawInfo& params)
 {
     applyModelMatrixGL(params.mModelMatrix);
-    if (WolfWeather* weather = wolfWeatherForCurrentFrame())
+    if (!LLPipeline::sShadowRender)
     {
-        weather->applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, params.mWolfSnowMode, params.mWolfDynRootId, params.mModelMatrix);
+        if (WolfWeather* weather = wolfWeatherForCurrentFrame())
+        {
+            weather->applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, params.mWolfSnowMode, params.mWolfDynRootId, params.mModelMatrix);
+        }
     }
 }
 
 void LLRenderPass::applyModelMatrix(const LLMatrix4* model_matrix)
 {
     applyModelMatrixGL(model_matrix);
-    if (WolfWeather* weather = wolfWeatherForCurrentFrame())
+    if (!LLPipeline::sShadowRender)
     {
-        weather->applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, 0, LLUUID::null, nullptr);
+        if (WolfWeather* weather = wolfWeatherForCurrentFrame())
+        {
+            weather->applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, 0, LLUUID::null, nullptr);
+        }
     }
 }
 

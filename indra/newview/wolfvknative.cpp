@@ -3159,6 +3159,7 @@ namespace
         }
 
         bool isReady() const { return mReady; }
+        bool canRecord(uint32_t slot, size_t op_count) const { return mReady && slot < mSlotCount && op_count >= 64u; }
 
         void resetSlot(uint32_t slot)
         {
@@ -3175,8 +3176,16 @@ namespace
         {
             if (!mReady || slot >= mSlotCount || ops.empty()) return false;
             const size_t total = ops.size();
+            auto runSingleSecondary = [&]() -> bool
+            {
+                VkCommandBuffer sec = encodeLaneSlice(0, slot, pass, fb, ops.data(), 0, total);
+                if (sec == VK_NULL_HANDLE) return false;
+                gVk.vkCmdExecuteCommands(primary_cmd, 1, &sec);
+                return true;
+            };
+
             const uint32_t lane_count = std::min<uint32_t>(MAX_LANES, std::max<uint32_t>(1u, static_cast<uint32_t>(total / 32u)));
-            if (lane_count <= 1) return false;
+            if (lane_count <= 1) return runSingleSecondary();
 
             const size_t chunk = (total + lane_count - 1u) / lane_count;
             {
@@ -3196,7 +3205,7 @@ namespace
                     mJobOutCmd[actual_lanes] = VK_NULL_HANDLE;
                     ++actual_lanes;
                 }
-                if (actual_lanes <= 1) return false;
+                if (actual_lanes <= 1) return runSingleSecondary();
                 mActiveWorkers = actual_lanes - 1u;
                 mPendingWorkers = mActiveWorkers;
                 ++mGeneration;
@@ -3221,11 +3230,13 @@ namespace
                     valid_cmds[valid_count++] = mJobOutCmd[l];
                 }
             }
-            if (valid_count > 0)
+            if (valid_count < total_lanes)
             {
-                gVk.vkCmdExecuteCommands(primary_cmd, valid_count, valid_cmds);
+                // Avoid executing partial slices if any worker secondary allocation failed
+                return runSingleSecondary();
             }
-            return valid_count == total_lanes;
+            gVk.vkCmdExecuteCommands(primary_cmd, valid_count, valid_cmds);
+            return true;
         }
 
     private:
@@ -3757,7 +3768,7 @@ namespace
         }
 
         const auto t_enc0 = std::chrono::steady_clock::now();
-        const bool want_mt = !sPassForceInline && sPassDrawCount >= 48 && sParallelRecorder.isReady();
+        const bool want_mt = !sPassForceInline && sPassDrawCount >= 64 && sParallelRecorder.canRecord(slot, sPassOps.size());
         if (want_mt)
         {
             VkRenderPass active_pass = VK_NULL_HANDLE;

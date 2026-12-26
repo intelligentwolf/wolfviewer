@@ -256,20 +256,21 @@ void FSWolfWater::visit(LLViewerObject* objectp)
     ++mPassInRange;
 
     const LLUUID& id = objectp->getID();
-    // Declare interest unconditionally. want() decides for itself whether this prim is
-    // already answered, in flight, or given up on, and only queues the rest; a prim that
-    // IS water is kept fresh, so a script that clears the keyword turns it back off.
-    // Source: wolfwater.js sweep — harvester.want(obj) for every prim in range.
-    const WolfObjectProps::Props* before = props.get(id);
-    props.want(objectp, before && matches(before->mDescriptionLower));
-
     const WolfObjectProps::Props* known = props.get(id);
+    const bool hit = known && matches(known->mDescriptionLower);
+    // Declare interest only when unknown or already matched (want() immediately returns for known && !keep_fresh).
+    // Source: wolfwater.js sweep — harvester.want(obj) for every prim in range.
+    if (!known || hit)
+    {
+        props.want(objectp, hit);
+    }
+
     if (known)
     {
         ++mPassKnown;
     }
 
-    if (known && matches(known->mDescriptionLower))
+    if (hit)
     {
         ++mPassMatched;
         mPassWanted.insert(id);

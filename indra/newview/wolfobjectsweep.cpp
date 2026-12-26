@@ -190,9 +190,10 @@ void WolfObjectSweep::step()
     }
 
     const F64 budget = FRAME_BUDGET_SECS;
-    // the progress floor (TARGET_PASS_SECS): this frame's share of the snapshot whatever the budget says
-    const F64 frame_dt = (F64)llmax(LLFrameTimer::getFrameDeltaTimeF32(), 0.f);
-    const size_t floor_objects = (size_t)ceil((F64)mSnapshot.size() * frame_dt / TARGET_PASS_SECS);
+    // the progress floor (TARGET_PASS_SECS): this frame's share of the snapshot, clamped to 20 ms dt so low FPS cannot
+    // snowball into multi-millisecond sweep spikes overriding FRAME_BUDGET_SECS
+    const F64 clamped_dt = llmin((F64)llmax(LLFrameTimer::getFrameDeltaTimeF32(), 0.f), 0.020);
+    const size_t floor_objects = (size_t)ceil((F64)mSnapshot.size() * clamped_dt / TARGET_PASS_SECS);
     const size_t cursor_at_start = mCursor;
     for (Client* c : mActive)
     {

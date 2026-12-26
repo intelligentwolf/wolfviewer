@@ -441,6 +441,7 @@ void WolfRoofGrid::clear()
     mStillValid = false;   // [W114 2026-11-26/] a cleared grid sweeps at once
     mStillRays = 0;
     mRestUntil = 0.0;
+    ++mRevision;
 }
 
 LLVector3 WolfRoofGrid::originAgent() const
@@ -501,6 +502,7 @@ void WolfRoofGrid::update(const LLVector3& cam, S32 rays)
         mGround.swap(ground);
         mSubRoof.swap(sub_roof);
         mOriginX = ox; mOriginY = oy;
+        ++mRevision;
     }
     // The camera's own cell every frame, before the round-robin and in addition to it, so what is
     // above your head is never more than a frame old: step under a roof and the weather on you
@@ -650,6 +652,7 @@ void WolfRoofGrid::rayCell(S32 k, F32 camera_z)
     mLand[k] = land;
     mGround[k] = ground;
     mSubRoof[k] = sub_roof;
+    ++mRevision;
 }
 
 // ── the falling weather ──────────────────────────────────────────────────────────────────
@@ -1951,6 +1954,7 @@ void WolfWeather::updateShelter()
             }
         }
         mShelterInit = true;
+        mLastShelterRev = 0;
     }
     // Reclaim dead or newly-stationary dynamic slots before sweeping tile 0 so static roofs update immediately
     for (S32 slot_idx = 0; slot_idx < DYN_SHELTER_SLOTS; ++slot_idx)
@@ -1977,41 +1981,49 @@ void WolfWeather::updateShelter()
     // Unrayed cells after a fast camera slide keep matching the outdoor shader outside the 140m box
     // (open outdoors so terrain snow does not flash bare green; sheltered indoors so snow stays outside).
     const bool fallback_open = (mIndoors < 0.5f);
-    for (S32 k = 0; k < SHELTER_N * SHELTER_N; ++k)
+    if (mShelter.revision() != mLastShelterRev
+        || origin_z != mLastShelterOriginZ
+        || fallback_open != mLastShelterFallbackOpen)
     {
-        const F32 landing = mShelter.landing(k);
-        U16 enc = fallback_open ? 65535 : 0;
-        if (landing < WolfRoofGrid::UNKNOWN)
+        mLastShelterRev = mShelter.revision();
+        mLastShelterOriginZ = origin_z;
+        mLastShelterFallbackOpen = fallback_open;
+        for (S32 k = 0; k < SHELTER_N * SHELTER_N; ++k)
         {
-            const F32 roof_z = sheltered(landing, mShelter.ground(k)) ? landing : mShelter.subRoof(k);
-            if (roof_z > -1.e8f)
+            const F32 landing = mShelter.landing(k);
+            U16 enc = fallback_open ? 65535 : 0;
+            if (landing < WolfRoofGrid::UNKNOWN)
             {
-                const S32 scaled = ll_round((roof_z - origin_z + 256.f) * 8.f);
-                enc = (U16)llclamp(scaled, 1, 65534);
+                const F32 roof_z = sheltered(landing, mShelter.ground(k)) ? landing : mShelter.subRoof(k);
+                if (roof_z > -1.e8f)
+                {
+                    const S32 scaled = ll_round((roof_z - origin_z + 256.f) * 8.f);
+                    enc = (U16)llclamp(scaled, 1, 65534);
+                }
+                else
+                {
+                    enc = 65535;
+                }
             }
-            else
+            const U8 lo = (U8)(enc & 0xFF);
+            const U8 hi = (U8)((enc >> 8) & 0xFF);
+            const size_t sidx = (size_t)k * 4;
+            const S32 tx = k % SHELTER_N;
+            const S32 ty = k / SHELTER_N;
+            const size_t aidx = ((size_t)ty * SHELTER_ATLAS_DIM + tx) * 4;
+            if (mShelterData[sidx] != lo || mShelterData[sidx + 1] != hi || mShelterData[sidx + 3] != 255)
             {
-                enc = 65535;
+                mShelterData[sidx + 0] = lo;
+                mShelterData[sidx + 1] = hi;
+                mShelterData[sidx + 2] = 0;
+                mShelterData[sidx + 3] = 255;
+                mShelterDirty = true;
             }
+            raw[aidx + 0] = mShelterData[sidx + 0];
+            raw[aidx + 1] = mShelterData[sidx + 1];
+            raw[aidx + 2] = 0;
+            raw[aidx + 3] = 255;
         }
-        const U8 lo = (U8)(enc & 0xFF);
-        const U8 hi = (U8)((enc >> 8) & 0xFF);
-        const size_t sidx = (size_t)k * 4;
-        const S32 tx = k % SHELTER_N;
-        const S32 ty = k / SHELTER_N;
-        const size_t aidx = ((size_t)ty * SHELTER_ATLAS_DIM + tx) * 4;
-        if (mShelterData[sidx] != lo || mShelterData[sidx + 1] != hi || mShelterData[sidx + 3] != 255)
-        {
-            mShelterData[sidx + 0] = lo;
-            mShelterData[sidx + 1] = hi;
-            mShelterData[sidx + 2] = 0;
-            mShelterData[sidx + 3] = 255;
-            mShelterDirty = true;
-        }
-        raw[aidx + 0] = mShelterData[sidx + 0];
-        raw[aidx + 1] = mShelterData[sidx + 1];
-        raw[aidx + 2] = 0;
-        raw[aidx + 3] = 255;
     }
 
     // Bake local roof heightmaps for any active moving linksets queued by applyObjectSnow()

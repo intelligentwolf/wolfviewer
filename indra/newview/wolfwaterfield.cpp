@@ -1204,17 +1204,19 @@ void WolfWaterClearance::visit(LLViewerObject* o)
     const F32 water = o->getRegion()->getWaterHeight();
     const LLVector3 c = o->getPositionAgent();
     const LLVector3 half = o->getScale() * 0.5f;
-    const LLQuaternion rot = o->getRotationRegion();
-    LLVector3 lo(BIG, BIG, BIG), hi(-BIG, -BIG, -BIG);
-    for (S32 n = 0; n < 8; ++n)
+    // Fast conservative Z-range reject before reading rotation or computing the tight rotated AABB
+    const F32 max_r = half.mV[VX] + half.mV[VY] + half.mV[VZ];
+    if (c.mV[VZ] + max_r < water || c.mV[VZ] - max_r > water + BAND_M)
     {
-        const LLVector3 corner((n & 1) ? half.mV[VX] : -half.mV[VX],
-                               (n & 2) ? half.mV[VY] : -half.mV[VY],
-                               (n & 4) ? half.mV[VZ] : -half.mV[VZ]);
-        const LLVector3 p = c + corner * rot;
-        lo.set(llmin(lo.mV[VX], p.mV[VX]), llmin(lo.mV[VY], p.mV[VY]), llmin(lo.mV[VZ], p.mV[VZ]));
-        hi.set(llmax(hi.mV[VX], p.mV[VX]), llmax(hi.mV[VY], p.mV[VY]), llmax(hi.mV[VZ], p.mV[VZ]));
+        return;   // under the water, or far above any crest
     }
+    // Exact rotated AABB half-extents for LL row-vector multiply `corner * rot` (llquaternion.cpp:396-406, 571-583)
+    const LLMatrix3 m = o->getRotationRegion().getMatrix3();
+    const F32 ex = fabsf(m.mMatrix[0][0]) * half.mV[VX] + fabsf(m.mMatrix[1][0]) * half.mV[VY] + fabsf(m.mMatrix[2][0]) * half.mV[VZ];
+    const F32 ey = fabsf(m.mMatrix[0][1]) * half.mV[VX] + fabsf(m.mMatrix[1][1]) * half.mV[VY] + fabsf(m.mMatrix[2][1]) * half.mV[VZ];
+    const F32 ez = fabsf(m.mMatrix[0][2]) * half.mV[VX] + fabsf(m.mMatrix[1][2]) * half.mV[VY] + fabsf(m.mMatrix[2][2]) * half.mV[VZ];
+    const LLVector3 lo(c.mV[VX] - ex, c.mV[VY] - ey, c.mV[VZ] - ez);
+    const LLVector3 hi(c.mV[VX] + ex, c.mV[VY] + ey, c.mV[VZ] + ez);
     if (hi.mV[VZ] < water || lo.mV[VZ] > water + BAND_M)
     {
         return;   // under the water, or far above any crest

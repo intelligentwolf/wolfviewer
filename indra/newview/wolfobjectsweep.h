@@ -80,7 +80,7 @@ public:
      *  TARGET_PASS_SECS and never far more than the shortest client interval: WolfWaterClearance::OBJECT_INTERVAL_SECS and
      *  WolfCloudClearance::INTERVAL_SECS, both 1 s (wolfwaterfield.h, wolfcloudclearance.h). A frame that needs more than
      *  the budget to meet the floor goes over it (counted in the log line). */
-    static constexpr F64 TARGET_PASS_SECS = 1.0;
+    static constexpr F64 TARGET_PASS_SECS = 2.5;
 
     class Client
     {

@@ -53,6 +53,7 @@ void WolfObjectProps::note(const LLUUID& object_id, const std::string& name, con
     p.mDescriptionLower = description;
     LLStringUtil::toLower(p.mDescriptionLower);
     p.mReceivedAt = LLFrameTimer::getElapsedSeconds();
+    p.mBoatVerdictCache = 0;
 }
 
 const WolfObjectProps::Props* WolfObjectProps::get(const LLUUID& object_id) const

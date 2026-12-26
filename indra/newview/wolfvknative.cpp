@@ -3757,7 +3757,7 @@ namespace
         }
 
         const auto t_enc0 = std::chrono::steady_clock::now();
-        const bool want_mt = !sPassForceInline && sPassDrawCount >= 96 && sParallelRecorder.isReady();
+        const bool want_mt = !sPassForceInline && sPassDrawCount >= 48 && sParallelRecorder.isReady();
         if (want_mt)
         {
             VkRenderPass active_pass = VK_NULL_HANDLE;

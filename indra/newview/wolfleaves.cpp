@@ -233,7 +233,10 @@ void WolfLeaves::visit(LLViewerObject* o)
     const WolfObjectProps::Props* p = props.get(o->getID());
     const bool hit = p && matches(p->mDescriptionLower);
     // want() is idempotent; a tree is kept fresh so a script or an edit that takes the word out stops it
-    props.want(o, hit);
+    if (!p || hit)
+    {
+        props.want(o, hit);
+    }
     if (p) ++mPassKnown;
     if (hit)
     {

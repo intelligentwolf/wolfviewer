@@ -680,6 +680,15 @@ WolfBoatRock::Verdict WolfBoatRock::classify(LLViewerObject* objectp) const
     // Source: terrain_manager.js _classifyFloater, same rule.
     if (p.mV[VZ] < wh - 3.0f || p.mV[VZ] > wh + 2.5f)
     {
+        if (objectp->getChildren().empty())
+        {
+            const LLVector3 hs = objectp->getScale() * 0.5f;
+            const F32 r = hs.mV[VX] + hs.mV[VY] + hs.mV[VZ];
+            if (p.mV[VZ] + r <= wh || p.mV[VZ] - r >= wh)
+            {
+                return no("outside waterline band");
+            }
+        }
         F32 zlo, zhi;
         hullVerticalSpan(objectp, zlo, zhi);
         if (!(zlo < wh && zhi > wh))
@@ -821,38 +830,46 @@ WolfBoatRock::Verdict WolfBoatRock::classify(LLViewerObject* objectp) const
 // checking the description costs no extra round trip.
 WolfBoatRock::NameVerdict WolfBoatRock::nameVerdict(const LLViewerObject* objectp) const
 {
-    const WolfObjectProps::Props* props = WolfObjectProps::instance().get(objectp->getID());
+    const WolfObjectProps& prop_store = mSliceProps ? *mSliceProps : WolfObjectProps::instance();
+    const WolfObjectProps::Props* props = prop_store.get(objectp->getID());
     if (!props)
     {
         return NAME_UNKNOWN;
     }
+    if (props->mBoatVerdictCache != 0)
+    {
+        switch (props->mBoatVerdictCache)
+        {
+        case 2:  return NAME_BOAT;
+        case 3:  return NAME_BOARD;
+        default: return NAME_NOT_BOAT;
+        }
+    }
     const std::string& name = props->mName;
     const std::string& desc = props->mDescription;
-    if (name.empty() && desc.empty())
+    NameVerdict verdict = NAME_NOT_BOAT;
+    if (!name.empty() || !desc.empty())
     {
-        return NAME_NOT_BOAT;
+        if (std::regex_search(name, NOT_BOAT_RE))
+        {
+            verdict = NAME_NOT_BOAT;
+        }
+        else if (std::regex_search(name, BOARD_RE) || std::regex_search(desc, BOARD_RE))
+        {
+            verdict = NAME_BOARD;   // <WolfViewer 2026-09-22/> floats, but never dips under
+        }
+        else if (std::regex_search(name, BOAT_RE) || std::regex_search(desc, BOAT_RE)
+                 // [WOLF DRY HULLS 2026-10-28] the Wolf vehicles that float: wolfvehiclerez.cpp descIs "wolfvehicle:<type>" at the
+                 // start of the description, the type a whole word (HMS Wolfy: build_ship.py "wolfvehicle:warship - ..."; the HUDs'
+                 // REZ types speedboat and sailboat, wolfvehiclerez.cpp typeForDesign / typeForFlightDeck). "warship" is not caught
+                 // by \bships?\b above. KEEP IN STEP with WolfStorm terrain_manager.js _boatNameVerdict.
+                 || std::regex_search(desc, WOLF_BOAT_DESC_RE))
+        {
+            verdict = NAME_BOAT;
+        }
     }
-    if (std::regex_search(name, NOT_BOAT_RE))
-    {
-        return NAME_NOT_BOAT;
-    }
-    if (std::regex_search(name, BOARD_RE) || std::regex_search(desc, BOARD_RE))
-    {
-        return NAME_BOARD;   // <WolfViewer 2026-09-22/> floats, but never dips under
-    }
-    if (std::regex_search(name, BOAT_RE) || std::regex_search(desc, BOAT_RE))
-    {
-        return NAME_BOAT;
-    }
-    // [WOLF DRY HULLS 2026-10-28] the Wolf vehicles that float: wolfvehiclerez.cpp descIs "wolfvehicle:<type>" at the
-    // start of the description, the type a whole word (HMS Wolfy: build_ship.py "wolfvehicle:warship - ..."; the HUDs'
-    // REZ types speedboat and sailboat, wolfvehiclerez.cpp typeForDesign / typeForFlightDeck). "warship" is not caught
-    // by \bships?\b above. KEEP IN STEP with WolfStorm terrain_manager.js _boatNameVerdict.
-    if (std::regex_search(desc, WOLF_BOAT_DESC_RE))
-    {
-        return NAME_BOAT;
-    }
-    return NAME_NOT_BOAT;
+    props->mBoatVerdictCache = (verdict == NAME_BOAT) ? 2 : ((verdict == NAME_BOARD) ? 3 : 1);
+    return verdict;
 }
 
 // <WolfViewer 2026-09-27> The sea state the water is drawn with this frame, read once per

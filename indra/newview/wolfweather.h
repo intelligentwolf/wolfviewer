@@ -98,6 +98,8 @@ public:
     void setIgnoreActiveObjects(bool ignore) { mIgnoreActiveObjects = ignore; }
     /** [SNOW #1357] Wake from stillness sleep so static tile 0 re-probes newly settled geometry. */
     void wake() { mStillValid = false; mStillRays = 0; mRestUntil = 0.0; }
+    /** Monotonic revision bumped whenever grid cells, geometry, or origin change. */
+    U32 revision() const { return mRevision; }
 
 private:
     void rayCell(S32 k, F32 camera_z);
@@ -120,6 +122,7 @@ private:
     S32  mStillRays = 0;      // round-robin rays since the camera stopped (or since the last rest ended)
     F64  mRestUntil = 0.0;
     F64  mLastUpdate = 0.0;   // when update() last ran (LLFrameTimer::getElapsedSeconds)
+    U32  mRevision = 1;
     std::vector<F32> mLand;
     std::vector<F32> mGround;
     std::vector<F32> mSubRoof;
@@ -466,6 +469,9 @@ private:
     LLPointer<LLImageRaw> mShelterRaw;
     LLPointer<LLViewerTexture> mShelterImage;
     F32  mShelterRegionOriginZ = 0.f;
+    U32  mLastShelterRev = 0;
+    F32  mLastShelterOriginZ = 0.f;
+    bool mLastShelterFallbackOpen = true;
     bool mShelterDirty = false;
     bool mBindLogged = false;
 

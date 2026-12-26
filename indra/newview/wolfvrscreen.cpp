@@ -2312,8 +2312,9 @@ void displayFrame()
     // rate is right down"; the sky diagnostic showed ~23 ms a frame of CPU outside the sky and outside Vulkan's own recording
     static LLCachedControl<bool> s_partsDesktop(gSavedSettings, "WolfFramePartsLog", false,
         "Log the main loop's frame parts (idle loop, display, named pieces) every 30 s on the desktop too");
+    static LLCachedControl<bool> s_logRate(gSavedSettings, "WolfLogFrameRate", false);
     const bool vrCounting = world && stereo && WolfVRStream::headsetInVR();
-    gPartsDesktop = !vrCounting && s_partsDesktop && LLStartUp::getStartupState() == STATE_STARTED && !gDisconnected;
+    gPartsDesktop = !vrCounting && (s_partsDesktop || s_logRate) && LLStartUp::getStartupState() == STATE_STARTED && !gDisconnected;
     partsFrameStart(vrCounting || gPartsDesktop, t0);   // [VR FRAME PARTS]
     gStamp.frame = wolfvr::clockMs();   // [VR STAGES]
     gStamp.eye0 = 0;

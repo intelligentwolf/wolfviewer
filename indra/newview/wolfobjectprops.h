@@ -98,6 +98,8 @@ public:
         // one 11-minute session, all from those two loops).
         std::string mDescriptionLower;
         F64         mReceivedAt = 0.0;
+        // Cached WolfBoatRock::nameVerdict result (0 = uncomputed, 1 = NOT_BOAT, 2 = BOAT, 3 = BOARD), reset in note().
+        mutable U8  mBoatVerdictCache = 0;
     };
 
     // Source: fswolfwater.cpp (2026-09-03) request constants — 48 per 1.5 s is about 32/s

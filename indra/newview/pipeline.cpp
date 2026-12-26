@@ -1535,6 +1535,16 @@ void LLPipeline::releaseGLBuffers()
     }
 
     mHeroProbeManager.cleanup(); // release hero probes
+    for (U32 i = 0; i < 4; ++i)
+    {
+        mWolfMainShadowValid[i] = false;
+        mWolfMainShadowDepthTex[i] = 0;
+    }
+    for (U32 i = 0; i < 2; ++i)
+    {
+        mWolfSpotShadowDrawable[i] = nullptr;
+        mWolfSpotShadowDepthTex[i] = 0;
+    }
     sDummyCubeMapArray = nullptr;
     sDummyCubeMap = nullptr;
     sDummyShadowTarget.reset();
@@ -1598,6 +1608,11 @@ void LLPipeline::releaseScreenBuffers()
 void LLPipeline::releaseSunShadowTarget(U32 index)
 {
     llassert(index < 4);
+    if (mRT == &mMainRT)
+    {
+        mWolfMainShadowValid[index] = false;
+        mWolfMainShadowDepthTex[index] = 0;
+    }
     mRT->shadow[index].release();
 }
 
@@ -1616,6 +1631,8 @@ void LLPipeline::releaseSpotShadowTargets()
         for (U32 i = 0; i < 2; i++)
         {
             mSpotShadow[i].release();
+            mWolfSpotShadowDrawable[i] = nullptr;
+            mWolfSpotShadowDepthTex[i] = 0;
         }
     }
 }
@@ -11721,13 +11738,11 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     LLPipeline::sShadowRender = true;
 
-    // On Native Vulkan (main view, not probe snapshot), keep per-cascade hardware occlusion active
-    // (CAMERA_SUN_SHADOW0..3 & CAMERA_SPOT_SHADOW0..1 have dedicated mOcclusionState/mOcclusionQuery slots).
+    // Disable hardware occlusion culling during shadow passes (matching stock Firestorm/OpenGL).
+    // Top-down sun frusta rarely occlude adjacent roofs, and issuing per-group shadow occlusion queries
+    // forces inline single-threaded pass recording and splits every cascade into 2 Vulkan render passes.
     U32 saved_occlusion = sUseOcclusion;
-    if (!gGLManager.mIsNativeVulkan || gCubeSnapshot)
-    {
-        sUseOcclusion = 0;
-    }
+    sUseOcclusion = 0;
 
     // List of render pass types that use the prim volume as the shadow,
     // ignoring textures.
@@ -12300,10 +12315,7 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
             : mSavedOcclusion(LLPipeline::sUseOcclusion)
             , mSavedCam(LLViewerCamera::sCurCameraID)
         {
-            if (!gGLManager.mIsNativeVulkan || gCubeSnapshot)
-            {
-                LLPipeline::sUseOcclusion = 0;
-            }
+            LLPipeline::sUseOcclusion = 0;
         }
         ~ShadowOcclusionAndCameraScope()
         {
@@ -12438,6 +12450,11 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
 
 
     LLCamera main_camera = camera;
+    if (main_camera.getFar() > 512.f)
+    {
+        main_camera.setFar(512.f);
+        LLViewerCamera::updateFrustumPlanes(main_camera, false, false, true);
+    }
 
     F32 near_clip = 0.f;
     {
@@ -12524,10 +12541,56 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
 
 
     // convenience array of 4 near clip plane distances
+    const bool can_stagger_main_shadows = !gCubeSnapshot
+                                       && (&mRT->shadow[0] == &mMainRT.shadow[0])
+                                       && !WolfVRScreen::stereoEye()
+                                       && sSnapshotTarget == nullptr
+                                       && !gSnapshot
+                                       && !WolfStaticShadowBatch::selfTestWanted()
+                                       && !hasRenderDebugMask(RENDER_DEBUG_SHADOW_FRUSTA);
+    S32 scheduled_far = -1;
+    if (can_stagger_main_shadows && mSunDiffuse != LLColor4::black)
+    {
+        bool anchor_invalid = !mWolfMainShadowValid[1] || !mWolfMainShadowValid[2] || !mWolfMainShadowValid[3]
+                           || (lightDir * mWolfMainShadowLightDir) < 0.9995f;
+        if (!anchor_invalid)
+        {
+            for (U32 k = 0; k < 4; ++k)
+            {
+                if (fabsf(mSunClipPlanes.mV[k] - mWolfMainSunClipPlanes.mV[k]) > 0.15f * llmax(mWolfMainSunClipPlanes.mV[k], 4.f))
+                {
+                    anchor_invalid = true;
+                    break;
+                }
+            }
+        }
+        if (anchor_invalid)
+        {
+            for (U32 k = 0; k < 4; ++k)
+            {
+                mWolfMainShadowValid[k] = false;
+            }
+            mWolfMainSunClipPlanes = mSunClipPlanes;
+            mWolfMainNearClip = near_clip;
+            mWolfMainShadowLightDir = lightDir;
+        }
+        else
+        {
+            near_clip = mWolfMainNearClip;
+            mSunClipPlanes = mWolfMainSunClipPlanes;
+        }
+        scheduled_far = 1 + (S32)(mWolfMainShadowCycle++ % 3u);
+    }
+
     F32 dist[] = { near_clip, mSunClipPlanes.mV[0], mSunClipPlanes.mV[1], mSunClipPlanes.mV[2], mSunClipPlanes.mV[3] };
 
     if (mSunDiffuse == LLColor4::black)
     { //sun diffuse is totally black shadows don't matter
+        for (U32 k = 0; k < 4; ++k)
+        {
+            mWolfMainShadowValid[k] = false;
+            mWolfMainShadowDepthTex[k] = 0;
+        }
         skipRenderingShadows();
     }
     else
@@ -12535,6 +12598,27 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
         bool wolf_self_tested = false;   // [W107 STATIC BATCH 2026-11-14/] a cascade of this frame was self tested
         for (S32 j = 0; j < (gCubeSnapshot ? 2 : 4); j++)
         {
+            if (can_stagger_main_shadows && j >= 1 && j != scheduled_far && mWolfMainShadowValid[j]
+                && mRT->shadow[j].getDepth() != 0
+                && mRT->shadow[j].getDepth() == mWolfMainShadowDepthTex[j]
+                && mRT->shadow[j].getWidth() == mWolfMainShadowResX[j]
+                && mRT->shadow[j].getHeight() == mWolfMainShadowResY[j]
+                && (camera.getAtAxis() * mWolfMainShadowCamAt[j]) >= 0.998f)
+            {
+                const F32 max_move_sq = (j == 1) ? 1.0f : ((j == 2) ? 4.0f : 16.0f);
+                if ((camera.getOrigin() - mWolfMainShadowCamOrigin[j]).lengthSquared() <= max_move_sq)
+                {
+                    const glm::mat4 trans(0.5f, 0.0f, 0.0f, 0.0f,
+                                          0.0f, 0.5f, 0.0f, 0.0f,
+                                          0.0f, 0.0f, 0.5f, 0.0f,
+                                          0.5f, 0.5f, 0.5f, 1.0f);
+                    mShadowModelview[j] = mWolfMainShadowModelview[j];
+                    mShadowProjection[j] = mWolfMainShadowProjection[j];
+                    mSunShadowMatrix[j] = trans * mShadowProjection[j] * mShadowModelview[j] * inv_view;
+                    continue;
+                }
+            }
+
             if (!hasRenderDebugMask(RENDER_DEBUG_SHADOW_FRUSTA) && !gCubeSnapshot)
             {
                 mShadowFrustPoints[j].clear();
@@ -12605,6 +12689,12 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
 
                 mShadowError.mV[j] = 0.f;
                 mShadowFOV.mV[j] = 0.f;
+
+                if (can_stagger_main_shadows)
+                {
+                    mWolfMainShadowValid[j] = false;
+                    mWolfMainShadowDepthTex[j] = 0;
+                }
 
                 continue;
             }
@@ -12922,6 +13012,18 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
 
             mRT->shadow[j].flush();
 
+            if (can_stagger_main_shadows)
+            {
+                mWolfMainShadowValid[j] = true;
+                mWolfMainShadowDepthTex[j] = mRT->shadow[j].getDepth();
+                mWolfMainShadowResX[j] = mRT->shadow[j].getWidth();
+                mWolfMainShadowResY[j] = mRT->shadow[j].getHeight();
+                mWolfMainShadowModelview[j] = mShadowModelview[j];
+                mWolfMainShadowProjection[j] = mShadowProjection[j];
+                mWolfMainShadowCamOrigin[j] = camera.getOrigin();
+                mWolfMainShadowCamAt[j] = camera.getAtAxis();
+            }
+
             if (!gPipeline.hasRenderDebugMask(LLPipeline::RENDER_DEBUG_SHADOW_FRUSTA) && !gCubeSnapshot)
             {
                 mShadowCamera[j+4] = shadow_cam;
@@ -13050,6 +13152,8 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
             if (!volume)
             {
                 mShadowSpotLight[i] = NULL;
+                mWolfSpotShadowDrawable[i] = nullptr;
+                mWolfSpotShadowDepthTex[i] = 0;
                 continue;
             }
 
@@ -13111,6 +13215,18 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
 
             if (!gCubeSnapshot) //skip updating spot shadow maps during cubemap updates
             {
+                if (can_stagger_main_shadows
+                    && ((mWolfMainShadowCycle + (U32)i) & 1u) != 0u
+                    && mWolfSpotShadowDrawable[i] == drawable
+                    && !drawable->isActive()
+                    && mSpotShadow[i].getDepth() != 0
+                    && mSpotShadow[i].getDepth() == mWolfSpotShadowDepthTex[i]
+                    && view[i + 4] == mWolfSpotShadowView[i]
+                    && proj[i + 4] == mWolfSpotShadowProj[i])
+                {
+                    continue;
+                }
+
                 LLCamera shadow_cam = camera;
                 shadow_cam.setFar(far_clip);
                 shadow_cam.setOrigin(origin);
@@ -13157,12 +13273,22 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
                 RenderSpotLight = nullptr;
 
                 mSpotShadow[i].flush();
+
+                if (can_stagger_main_shadows)
+                {
+                    mWolfSpotShadowDrawable[i] = drawable;
+                    mWolfSpotShadowView[i] = view[i + 4];
+                    mWolfSpotShadowProj[i] = proj[i + 4];
+                    mWolfSpotShadowDepthTex[i] = mSpotShadow[i].getDepth();
+                }
             }
         }
     }
     else
     { //no spotlight shadows
         mShadowSpotLight[0] = mShadowSpotLight[1] = NULL;
+        mWolfSpotShadowDrawable[0] = mWolfSpotShadowDrawable[1] = nullptr;
+        mWolfSpotShadowDepthTex[0] = mWolfSpotShadowDepthTex[1] = 0;
     }
 
     // [VR SHADOWS FIX 2026-11-04/] kept for the VR eyes' reuse (wolfVRReuseSunShadow) only when a VR eye drew these maps

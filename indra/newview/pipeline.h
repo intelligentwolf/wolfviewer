@@ -818,6 +818,23 @@ public:
     glm::mat4               mWolfVRShadowProjection[6];
     LLVector4               mWolfVRSunClipPlanes;
     bool                    mWolfVRShadowKept = false;
+    // Main desktop view sun-shadow cascade staggering state (dedicated to mMainRT so gCubeSnapshot probes never clobber it).
+    bool                    mWolfMainShadowValid[4] = {};
+    U32                     mWolfMainShadowDepthTex[4] = {};
+    U32                     mWolfMainShadowResX[4] = {};
+    U32                     mWolfMainShadowResY[4] = {};
+    glm::mat4               mWolfMainShadowModelview[4] = {};
+    glm::mat4               mWolfMainShadowProjection[4] = {};
+    LLVector3               mWolfMainShadowCamOrigin[4];
+    LLVector3               mWolfMainShadowCamAt[4];
+    LLVector3               mWolfMainShadowLightDir;
+    LLVector4               mWolfMainSunClipPlanes;
+    F32                     mWolfMainNearClip = 0.f;
+    U32                     mWolfMainShadowCycle = 0;
+    LLDrawable*             mWolfSpotShadowDrawable[2] = {};
+    glm::mat4               mWolfSpotShadowView[2] = {};
+    glm::mat4               mWolfSpotShadowProj[2] = {};
+    U32                     mWolfSpotShadowDepthTex[2] = {};
     glm::mat4               mReflectionModelView;
 
     LLPointer<LLDrawable>   mShadowSpotLight[2];

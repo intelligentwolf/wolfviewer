@@ -287,10 +287,13 @@ void WolfDryVolumes::visit(LLViewerObject* objectp)
     }
     WolfObjectProps& props = *mSliceProps;
     const LLUUID& id = objectp->getID();
-    const WolfObjectProps::Props* before = props.get(id);
-    props.want(objectp, before && matches(before->mDescriptionLower));   // a used one is kept fresh
     const WolfObjectProps::Props* known = props.get(id);
-    if (known && matches(known->mDescriptionLower))
+    const bool hit = known && matches(known->mDescriptionLower);
+    if (!known || hit)
+    {
+        props.want(objectp, hit);   // a used one is kept fresh
+    }
+    if (hit)
     {
         mPassFound.insert(id);
     }

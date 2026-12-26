@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -170,6 +171,7 @@ namespace
     };
     std::unordered_map<GLuint, UboEntry> sUboBytes;
     GLuint sBoundUbo[LLGLSLShader::NUM_UNIFORM_BLOCKS] = {};
+    uint64_t sUboStateGen = 1;
     // Cached zero-block per frame for unbound UBOs (64 KiB static zero buffer avoids per-draw heap alloc)
     alignas(16) const uint8_t sZeroUboBytes[65536] = {};
     uint64_t sZeroUboEpoch = UINT64_MAX;
@@ -194,13 +196,15 @@ namespace
             memcpy(vec.data() + offset, data, size);
         }
         entry.mPushedEpoch = UINT64_MAX; // dirty: re-push once on next draw
+        ++sUboStateGen;
     }
 
     void onUniformBufferBind(GLuint point, GLuint buffer)
     {
-        if (point < LLGLSLShader::NUM_UNIFORM_BLOCKS)
+        if (point < LLGLSLShader::NUM_UNIFORM_BLOCKS && sBoundUbo[point] != buffer)
         {
             sBoundUbo[point] = buffer;
+            ++sUboStateGen;
         }
     }
 
@@ -1907,6 +1911,7 @@ namespace
     // 3. Pure-Vulkan Render Target Owner + Pre-Pass Transfer Routing
     // -------------------------------------------------------------------------
     void flushDeferredPass();
+    void clearLastSet1Cache();
 
     void endActivePass()
     {
@@ -1917,6 +1922,7 @@ namespace
             sActiveTarget = nullptr;
             resetPassState();
         }
+        clearLastSet1Cache();
     }
 
     VkCommandBuffer pickTransferCmdForImage(WolfVkImage* img)
@@ -2748,6 +2754,8 @@ namespace
     std::vector<LogicalOcclusionQuery> sLogicalQueries; // index 0 unused
     std::vector<U32> sFreeLogicalIds;
     std::vector<int32_t> sFreePhysSlots;
+    std::vector<uint8_t> sPhysSlotResetReady;
+    uint64_t sLastOcclusionReclaimFrame = UINT64_MAX;
     std::deque<RetiredPhysSlot> sRetiredPhysSlots;
     std::vector<U32> sRecordedQueriesThisFrame;
     U32 sActiveOcclusionId = 0;
@@ -2758,6 +2766,8 @@ namespace
         sLogicalQueries.clear();
         sFreeLogicalIds.clear();
         sFreePhysSlots.clear();
+        sPhysSlotResetReady.clear();
+        sLastOcclusionReclaimFrame = UINT64_MAX;
         sRetiredPhysSlots.clear();
         sRecordedQueriesThisFrame.clear();
         sActiveOcclusionId = 0;
@@ -2773,6 +2783,8 @@ namespace
             sOcclusionPool = VK_NULL_HANDLE;
             return;
         }
+        gVk.vkResetQueryPool(sDevice.device(), sOcclusionPool, 0, OCCLUSION_POOL_CAPACITY);
+        sPhysSlotResetReady.assign(OCCLUSION_POOL_CAPACITY, 1u);
         sLogicalQueries.resize(1); // 0 reserved
         sFreePhysSlots.reserve(OCCLUSION_POOL_CAPACITY);
         for (int32_t i = static_cast<int32_t>(OCCLUSION_POOL_CAPACITY) - 1; i >= 0; --i)
@@ -2792,6 +2804,8 @@ namespace
         sLogicalQueries.clear();
         sFreeLogicalIds.clear();
         sFreePhysSlots.clear();
+        sPhysSlotResetReady.clear();
+        sLastOcclusionReclaimFrame = UINT64_MAX;
         sRetiredPhysSlots.clear();
         sRecordedQueriesThisFrame.clear();
         sActiveOcclusionId = 0;
@@ -2801,18 +2815,48 @@ namespace
     {
         const uint64_t done_cutoff = sDevice.frameCounter();
         const uint64_t safety = static_cast<uint64_t>(sDevice.framesInFlight()) + 1ull;
+        std::vector<int32_t> reclaimed;
         while (!sRetiredPhysSlots.empty())
         {
             const RetiredPhysSlot& front = sRetiredPhysSlots.front();
             if (done_cutoff >= front.mRetiredFrame + safety)
             {
-                sFreePhysSlots.push_back(front.mSlot);
+                reclaimed.push_back(front.mSlot);
                 sRetiredPhysSlots.pop_front();
             }
             else
             {
                 break;
             }
+        }
+        if (reclaimed.empty()) return;
+
+        std::sort(reclaimed.begin(), reclaimed.end());
+        if (sOcclusionPool != VK_NULL_HANDLE && sDevice.hasDevice() && !sDevice.hung())
+        {
+            size_t i = 0;
+            while (i < reclaimed.size())
+            {
+                const int32_t start = reclaimed[i];
+                int32_t end = start;
+                ++i;
+                while (i < reclaimed.size() && reclaimed[i] == end + 1)
+                {
+                    end = reclaimed[i];
+                    ++i;
+                }
+                gVk.vkResetQueryPool(sDevice.device(), sOcclusionPool,
+                                     static_cast<uint32_t>(start),
+                                     static_cast<uint32_t>(end - start + 1));
+            }
+        }
+        for (int32_t slot : reclaimed)
+        {
+            if (slot >= 0 && static_cast<size_t>(slot) < sPhysSlotResetReady.size())
+            {
+                sPhysSlotResetReady[static_cast<size_t>(slot)] = (sOcclusionPool != VK_NULL_HANDLE) ? 1u : 0u;
+            }
+            sFreePhysSlots.push_back(slot);
         }
     }
 
@@ -3337,6 +3381,10 @@ namespace
                     {
                         if (lq.mPhysSlot >= 0)
                         {
+                            if (static_cast<size_t>(lq.mPhysSlot) < sPhysSlotResetReady.size())
+                            {
+                                sPhysSlotResetReady[static_cast<size_t>(lq.mPhysSlot)] = 0u;
+                            }
                             sFreePhysSlots.push_back(lq.mPhysSlot);
                             lq.mPhysSlot = -1;
                         }
@@ -3408,17 +3456,61 @@ namespace
 
     std::unordered_map<ShadowBatchPipeKey, VkPipeline, ShadowBatchPipeKeyHash> sShadowBatchPipelines;
 
-    // Fast 1-entry pipeline lookup cache + per-shader cache invalidation
+    // Fast 1-entry pipeline, Set-1 (sampler), and Set-2 (UBO block) lookup caches
     const WolfVkProgram* sLastPipeProg = nullptr;
     VkRenderPass sLastPipePass = VK_NULL_HANDLE;
     WolfVkPipelineState sLastPipeState{};
     VkPipeline sLastPipeHandle = VK_NULL_HANDLE;
+
+    struct LastSet1Cache
+    {
+        const WolfVkProgram* mProg = nullptr;
+        const WolfVkRenderTarget* mTarget = nullptr;
+        uint64_t mEpoch = UINT64_MAX;
+        uint32_t mMaxBinding = 0;
+        bool mDepthRo = false;
+        VkDescriptorSet mSet1 = VK_NULL_HANDLE;
+        VkDescriptorImageInfo mInfos[64]{};
+    };
+    LastSet1Cache sLastSet1{};
+
+    struct LastSet2Cache
+    {
+        const WolfVkProgram* mProg = nullptr;
+        uint64_t mEpoch = UINT64_MAX;
+        uint64_t mUboGen = 0;
+        VkDescriptorSet mSet2 = VK_NULL_HANDLE;
+        uint32_t mOffsets[8]{};
+        uint32_t mOffCnt = 0;
+    };
+    LastSet2Cache sLastSet2{};
+
+    void clearLastSet1Cache()
+    {
+        sLastSet1.mProg = nullptr;
+        sLastSet1.mTarget = nullptr;
+        sLastSet1.mEpoch = UINT64_MAX;
+        sLastSet1.mMaxBinding = 0;
+        sLastSet1.mDepthRo = false;
+        sLastSet1.mSet1 = VK_NULL_HANDLE;
+    }
+
+    void clearLastSet2Cache()
+    {
+        sLastSet2.mProg = nullptr;
+        sLastSet2.mEpoch = UINT64_MAX;
+        sLastSet2.mUboGen = 0;
+        sLastSet2.mSet2 = VK_NULL_HANDLE;
+        sLastSet2.mOffCnt = 0;
+    }
 
     void clearLastPipeCache()
     {
         sLastPipeProg = nullptr;
         sLastPipePass = VK_NULL_HANDLE;
         sLastPipeHandle = VK_NULL_HANDLE;
+        clearLastSet1Cache();
+        clearLastSet2Cache();
     }
 
     // -------------------------------------------------------------------------
@@ -3448,6 +3540,7 @@ namespace
         // Current frame CPU & counter accumulators
         double mFenceWaitMsThisFrame = 0.0;
         double mVkDrawMsThisFrame = 0.0;
+        double mVkRecordMsThisFrame = 0.0;
         uint32_t mPushConstDrawsThisFrame = 0;
         uint32_t mIndirectBatchesThisFrame = 0;
         uint32_t mPassesThisFrame = 0;
@@ -3465,6 +3558,7 @@ namespace
         double mWinCpuFrameMs = 0.0;
         double mWinCpuFenceMs = 0.0;
         double mWinCpuDrawMs = 0.0;
+        double mWinCpuRecordMs = 0.0;
         double mWinCpuPresentMs = 0.0;
         double mWinGpuTotalMs = 0.0;
         double mWinGpuUploadMs = 0.0;
@@ -3487,6 +3581,7 @@ namespace
         {
             mFenceWaitMsThisFrame = 0.0;
             mVkDrawMsThisFrame = 0.0;
+            mVkRecordMsThisFrame = 0.0;
             mPushConstDrawsThisFrame = 0;
             mIndirectBatchesThisFrame = 0;
             mPassesThisFrame = 0;
@@ -3943,6 +4038,7 @@ namespace
         sParallelRecorder.resetSlot(slot);
         sDevice.flushDeferred();
         reclaimRetiredOcclusionSlots();
+        sLastOcclusionReclaimFrame = sDevice.frameCounter();
 
         sFrameCmd = frame.mCmd;
         sFrameOpen = true;
@@ -4188,6 +4284,7 @@ namespace
         if (shader->mWolfVk)
         {
             invalidateShadowBatchProgram(&shader->mWolfVk->program());
+            clearLastPipeCache();
             delete shader->mWolfVk;
             shader->mWolfVk = nullptr;
         }
@@ -4203,6 +4300,16 @@ namespace
     {
         (void)end;
         if (!sActive || !vb || count == 0) return true;
+        const auto t_rec0 = std::chrono::steady_clock::now();
+        struct RecTimerScope
+        {
+            std::chrono::steady_clock::time_point mStart;
+            ~RecTimerScope()
+            {
+                const auto t_rec1 = std::chrono::steady_clock::now();
+                sPerf.mVkRecordMsThisFrame += std::chrono::duration<double, std::milli>(t_rec1 - mStart).count();
+            }
+        } rec_timer{ t_rec0 };
 
         LLGLSLShader* shader = LLGLSLShader::sCurBoundShaderPtr;
         if (!shader || !shader->mWolfVk || !shader->mWolfVk->program().isValid())
@@ -4237,8 +4344,10 @@ namespace
         WolfVkShaderMirror& mirror = *shader->mWolfVk;
         const WolfVkProgram& program = mirror.program();
         const auto& resolved_samplers = mirror.resolvedSamplers();
+        const uint32_t max_binding = resolved_samplers.empty() ? 0u : mirror.maxSamplerBinding();
 
-        // Flush previous render pass if target changed before checking sampled attachment layouts!
+        // Flush previous render pass if target changed or if an inline occlusion sub-pass has finished
+        // so subsequent draws can use the 4-thread parallel secondary command buffer recorder.
         const bool want_depth_write = LLGLDepthTest::wolfVkDepthEnabled() && LLGLDepthTest::wolfVkWriteEnabled();
         bool samples_dest_depth = false;
         WolfVkRenderTarget* dest_rt = currentTarget();
@@ -4247,46 +4356,60 @@ namespace
             if (sActiveTarget) endActivePass();
             return true;
         }
+        if (sActiveTarget && (sActiveTarget != dest_rt || (sPassHasOcclusion && sActiveOcclusionId == 0)))
         {
-            if (sActiveTarget && sActiveTarget != dest_rt)
+            endActivePass();
+        }
+
+        // Single-pass sampler resolution: check attachment hazards + image layouts once and reuse resolved pointers for Set-1.
+        WolfVkImage* stack_resolved_imgs[64];
+        std::vector<WolfVkImage*> heap_resolved_imgs;
+        WolfVkImage** resolved_imgs = nullptr;
+        if (!resolved_samplers.empty())
+        {
+            if (max_binding > 64)
             {
-                endActivePass();
+                heap_resolved_imgs.assign(max_binding, nullptr);
+                resolved_imgs = heap_resolved_imgs.data();
             }
-            if (!resolved_samplers.empty())
+            else
             {
-                WolfVkImage* dest_depth = dest_rt ? dest_rt->depthImage() : nullptr;
-                auto isDestAttachment = [&](WolfVkImage* img) -> bool {
-                    if (!dest_rt || !img) return false;
-                    if (dest_depth == img) return true;
-                    for (uint32_t i = 0; i < dest_rt->getNumTextures(); ++i)
-                    {
-                        if (dest_rt->image(i) == img) return true;
-                    }
-                    return false;
-                };
-                for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
+                memset(stack_resolved_imgs, 0, max_binding * sizeof(WolfVkImage*));
+                resolved_imgs = stack_resolved_imgs;
+            }
+            WolfVkImage* dest_depth = dest_rt->depthImage();
+            const uint32_t dest_num_color = dest_rt->getNumTextures();
+            auto isDestAttachment = [&](WolfVkImage* img) -> bool {
+                if (dest_depth == img) return true;
+                for (uint32_t i = 0; i < dest_num_color; ++i)
                 {
-                    for (uint32_t a = 0; a < rs.mArraySize; ++a)
+                    if (dest_rt->image(i) == img) return true;
+                }
+                return false;
+            };
+            for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
+            {
+                for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
+                {
+                    LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
+                    WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
+                    if (img && img->isValid())
                     {
-                        LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
-                        WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
-                        if (img && img->isValid())
+                        resolved_imgs[rs.mBinding + a] = img;
+                        if (dest_depth && img == dest_depth)
                         {
-                            if (dest_depth && img == dest_depth)
+                            samples_dest_depth = true;
+                        }
+                        else if (!isDestAttachment(img))
+                        {
+                            const VkImageLayout want_layout = img->format().mDepth
+                                ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                            if (img->layout() != want_layout)
                             {
-                                samples_dest_depth = true;
-                            }
-                            else if (!isDestAttachment(img))
-                            {
-                                const VkImageLayout want_layout = img->format().mDepth
-                                    ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                    : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                                if (img->layout() != want_layout)
-                                {
-                                    endActivePass();
-                                    sFrameCmdImages.insert(img->image());
-                                    transitionImageForSampling(sFrameCmd, img);
-                                }
+                                endActivePass();
+                                sFrameCmdImages.insert(img->image());
+                                transitionImageForSampling(sFrameCmd, img);
                             }
                         }
                     }
@@ -4406,69 +4529,87 @@ namespace
             return true;
         }
 
-        // Resolve set 2 (UBO blocks) - zero heap alloc, cached per (buffer, epoch)
+        // Resolve set 2 (UBO blocks) - hot cache keyed on (program, epoch, sUboStateGen) avoids unordered_map + FFI
+        const uint64_t cur_epoch = sUniforms.epoch();
         VkDescriptorSet set2 = VK_NULL_HANDLE;
         uint32_t set2_offsets[8] = {};
         uint32_t set2_off_cnt = 0;
         const auto& blocks = program.blocks();
         if (!blocks.empty() && blocks.size() <= 8)
         {
-            uint32_t block_offsets[8];
-            const uint64_t cur_epoch = sUniforms.epoch();
-            bool ok_blocks = true;
-            for (size_t bi = 0; bi < blocks.size(); ++bi)
+            if (sLastSet2.mSet2 != VK_NULL_HANDLE &&
+                sLastSet2.mProg == &program &&
+                sLastSet2.mEpoch == cur_epoch &&
+                sLastSet2.mUboGen == sUboStateGen)
             {
-                const WolfVkProgram::BlockBinding& blk = blocks[bi];
-                const uint32_t need = std::min<uint32_t>(65536u, std::max<uint32_t>(16u, blk.mSize));
-                GLuint buf_id = (blk.mBinding < LLGLSLShader::NUM_UNIFORM_BLOCKS) ? sBoundUbo[blk.mBinding] : 0;
-                VkDeviceSize off = 0;
-                if (buf_id != 0)
-                {
-                    auto& entry = sUboBytes[buf_id];
-                    if (entry.mPushedEpoch == cur_epoch && entry.mPushedSize >= need)
-                    {
-                        off = entry.mPushedOffset;
-                    }
-                    else
-                    {
-                        if (entry.mBytes.size() < need) entry.mBytes.resize(need, 0);
-                        if (!sUniforms.push(entry.mBytes.data(), need, off))
-                        {
-                            ok_blocks = false;
-                            break;
-                        }
-                        entry.mPushedEpoch = cur_epoch;
-                        entry.mPushedSize = need;
-                        entry.mPushedOffset = off;
-                    }
-                }
-                else
-                {
-                    if (sZeroUboEpoch == cur_epoch && sZeroUboSize >= need)
-                    {
-                        off = sZeroUboOffset;
-                    }
-                    else
-                    {
-                        if (!sUniforms.push(sZeroUboBytes, need, off))
-                        {
-                            ok_blocks = false;
-                            break;
-                        }
-                        sZeroUboEpoch = cur_epoch;
-                        sZeroUboSize = need;
-                        sZeroUboOffset = off;
-                    }
-                }
-                block_offsets[bi] = static_cast<uint32_t>(off);
+                set2 = sLastSet2.mSet2;
+                set2_off_cnt = sLastSet2.mOffCnt;
+                if (set2_off_cnt > 0) memcpy(set2_offsets, sLastSet2.mOffsets, set2_off_cnt * sizeof(uint32_t));
             }
-            if (ok_blocks)
+            else
             {
-                mirror.prepareBlocks(sUniforms, block_offsets, static_cast<uint32_t>(blocks.size()), set2, set2_offsets, set2_off_cnt);
+                uint32_t block_offsets[8];
+                bool ok_blocks = true;
+                for (size_t bi = 0; bi < blocks.size(); ++bi)
+                {
+                    const WolfVkProgram::BlockBinding& blk = blocks[bi];
+                    const uint32_t need = std::min<uint32_t>(65536u, std::max<uint32_t>(16u, blk.mSize));
+                    GLuint buf_id = (blk.mBinding < LLGLSLShader::NUM_UNIFORM_BLOCKS) ? sBoundUbo[blk.mBinding] : 0;
+                    VkDeviceSize off = 0;
+                    if (buf_id != 0)
+                    {
+                        auto& entry = sUboBytes[buf_id];
+                        if (entry.mPushedEpoch == cur_epoch && entry.mPushedSize >= need)
+                        {
+                            off = entry.mPushedOffset;
+                        }
+                        else
+                        {
+                            if (entry.mBytes.size() < need) entry.mBytes.resize(need, 0);
+                            if (!sUniforms.push(entry.mBytes.data(), need, off))
+                            {
+                                ok_blocks = false;
+                                break;
+                            }
+                            entry.mPushedEpoch = cur_epoch;
+                            entry.mPushedSize = need;
+                            entry.mPushedOffset = off;
+                        }
+                    }
+                    else
+                    {
+                        if (sZeroUboEpoch == cur_epoch && sZeroUboSize >= need)
+                        {
+                            off = sZeroUboOffset;
+                        }
+                        else
+                        {
+                            if (!sUniforms.push(sZeroUboBytes, need, off))
+                            {
+                                ok_blocks = false;
+                                break;
+                            }
+                            sZeroUboEpoch = cur_epoch;
+                            sZeroUboSize = need;
+                            sZeroUboOffset = off;
+                        }
+                    }
+                    block_offsets[bi] = static_cast<uint32_t>(off);
+                }
+                if (ok_blocks &&
+                    mirror.prepareBlocks(sUniforms, block_offsets, static_cast<uint32_t>(blocks.size()), set2, set2_offsets, set2_off_cnt))
+                {
+                    sLastSet2.mProg = &program;
+                    sLastSet2.mEpoch = cur_epoch;
+                    sLastSet2.mUboGen = sUboStateGen;
+                    sLastSet2.mSet2 = set2;
+                    sLastSet2.mOffCnt = set2_off_cnt;
+                    if (set2_off_cnt > 0) memcpy(sLastSet2.mOffsets, set2_offsets, set2_off_cnt * sizeof(uint32_t));
+                }
             }
         }
 
-        // Resolve set 1 (samplers) - stack-allocated, pre-resolved channels, lock-free O(1) texture lookup
+        // Resolve set 1 (samplers) - reuses single-pass resolved_imgs + hot cache keyed on descriptor contents
         VkDescriptorSet set1 = VK_NULL_HANDLE;
         if (!resolved_samplers.empty())
         {
@@ -4490,7 +4631,6 @@ namespace
                 return false;
             };
 
-            const uint32_t max_binding = mirror.maxSamplerBinding();
             VkDescriptorImageInfo stack_infos[64];
             std::vector<VkDescriptorImageInfo> heap_infos;
             VkDescriptorImageInfo* infos = stack_infos;
@@ -4516,12 +4656,12 @@ namespace
                 for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
                 {
                     VkDescriptorImageInfo elem = def_info;
-                    LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
-                    WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
-                    if (img && img->isValid() && img->view() != VK_NULL_HANDLE &&
+                    WolfVkImage* img = resolved_imgs[rs.mBinding + a];
+                    if (img && img->view() != VK_NULL_HANDLE &&
                         img->layout() != VK_IMAGE_LAYOUT_UNDEFINED &&
                         img->kind() == need_kind && !isForbiddenAttachment(img))
                     {
+                        LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
                         elem.imageView = img->view();
                         elem.imageLayout = img->format().mDepth
                             ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
@@ -4533,7 +4673,27 @@ namespace
                     infos[rs.mBinding + a] = elem;
                 }
             }
-            mirror.prepareSamplers(sUniforms, infos, max_binding, fallback_2d, set1);
+            if (max_binding <= 64 &&
+                sLastSet1.mSet1 != VK_NULL_HANDLE &&
+                sLastSet1.mProg == &program &&
+                sLastSet1.mTarget == sActiveTarget &&
+                sLastSet1.mEpoch == cur_epoch &&
+                sLastSet1.mDepthRo == sOpenPassDepthReadOnly &&
+                sLastSet1.mMaxBinding == max_binding &&
+                memcmp(stack_infos, sLastSet1.mInfos, max_binding * sizeof(VkDescriptorImageInfo)) == 0)
+            {
+                set1 = sLastSet1.mSet1;
+            }
+            else if (mirror.prepareSamplers(sUniforms, infos, max_binding, fallback_2d, set1) && max_binding <= 64)
+            {
+                sLastSet1.mProg = &program;
+                sLastSet1.mTarget = sActiveTarget;
+                sLastSet1.mEpoch = cur_epoch;
+                sLastSet1.mDepthRo = sOpenPassDepthReadOnly;
+                sLastSet1.mMaxBinding = max_binding;
+                sLastSet1.mSet1 = set1;
+                memcpy(sLastSet1.mInfos, stack_infos, max_binding * sizeof(VkDescriptorImageInfo));
+            }
         }
 
         if (push_data && push_size > sizeof(PassOp::mPushBytes))
@@ -4565,8 +4725,11 @@ namespace
         computeTargetViewportAndScissor(op.mViewport, op.mScissor);
 
         uint8_t nbind = 0;
-        for (uint32_t t = 0; t < LLVertexBuffer::TYPE_MAX; ++t)
+        uint32_t attr_bits = (state.mAttributeMask | state.mZeroInstanceMask) & ((1u << LLVertexBuffer::TYPE_MAX) - 1u);
+        while (attr_bits != 0u)
         {
+            const uint32_t t = static_cast<uint32_t>(std::countr_zero(attr_bits));
+            attr_bits &= (attr_bits - 1u);
             if (state.mAttributeMask & (1u << t))
             {
                 uint32_t src_t = t;
@@ -4580,7 +4743,7 @@ namespace
                     : vb->getOffset(static_cast<LLVertexBuffer::AttributeType>(src_t));
                 ++nbind;
             }
-            else if (state.mZeroInstanceMask & (1u << t))
+            else
             {
                 op.mVBufs[nbind] = sZeroVertexAttrBuf.buffer();
                 op.mVOffs[nbind] = (t == LLVertexBuffer::TYPE_COLOR) ? 16u : 0u;
@@ -4589,7 +4752,7 @@ namespace
         }
         op.mNumVBufs = nbind;
 
-        const uint64_t draw_epoch = sUniforms.epoch();
+        const uint64_t draw_epoch = cur_epoch;
         if (indexed)
         {
             op.mKind = PassOpKind::DrawIndexed;
@@ -5156,6 +5319,7 @@ bool present()
         sPerf.mWinCpuFrameMs += cpu_frame_ms;
         sPerf.mWinCpuFenceMs += sPerf.mFenceWaitMsThisFrame;
         sPerf.mWinCpuDrawMs += sPerf.mVkDrawMsThisFrame;
+        sPerf.mWinCpuRecordMs += sPerf.mVkRecordMsThisFrame;
         sPerf.mWinCpuPresentMs += pres_ms;
         sPerf.mWinDraws += sDrawsThisFrame;
         sPerf.mWinPushConstDraws += sPerf.mPushConstDrawsThisFrame;
@@ -5178,8 +5342,9 @@ bool present()
             const double cpu_tot = sPerf.mWinCpuFrameMs * inv_f;
             const double cpu_fence = sPerf.mWinCpuFenceMs * inv_f;
             const double cpu_draw = sPerf.mWinCpuDrawMs * inv_f;
+            const double cpu_rec = sPerf.mWinCpuRecordMs * inv_f;
             const double cpu_pres = sPerf.mWinCpuPresentMs * inv_f;
-            const double cpu_outside = std::max(0.0, cpu_tot - cpu_fence - cpu_draw - cpu_pres);
+            const double cpu_outside = std::max(0.0, cpu_tot - cpu_fence - cpu_draw - cpu_rec - cpu_pres);
             const double occ_pct = (sPerf.mWinOccRead > 0)
                 ? (100.0 * static_cast<double>(sPerf.mWinOccCulled) / static_cast<double>(sPerf.mWinOccRead))
                 : 0.0;
@@ -5188,7 +5353,7 @@ bool present()
 
             LL_INFOS("VulkanPerf")
                 << llformat("fps=%.1f | GPU ms: total=%.2f (upload=%.2f shadow=%.2f world+post=%.2f ui+blit=%.2f) | "
-                            "CPU ms: frame=%.2f (outside_vk=%.2f vk_draw=%.2f fence_wait=%.2f present=%.2f) | "
+                            "CPU ms: frame=%.2f (outside_vk=%.2f vk_rec=%.2f vk_draw=%.2f fence_wait=%.2f present=%.2f) | "
                             "draws/f=%.0f (push_const=%.0f mt_draws=%.0f indirect=%.1f) passes/f=%.1f (mt=%.1f) | "
                             "occ/f=%.0f (culled=%.1f%%) | geom_vram=%.1fMB (%llu bufs) geom_host=%.1fMB | "
                             "ring_kb/f: ubo=%.0f staging=%.0f",
@@ -5198,7 +5363,7 @@ bool present()
                             sPerf.mWinGpuShadowMs * inv_g,
                             sPerf.mWinGpuWorldMs * inv_g,
                             sPerf.mWinGpuUiMs * inv_g,
-                            cpu_tot, cpu_outside, cpu_draw, cpu_fence, cpu_pres,
+                            cpu_tot, cpu_outside, cpu_rec, cpu_draw, cpu_fence, cpu_pres,
                             static_cast<double>(sPerf.mWinDraws) * inv_f,
                             static_cast<double>(sPerf.mWinPushConstDraws) * inv_f,
                             static_cast<double>(sPerf.mWinMtDraws) * inv_f,
@@ -5224,7 +5389,7 @@ bool present()
 
             sPerf.mWinFrames = 0;
             sPerf.mWinGpuSamples = 0;
-            sPerf.mWinCpuFrameMs = sPerf.mWinCpuFenceMs = sPerf.mWinCpuDrawMs = sPerf.mWinCpuPresentMs = 0.0;
+            sPerf.mWinCpuFrameMs = sPerf.mWinCpuFenceMs = sPerf.mWinCpuDrawMs = sPerf.mWinCpuRecordMs = sPerf.mWinCpuPresentMs = 0.0;
             sPerf.mWinGpuTotalMs = sPerf.mWinGpuUploadMs = sPerf.mWinGpuShadowMs = sPerf.mWinGpuWorldMs = sPerf.mWinGpuUiMs = 0.0;
             sPerf.mWinDraws = sPerf.mWinPushConstDraws = sPerf.mWinIndirectBatches = 0;
             sPerf.mWinPasses = sPerf.mWinMtPasses = sPerf.mWinMtDraws = 0;
@@ -5318,6 +5483,7 @@ void endUnshownFrame()
     {
         sPerf.mWinCpuFenceMs += sPerf.mFenceWaitMsThisFrame;
         sPerf.mWinCpuDrawMs += sPerf.mVkDrawMsThisFrame;
+        sPerf.mWinCpuRecordMs += sPerf.mVkRecordMsThisFrame;
         sPerf.mWinDraws += sDrawsThisFrame;
         sPerf.mWinPushConstDraws += sPerf.mPushConstDrawsThisFrame;
         sPerf.mWinIndirectBatches += sPerf.mIndirectBatchesThisFrame;
@@ -6038,7 +6204,11 @@ bool beginOcclusionQuery(U32 id)
         return false;
     }
 
-    reclaimRetiredOcclusionSlots();
+    if (sLastOcclusionReclaimFrame != sDevice.frameCounter() || sFreePhysSlots.empty())
+    {
+        reclaimRetiredOcclusionSlots();
+        sLastOcclusionReclaimFrame = sDevice.frameCounter();
+    }
     LogicalOcclusionQuery& lq = sLogicalQueries[id];
     if (lq.mPhysSlot >= 0)
     {
@@ -6054,7 +6224,14 @@ bool beginOcclusionQuery(U32 id)
     const int32_t phys = sFreePhysSlots.back();
     sFreePhysSlots.pop_back();
 
-    gVk.vkResetQueryPool(sDevice.device(), sOcclusionPool, static_cast<uint32_t>(phys), 1);
+    if (static_cast<size_t>(phys) >= sPhysSlotResetReady.size() || !sPhysSlotResetReady[static_cast<size_t>(phys)])
+    {
+        gVk.vkResetQueryPool(sDevice.device(), sOcclusionPool, static_cast<uint32_t>(phys), 1);
+    }
+    if (static_cast<size_t>(phys) < sPhysSlotResetReady.size())
+    {
+        sPhysSlotResetReady[static_cast<size_t>(phys)] = 0u;
+    }
     sPassForceInline = true;
     sPassHasOcclusion = true;
     PassOp op{};
@@ -7190,6 +7367,7 @@ void shutdown()
     LLVertexBuffer::setWolfVkStore(nullptr);
     sUboBytes.clear();
     memset(sBoundUbo, 0, sizeof(sBoundUbo));
+    ++sUboStateGen;
     sPassOps.clear();
     sAttachmentImages.clear();
     sFrameCmdImages.clear();

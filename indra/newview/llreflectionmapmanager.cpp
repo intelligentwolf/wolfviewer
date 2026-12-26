@@ -398,6 +398,7 @@ void LLReflectionMapManager::update()
     const F32 last_frame_s = (F32)gFrameIntervalSeconds.value();
     const bool frame_pressed = (last_frame_s > 0.025f) || wolf_pipeline_has_rebuild_backlog();
     const bool frame_stalled = (last_frame_s > 0.045f);
+    const bool frame_heavily_stalled = (last_frame_s > 0.055f);
     auto allow_probe_face = [&](const LLReflectionMap* probe) -> bool
     {
         if (!probe)
@@ -407,6 +408,10 @@ void LLReflectionMapManager::update()
         if (probe == mDefaultProbe && !probe->mComplete)
         {
             return true;
+        }
+        if (frame_heavily_stalled && mDefaultProbe->mComplete && probe->mComplete)
+        {
+            return (s_probe_frame % 16u) == 0u;
         }
         if (frame_stalled && mDefaultProbe->mComplete)
         {

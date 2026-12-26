@@ -594,23 +594,35 @@ namespace
             gPipeline.mMatrixOpCount++;
         }
     }
+    WolfWeather* wolfWeatherForCurrentFrame()
+    {
+        static U32 s_last_frame = UINT32_MAX;
+        static WolfWeather* s_weather = nullptr;
+        const U32 cur_frame = LLFrameTimer::getFrameCount();
+        if (cur_frame != s_last_frame)
+        {
+            s_last_frame = cur_frame;
+            s_weather = WolfWeather::instanceExists() ? &WolfWeather::instance() : nullptr;
+        }
+        return s_weather;
+    }
 }
 
 void LLRenderPass::applyModelMatrix(const LLDrawInfo& params)
 {
     applyModelMatrixGL(params.mModelMatrix);
-    if (WolfWeather::instanceExists())
+    if (WolfWeather* weather = wolfWeatherForCurrentFrame())
     {
-        WolfWeather::instance().applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, params.mWolfSnowMode, params.mWolfDynRootId, params.mModelMatrix);
+        weather->applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, params.mWolfSnowMode, params.mWolfDynRootId, params.mModelMatrix);
     }
 }
 
 void LLRenderPass::applyModelMatrix(const LLMatrix4* model_matrix)
 {
     applyModelMatrixGL(model_matrix);
-    if (WolfWeather::instanceExists())
+    if (WolfWeather* weather = wolfWeatherForCurrentFrame())
     {
-        WolfWeather::instance().applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, 0, LLUUID::null, nullptr);
+        weather->applyObjectSnow(LLGLSLShader::sCurBoundShaderPtr, 0, LLUUID::null, nullptr);
     }
 }
 
@@ -631,13 +643,19 @@ void LLRenderPass::pushBatch(LLDrawInfo& params, bool texture, bool batch_textur
     {
         auto bind_fallback_2d_unit = [](S32 unit)
         {
+            LLTexUnit* tu = gGL.getTexUnit(unit);
             if (LLTexUnit::sWhiteTexture != 0)
             {
-                gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+                if (tu->getCurrTexture() != LLTexUnit::sWhiteTexture ||
+                    tu->getCurrType() != LLTexUnit::TT_TEXTURE ||
+                    tu->mWolfVkName != LLTexUnit::sWhiteTexture)
+                {
+                    tu->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+                }
             }
             else if (LLViewerFetchedTexture::sWhiteImagep.notNull())
             {
-                gGL.getTexUnit(unit)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
+                tu->bindFast(LLViewerFetchedTexture::sWhiteImagep);
             }
         };
         LLGLSLShader* cur_shader = LLGLSLShader::sCurBoundShaderPtr;

@@ -1557,7 +1557,9 @@ void display_cube_face()
         s_shadows_logged = (S32)(bool)s_probe_shadows;
         LL_INFOS("WolfReflectionProbes") << "probe faces: own sun shadows " << (s_shadows_logged ? "ON" : "OFF") << LL_ENDL;
     }
-    if (s_probe_shadows)
+    if (s_probe_shadows
+        && gPipeline.hasRenderType(LLPipeline::RENDER_TYPE_VOLUME)
+        && (gPipeline.mHeroProbeManager.isMirrorPass() || (F32)gFrameIntervalSeconds.value() <= 0.025f))
     { WolfVRScreen::SubPart wsp_("probe sunShadow"); gPipeline.generateSunShadow(*LLViewerCamera::getInstance()); }
 
     LLGLState::wolfClear(GL_DEPTH_BUFFER_BIT); // | GL_STENCIL_BUFFER_BIT);

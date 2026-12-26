@@ -4155,6 +4155,13 @@ void LLPipeline::postSort(LLCamera &camera)
         // pass types stay out of the render maps (they would be drawn twice). False everywhere else.
         const bool wolf_batched = WolfStaticShadowBatch::takeGroup(group);
 
+        const S32 wolf_sun_cascade = (sShadowRender && !gCubeSnapshot)
+            ? ((S32)LLViewerCamera::sCurCameraID - (S32)LLViewerCamera::CAMERA_SUN_SHADOW0)
+            : -1;
+        const bool skip_subtexel_shadow_alpha =
+            (wolf_sun_cascade == 2 && group->mObjectBoxSize < 0.08f) ||
+            (wolf_sun_cascade == 3 && group->mObjectBoxSize < 0.20f);
+
         for (LLSpatialGroup::draw_map_t::iterator j = group->mDrawMap.begin(); j != group->mDrawMap.end(); ++j)
         {
             LLSpatialGroup::drawmap_elem_t &src_vec = j->second;
@@ -4163,6 +4170,10 @@ void LLPipeline::postSort(LLCamera &camera)
                 continue;
             }
             if (wolf_batched && WolfStaticShadowBatch::isBatchedType(j->first))
+            {
+                continue;
+            }
+            if (skip_subtexel_shadow_alpha && j->first == LLRenderPass::PASS_ALPHA)
             {
                 continue;
             }
@@ -4179,7 +4190,7 @@ void LLPipeline::postSort(LLCamera &camera)
             }
         }
 
-        if (hasRenderType(LLPipeline::RENDER_TYPE_PASS_ALPHA))
+        if (!sShadowRender && hasRenderType(LLPipeline::RENDER_TYPE_PASS_ALPHA))
         {
             LL_PROFILE_ZONE_NAMED_CATEGORY_PIPELINE("Collect Alpha groups");
             LLSpatialGroup::draw_map_t::iterator alpha = group->mDrawMap.find(LLRenderPass::PASS_ALPHA);
@@ -4829,6 +4840,9 @@ void LLPipeline::renderGeomPostDeferred(LLCamera& camera)
     done_atmospherics = done_atmospherics || low_detail_probe;
     done_water_haze   = done_water_haze || low_detail_probe;
 
+    const bool has_water_work = LLPipeline::sUnderWaterRender ||
+        (mWaterPool && !static_cast<LLFacePool*>(mWaterPool)->mDrawFace.empty() && hasRenderType(LLDrawPool::POOL_WATER) &&
+         LLViewerCamera::getInstance()->getOrigin().mV[2] < 1024.f);
 
     while ( iter1 != mPools.end() )
     {
@@ -4843,7 +4857,10 @@ void LLPipeline::renderGeomPostDeferred(LLCamera& camera)
 
         if (cur_type >= water_exclusion_pass && !done_water_exclusion)
         { // do water exclusion against depth buffer before rendering alpha
-            doWaterExclusionMask();
+            if (has_water_work)
+            {
+                doWaterExclusionMask();
+            }
             done_water_exclusion = true;
         }
 
@@ -4855,7 +4872,10 @@ void LLPipeline::renderGeomPostDeferred(LLCamera& camera)
 
         if (cur_type >= water_haze_pass && !done_water_haze)
         { // do water haze against depth buffer before rendering alpha
-            doWaterHaze();
+            if (has_water_work)
+            {
+                doWaterHaze();
+            }
             done_water_haze = true;
         }
 
@@ -8229,16 +8249,26 @@ void LLPipeline::renderGLTFObjects(U32 type, bool texture, bool rigged)
     }
 }
 
+static bool sWolfShadowPassHasRiggedAlpha = true;
+
 // Currently only used for shadows -Cosmic,2023-04-19
 void LLPipeline::renderAlphaObjects(bool rigged)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_PIPELINE;
+    if (rigged && LLPipeline::sShadowRender && !sWolfShadowPassHasRiggedAlpha)
+    {
+        return;
+    }
     assertInitialized();
     U32 type = LLRenderPass::PASS_ALPHA;
     auto* begin = gPipeline.beginRenderMap(type);
     auto* end = gPipeline.endRenderMap(type);
     if (begin == end)
     {
+        if (!rigged && LLPipeline::sShadowRender)
+        {
+            sWolfShadowPassHasRiggedAlpha = false;
+        }
         return;
     }
     gGL.loadMatrix(gGLModelView);
@@ -8254,6 +8284,7 @@ void LLPipeline::renderAlphaObjects(bool rigged)
     U64 lastMeshIdGLTF = 0;
     bool skipLastSkinGLTF;
     S32 bound_prog = 0; // 0 = none, 1 = alpha_mask, 2 = gltf_alpha_blend
+    bool saw_rigged = false;
 
     for (LLCullResult::drawinfo_iterator i = begin; i != end; )
     {
@@ -8262,6 +8293,10 @@ void LLPipeline::renderAlphaObjects(bool rigged)
 
         if (rigged != (pparams->mAvatar != nullptr))
         {
+            if (!rigged && pparams->mAvatar != nullptr)
+            {
+                saw_rigged = true;
+            }
             // Pool contains both rigged and non-rigged DrawInfos. Only draw
             // the objects we're interested in in this pass.
             continue;
@@ -8309,6 +8344,11 @@ void LLPipeline::renderAlphaObjects(bool rigged)
                 mSimplePool->pushBatch(*pparams, true, true);
             }
         }
+    }
+
+    if (!rigged && LLPipeline::sShadowRender)
+    {
+        sWolfShadowPassHasRiggedAlpha = saw_rigged;
     }
 
     gGL.loadMatrix(gGLModelView);
@@ -12455,9 +12495,30 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
     at.normVec();
 
 
+    const bool can_stagger_main_shadows = !gCubeSnapshot
+                                       && (&mRT->shadow[0] == &mMainRT.shadow[0])
+                                       && !WolfVRScreen::stereoEye()
+                                       && sSnapshotTarget == nullptr
+                                       && !gSnapshot
+                                       && !WolfStaticShadowBatch::selfTestWanted()
+                                       && !hasRenderDebugMask(RENDER_DEBUG_SHADOW_FRUSTA);
+    const bool reuse_anchored_splits = can_stagger_main_shadows
+                                    && mSunDiffuse != LLColor4::black
+                                    && (mWolfMainShadowCycle % 3u) != 0u
+                                    && mWolfMainShadowValid[1] && mWolfMainShadowValid[2] && mWolfMainShadowValid[3]
+                                    && (lightDir * mWolfMainShadowLightDir) >= 0.9995f
+                                    && (camera.getAtAxis() * mWolfMainShadowCamAt[1]) >= 0.998f
+                                    && (camera.getOrigin() - mWolfMainShadowCamOrigin[1]).lengthSquared() <= 1.0f;
+
     LLCamera main_camera = camera;
 
     F32 near_clip = 0.f;
+    if (reuse_anchored_splits)
+    {
+        near_clip = mWolfMainNearClip;
+        mSunClipPlanes = mWolfMainSunClipPlanes;
+    }
+    else
     {
         //get visible point cloud
         std::vector<LLVector3> fp;
@@ -12542,15 +12603,12 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
 
 
     // convenience array of 4 near clip plane distances
-    const bool can_stagger_main_shadows = !gCubeSnapshot
-                                       && (&mRT->shadow[0] == &mMainRT.shadow[0])
-                                       && !WolfVRScreen::stereoEye()
-                                       && sSnapshotTarget == nullptr
-                                       && !gSnapshot
-                                       && !WolfStaticShadowBatch::selfTestWanted()
-                                       && !hasRenderDebugMask(RENDER_DEBUG_SHADOW_FRUSTA);
     S32 scheduled_far = -1;
-    if (can_stagger_main_shadows && mSunDiffuse != LLColor4::black)
+    if (reuse_anchored_splits)
+    {
+        scheduled_far = 1 + (S32)(mWolfMainShadowCycle++ % 3u);
+    }
+    else if (can_stagger_main_shadows && mSunDiffuse != LLColor4::black)
     {
         bool anchor_invalid = !mWolfMainShadowValid[1] || !mWolfMainShadowValid[2] || !mWolfMainShadowValid[3]
                            || (lightDir * mWolfMainShadowLightDir) < 0.9995f;

@@ -90,7 +90,7 @@ S32 LLDrawPoolAlpha::getNumPostDeferredPasses()
 }
 
 // set some common parameters on the given shader to prepare for alpha rendering
-static void prepare_alpha_shader(LLGLSLShader* shader, bool deferredEnvironment, F32 water_sign)
+static void prepare_alpha_shader_single(LLGLSLShader* shader, bool deferredEnvironment, F32 water_sign)
 {
     static LLCachedControl<F32> displayGamma(gSavedSettings, "RenderDeferredDisplayGamma");
     F32 gamma = displayGamma;
@@ -129,11 +129,86 @@ static void prepare_alpha_shader(LLGLSLShader* shader, bool deferredEnvironment,
     {
         shader->setMinimumAlpha(MINIMUM_ALPHA);
     }
+}
 
-    //also prepare rigged variant
-    if (shader->mRiggedVariant && shader->mRiggedVariant != shader)
+namespace
+{
+    F32 sAlphaPassWaterSign = 1.f;
+    LLGLSLShader* sPreparedAlphaShaders[64];
+    U32 sPreparedAlphaShaderCount = 0;
+
+    void reset_alpha_pass_prepared(F32 water_sign)
     {
-        prepare_alpha_shader(shader->mRiggedVariant, deferredEnvironment, water_sign);
+        sAlphaPassWaterSign = water_sign;
+        sPreparedAlphaShaderCount = 0;
+    }
+
+    void ensure_alpha_shader_prepared(LLGLSLShader* shader, bool deferredEnvironment)
+    {
+        if (!shader)
+        {
+            return;
+        }
+        for (U32 i = 0; i < sPreparedAlphaShaderCount; ++i)
+        {
+            if (sPreparedAlphaShaders[i] == shader)
+            {
+                return;
+            }
+        }
+        if (sPreparedAlphaShaderCount < 64)
+        {
+            sPreparedAlphaShaders[sPreparedAlphaShaderCount++] = shader;
+        }
+        prepare_alpha_shader_single(shader, deferredEnvironment, sAlphaPassWaterSign);
+    }
+
+    bool has_alpha_groups_for_pass(LLCullResult::sg_iterator begin, LLCullResult::sg_iterator end, U32 pass_type, bool above_water, F32 water_height)
+    {
+        for (LLCullResult::sg_iterator i = begin; i != end; ++i)
+        {
+            LLSpatialGroup* group = *i;
+            if (!group || group->isDead())
+            {
+                continue;
+            }
+            LLSpatialPartition* part = group->getSpatialPartition();
+            if (!part || !part->mRenderByGroup)
+            {
+                continue;
+            }
+            if (!(LLPipeline::sRenderParticles) &&
+                (part->mPartitionType == LLViewerRegion::PARTITION_PARTICLE ||
+                 part->mPartitionType == LLViewerRegion::PARTITION_HUD_PARTICLE))
+            {
+                continue;
+            }
+            if (!LLPipeline::sRenderingHUDs)
+            {
+                LLSpatialBridge* bridge = part->asBridge();
+                const LLVector4a* ext = bridge ? bridge->getSpatialExtents() : group->getExtents();
+                if (above_water)
+                {
+                    if (ext[1].getF32ptr()[2] < water_height)
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (ext[0].getF32ptr()[2] > water_height)
+                    {
+                        continue;
+                    }
+                }
+            }
+            auto it = group->mDrawMap.find(pass_type);
+            if (it != group->mDrawMap.end() && !it->second.empty())
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
@@ -145,6 +220,25 @@ void LLDrawPoolAlpha::renderPostDeferred(S32 pass)
 
     if (LLPipeline::isWaterClip() && getType() == LLDrawPool::POOL_ALPHA_PRE_WATER)
     { // don't render alpha objects on the other side of the water plane if water is opaque
+        return;
+    }
+
+    bool above_water = getType() == LLDrawPool::POOL_ALPHA_POST_WATER;
+    if (LLPipeline::sUnderWaterRender)
+    {
+        above_water = !above_water;
+    }
+    const F32 water_height = LLEnvironment::instance().getWaterHeight();
+
+    const bool has_rigged = !LLPipeline::sRenderingHUDs &&
+        (has_alpha_groups_for_pass(gPipeline.beginRiggedAlphaGroups(), gPipeline.endRiggedAlphaGroups(), LLRenderPass::PASS_ALPHA_RIGGED, above_water, water_height)
+         || (getType() == LLDrawPool::POOL_ALPHA_POST_WATER && !LL::GLTFSceneManager::instance().mObjects.empty()));
+    const bool has_unrigged = has_alpha_groups_for_pass(gPipeline.beginAlphaGroups(), gPipeline.endAlphaGroups(), LLRenderPass::PASS_ALPHA, above_water, water_height);
+    const bool has_debug = sShowDebugAlpha && !gCubeSnapshot && !LLPipeline::sReflectionRender &&
+        (LLPipeline::sRenderingHUDs || getType() == LLDrawPool::POOL_ALPHA_POST_WATER);
+
+    if (!has_rigged && !has_unrigged && !has_debug)
+    {
         return;
     }
 
@@ -160,56 +254,43 @@ void LLDrawPoolAlpha::renderPostDeferred(S32 pass)
         water_sign *= -1.f;
     }
 
-    // prepare shaders
+    // prepare shaders lazily on first bind in this pass
     llassert(LLPipeline::sRenderDeferred);
 
     emissive_shader = &gDeferredEmissiveProgram;
-    prepare_alpha_shader(emissive_shader, false, water_sign);
-
     pbr_emissive_shader = &gPBRGlowProgram;
-    prepare_alpha_shader(pbr_emissive_shader, false, water_sign);
-
-
-    fullbright_shader   =
+    fullbright_shader =
         (LLPipeline::sImpostorRender) ? &gDeferredFullbrightAlphaMaskProgram :
         (LLPipeline::sRenderingHUDs) ? &gHUDFullbrightAlphaMaskAlphaProgram :
         &gDeferredFullbrightAlphaMaskAlphaProgram;
-    prepare_alpha_shader(fullbright_shader, true, water_sign);
-
-    simple_shader   =
+    simple_shader =
         (LLPipeline::sImpostorRender) ? &gDeferredAlphaImpostorProgram :
         (LLPipeline::sRenderingHUDs) ? &gHUDAlphaProgram :
         &gDeferredAlphaProgram;
-
-    prepare_alpha_shader(simple_shader, true, water_sign); //prime simple shader (loads shadow relevant uniforms)
-
-    LLGLSLShader* materialShader = gDeferredMaterialProgram;
-    for (int i = 0; i < LLMaterial::SHADER_COUNT*2; ++i)
-    {
-        prepare_alpha_shader(&materialShader[i], true, water_sign);
-    }
-
     pbr_shader =
         (LLPipeline::sRenderingHUDs) ? &gHUDPBRAlphaProgram :
         &gDeferredPBRAlphaProgram;
 
-    prepare_alpha_shader(pbr_shader, true, water_sign);
+    reset_alpha_pass_prepared(water_sign);
 
     // explicitly unbind here so render loop doesn't make assumptions about the last shader
     // already being setup for rendering
     LLGLSLShader::unbind();
 
-    if (!LLPipeline::sRenderingHUDs)
+    if (!LLPipeline::sRenderingHUDs && has_rigged)
     {
         // first pass, render rigged objects only and render to depth buffer
         forwardRender(true);
     }
 
-    // second pass, regular forward alpha rendering
-    forwardRender();
+    if (has_unrigged || has_debug)
+    {
+        // second pass, regular forward alpha rendering
+        forwardRender();
+    }
 
     // final pass, render to depth for depth of field effects
-    if (!LLPipeline::sImpostorRender && LLPipeline::RenderDepthOfField && !gCubeSnapshot && !LLPipeline::sRenderingHUDs && getType() == LLDrawPool::POOL_ALPHA_POST_WATER)
+    if ((has_unrigged || has_rigged) && !LLPipeline::sImpostorRender && LLPipeline::RenderDepthOfField && !gCubeSnapshot && !LLPipeline::sRenderingHUDs && getType() == LLDrawPool::POOL_ALPHA_POST_WATER)
     {
         //update depth buffer sampler
         simple_shader = fullbright_shader = &gDeferredFullbrightAlphaMaskProgram;
@@ -227,6 +308,8 @@ void LLDrawPoolAlpha::renderPostDeferred(S32 pass)
 
         gGL.setColorMask(true, false);
     }
+
+    reset_alpha_pass_prepared(1.f);
 }
 
 void LLDrawPoolAlpha::forwardRender(bool rigged)
@@ -430,13 +513,19 @@ bool LLDrawPoolAlpha::TexSetup(LLDrawInfo* draw, bool use_material)
     {
         auto bind_fallback_2d_unit = [](S32 unit)
         {
+            LLTexUnit* tu = gGL.getTexUnit(unit);
             if (LLTexUnit::sWhiteTexture != 0)
             {
-                gGL.getTexUnit(unit)->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+                if (tu->getCurrTexture() != LLTexUnit::sWhiteTexture ||
+                    tu->getCurrType() != LLTexUnit::TT_TEXTURE ||
+                    tu->mWolfVkName != LLTexUnit::sWhiteTexture)
+                {
+                    tu->bindManual(LLTexUnit::TT_TEXTURE, LLTexUnit::sWhiteTexture);
+                }
             }
             else if (LLViewerFetchedTexture::sWhiteImagep.notNull())
             {
-                gGL.getTexUnit(unit)->bindFast(LLViewerFetchedTexture::sWhiteImagep);
+                tu->bindFast(LLViewerFetchedTexture::sWhiteImagep);
             }
         };
 
@@ -459,11 +548,6 @@ bool LLDrawPoolAlpha::TexSetup(LLDrawInfo* draw, bool use_material)
             {
                 current_shader->bindTexture(LLShaderMgr::SPECULAR_MAP, LLViewerFetchedTexture::sWhiteImagep);
             }
-        }
-        else if (current_shader == simple_shader || current_shader == simple_shader->mRiggedVariant)
-        {
-            current_shader->bindTexture(LLShaderMgr::BUMP_MAP, LLViewerFetchedTexture::sFlatNormalImagep);
-            current_shader->bindTexture(LLShaderMgr::SPECULAR_MAP, LLViewerFetchedTexture::sWhiteImagep);
         }
         const S32 indexed_channels = current_shader ? current_shader->mFeatures.mIndexedTextureChannels : 0;
         if (draw->mTextureList.size() > 1)
@@ -545,6 +629,7 @@ void LLDrawPoolAlpha::drawEmissive(LLDrawInfo* draw)
 
 void LLDrawPoolAlpha::renderEmissives(std::vector<LLDrawInfo*>& emissives)
 {
+    ensure_alpha_shader_prepared(emissive_shader, false);
     emissive_shader->bind();
     emissive_shader->uniform1f(LLShaderMgr::EMISSIVE_BRIGHTNESS, 1.f);
 
@@ -558,6 +643,7 @@ void LLDrawPoolAlpha::renderEmissives(std::vector<LLDrawInfo*>& emissives)
 
 void LLDrawPoolAlpha::renderPbrEmissives(std::vector<LLDrawInfo*>& emissives)
 {
+    ensure_alpha_shader_prepared(pbr_emissive_shader, false);
     pbr_emissive_shader->bind();
 
     for (LLDrawInfo* draw : emissives)
@@ -574,6 +660,7 @@ void LLDrawPoolAlpha::renderRiggedEmissives(std::vector<LLDrawInfo*>& emissives)
 {
     LLGLDepthTest depth(GL_TRUE, GL_FALSE); //disable depth writes since "emissive" is additive so sorting doesn't matter
     LLGLSLShader* shader = emissive_shader->mRiggedVariant;
+    ensure_alpha_shader_prepared(shader, false);
     shader->bind();
     shader->uniform1f(LLShaderMgr::EMISSIVE_BRIGHTNESS, 1.f);
 
@@ -597,6 +684,8 @@ void LLDrawPoolAlpha::renderRiggedEmissives(std::vector<LLDrawInfo*>& emissives)
 void LLDrawPoolAlpha::renderRiggedPbrEmissives(std::vector<LLDrawInfo*>& emissives)
 {
     LLGLDepthTest depth(GL_TRUE, GL_FALSE); //disable depth writes since "emissive" is additive so sorting doesn't matter
+    LLGLSLShader* shader = pbr_emissive_shader->mRiggedVariant ? pbr_emissive_shader->mRiggedVariant : pbr_emissive_shader;
+    ensure_alpha_shader_prepared(shader, false);
     pbr_emissive_shader->bind(true);
 
     const LLVOAvatar* lastAvatar = nullptr;
@@ -627,6 +716,13 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
     U64 lastMeshId = 0;
     const LLGLSLShader* lastAvatarShader = nullptr;
     bool skipLastSkin = false;
+
+    const LLGLSLShader* last_mat_param_shader = nullptr;
+    LLVector4 last_spec_color(0.f, 0.f, 0.f, 0.f);
+    F32 last_env_intensity = -1.f;
+    F32 last_brightness = -1.f;
+    LLRender::eBlendFactor cur_blend_src = mColorSFactor;
+    LLRender::eBlendFactor cur_blend_dst = mColorDFactor;
 
     LLCullResult::sg_iterator begin;
     LLCullResult::sg_iterator end;
@@ -739,7 +835,9 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                     // shader must be bound before LLGLTFMaterial::bind
                     if (current_shader != target_shader)
                     {
+                        ensure_alpha_shader_prepared(target_shader, true);
                         gPipeline.bindDeferredShaderFast(*target_shader);
+                        last_mat_param_shader = nullptr;
                     }
 
                     params.mGLTFMaterial->bind(params.mTexture);
@@ -796,7 +894,16 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                     if (current_shader != target_shader)
                     {// If we need shaders, and we're not ALREADY using the proper shader, then bind it
                     // (this way we won't rebind shaders unnecessarily).
+                        ensure_alpha_shader_prepared(target_shader, true);
                         gPipeline.bindDeferredShaderFast(*target_shader);
+                        last_mat_param_shader = nullptr;
+
+                        if (!depth_only && simple_shader &&
+                            (target_shader == simple_shader || target_shader == simple_shader->mRiggedVariant))
+                        {
+                            current_shader->bindTexture(LLShaderMgr::BUMP_MAP, LLViewerFetchedTexture::sFlatNormalImagep);
+                            current_shader->bindTexture(LLShaderMgr::SPECULAR_MAP, LLViewerFetchedTexture::sWhiteImagep);
+                        }
 
                         if (params.mFullbright)
                         { // make sure the bind the exposure map for fullbright shaders so they can cancel out exposure
@@ -820,11 +927,19 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                         brightness = params.mFullbright ? 1.f : 0.f;
                     }
 
-                    if (current_shader)
+                    if (current_shader &&
+                        (current_shader != last_mat_param_shader ||
+                         spec_color != last_spec_color ||
+                         env_intensity != last_env_intensity ||
+                         brightness != last_brightness))
                     {
                         current_shader->uniform4f(LLShaderMgr::SPECULAR_COLOR, spec_color.mV[VRED], spec_color.mV[VGREEN], spec_color.mV[VBLUE], spec_color.mV[VALPHA]);
                         current_shader->uniform1f(LLShaderMgr::ENVIRONMENT_INTENSITY, env_intensity);
                         current_shader->uniform1f(LLShaderMgr::EMISSIVE_BRIGHTNESS, brightness);
+                        last_mat_param_shader = current_shader;
+                        last_spec_color = spec_color;
+                        last_env_intensity = env_intensity;
+                        last_brightness = brightness;
                     }
                 }
 
@@ -836,7 +951,12 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                 bool tex_setup = TexSetup(&params, (mat != nullptr));
 
                 {
-                    gGL.blendFunc((LLRender::eBlendFactor) params.mBlendFuncSrc, (LLRender::eBlendFactor) params.mBlendFuncDst, mAlphaSFactor, mAlphaDFactor);
+                    if (params.mBlendFuncSrc != cur_blend_src || params.mBlendFuncDst != cur_blend_dst)
+                    {
+                        cur_blend_src = (LLRender::eBlendFactor) params.mBlendFuncSrc;
+                        cur_blend_dst = (LLRender::eBlendFactor) params.mBlendFuncDst;
+                        gGL.blendFunc(cur_blend_src, cur_blend_dst, mAlphaSFactor, mAlphaDFactor);
+                    }
 
                     bool reset_minimum_alpha = false;
                     if (!LLPipeline::sImpostorRender &&
@@ -935,12 +1055,21 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
 
                 // restore our alpha blend mode
                 gGL.blendFunc(mColorSFactor, mColorDFactor, mAlphaSFactor, mAlphaDFactor);
+                cur_blend_src = mColorSFactor;
+                cur_blend_dst = mColorDFactor;
 
                 if (lastShader && rebind)
                 {
+                    last_mat_param_shader = nullptr;
                     if (lastShader != emissive_shader && lastShader != pbr_emissive_shader)
                     {
                         gPipeline.bindDeferredShaderFast(*lastShader);
+                        if (!depth_only && simple_shader &&
+                            (lastShader == simple_shader || lastShader == simple_shader->mRiggedVariant))
+                        {
+                            lastShader->bindTexture(LLShaderMgr::BUMP_MAP, LLViewerFetchedTexture::sFlatNormalImagep);
+                            lastShader->bindTexture(LLShaderMgr::SPECULAR_MAP, LLViewerFetchedTexture::sWhiteImagep);
+                        }
                     }
                     else
                     {

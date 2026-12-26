@@ -1210,6 +1210,13 @@ void WolfWaterClearance::visit(LLViewerObject* o)
     {
         return;   // under the water, or far above any crest
     }
+    const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
+    const F32 coarse_reach = N * TEXEL_M[LEVELS - 1] * 0.5f + 512.f;
+    if (fabsf(c.mV[VX] - cam.mV[VX]) - max_r > coarse_reach ||
+        fabsf(c.mV[VY] - cam.mV[VY]) - max_r > coarse_reach)
+    {
+        return;   // far outside every clearance level's window
+    }
     // Exact rotated AABB half-extents for LL row-vector multiply `corner * rot` (llquaternion.cpp:396-406, 571-583)
     const LLMatrix3 m = o->getRotationRegion().getMatrix3();
     const F32 ex = fabsf(m.mMatrix[0][0]) * half.mV[VX] + fabsf(m.mMatrix[1][0]) * half.mV[VY] + fabsf(m.mMatrix[2][0]) * half.mV[VZ];

@@ -65,6 +65,7 @@
 #include "wolfsurfcurl.h"    // [SURF 2026-09-07 phase 2]
 #include "wolfgrid.h"        // <WolfViewer 2026-09-22/> Wolf Territories only
 #include "wolfaltitudesky.h"  // <WolfViewer 2026-10-07/> the sky's ocean to the horizon
+#include <limits>
 #include <map>   // [WolfViewer round 15] the per-region field fade
 #include "llframetimer.h"
 #include "llstartup.h"   // [SMOOTH SEA 2026-10-28/] wolfSeaArrival: the login snap
@@ -121,12 +122,29 @@ void LLDrawPoolWater::prerender()
 
 S32 LLDrawPoolWater::getNumPostDeferredPasses()
 {
-    if (LLViewerCamera::getInstance()->getOrigin().mV[2] < 1024.f)
+    LLViewerCamera* cam = LLViewerCamera::getInstance();
+    if (cam->getOrigin().mV[2] >= 1024.f)
     {
-        return 1;
+        return 0;
     }
-
-    return 0;
+    if (mDrawFace.empty() && !cam->cameraUnderWater())
+    {
+        if (!gCubeSnapshot && !gPipeline.mHeroProbeManager.isMirrorPass())
+        {
+            LLEnvironment& environment = LLEnvironment::instance();
+            if (LLSettingsWater::ptr_t pwater = environment.getCurrentWater())
+            {
+                wolfUpdateSea(pwater);
+                wolfUpdateBasicWater(cam->getOrigin().mV[VZ] - environment.getWaterHeight());
+                if (mBasicWater)
+                {
+                    mSeaState.mAmplitude = 0.f;
+                }
+            }
+        }
+        return 0;
+    }
+    return 1;
 }
 
 void LLDrawPoolWater::beginPostDeferredPass(S32 pass)
@@ -250,12 +268,65 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
         // from a Wolf service. Frank Hurt's report; Paul 2026-10-19. Never on Second Life.
         if (!gCubeSnapshot && !gPipeline.mHeroProbeManager.isMirrorPass() && !mBasicWater && WolfGrid::showsBasicWolfSea())
         {
+            static LLCachedControl<bool> sea_from_region_fft(gSavedSettings, "WolfViewerWaterSeaStateFromRegion", true);
+            static LLCachedControl<F32> manual_height_fft(gSavedSettings, "WolfViewerWaterWaveHeight", 0.22f);
+            const F32 pass_amp = sea_from_region_fft ? mSeaState.mAmplitude : llclamp((F32)manual_height_fft, 0.f, 5.f);
+            const LLVector3 cam_pos = LLViewerCamera::getInstance()->getOrigin();
+            const bool water_full = LLViewerShaderMgr::wolfWaterFull();
+            bool any_agent_own_plane = false;
+            F32 min_swell_xy_d2 = std::numeric_limits<F32>::max();
+            for (LLFace* const& face : mDrawFace)
+            {
+                if (!face)
+                {
+                    continue;
+                }
+                LLVOWater* w = static_cast<LLVOWater*>(face->getViewerObject());
+                if (!w)
+                {
+                    continue;
+                }
+                if (LLViewerRegion* rgn = w->getRegion())
+                {
+                    if (rgn == gAgent.getRegion() && !w->getIsEdgePatch() && w->getBoundedWaterDepth() <= 0.f
+                        && !w->hasConformingMesh() && w->getWaterfall() <= 0.f && rgn->getLand().getWaterObj() == w)
+                    {
+                        any_agent_own_plane = true;
+                    }
+                }
+                const bool face_no_swell = w->getWaterfall() > 0.f || w->getStreamFlow() > 0.f || w->getStillWater()
+                                        || !water_full || mBasicWater;
+                if (!face_no_swell && pass_amp > 0.0005f)
+                {
+                    if (face->mExtents[0].equals3(face->mExtents[1]))
+                    {
+                        min_swell_xy_d2 = 0.f;
+                    }
+                    else
+                    {
+                        const F32* e0 = face->mExtents[0].getF32ptr();
+                        const F32* e1 = face->mExtents[1].getF32ptr();
+                        const F32 dx = llmax(0.f, llmax(e0[0] - cam_pos.mV[VX], cam_pos.mV[VX] - e1[0]));
+                        const F32 dy = llmax(0.f, llmax(e0[1] - cam_pos.mV[VY], cam_pos.mV[VY] - e1[1]));
+                        min_swell_xy_d2 = llmin(min_swell_xy_d2, dx * dx + dy * dy);
+                    }
+                }
+            }
             if (fft_on)
             {
+                U32 fft_mask = 0u;
+                if (min_swell_xy_d2 <= 1020.f * 1020.f)
+                {
+                    fft_mask |= 0x1u;
+                }
+                if (min_swell_xy_d2 <= 165.f * 165.f)
+                {
+                    fft_mask |= 0x2u;
+                }
                 WolfOceanFFT::instance().setSeaState(mSeaState);
-                WolfOceanFFT::instance().update(phase_time * (F32)wave_speed_setting);
+                WolfOceanFFT::instance().update(phase_time * (F32)wave_speed_setting, fft_mask);
             }
-            if (wake_on)
+            if (wake_on && (any_agent_own_plane || !WolfWakeField::instance().isReady()))
             {
                 WolfWakeField::instance().update(gFrameIntervalSeconds);
             }

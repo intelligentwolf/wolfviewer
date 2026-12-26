@@ -1848,6 +1848,8 @@ void LLReflectionMapManager::doOcclusion()
     // first answer may come from the query it had before it lost the slot, but it is unused: the probe stays
     // incomplete (mComplete false, so out of getReflectionMaps and the neighbour lists) until its faces are rendered
     // again, several frames later, by when fresh answers have come. The picture is unchanged.
+    static U32 sProbeOccPhase = 0;
+    const U32 phase = (sProbeOccPhase++) & 3u;
     U32 queried = 0;
     for (auto& probe : mProbes)
     {
@@ -1858,8 +1860,20 @@ void LLReflectionMapManager::doOcclusion()
                 probe->mOccluded = false;
                 continue;
             }
-            probe->doOcclusion(eye);
-            ++queried;
+            // Instant CPU sphere check every frame (matches LLReflectionMap::doOcclusion):
+            // entering a probe volume un-occludes it on frame 0 with zero delay.
+            LLVector4a o;
+            o.setSub(probe->mOrigin, eye);
+            if (o.getLength3().getF32() < probe->mRadius * F_SQRT3 + 1.f)
+            {
+                probe->mOccluded = false;
+                continue;
+            }
+            if (probe->mOcclusionQuery == 0 || ((static_cast<U32>(probe->mCubeIndex) & 3u) == phase))
+            {
+                probe->doOcclusion(eye);
+                ++queried;
+            }
         }
     }
 

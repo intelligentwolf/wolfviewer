@@ -52,9 +52,10 @@ public:
 
     /** The wind the spectra blow with (wolfseastate.h). Rebuilds h0 on a real change. */
     void setSeaState(const WolfSeaState& st);
-    /** Advance one cascade. `time` is the water clock (LLDrawPoolWater WATER_TIME x wave
-     *  speed). Called once per frame from the water pool, before the water shader binds. */
-    void update(F32 time);
+    /** Advance active cascades (`active_mask` bit per cascade). `time` is the water clock
+     *  (LLDrawPoolWater WATER_TIME x wave speed). Called once per frame from the water pool,
+     *  before the water shader binds. */
+    void update(F32 time, U32 active_mask = 0x3u);
     /** True once both cascades have run at least once. */
     bool isReady() const;
     /** The finished target for cascade c (attachment 0 = displacement, 1 = derivatives). */

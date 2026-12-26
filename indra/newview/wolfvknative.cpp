@@ -797,10 +797,17 @@ namespace
     std::unordered_set<VkImage> sFrameCmdImages;   // images written on sFrameCmd during the current frame
     std::vector<WolfVkImage*> sLayerActiveImages;  // layer-target attachments left in COLOR_ATTACHMENT_OPTIMAL
     void transitionActiveLayerImages(WolfVkImage* const* keep_imgs, U32 keep_count);
+    std::atomic<uint64_t> sTexMutationGen{ 1 };
+
+    inline void bumpTexMutationGen()
+    {
+        sTexMutationGen.fetch_add(1, std::memory_order_release);
+    }
 
     inline void transitionImageForSampling(VkCommandBuffer cmd, WolfVkImage* img)
     {
         if (!img || !img->isValid()) return;
+        bumpTexMutationGen();
         if (img->format().mDepth)
         {
             img->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
@@ -1084,6 +1091,7 @@ namespace
                 slot->mOwnedImage = std::move(created);
                 slot->mRawImage.store(raw, std::memory_order_release);
             }
+            bumpTexMutationGen();
             return name;
         }
 
@@ -1093,6 +1101,7 @@ namespace
             Slot* slot = ensureSlot(name);
             if (!slot) return false;
             onTextureImageReplaced(name);
+            bumpTexMutationGen();
             std::unique_ptr<WolfVkImage> img;
             {
                 std::lock_guard<std::mutex> lock(mMutex);
@@ -1137,6 +1146,7 @@ namespace
         void destroyNames(S32 count, const U32* names) override
         {
             if (!names || count <= 0) return;
+            bumpTexMutationGen();
             for (S32 i = 0; i < count; ++i)
             {
                 if (names[i] != 0) onTextureImageReplaced(names[i]);
@@ -1176,7 +1186,11 @@ namespace
         {
             Slot* slot = ensureSlot(name);
             if (!slot) return;
-            slot->mPackedSampler.store(packSampler(filter, address), std::memory_order_release);
+            const uint64_t packed = packSampler(filter, address);
+            if (slot->mPackedSampler.exchange(packed, std::memory_order_release) != packed)
+            {
+                bumpTexMutationGen();
+            }
         }
 
         bool getSamplerOptions(U32 name, S32& filter, S32& address) override
@@ -1286,6 +1300,7 @@ namespace
                     slot->mOwnedImage = std::move(created);
                     slot->mRawImage.store(img, std::memory_order_release);
                 }
+                bumpTexMutationGen();
                 created_new = true;
             }
             if (old_img)
@@ -1476,6 +1491,7 @@ namespace
             }
             if (!img || !img->isValid()) return false;
             if (sActive) ensureFrameOpen();
+            bumpTexMutationGen();
             if (miplevel <= 0)
             {
                 if (Slot* slot = ensureSlot(name))
@@ -1520,6 +1536,7 @@ namespace
         {
             WolfVkImage* img = find(name);
             if (!img || !img->isValid() || img->mipLevels() < 2) return true;
+            bumpTexMutationGen();
             if (sActive) ensureFrameOpen();
             VkCommandBuffer xfer_cmd = pickTransferCmdForImage(img);
             if (xfer_cmd != VK_NULL_HANDLE)
@@ -1582,6 +1599,7 @@ namespace
                 ensureRenderPassOpen();
             }
             endActivePass();
+            bumpTexMutationGen();
 
             if (Slot* slot = ensureSlot(dst_name))
             {
@@ -1731,6 +1749,7 @@ namespace
                 slot->mOwnedImage = std::move(created);
                 slot->mRawImage.store(slot->mOwnedImage.get(), std::memory_order_release);
             }
+            bumpTexMutationGen();
             if (old_img)
             {
                 onTextureImageReplaced(name);
@@ -2561,6 +2580,7 @@ namespace
 
     void transitionActiveLayerImages(WolfVkImage* const* keep_imgs, U32 keep_count)
     {
+        bumpTexMutationGen();
         if (sFrameOpen && sFrameCmd != VK_NULL_HANDLE)
         {
             for (WolfVkImage* limg : sLayerActiveImages)
@@ -2603,6 +2623,7 @@ namespace
 
     void onTextureImageReplaced(U32 name)
     {
+        bumpTexMutationGen();
         sRenderTargetOwner.invalidateUsingTexture(name);
         invalidateLayerTargetsUsingTexture(name);
     }
@@ -3473,14 +3494,28 @@ namespace
     WolfVkPipelineState sLastPipeState{};
     VkPipeline sLastPipeHandle = VK_NULL_HANDLE;
 
+    inline uint64_t packTexUnitState(const LLTexUnit* u)
+    {
+        if (!u) return 0ull;
+        return (static_cast<uint64_t>(u->mWolfVkName) << 16)
+             | (static_cast<uint64_t>(static_cast<uint8_t>(u->mWolfVkFilter)) << 8)
+             | static_cast<uint64_t>(static_cast<uint8_t>(u->mWolfVkAddress));
+    }
+
     struct LastSet1Cache
     {
         const WolfVkProgram* mProg = nullptr;
         const WolfVkRenderTarget* mTarget = nullptr;
         uint64_t mEpoch = UINT64_MAX;
+        uint64_t mTexMutationGen = 0;
         uint32_t mMaxBinding = 0;
+        uint32_t mUsedChannelMask = 0;
+        uint32_t mChan0Binding = UINT32_MAX;
         bool mDepthRo = false;
+        bool mSamplesDestDepth = false;
+        bool mFastMaskEligible = false;
         VkDescriptorSet mSet1 = VK_NULL_HANDLE;
+        uint64_t mPackedUnits[32]{};
         VkDescriptorImageInfo mInfos[64]{};
     };
     LastSet1Cache sLastSet1{};
@@ -3501,8 +3536,13 @@ namespace
         sLastSet1.mProg = nullptr;
         sLastSet1.mTarget = nullptr;
         sLastSet1.mEpoch = UINT64_MAX;
+        sLastSet1.mTexMutationGen = 0;
         sLastSet1.mMaxBinding = 0;
+        sLastSet1.mUsedChannelMask = 0;
+        sLastSet1.mChan0Binding = UINT32_MAX;
         sLastSet1.mDepthRo = false;
+        sLastSet1.mSamplesDestDepth = false;
+        sLastSet1.mFastMaskEligible = false;
         sLastSet1.mSet1 = VK_NULL_HANDLE;
     }
 
@@ -4372,55 +4412,116 @@ namespace
             endActivePass();
         }
 
-        // Single-pass sampler resolution: check attachment hazards + image layouts once and reuse resolved pointers for Set-1.
+        // Single-pass sampler resolution: O(1) exact hit and channel-0 delta fast paths when texture state didn't mutate.
+        const uint64_t tex_gen_now = sTexMutationGen.load(std::memory_order_acquire);
+        const uint64_t cur_epoch_pre = sUniforms.epoch();
+        bool set1_exact_hit = false;
+        bool set1_chan0_delta = false;
+        WolfVkImage* chan0_delta_img = nullptr;
+        LLTexUnit* chan0_delta_unit = nullptr;
         WolfVkImage* stack_resolved_imgs[64];
         std::vector<WolfVkImage*> heap_resolved_imgs;
         WolfVkImage** resolved_imgs = nullptr;
         if (!resolved_samplers.empty())
         {
-            if (max_binding > 64)
+            if (max_binding <= 64 &&
+                sLastSet1.mSet1 != VK_NULL_HANDLE &&
+                sLastSet1.mFastMaskEligible &&
+                sLastSet1.mProg == &program &&
+                sLastSet1.mTarget == dest_rt &&
+                sLastSet1.mEpoch == cur_epoch_pre &&
+                sLastSet1.mTexMutationGen == tex_gen_now &&
+                sLastSet1.mMaxBinding == max_binding)
             {
-                heap_resolved_imgs.assign(max_binding, nullptr);
-                resolved_imgs = heap_resolved_imgs.data();
-            }
-            else
-            {
-                memset(stack_resolved_imgs, 0, max_binding * sizeof(WolfVkImage*));
-                resolved_imgs = stack_resolved_imgs;
-            }
-            WolfVkImage* dest_depth = dest_rt->depthImage();
-            const uint32_t dest_num_color = dest_rt->getNumTextures();
-            auto isDestAttachment = [&](WolfVkImage* img) -> bool {
-                if (dest_depth == img) return true;
-                for (uint32_t i = 0; i < dest_num_color; ++i)
+                uint32_t rem = sLastSet1.mUsedChannelMask;
+                uint32_t changed_mask = 0u;
+                while (rem != 0u)
                 {
-                    if (dest_rt->image(i) == img) return true;
-                }
-                return false;
-            };
-            for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
-            {
-                for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
-                {
-                    LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
-                    WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
-                    if (img && img->isValid())
+                    const uint32_t ch = static_cast<uint32_t>(std::countr_zero(rem));
+                    rem &= (rem - 1u);
+                    if (packTexUnitState(gGL.getTexUnit(ch)) != sLastSet1.mPackedUnits[ch])
                     {
-                        resolved_imgs[rs.mBinding + a] = img;
-                        if (dest_depth && img == dest_depth)
+                        changed_mask |= (1u << ch);
+                    }
+                }
+                if (changed_mask == 0u)
+                {
+                    samples_dest_depth = sLastSet1.mSamplesDestDepth;
+                    set1_exact_hit = true;
+                }
+                else if (changed_mask == 1u &&
+                         sLastSet1.mChan0Binding < max_binding &&
+                         !sLastSet1.mSamplesDestDepth)
+                {
+                    LLTexUnit* u0 = gGL.getTexUnit(0);
+                    WolfVkImage* img0 = u0 ? sTextureStore.find(u0->mWolfVkName) : nullptr;
+                    if (img0 && img0->isValid() && img0->view() != VK_NULL_HANDLE &&
+                        img0->kind() == WolfVkImage::Kind::TEXTURE_2D &&
+                        img0->layout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                    {
+                        bool is_dest = (dest_rt->depthImage() == img0);
+                        const uint32_t dest_num_color = dest_rt->getNumTextures();
+                        for (uint32_t ci = 0; ci < dest_num_color && !is_dest; ++ci)
                         {
-                            samples_dest_depth = true;
+                            if (dest_rt->image(ci) == img0) is_dest = true;
                         }
-                        else if (!isDestAttachment(img))
+                        if (!is_dest)
                         {
-                            const VkImageLayout want_layout = img->format().mDepth
-                                ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                            if (img->layout() != want_layout)
+                            samples_dest_depth = false;
+                            set1_chan0_delta = true;
+                            chan0_delta_img = img0;
+                            chan0_delta_unit = u0;
+                        }
+                    }
+                }
+            }
+
+            if (!set1_exact_hit && !set1_chan0_delta)
+            {
+                if (max_binding > 64)
+                {
+                    heap_resolved_imgs.assign(max_binding, nullptr);
+                    resolved_imgs = heap_resolved_imgs.data();
+                }
+                else
+                {
+                    memset(stack_resolved_imgs, 0, max_binding * sizeof(WolfVkImage*));
+                    resolved_imgs = stack_resolved_imgs;
+                }
+                WolfVkImage* dest_depth = dest_rt->depthImage();
+                const uint32_t dest_num_color = dest_rt->getNumTextures();
+                auto isDestAttachment = [&](WolfVkImage* img) -> bool {
+                    if (dest_depth == img) return true;
+                    for (uint32_t i = 0; i < dest_num_color; ++i)
+                    {
+                        if (dest_rt->image(i) == img) return true;
+                    }
+                    return false;
+                };
+                for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
+                {
+                    for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
+                    {
+                        LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
+                        WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
+                        if (img && img->isValid())
+                        {
+                            resolved_imgs[rs.mBinding + a] = img;
+                            if (dest_depth && img == dest_depth)
                             {
-                                endActivePass();
-                                sFrameCmdImages.insert(img->image());
-                                transitionImageForSampling(sFrameCmd, img);
+                                samples_dest_depth = true;
+                            }
+                            else if (!isDestAttachment(img))
+                            {
+                                const VkImageLayout want_layout = img->format().mDepth
+                                    ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                    : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                if (img->layout() != want_layout)
+                                {
+                                    endActivePass();
+                                    sFrameCmdImages.insert(img->image());
+                                    transitionImageForSampling(sFrameCmd, img);
+                                }
                             }
                         }
                     }
@@ -4620,90 +4721,207 @@ namespace
             }
         }
 
-        // Resolve set 1 (samplers) - reuses single-pass resolved_imgs + hot cache keyed on descriptor contents
+        // Resolve set 1 (samplers) - exact hit, channel-0 delta fast path, or full resolved_imgs rebuild
         VkDescriptorSet set1 = VK_NULL_HANDLE;
         if (!resolved_samplers.empty())
         {
-            VkDescriptorImageInfo fallback_2d{};
-            fallback_2d.sampler = sSamplers.get(WolfVkSamplerCache::TFO_BILINEAR, WolfVkSamplerCache::TAM_CLAMP, false);
-            fallback_2d.imageView = sFallbackWhite.view();
-            fallback_2d.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-            const uint32_t num_color_att = sActiveTarget->getNumTextures();
-            WolfVkImage* depth_att = sActiveTarget->depthImage();
-            WolfVkImage* active_depth = (!sOpenPassDepthReadOnly) ? depth_att : nullptr;
-            auto isForbiddenAttachment = [&](WolfVkImage* img) -> bool {
-                if (!img) return false;
-                if (active_depth == img) return true;
-                for (uint32_t i = 0; i < num_color_att; ++i)
-                {
-                    if (sActiveTarget->image(i) == img) return true;
-                }
-                return false;
-            };
-
-            VkDescriptorImageInfo stack_infos[64];
-            std::vector<VkDescriptorImageInfo> heap_infos;
-            VkDescriptorImageInfo* infos = stack_infos;
-            if (max_binding > 64)
-            {
-                heap_infos.assign(max_binding, fallback_2d);
-                infos = heap_infos.data();
-            }
-            else
-            {
-                for (uint32_t i = 0; i < max_binding; ++i) stack_infos[i] = fallback_2d;
-            }
-
-            for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
-            {
-                const WolfVkImage::Kind need_kind = expectedImageKind(rs.mDim, rs.mArrayed);
-                WolfVkImage* fb_img = fallbackForKind(need_kind);
-                VkDescriptorImageInfo def_info{};
-                def_info.imageView = (fb_img && fb_img->isValid()) ? fb_img->view() : sFallbackWhite.view();
-                def_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                def_info.sampler = sSamplers.get(WolfVkSamplerCache::TFO_BILINEAR, WolfVkSamplerCache::TAM_CLAMP, false, rs.mShadow);
-
-                for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
-                {
-                    VkDescriptorImageInfo elem = def_info;
-                    WolfVkImage* img = resolved_imgs[rs.mBinding + a];
-                    if (img && img->view() != VK_NULL_HANDLE &&
-                        img->layout() != VK_IMAGE_LAYOUT_UNDEFINED &&
-                        img->kind() == need_kind && !isForbiddenAttachment(img))
-                    {
-                        LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
-                        elem.imageView = img->view();
-                        elem.imageLayout = img->format().mDepth
-                            ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                        const auto filter = static_cast<WolfVkSamplerCache::Filter>(unit->mWolfVkFilter);
-                        const auto addr = static_cast<WolfVkSamplerCache::Address>(unit->mWolfVkAddress);
-                        elem.sampler = sSamplers.get(filter, addr, img->mipLevels() > 1, rs.mShadow);
-                    }
-                    infos[rs.mBinding + a] = elem;
-                }
-            }
-            if (max_binding <= 64 &&
+            const uint64_t tex_gen_post = sTexMutationGen.load(std::memory_order_acquire);
+            if (set1_exact_hit &&
                 sLastSet1.mSet1 != VK_NULL_HANDLE &&
                 sLastSet1.mProg == &program &&
                 sLastSet1.mTarget == sActiveTarget &&
                 sLastSet1.mEpoch == cur_epoch &&
                 sLastSet1.mDepthRo == sOpenPassDepthReadOnly &&
-                sLastSet1.mMaxBinding == max_binding &&
-                memcmp(stack_infos, sLastSet1.mInfos, max_binding * sizeof(VkDescriptorImageInfo)) == 0)
+                sLastSet1.mTexMutationGen == tex_gen_post)
             {
                 set1 = sLastSet1.mSet1;
             }
-            else if (mirror.prepareSamplers(sUniforms, infos, max_binding, fallback_2d, set1) && max_binding <= 64)
+            else if (set1_chan0_delta &&
+                     sLastSet1.mSet1 != VK_NULL_HANDLE &&
+                     sLastSet1.mProg == &program &&
+                     sLastSet1.mTarget == sActiveTarget &&
+                     sLastSet1.mEpoch == cur_epoch &&
+                     sLastSet1.mDepthRo == sOpenPassDepthReadOnly &&
+                     sLastSet1.mTexMutationGen == tex_gen_post &&
+                     sLastSet1.mChan0Binding < max_binding &&
+                     chan0_delta_img && chan0_delta_unit)
             {
-                sLastSet1.mProg = &program;
-                sLastSet1.mTarget = sActiveTarget;
-                sLastSet1.mEpoch = cur_epoch;
-                sLastSet1.mDepthRo = sOpenPassDepthReadOnly;
-                sLastSet1.mMaxBinding = max_binding;
-                sLastSet1.mSet1 = set1;
-                memcpy(sLastSet1.mInfos, stack_infos, max_binding * sizeof(VkDescriptorImageInfo));
+                VkDescriptorImageInfo fallback_2d{};
+                fallback_2d.sampler = sSamplers.get(WolfVkSamplerCache::TFO_BILINEAR, WolfVkSamplerCache::TAM_CLAMP, false);
+                fallback_2d.imageView = sFallbackWhite.view();
+                fallback_2d.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+                VkDescriptorImageInfo elem0{};
+                elem0.imageView = chan0_delta_img->view();
+                elem0.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                const auto filter0 = static_cast<WolfVkSamplerCache::Filter>(chan0_delta_unit->mWolfVkFilter);
+                const auto addr0 = static_cast<WolfVkSamplerCache::Address>(chan0_delta_unit->mWolfVkAddress);
+                elem0.sampler = sSamplers.get(filter0, addr0, chan0_delta_img->mipLevels() > 1, false);
+                sLastSet1.mInfos[sLastSet1.mChan0Binding] = elem0;
+                sLastSet1.mPackedUnits[0] = packTexUnitState(chan0_delta_unit);
+                if (mirror.prepareSamplers(sUniforms, sLastSet1.mInfos, max_binding, fallback_2d, set1))
+                {
+                    sLastSet1.mSet1 = set1;
+                    sLastSet1.mTexMutationGen = tex_gen_post;
+                }
+                else
+                {
+                    clearLastSet1Cache();
+                }
+            }
+            else
+            {
+                VkDescriptorImageInfo fallback_2d{};
+                fallback_2d.sampler = sSamplers.get(WolfVkSamplerCache::TFO_BILINEAR, WolfVkSamplerCache::TAM_CLAMP, false);
+                fallback_2d.imageView = sFallbackWhite.view();
+                fallback_2d.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+                if (!resolved_imgs)
+                {
+                    if (max_binding > 64)
+                    {
+                        heap_resolved_imgs.assign(max_binding, nullptr);
+                        resolved_imgs = heap_resolved_imgs.data();
+                    }
+                    else
+                    {
+                        memset(stack_resolved_imgs, 0, max_binding * sizeof(WolfVkImage*));
+                        resolved_imgs = stack_resolved_imgs;
+                    }
+                    for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
+                    {
+                        for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
+                        {
+                            LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
+                            WolfVkImage* img = unit ? sTextureStore.find(unit->mWolfVkName) : nullptr;
+                            if (img && img->isValid())
+                            {
+                                resolved_imgs[rs.mBinding + a] = img;
+                            }
+                        }
+                    }
+                }
+
+                const uint32_t num_color_att = sActiveTarget->getNumTextures();
+                WolfVkImage* depth_att = sActiveTarget->depthImage();
+                WolfVkImage* active_depth = (!sOpenPassDepthReadOnly) ? depth_att : nullptr;
+                auto isForbiddenAttachment = [&](WolfVkImage* img) -> bool {
+                    if (!img) return false;
+                    if (active_depth == img) return true;
+                    for (uint32_t i = 0; i < num_color_att; ++i)
+                    {
+                        if (sActiveTarget->image(i) == img) return true;
+                    }
+                    return false;
+                };
+
+                VkDescriptorImageInfo stack_infos[64];
+                std::vector<VkDescriptorImageInfo> heap_infos;
+                VkDescriptorImageInfo* infos = stack_infos;
+                if (max_binding > 64)
+                {
+                    heap_infos.assign(max_binding, fallback_2d);
+                    infos = heap_infos.data();
+                }
+                else
+                {
+                    for (uint32_t i = 0; i < max_binding; ++i) stack_infos[i] = fallback_2d;
+                }
+
+                for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
+                {
+                    const WolfVkImage::Kind need_kind = expectedImageKind(rs.mDim, rs.mArrayed);
+                    WolfVkImage* fb_img = fallbackForKind(need_kind);
+                    VkDescriptorImageInfo def_info{};
+                    def_info.imageView = (fb_img && fb_img->isValid()) ? fb_img->view() : sFallbackWhite.view();
+                    def_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    def_info.sampler = sSamplers.get(WolfVkSamplerCache::TFO_BILINEAR, WolfVkSamplerCache::TAM_CLAMP, false, rs.mShadow);
+
+                    for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
+                    {
+                        VkDescriptorImageInfo elem = def_info;
+                        WolfVkImage* img = resolved_imgs[rs.mBinding + a];
+                        if (img && img->view() != VK_NULL_HANDLE &&
+                            img->layout() != VK_IMAGE_LAYOUT_UNDEFINED &&
+                            img->kind() == need_kind && !isForbiddenAttachment(img))
+                        {
+                            LLTexUnit* unit = gGL.getTexUnit(static_cast<U32>(rs.mChannel) + a);
+                            elem.imageView = img->view();
+                            elem.imageLayout = img->format().mDepth
+                                ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                            const auto filter = static_cast<WolfVkSamplerCache::Filter>(unit->mWolfVkFilter);
+                            const auto addr = static_cast<WolfVkSamplerCache::Address>(unit->mWolfVkAddress);
+                            elem.sampler = sSamplers.get(filter, addr, img->mipLevels() > 1, rs.mShadow);
+                        }
+                        infos[rs.mBinding + a] = elem;
+                    }
+                }
+                bool hit_info_cache = (max_binding <= 64 &&
+                    sLastSet1.mSet1 != VK_NULL_HANDLE &&
+                    sLastSet1.mProg == &program &&
+                    sLastSet1.mTarget == sActiveTarget &&
+                    sLastSet1.mEpoch == cur_epoch &&
+                    sLastSet1.mDepthRo == sOpenPassDepthReadOnly &&
+                    sLastSet1.mMaxBinding == max_binding &&
+                    memcmp(stack_infos, sLastSet1.mInfos, max_binding * sizeof(VkDescriptorImageInfo)) == 0);
+                if (hit_info_cache)
+                {
+                    set1 = sLastSet1.mSet1;
+                }
+                else if (mirror.prepareSamplers(sUniforms, infos, max_binding, fallback_2d, set1) && max_binding <= 64)
+                {
+                    sLastSet1.mProg = &program;
+                    sLastSet1.mTarget = sActiveTarget;
+                    sLastSet1.mEpoch = cur_epoch;
+                    sLastSet1.mDepthRo = sOpenPassDepthReadOnly;
+                    sLastSet1.mMaxBinding = max_binding;
+                    sLastSet1.mSet1 = set1;
+                    memcpy(sLastSet1.mInfos, stack_infos, max_binding * sizeof(VkDescriptorImageInfo));
+                    hit_info_cache = true;
+                }
+                if (hit_info_cache && max_binding <= 64)
+                {
+                    bool fast_eligible = true;
+                    uint32_t used_ch_mask = 0u;
+                    uint32_t chan0_binding = UINT32_MAX;
+                    uint32_t chan0_refs = 0u;
+                    for (const WolfVkShaderMirror::ResolvedSampler& rs : resolved_samplers)
+                    {
+                        for (uint32_t a = 0; a < rs.mArraySize && (rs.mBinding + a) < max_binding; ++a)
+                        {
+                            const int32_t ch = rs.mChannel + static_cast<int32_t>(a);
+                            if (ch < 0 || ch >= 32)
+                            {
+                                fast_eligible = false;
+                                break;
+                            }
+                            const uint32_t uch = static_cast<uint32_t>(ch);
+                            used_ch_mask |= (1u << uch);
+                            sLastSet1.mPackedUnits[uch] = packTexUnitState(gGL.getTexUnit(uch));
+                            if (uch == 0u)
+                            {
+                                ++chan0_refs;
+                                if (chan0_refs == 1u && rs.mArraySize == 1u && !rs.mShadow &&
+                                    expectedImageKind(rs.mDim, rs.mArrayed) == WolfVkImage::Kind::TEXTURE_2D &&
+                                    !samples_dest_depth)
+                                {
+                                    chan0_binding = rs.mBinding + a;
+                                }
+                                else
+                                {
+                                    chan0_binding = UINT32_MAX;
+                                }
+                            }
+                        }
+                        if (!fast_eligible) break;
+                    }
+                    sLastSet1.mTexMutationGen = tex_gen_post;
+                    sLastSet1.mSamplesDestDepth = samples_dest_depth;
+                    sLastSet1.mFastMaskEligible = fast_eligible;
+                    sLastSet1.mUsedChannelMask = fast_eligible ? used_ch_mask : 0u;
+                    sLastSet1.mChan0Binding = fast_eligible ? chan0_binding : UINT32_MAX;
+                }
             }
         }
 

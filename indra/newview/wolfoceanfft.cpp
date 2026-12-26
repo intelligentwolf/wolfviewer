@@ -338,7 +338,7 @@ bool WolfOceanFFT::allocate()
 // wave. Paul at The Caribbean, once its real swell raised the cascades' wind to ~7 m/s:
 // "the movement of the waves" is "not very smooth". The cost is 16 more 128x128 passes a
 // frame.
-void WolfOceanFFT::update(F32 time)
+void WolfOceanFFT::update(F32 time, U32 active_mask)
 {
     if (!mHaveState || !allocate())
     {
@@ -348,9 +348,22 @@ void WolfOceanFFT::update(F32 time)
     {
         return;
     }
+    if (!isReady())
+    {
+        active_mask = 0x3u;
+    }
+    active_mask &= ((1u << CASCADES) - 1u);
+    if (active_mask == 0u)
+    {
+        return;
+    }
     LL_PROFILE_GPU_ZONE("wolf ocean fft");
     for (S32 c = 0; c < CASCADES; ++c)
     {
+        if (!(active_mask & (1u << c)))
+        {
+            continue;
+        }
         if (!mCascades[c].mBuilt)
         {
             buildH0(c);
@@ -375,6 +388,10 @@ void WolfOceanFFT::update(F32 time)
 
     for (S32 c = 0; c < CASCADES; ++c)
     {
+        if (!(active_mask & (1u << c)))
+        {
+            continue;
+        }
         Cascade& cas = mCascades[c];
         const F32 elapsed = cas.mRan ? llclamp(time - cas.mLastTime, 0.f, 0.2f) : (1.f / 60.f);
         cas.mLastTime = time;
@@ -402,24 +419,24 @@ void WolfOceanFFT::update(F32 time)
         S32 src = 0;
         {
             LLGLSLShader& sh = gWolfFFTButterflyProgram;
+            sh.bind();
+            gPipeline.mScreenTriangleVB->setBuffer();
+            sh.uniform1i(s_uNi, N);
             for (S32 pass = 0; pass < 2; ++pass)
             {
+                sh.uniform1i(s_uHorizontal, pass == 0 ? 1 : 0);
                 for (S32 Ns = 1; Ns < N; Ns <<= 1)
                 {
                     cas.mSpec[1 - src].bindTarget();
-                    sh.bind();
                     sh.bindTexture(LLShaderMgr::WOLF_FFT_IN0, &cas.mSpec[src], false, LLTexUnit::TFO_POINT, 0);
                     sh.bindTexture(LLShaderMgr::WOLF_FFT_IN1, &cas.mSpec[src], false, LLTexUnit::TFO_POINT, 1);
                     sh.uniform1i(s_uNs, Ns);
-                    sh.uniform1i(s_uNi, N);
-                    sh.uniform1i(s_uHorizontal, pass == 0 ? 1 : 0);
-                    gPipeline.mScreenTriangleVB->setBuffer();
                     gPipeline.mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
-                    sh.unbind();
                     cas.mSpec[1 - src].flush();
                     src = 1 - src;
                 }
             }
+            sh.unbind();
         }
         // 3. finalise -> fin[1 - cur], reading fin[cur]'s foam
         {

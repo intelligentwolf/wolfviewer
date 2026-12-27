@@ -210,6 +210,9 @@ private:
     static bool allHidden(const LLSpatialGroup* group, bool subtree);
 
     std::map<U64, Region> mRegions;       // by region handle
+    // Root prim IDs selected/edited in this viewer session -> unix timestamp of last edit.
+    // Kept real in refreshKeepLive() until the region's baked HLOD model is newer than the edit.
+    std::map<LLUUID, U32> mSessionKeepIds;
     // The regions whose model has a cell at f = 1 this frame, for the cull hooks: they run for every octree node of
     // every cull, and LLSingleton::instance() takes a lock each call (measured: 7% of the main thread). Entries point
     // into mRegions; set by computeFades, emptied before anything is erased from mRegions.

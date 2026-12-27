@@ -28,6 +28,7 @@
 #include "llimagej2c.h"
 #include "llregionhandle.h"
 #include "llrender.h"
+#include "llselectmgr.h"
 #include "llspatialpartition.h"
 #include "llstaticstringtable.h"
 #include "llvertexbuffer.h"
@@ -45,6 +46,8 @@
 #include "wolfgrid.h"
 #include "workqueue.h"
 
+#include <algorithm>
+#include <ctime>
 #include <sstream>
 #include <unordered_set>
 #include <zlib.h>
@@ -100,6 +103,12 @@ namespace
     // read while culling (every octree node of every cull), so plain statics rather than a singleton look-up
     bool sAnyHidden = false;
     U32 sHiddenNodes = 0;      // octree nodes failed since the last log line
+    LLVector3 sCamOrigin;
+    LLVector3 sAvatarOrigin;
+    F32 sNearM = 512.f;
+    F32 sStreamNearM = 480.f;
+    constexpr F32 Z_BAND_MARGIN_M = 16.f;
+    constexpr size_t MAX_SESSION_KEEP_IDS = 4096;
 }
 
 std::vector<const WolfFarProxy::Region*> WolfFarProxy::sHiding;
@@ -381,6 +390,8 @@ WolfFarProxy::~WolfFarProxy()
 {
     sAnyHidden = false;
     sHiding.clear();
+    sCamOrigin.clearVec();
+    sAvatarOrigin.clearVec();
 }
 
 void WolfFarProxy::clear()
@@ -388,7 +399,10 @@ void WolfFarProxy::clear()
     // requests in flight find no region (or a new serial) when they come back and are dropped
     sHiding.clear();
     sAnyHidden = false;
+    sCamOrigin.clearVec();
+    sAvatarOrigin.clearVec();
     mRegions.clear();
+    mSessionKeepIds.clear();
     mActive = false;
 }
 
@@ -425,6 +439,38 @@ void WolfFarProxy::idle()
             {
                 kv.second.mState = Region::IDLE;
                 kv.second.mNextInfoAt = now + INFO_SECS;
+            }
+        }
+    }
+    // Track linksets being edited/built this session so they remain real until the next HLOD bake includes them.
+    if (gFloaterTools && gFloaterTools->getVisible())
+    {
+        LLObjectSelectionHandle sel = LLSelectMgr::getInstance()->getSelection();
+        if (sel.notNull())
+        {
+            const U32 now_ts = (U32)std::time(nullptr);
+            for (LLObjectSelection::root_iterator it = sel->root_begin(), end = sel->root_end(); it != end; ++it)
+            {
+                LLViewerObject* obj = (*it) ? (*it)->getObject() : nullptr;
+                LLViewerObject* root = obj ? obj->getRootEdit() : nullptr;
+                if (!root || root->isDead() || root->isAttachment() || root->getPCode() != LL_PCODE_VOLUME)
+                {
+                    continue;
+                }
+                const LLUUID& id = root->getID();
+                if (mSessionKeepIds.find(id) == mSessionKeepIds.end() && mSessionKeepIds.size() >= MAX_SESSION_KEEP_IDS)
+                {
+                    auto oldest = std::min_element(mSessionKeepIds.begin(), mSessionKeepIds.end(),
+                        [](const std::pair<const LLUUID, U32>& a, const std::pair<const LLUUID, U32>& b)
+                        {
+                            return a.second < b.second;
+                        });
+                    if (oldest != mSessionKeepIds.end())
+                    {
+                        mSessionKeepIds.erase(oldest);
+                    }
+                }
+                mSessionKeepIds[id] = now_ts;
             }
         }
     }
@@ -801,6 +847,10 @@ void WolfFarProxy::computeFades()
     const F32 stream_near_m = llclamp(llmin(gAgentCamera.mDrawDistance, 512.f) - HYSTERESIS_M, 64.f, near_m);
     const LLVector3 cam = LLViewerCamera::getInstance()->getOrigin();
     const LLVector3 avatar = gAgent.getPositionAgent();
+    sCamOrigin = cam;
+    sAvatarOrigin = avatar;
+    sNearM = near_m;
+    sStreamNearM = stream_near_m;
     LLWorld* world = LLWorld::getInstance();
     const F64 now = LLFrameTimer::getElapsedSeconds();
     // the dissolve runs on the clock: a long frame (a hitch, a teleport) moves it one step at most
@@ -1015,6 +1065,38 @@ void WolfFarProxy::refreshKeepLive()
             }
         }
     }
+    for (auto it = mSessionKeepIds.begin(); it != mSessionKeepIds.end(); )
+    {
+        const LLViewerObject* root = gObjectList.findObject(it->first);
+        if (!root || root->isDead())
+        {
+            ++it;
+            continue;
+        }
+        const LLViewerRegion* regionp = root->getRegion();
+        if (regionp)
+        {
+            auto rit = mRegions.find(regionp->getHandle());
+            if (rit != mRegions.end() && rit->second.mModel)
+            {
+                if (rit->second.mModel->mBuildTime > it->second + 60U)
+                {
+                    it = mSessionKeepIds.erase(it);
+                    continue;
+                }
+                ++mKeepIdsFound;
+                markKeepLive(root);
+                for (const LLPointer<LLViewerObject>& child : root->getChildren())
+                {
+                    if (child.notNull() && !child->isDead())
+                    {
+                        markKeepLive(child.get());
+                    }
+                }
+            }
+        }
+        ++it;
+    }
 }
 
 void WolfFarProxy::markKeepLive(const LLViewerObject* object)
@@ -1104,6 +1186,19 @@ bool WolfFarProxy::allHidden(const LLSpatialGroup* group, bool subtree)
     // the node's box in the region's own frame (the partition's region is alive while it is being culled)
     const LLVector3 origin = part->mRegionp->getOriginAgent();
     const LLVector4a* ext = subtree ? group->getExtents() : group->getObjectExtents();
+    // Never hide an octree group whose own 3D box is inside both camera and avatar switch distances
+    // (guards against unbaked or skybox-skewed cell Z ranges hiding ground objects right underfoot).
+    const F32 cdx = llmax(ext[0][VX] - sCamOrigin.mV[VX], 0.f, sCamOrigin.mV[VX] - ext[1][VX]);
+    const F32 cdy = llmax(ext[0][VY] - sCamOrigin.mV[VY], 0.f, sCamOrigin.mV[VY] - ext[1][VY]);
+    const F32 cdz = llmax(ext[0][VZ] - sCamOrigin.mV[VZ], 0.f, sCamOrigin.mV[VZ] - ext[1][VZ]);
+    const F32 adx = llmax(ext[0][VX] - sAvatarOrigin.mV[VX], 0.f, sAvatarOrigin.mV[VX] - ext[1][VX]);
+    const F32 ady = llmax(ext[0][VY] - sAvatarOrigin.mV[VY], 0.f, sAvatarOrigin.mV[VY] - ext[1][VY]);
+    const F32 adz = llmax(ext[0][VZ] - sAvatarOrigin.mV[VZ], 0.f, sAvatarOrigin.mV[VZ] - ext[1][VZ]);
+    if (cdx * cdx + cdy * cdy + cdz * cdz <= sNearM * sNearM
+        && adx * adx + ady * ady + adz * adz <= sStreamNearM * sStreamNearM)
+    {
+        return false;
+    }
     const F32 x0 = ext[0][VX] - origin.mV[VX], x1 = ext[1][VX] - origin.mV[VX];
     const F32 y0 = ext[0][VY] - origin.mV[VY], y1 = ext[1][VY] - origin.mV[VY];
     const F32 size = (F32)m.mRegionSize;
@@ -1115,6 +1210,7 @@ bool WolfFarProxy::allHidden(const LLSpatialGroup* group, bool subtree)
     const F32 cell = (F32)m.mCellM;
     const U32 cx0 = (U32)(x0 / cell), cx1 = llmin((U32)(x1 / cell), m.mSide - 1);
     const U32 cy0 = (U32)(y0 / cell), cy1 = llmin((U32)(y1 / cell), m.mSide - 1);
+    F32 cell_z_min = 1.f, cell_z_max = 0.f;   // min > max: no covered cell has proxy geometry
     for (U32 cy = cy0; cy <= cy1; ++cy)
     {
         const U8* row = r->mHidden.data() + (size_t)cy * m.mSide;
@@ -1124,7 +1220,28 @@ bool WolfFarProxy::allHidden(const LLSpatialGroup* group, bool subtree)
             {
                 return false;
             }
+            const U32 c = cy * m.mSide + cx;
+            if (m.mCellZMin[c] <= m.mCellZMax[c])
+            {
+                if (cell_z_min > cell_z_max)
+                {
+                    cell_z_min = m.mCellZMin[c];
+                    cell_z_max = m.mCellZMax[c];
+                }
+                else
+                {
+                    cell_z_min = llmin(cell_z_min, m.mCellZMin[c]);
+                    cell_z_max = llmax(cell_z_max, m.mCellZMax[c]);
+                }
+            }
         }
+    }
+    const F32 z0 = ext[0][VZ] - origin.mV[VZ];
+    const F32 z1 = ext[1][VZ] - origin.mV[VZ];
+    if (!(cell_z_min <= cell_z_max) || !(z0 <= z1)
+        || z0 < cell_z_min - Z_BAND_MARGIN_M || z1 > cell_z_max + Z_BAND_MARGIN_M)
+    {
+        return false;
     }
     // nothing scripted and nothing moving may stand under the box: those are in no model (the summed-area table of
     // computeFades; the box is widened to whole fine cells)

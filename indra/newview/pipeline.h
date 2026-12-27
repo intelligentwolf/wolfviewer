@@ -313,6 +313,7 @@ public:
     void checkReferences(LLDrawable* drawable);
     void checkReferences(LLDrawInfo* draw_info);
     void checkReferences(LLSpatialGroup* group);
+    void removeFaceReferences(LLFace* face);
 
     void renderGeomDeferred(LLCamera& camera, bool do_occlusion = false);
     void renderGeomPostDeferred(LLCamera& camera);

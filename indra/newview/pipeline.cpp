@@ -909,6 +909,8 @@ void LLPipeline::cleanup()
     }
 
     mFaceSelectImagep = NULL;
+    mHighlightFaces.clear();
+    mSelectedFaces.clear();
 
     mMovedList.clear();
     mMovedBridge.clear();
@@ -935,6 +937,7 @@ void LLPipeline::destroyGL()
     stop_glerror();
     unloadShaders();
     mHighlightFaces.clear();
+    mSelectedFaces.clear();
 
     resetDrawOrders();
 
@@ -2610,6 +2613,18 @@ void check_references(LLSpatialGroup* group, LLFace* face)
         check_references(drawable, face);
     }
 }
+}
+
+void LLPipeline::removeFaceReferences(LLFace* face)
+{
+    if (!mSelectedFaces.empty())
+    {
+        mSelectedFaces.erase(std::remove(mSelectedFaces.begin(), mSelectedFaces.end(), face), mSelectedFaces.end());
+    }
+    if (!mHighlightFaces.empty())
+    {
+        mHighlightFaces.erase(std::remove(mHighlightFaces.begin(), mHighlightFaces.end(), face), mHighlightFaces.end());
+    }
 }
 
 void LLPipeline::checkReferences(LLFace* face)
@@ -4376,7 +4391,7 @@ void LLPipeline::postSort(LLCamera &camera)
         mSelectedFaces.clear();
 
         bool tex_index_changed = false;
-        if (!gNonInteractive)
+        if (!gNonInteractive && gFloaterTools)
         {
             LLRender::eTexIndex tex_index = sRenderHighlightTextureChannel;
             // <FS:Zi> switchable edit texture/materials panel
@@ -4514,8 +4529,8 @@ void LLPipeline::renderSelectedFaces(const LLColor4& color)
             }
             if (!facep->getDrawable() || facep->getDrawable()->isDead())
             {
-                LL_ERRS() << "Bad face on selection" << LL_ENDL;
-                return;
+                LL_WARNS_ONCE("Pipeline") << "Skipping dead drawable face on selection" << LL_ENDL;
+                continue;
             }
 
             facep->renderSelected(mFaceSelectImagep, color);
@@ -4551,7 +4566,10 @@ void LLPipeline::renderHighlights()
         static const LLColor4 highlight_face_color(1.f, 0.f, 0.f, 0.5f);
         for (auto facep : mHighlightFaces)
         {
-            facep->renderSelected(LLViewerTexture::sNullImagep, highlight_face_color);
+            if (facep && facep->getDrawable() && !facep->getDrawable()->isDead())
+            {
+                facep->renderSelected(LLViewerTexture::sNullImagep, highlight_face_color);
+            }
         }
 
         unbindHighlightProgram(gHighlightProgram);
@@ -4946,7 +4964,7 @@ void LLPipeline::renderGeomPostDeferred(LLCamera& camera)
     gGL.matrixMode(LLRender::MM_MODELVIEW);
     gGL.loadMatrix(gGLModelView);
 
-    if (!gCubeSnapshot)
+    if (!gCubeSnapshot && !sShadowRender && !sImpostorRender)
     {
         // debug displays
         renderHighlights();

@@ -187,6 +187,8 @@ void LLFace::init(LLDrawable* drawablep, LLViewerObject* objp)
 
 void LLFace::destroy()
 {
+    gPipeline.removeFaceReferences(this);
+
     if (gDebugGL)
     {
         gPipeline.checkReferences(this);

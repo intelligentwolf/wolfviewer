@@ -597,8 +597,12 @@ void LLSurface::linkPatch(LLSurfacePatch *patchp, const S32 x, const S32 y, cons
                 // ("only update one of north or east"); both are idempotent copies, so both.
                 sw_patch->updateNorthEdge();
                 sw_patch->updateEastEdge();
-                sw_patch->dirtyZ();
             }
+            else
+            {
+                sw_patch->updateNortheastCorner();
+            }
+            sw_patch->dirtyZ();
         }
     }
 }

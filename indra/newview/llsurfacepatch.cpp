@@ -1011,36 +1011,11 @@ void LLSurfacePatch::updateNormals()
                 }
             }
         }
-        else if (getNeighborPatch(NORTHEAST)->mSurfacep != mSurfacep)
-        {
-            if (
-                (!getNeighborPatch(NORTH) || (getNeighborPatch(NORTH)->mSurfacep != mSurfacep))
-                &&
-                (!getNeighborPatch(EAST) || (getNeighborPatch(EAST)->mSurfacep != mSurfacep)))
-            {
-                // <WolfViewer 2026-09-23> The corner point (this patch's (gpp, gpp)) is the
-                // northeast surface's grid point at the same world position. Aurora read it at
-                // NE->mDataZ + (grids_per_edge + neighbor_offset - own_offset - 1) * NE stride,
-                // an offset into the northeast SURFACE's region-sized array (right when the two
-                // regions' corners meet, rows off when they do not). Patches keep their own
-                // blocks now, so the point is looked up in that surface by position instead.
-                const LLSurface* ne_surface = getNeighborPatch(NORTHEAST)->mSurfacep;
-                const F64 mpg = mSurfacep->getMetersPerGrid();
-                const F64 gx = mSurfacep->getOriginGlobal().mdV[VX] + (mPatchX + 1) * (F64)grids_per_patch_edge * mpg;
-                const F64 gy = mSurfacep->getOriginGlobal().mdV[VY] + (mPatchY + 1) * (F64)grids_per_patch_edge * mpg;
-                const F64 ne_mpg = ne_surface->getMetersPerGrid();
-                const S32 ni = (S32)floor((gx - ne_surface->getOriginGlobal().mdV[VX]) / ne_mpg + 0.5);
-                const S32 nj = (S32)floor((gy - ne_surface->getOriginGlobal().mdV[VY]) / ne_mpg + 0.5);
-                *(mDataZ + grids_per_patch_edge + grids_per_patch_edge*grids_per_edge) = ne_surface->getZ(ni, nj);
-                // </WolfViewer>
-            }
-        }
         else
         {
-            // We've got a northeast patch in the same surface.
-            // The z and normals will be handled by that patch.
-            // <WolfViewer 2026-09-23/> The z is now copied into this patch's own corner by
-            // updateNortheastCorner (from updateEastEdge / updateNorthEdge).
+            // Keep the (gpp, gpp) NE corner synchronized for both same-surface and cross-surface
+            // neighbours along every border patch (not just the region's extreme corner).
+            updateNortheastCorner();
         }
         calcNormal<PBR>(grids_per_patch_edge, grids_per_patch_edge, 2);
         calcNormal<PBR>(grids_per_patch_edge, grids_per_patch_edge - 1, 2);
@@ -1151,16 +1126,47 @@ void LLSurfacePatch::updateNorthEdge()
     // </WolfViewer>
 }
 
-// <WolfViewer 2026-09-23> The (gpp, gpp) corner of a patch whose northeast neighbour is in the
-// same surface is that neighbour's (0, 0) - shared memory once, a copy now. A northeast
-// neighbour in another surface is left to updateNormals, which has always filled that case.
+// <WolfViewer 2026-09-23> Synchronizes this patch's (gpp, gpp) corner with its NORTHEAST
+// neighbour, whether in the same surface or across a region boundary.
 void LLSurfacePatch::updateNortheastCorner()
 {
+    const U32 gpp = mSurfacep->getGridsPerPatchEdge();
+    F32& corner = *(mDataZ + gpp + gpp * mDataStride);
     LLSurfacePatch* ne = getNeighborPatch(NORTHEAST);
-    if (ne && ne->mSurfacep == mSurfacep)
+    if (!ne)
     {
-        const U32 gpp = mSurfacep->getGridsPerPatchEdge();
-        *(mDataZ + gpp + gpp * mDataStride) = *(ne->mDataZ);
+        return;
+    }
+    if (ne->mSurfacep == mSurfacep)
+    {
+        if (ne->getHasReceivedData())
+        {
+            corner = *(ne->mDataZ);
+        }
+        return;
+    }
+    if (ne->getHasReceivedData())
+    {
+        const LLSurface* ne_surface = ne->mSurfacep;
+        const F64 mpg = mSurfacep->getMetersPerGrid();
+        const F64 gx = mSurfacep->getOriginGlobal().mdV[VX] + (mPatchX + 1) * (F64)gpp * mpg;
+        const F64 gy = mSurfacep->getOriginGlobal().mdV[VY] + (mPatchY + 1) * (F64)gpp * mpg;
+        const F64 ne_mpg = ne_surface->getMetersPerGrid();
+        const S32 ni = (S32)floor((gx - ne_surface->getOriginGlobal().mdV[VX]) / ne_mpg + 0.5);
+        const S32 nj = (S32)floor((gy - ne_surface->getOriginGlobal().mdV[VY]) / ne_mpg + 0.5);
+        corner = ne_surface->getZ(ni, nj);
+    }
+    else if (getNeighborPatch(EAST) && getNeighborPatch(EAST)->mSurfacep == ne->mSurfacep && getNeighborPatch(EAST)->getHasReceivedData())
+    {
+        corner = *(getNeighborPatch(EAST)->mDataZ + (getNeighborPatch(EAST)->getSurface()->getGridsPerPatchEdge() - 1) * getNeighborPatch(EAST)->mDataStride);
+    }
+    else if (getNeighborPatch(NORTH) && getNeighborPatch(NORTH)->mSurfacep == ne->mSurfacep && getNeighborPatch(NORTH)->getHasReceivedData())
+    {
+        corner = *(getNeighborPatch(NORTH)->mDataZ + (getNeighborPatch(NORTH)->getSurface()->getGridsPerPatchEdge() - 1));
+    }
+    else
+    {
+        corner = *(mDataZ + gpp - 1 + (gpp - 1) * mDataStride);
     }
 }
 // </WolfViewer>

@@ -11566,7 +11566,7 @@ Change of this parameter will affect the layout of buttons in notification toast
     <key>Type</key>
     <string>Boolean</string>
     <key>Value</key>
-    <integer>0</integer>
+    <integer>1</integer>
   </map>
   <key>RenderScreenSpaceReflectionIterations</key>
   <map>
@@ -24068,6 +24068,17 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<string>Boolean</string>
 			<key>Value</key>
 			<integer>1</integer>
+		</map>
+		<key>WolfNextGenGraphicsVersion</key>
+		<map>
+			<key>Comment</key>
+			<string>Tracks one-time activation of next-gen graphics defaults (SSR, TAA, volumetric lighting, ray tracing) for High/Ultra profiles.</string>
+			<key>Persist</key>
+			<integer>1</integer>
+			<key>Type</key>
+			<string>S32</string>
+			<key>Value</key>
+			<integer>0</integer>
 		</map>
 		<key>WolfViewerWaterCaustics</key>
 		<map>

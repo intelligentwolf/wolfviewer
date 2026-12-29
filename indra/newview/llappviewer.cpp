@@ -1327,6 +1327,27 @@ bool LLAppViewer::init()
     // whole (writeSystemInfo after the window, the login, each region change), so a normal run ends with the same file.
     // The next start reads it back for the report (wolfcrashreport.cpp debug_info_text: ClientInfo -> crashed_viewer).
     writeDebugInfo();
+    if (gSavedSettings.getS32("WolfNextGenGraphicsVersion") < 1)
+    {
+        gSavedSettings.setS32("WolfNextGenGraphicsVersion", 1);
+        const U32 q = gSavedSettings.getU32("RenderQualityPerformance");
+        if (q >= 4) // High (4), HighUltra (5), Ultra (6)
+        {
+            gSavedSettings.setBOOL("RenderScreenSpaceReflections", true);
+            gSavedSettings.setBOOL("RenderDeferredSSAO", true);
+            gSavedSettings.setBOOL("WolfVolumetricLighting", true);
+            if (gSavedSettings.getS32("RenderShadowDetail") <= 0)
+            {
+                gSavedSettings.setS32("RenderShadowDetail", 1);
+            }
+        }
+        if (q >= 5) // HighUltra (5), Ultra (6)
+        {
+            gSavedSettings.setU32("RenderFSAAType", 3); // TAA + RCAS
+            gSavedSettings.setBOOL("WolfRayTracing", true);
+        }
+        LL_INFOS("RenderInit") << "Applied WolfNextGenGraphicsVersion=1 upgrade for quality level " << q << LL_ENDL;
+    }
     initWindow();
     LL_INFOS("InitInfo") << "Window is initialized." << LL_ENDL ;
     WolfSpanScreens::startup();    // <WolfViewer 2026-10-10/> spread across all screens again if it was

@@ -210,7 +210,8 @@ void main()
         vec3 wolf_gi_bounce;
         vec3 wolf_bent_n;
         wolfComputeSSGI(tc, pos.xyz, gb.normal, light_dir, sunlit_linear, ambocc, wolf_gi_bounce, wolf_bent_n);
-        irradiance += wolf_gi_bounce;
+        float wolf_bent_open = mix(1.0, clamp(0.82 + 0.36 * dot(wolf_bent_n, normalize(light_dir + vec3(0.0, 0.0, 0.35))), 0.72, 1.20), 1.0 - clamp(ambocc, 0.0, 1.0));
+        irradiance = irradiance * wolf_bent_open + wolf_gi_bounce;
 
         vec3 diffuseColor;
         vec3 specularColor;
@@ -260,7 +261,8 @@ void main()
         vec3 wolf_gi_bounce;
         vec3 wolf_bent_n;
         wolfComputeSSGI(tc, pos.xyz, gb.normal, light_dir, sunlit_linear, ambocc, wolf_gi_bounce, wolf_bent_n);
-        irradiance += wolf_gi_bounce;
+        float wolf_bent_open = mix(1.0, clamp(0.82 + 0.36 * dot(wolf_bent_n, normalize(light_dir + vec3(0.0, 0.0, 0.35))), 0.72, 1.20), 1.0 - clamp(ambocc, 0.0, 1.0));
+        irradiance = irradiance * wolf_bent_open + wolf_gi_bounce;
 
         // apply lambertian IBL only (see pbrIbl)
         color.rgb = irradiance;

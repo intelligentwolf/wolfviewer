@@ -9234,10 +9234,21 @@ void LLPipeline::wolfRayTracedLighting()
                 }
                 else
                 {
-                    alb_r = llclamp(di->mSpecColor.mV[0] * 0.45f, 0.05f, 0.90f);
-                    alb_g = llclamp(di->mSpecColor.mV[1] * 0.45f, 0.05f, 0.90f);
-                    alb_b = llclamp(di->mSpecColor.mV[2] * 0.45f, 0.05f, 0.90f);
-                    rough = llclamp(1.f - di->mSpecColor.mV[3], 0.12f, 0.95f);
+                    const LLVertexBuffer* vb = di->mVertexBuffer.get();
+                    if (vb && vb->getMappedData() && vb->hasDataType(LLVertexBuffer::TYPE_COLOR) && di->mStart < vb->getNumVerts())
+                    {
+                        const U8* csrc = vb->getMappedData() + vb->getOffset(LLVertexBuffer::TYPE_COLOR) + static_cast<size_t>(di->mStart) * 4u;
+                        alb_r = llclamp(powf(static_cast<F32>(csrc[0]) / 255.f, 2.2f) * 0.65f, 0.05f, 0.92f);
+                        alb_g = llclamp(powf(static_cast<F32>(csrc[1]) / 255.f, 2.2f) * 0.65f, 0.05f, 0.92f);
+                        alb_b = llclamp(powf(static_cast<F32>(csrc[2]) / 255.f, 2.2f) * 0.65f, 0.05f, 0.92f);
+                    }
+                    else
+                    {
+                        alb_r = 0.42f;
+                        alb_g = 0.40f;
+                        alb_b = 0.38f;
+                    }
+                    rough = llclamp(1.f - llmax(di->mEnvIntensity, (di->mShiny > 0) ? 0.55f : 0.f), 0.12f, 0.92f);
                 }
                 break;
             }
@@ -9300,11 +9311,11 @@ void LLPipeline::wolfRayTracedLighting()
     params.sky_zenith_lin[0] = amb_col.mV[0] * 0.9f;
     params.sky_zenith_lin[1] = amb_col.mV[1] * 1.0f;
     params.sky_zenith_lin[2] = amb_col.mV[2] * 1.25f;
-    params.gi_strength = 0.65f;
+    params.gi_strength = 1.15f;
     params.sky_horizon_lin[0] = amb_col.mV[0] * 1.15f;
     params.sky_horizon_lin[1] = amb_col.mV[1] * 1.10f;
     params.sky_horizon_lin[2] = amb_col.mV[2] * 1.05f;
-    params.refl_strength = 0.72f;
+    params.refl_strength = 0.95f;
     params.frame_index = gFrameCount;
     static LLCachedControl<bool> ssr_on(gSavedSettings, "RenderScreenSpaceReflections", false);
     params.ssr_enabled = ssr_on ? 1u : 0u;

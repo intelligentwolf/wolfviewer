@@ -1057,6 +1057,10 @@
              label="SMAA"
              name="SMAA"
              value="2" />
+            <combo_box.item
+             label="TAA"
+             name="TAA"
+             value="3" />
         </combo_box>
         <combo_box
          control_name="RenderFSAASamples"

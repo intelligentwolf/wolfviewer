@@ -12636,7 +12636,7 @@ Change of this parameter will affect the layout of buttons in notification toast
     <key>RenderFSAAType</key>
     <map>
       <key>Comment</key>
-      <string>Type of Antialiasing to use: 0 = None, 1 = FXAA, 2 = SMAA</string>
+      <string>Type of Antialiasing to use: 0 = None, 1 = FXAA, 2 = SMAA, 3 = TAA</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>

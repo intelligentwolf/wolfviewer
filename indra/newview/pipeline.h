@@ -166,6 +166,7 @@ public:
     void applyFXAA(LLRenderTarget* src, LLRenderTarget* dst);
     void generateSMAABuffers(LLRenderTarget* src);
     void applySMAA(LLRenderTarget* src, LLRenderTarget* dst);
+    bool wolfApplyTAA(LLRenderTarget* src, LLRenderTarget* dst);
     void renderDoF(LLRenderTarget* src, LLRenderTarget* dst);
     void copyRenderTarget(LLRenderTarget* src, LLRenderTarget* dst);
     void combineGlow(LLRenderTarget* src, LLRenderTarget* dst);
@@ -776,6 +777,9 @@ public:
     // FXAA helper target
     LLRenderTarget          mFXAAMap;
     LLRenderTarget          mSMAABlendBuffer;
+    LLRenderTarget          mWolfTaaHistory[2];
+    F32                     mWolfSavedUnjitteredProj[16]{};
+    bool                    mWolfProjJitterActive = false;
 
     // render ui to buffer target
     LLRenderTarget          mUIScreen;

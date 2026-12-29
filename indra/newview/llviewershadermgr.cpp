@@ -394,6 +394,7 @@ LLGLSLShader            gPostVignetteProgram;   // <FS:CR> Import Vignette from 
 LLGLSLShader            gPostSnapshotFrameProgram;   // <FS:Beq/> Add Snapshot frame guide
 LLGLSLShader            gWolfPhotoFilterProgram;     // <WolfViewer 2026-09-18/> World > Photo Effects
 LLGLSLShader            gWolfStarfoldLensProgram;    // [STARFOLD 2026-11-24/] the wormhole and the jump (pipeline.cpp wolfStarfoldLens)
+LLGLSLShader            gWolfTaaProgram;             // [NEXTGEN TAA] temporal anti-aliasing resolve + RCAS (pipeline.cpp wolfApplyTAA)
 
 // Deferred rendering shaders
 LLGLSLShader            gDeferredImpostorProgram;
@@ -1473,6 +1474,7 @@ bool LLViewerShaderMgr::loadShadersEffects()
         gPostSnapshotFrameProgram.unload();  // <FS:Beq/> Add Snapshot framing shader
         gWolfPhotoFilterProgram.unload();    // <WolfViewer 2026-09-18/> World > Photo Effects
         gWolfStarfoldLensProgram.unload();   // [STARFOLD 2026-11-24/]
+        gWolfTaaProgram.unload();            // [NEXTGEN TAA]
         return true;
     }
 
@@ -1565,6 +1567,18 @@ bool LLViewerShaderMgr::loadShadersEffects()
         if (!gWolfStarfoldLensProgram.createShader())
         {
             LL_WARNS("ShaderLoading") << "Wolf Starfold lens shader failed to load; the wormhole will show only its marker" << LL_ENDL;
+        }
+    }
+    if (success && WolfCoreLoader::hasShaderVault())
+    {
+        gWolfTaaProgram.mName = "Wolf TAA Post";
+        gWolfTaaProgram.mShaderFiles.clear();
+        gWolfTaaProgram.mShaderFiles.push_back(make_pair("post/exoPostBaseV.glsl", GL_VERTEX_SHADER));
+        gWolfTaaProgram.mShaderFiles.push_back(make_pair("post/wolfTaaF.glsl", GL_FRAGMENT_SHADER));
+        gWolfTaaProgram.mShaderLevel = mShaderLevel[SHADER_EFFECT];
+        if (!gWolfTaaProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "Wolf TAA shader failed to load; falling back to SMAA" << LL_ENDL;
         }
     }
 

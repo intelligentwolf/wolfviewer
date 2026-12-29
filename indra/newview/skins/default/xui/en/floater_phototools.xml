@@ -3433,7 +3433,7 @@
 				 name="T_Antialiasing_Type"
 				 top_pad="5"
 				 width="185"
-				 tool_tip="Selects the type of antialiasing used to smooth jagged edges on objects. FXAA (Fast Approximate Antialiasing) is a fast method with moderate quality. SMAA (Subpixel Morphological Antialiasing) offers better edge smoothing with slightly higher performance cost. Changes to this setting may require a viewer restart to take effect on some hardware.">
+				 tool_tip="Selects the type of antialiasing used to smooth jagged edges on objects. FXAA (Fast Approximate Antialiasing) is a fast method with moderate quality. SMAA (Subpixel Morphological Antialiasing) offers sharper single-frame edge smoothing. TAA (Temporal Anti-Aliasing) accumulates sub-pixel samples across frames with contrast-adaptive sharpening for smooth motion and thin geometry. Changes to this setting may require a viewer restart to take effect on some hardware.">
 				  Antialiasing Type (Restart)
 				</text>
 					<combo_box
@@ -3458,6 +3458,10 @@
 						 label="SMAA"
 						 name="SMAA"
 						 value="2" />
+						<combo_box.item
+						 label="TAA"
+						 name="TAA"
+						 value="3" />
 					</combo_box>
 			 	<text
 				 type="string"

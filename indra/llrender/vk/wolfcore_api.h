@@ -233,6 +233,33 @@ struct WolfCoreGamesView
 
 typedef void (WOLFCORE_CALL *PFN_wolfcore_play_sfx)(void* user_data, uint32_t sfx_id, float gain);
 
+typedef struct WolfCoreTaaFrameIn
+{
+    float    unjittered_proj[16];  /* column-major 4x4 current unjittered projection */
+    float    cur_modelview[16];    /* column-major 4x4 current modelview */
+    uint32_t width;                /* render target width in pixels */
+    uint32_t height;               /* render target height in pixels */
+    uint8_t  taa_enabled;          /* 1 when TAA is selected for main 3D view */
+    uint8_t  is_aux_pass;          /* 1 for snapshot / cube_snapshot / VR / pick */
+    uint8_t  quality_tier;         /* 0..3 from RenderFSAASamples */
+    uint8_t  reserved;
+} WolfCoreTaaFrameIn;
+
+typedef struct WolfCoreTaaFrameOut
+{
+    float    jittered_proj[16];            /* column-major 4x4 jittered projection */
+    float    cur_inv_proj_unjit[16];       /* inv(unjittered_proj) */
+    float    reproj_curr_to_prev_clip[16]; /* P_prev_unjit * MV_prev * inv(MV_curr) */
+    float    jitter_uv[2];                 /* current sub-pixel UV offset (0.5 * jitter_ndc) */
+    float    prev_jitter_uv[2];            /* previous sub-pixel UV offset */
+    float    blend_alpha;                  /* base temporal feedback weight (0.075..0.11) */
+    float    rcas_sharpness;               /* RCAS contrast-adaptive sharpening (0.28..0.44) */
+    uint8_t  history_valid;                /* 1 if previous history frame is valid, 0 on cut/resize/first frame */
+    uint8_t  history_write_index;          /* 0 or 1 ping-pong target index to write this frame */
+    uint8_t  active;                       /* 1 if jitter + TAA resolve should run this frame */
+    uint8_t  reserved;
+} WolfCoreTaaFrameOut;
+
 /**
  * Function table returned by wolfcore_get_api(WOLFCORE_ABI_VERSION).
  * New functions in future revisions MUST be appended at the end; check struct_size before calling
@@ -427,6 +454,13 @@ struct WolfCoreApi
      * Return the WolfCore World Meshes & Space Procedural Builders C ABI table (v1.6.0+), or NULL if unavailable.
      */
     const struct WolfCoreWorldMeshApi* (WOLFCORE_CALL *worldmesh_api)(void);
+
+    /**
+     * Advance Halton sub-pixel jitter and compute temporal camera reprojection matrices for TAA.
+     */
+    void (WOLFCORE_CALL *taa_begin_frame)(
+        const WolfCoreTaaFrameIn* in,
+        WolfCoreTaaFrameOut*      out);
 };
 
 /* ============================================================================

@@ -877,6 +877,8 @@ class Enumerator:
             # it is kept out of `success`, the pass steps aside without it)
             self.add(Program("Wolf Starfold Lens Post", [("post/exoPostBaseV.glsl", VERT), ("post/wolfStarfoldLensF.glsl", FRAG)], lvl,
                              group="effects", tolerated=True, src=":1541"))
+            self.add(Program("Wolf TAA Post", [("post/exoPostBaseV.glsl", VERT), ("post/wolfTaaF.glsl", FRAG)], lvl,
+                             group="effects", tolerated=True, src=":1571"))
 
     # -- loadShadersInterface ----------------------------------------------------
     def interface(self):

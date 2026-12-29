@@ -111,6 +111,7 @@
 #include "llviewerdisplay.h"
 #include <optional>
 #include "wolfvrscreen.h"        // [VR SHADOWS FIX 2026-11-04/] WolfVRScreen::stereoEye
+#include "vk/wolfcoreloader.h"
 #include "llspatialpartition.h"
 #include "llmutelist.h"
 #include "lltoolpie.h"
@@ -1007,6 +1008,19 @@ void LLPipeline::resizeScreenTexture()
     }
 }
 
+namespace
+{
+    WolfCoreTaaFrameOut sWolfTaaState{};
+
+    bool wolf_taa_available()
+    {
+        const WolfCoreApi* wc = WolfCoreLoader::api();
+        return WolfCoreLoader::hasShaderVault() && wc
+            && wc->struct_size >= offsetof(WolfCoreApi, taa_begin_frame) + sizeof(wc->taa_begin_frame)
+            && wc->taa_begin_frame != nullptr;
+    }
+}
+
 bool LLPipeline::allocateScreenBuffer(U32 resX, U32 resY)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DISPLAY;
@@ -1172,18 +1186,34 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
 
         if (RenderFSAAType > 0)
         {
-            LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("FSAABuffer"); // <FS:Beq/> improve Tracy scoping 
-            if (!mFXAAMap.allocate(resX, resY, GL_RGBA)) return false;
-            if (RenderFSAAType == 2)
+            const U32 eff_fsaa = (RenderFSAAType == 3 && !wolf_taa_available()) ? 2U : RenderFSAAType;
+            if (eff_fsaa == 3)
             {
-                LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("SMAABuffer"); // <FS:Beq/> improve Tracy scoping 
-                if (!mSMAABlendBuffer.allocate(resX, resY, GL_RGBA, false)) return false;
+                mFXAAMap.release();
+                mSMAABlendBuffer.release();
+                LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("TAABuffer");
+                if (!mWolfTaaHistory[0].allocate(resX, resY, GL_RGBA, false)) return false;
+                if (!mWolfTaaHistory[1].allocate(resX, resY, GL_RGBA, false)) return false;
+            }
+            else
+            {
+                mWolfTaaHistory[0].release();
+                mWolfTaaHistory[1].release();
+                LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("FSAABuffer"); // <FS:Beq/> improve Tracy scoping 
+                if (!mFXAAMap.allocate(resX, resY, GL_RGBA)) return false;
+                if (eff_fsaa == 2)
+                {
+                    LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("SMAABuffer"); // <FS:Beq/> improve Tracy scoping 
+                    if (!mSMAABlendBuffer.allocate(resX, resY, GL_RGBA, false)) return false;
+                }
             }
         }
         else
         {
             mFXAAMap.release();
             mSMAABlendBuffer.release();
+            mWolfTaaHistory[0].release();
+            mWolfTaaHistory[1].release();
         }
 
         //water reflection texture (always needed as scratch space whether or not transparent water is enabled)
@@ -1525,6 +1555,8 @@ void LLPipeline::releaseGLBuffers()
     mPostPongMap.release();
 
     mFXAAMap.release();
+    mWolfTaaHistory[0].release();
+    mWolfTaaHistory[1].release();
 
     mUIScreen.release();
 
@@ -1600,6 +1632,8 @@ void LLPipeline::releaseScreenBuffers()
 
     mFXAAMap.release();
     mSMAABlendBuffer.release();
+    mWolfTaaHistory[0].release();
+    mWolfTaaHistory[1].release();
     mWaterDis.release();
     mSceneMap.release();
     mPostPingMap.release();
@@ -4628,6 +4662,41 @@ void LLPipeline::renderGeomDeferred(LLCamera& camera, bool do_occlusion)
 
         gGLDeltaModelView = m;
         gGLInverseDeltaModelView = n;
+
+        std::memcpy(mWolfSavedUnjitteredProj, gGLProjection, sizeof(mWolfSavedUnjitteredProj));
+        mWolfProjJitterActive = false;
+        if (wolf_taa_available())
+        {
+            WolfCoreTaaFrameIn taa_in{};
+            std::memcpy(taa_in.unjittered_proj, mWolfSavedUnjitteredProj, sizeof(taa_in.unjittered_proj));
+            std::memcpy(taa_in.cur_modelview, gGLModelView, sizeof(taa_in.cur_modelview));
+            taa_in.width = mRT->deferredScreen.getWidth();
+            taa_in.height = mRT->deferredScreen.getHeight();
+            taa_in.taa_enabled = (RenderFSAAType == 3
+                && gWolfTaaProgram.isComplete()
+                && mWolfTaaHistory[0].isComplete()
+                && mWolfTaaHistory[1].isComplete()) ? 1u : 0u;
+            taa_in.is_aux_pass = (gCubeSnapshot || gSnapshot || sSnapshotTarget != nullptr
+                || WolfVRScreen::headCamera() || WolfVRScreen::secondEye()) ? 1u : 0u;
+            static LLCachedControl<U32> aa_quality(gSavedSettings, "RenderFSAASamples", 0U);
+            taa_in.quality_tier = static_cast<uint8_t>(std::clamp(aa_quality(), 0U, 3U));
+
+            WolfCoreTaaFrameOut taa_out{};
+            WolfCoreLoader::api()->taa_begin_frame(&taa_in, &taa_out);
+            sWolfTaaState = taa_out;
+            if (taa_out.active)
+            {
+                gGL.matrixMode(LLRender::MM_PROJECTION);
+                gGL.loadMatrix(taa_out.jittered_proj);
+                set_current_projection(glm::make_mat4(taa_out.jittered_proj));
+                gGL.matrixMode(LLRender::MM_MODELVIEW);
+                mWolfProjJitterActive = true;
+            }
+        }
+        else
+        {
+            sWolfTaaState = WolfCoreTaaFrameOut{};
+        }
     }
 
     bool occlude = LLPipeline::sUseOcclusion > 1 && do_occlusion && !LLGLSLShader::sProfileEnabled;
@@ -9433,7 +9502,7 @@ void LLPipeline::applySMAA(LLRenderTarget* src, LLRenderTarget* dst)
 {
     LL_PROFILE_GPU_ZONE("SMAA");
     llassert(!gCubeSnapshot);
-    bool multisample = RenderFSAAType == 2 && gSMAAEdgeDetectProgram[0].isComplete() && mFXAAMap.isComplete() && mSMAABlendBuffer.isComplete();
+    bool multisample = (RenderFSAAType == 2 || RenderFSAAType == 3) && gSMAAEdgeDetectProgram[0].isComplete() && mFXAAMap.isComplete() && mSMAABlendBuffer.isComplete();
 
     // Present everything.
     if (multisample)
@@ -9490,6 +9559,102 @@ void LLPipeline::applySMAA(LLRenderTarget* src, LLRenderTarget* dst)
     {
         copyRenderTarget(src, dst);
     }
+}
+
+bool LLPipeline::wolfApplyTAA(LLRenderTarget* src, LLRenderTarget* dst)
+{
+    if (!sWolfTaaState.active || !gWolfTaaProgram.isComplete() || !src || !dst)
+    {
+        return false;
+    }
+    if (!mWolfTaaHistory[0].isComplete() || !mWolfTaaHistory[1].isComplete())
+    {
+        return false;
+    }
+
+    LL_PROFILE_GPU_ZONE("TAA");
+    static LLStaticHashedString s_uTaaJitterUv("uTaaJitterUv");
+    static LLStaticHashedString s_uTaaParams("uTaaParams");
+    static LLStaticHashedString s_uTaaInvProj("uTaaInvProj");
+    static LLStaticHashedString s_uTaaReproj("uTaaReproj");
+
+    const U32 write_idx = sWolfTaaState.history_write_index & 1u;
+    const U32 read_idx = 1u - write_idx;
+    LLRenderTarget& hist_dst = mWolfTaaHistory[write_idx];
+    LLRenderTarget& hist_src = mWolfTaaHistory[read_idx];
+
+    LLGLDepthTest depth(GL_FALSE, GL_FALSE);
+    LLGLDisable blend(GL_BLEND);
+
+    // Pass 0: Temporal resolve into ping-pong history buffer.
+    hist_dst.bindTarget();
+    WolfVkState::viewport(0, 0, hist_dst.getWidth(), hist_dst.getHeight());
+    gWolfTaaProgram.bind();
+
+    const S32 c_diff = gWolfTaaProgram.enableTexture(LLShaderMgr::DEFERRED_DIFFUSE, src->getUsage());
+    if (c_diff > -1)
+    {
+        src->bindTexture(0, c_diff, LLTexUnit::TFO_BILINEAR);
+        gGL.getTexUnit(c_diff)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+    }
+    const S32 c_hist = gWolfTaaProgram.enableTexture(LLShaderMgr::DEFERRED_LIGHT, hist_src.getUsage());
+    if (c_hist > -1)
+    {
+        hist_src.bindTexture(0, c_hist, LLTexUnit::TFO_BILINEAR);
+        gGL.getTexUnit(c_hist)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+    }
+    const S32 c_depth = gWolfTaaProgram.enableTexture(LLShaderMgr::DEFERRED_DEPTH, mRT->deferredScreen.getUsage());
+    if (c_depth > -1)
+    {
+        gGL.getTexUnit(c_depth)->bind(&mRT->deferredScreen, true);
+        gGL.getTexUnit(c_depth)->setTextureFilteringOption(LLTexUnit::TFO_POINT);
+        gGL.getTexUnit(c_depth)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+    }
+
+    gWolfTaaProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (GLfloat)hist_dst.getWidth(), (GLfloat)hist_dst.getHeight());
+    gWolfTaaProgram.uniform2f(s_uTaaJitterUv, sWolfTaaState.jitter_uv[0], sWolfTaaState.jitter_uv[1]);
+    gWolfTaaProgram.uniform4f(s_uTaaParams,
+        sWolfTaaState.blend_alpha,
+        sWolfTaaState.rcas_sharpness,
+        sWolfTaaState.history_valid ? 1.0f : 0.0f,
+        0.0f);
+    gWolfTaaProgram.uniformMatrix4fv(s_uTaaInvProj, 1, GL_FALSE, sWolfTaaState.cur_inv_proj_unjit);
+    gWolfTaaProgram.uniformMatrix4fv(s_uTaaReproj, 1, GL_FALSE, sWolfTaaState.reproj_curr_to_prev_clip);
+
+    mScreenTriangleVB->setBuffer();
+    mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+
+    gWolfTaaProgram.disableTexture(LLShaderMgr::DEFERRED_DIFFUSE, src->getUsage());
+    gWolfTaaProgram.disableTexture(LLShaderMgr::DEFERRED_LIGHT, hist_src.getUsage());
+    gWolfTaaProgram.disableTexture(LLShaderMgr::DEFERRED_DEPTH, mRT->deferredScreen.getUsage());
+    gWolfTaaProgram.unbind();
+    hist_dst.flush();
+
+    // Pass 1: Contrast-adaptive sharpening (RCAS) into dst.
+    dst->bindTarget();
+    WolfVkState::viewport(0, 0, dst->getWidth(), dst->getHeight());
+    gWolfTaaProgram.bind();
+
+    const S32 c_rcas = gWolfTaaProgram.enableTexture(LLShaderMgr::DEFERRED_DIFFUSE, hist_dst.getUsage());
+    if (c_rcas > -1)
+    {
+        hist_dst.bindTexture(0, c_rcas, LLTexUnit::TFO_BILINEAR);
+        gGL.getTexUnit(c_rcas)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+    }
+
+    gWolfTaaProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (GLfloat)dst->getWidth(), (GLfloat)dst->getHeight());
+    gWolfTaaProgram.uniform2f(s_uTaaJitterUv, 0.0f, 0.0f);
+    gWolfTaaProgram.uniform4f(s_uTaaParams, sWolfTaaState.blend_alpha, sWolfTaaState.rcas_sharpness, 1.0f, 1.0f);
+
+    mScreenTriangleVB->setBuffer();
+    mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+
+    gWolfTaaProgram.disableTexture(LLShaderMgr::DEFERRED_DIFFUSE, hist_dst.getUsage());
+    gWolfTaaProgram.unbind();
+    dst->flush();
+
+    sWolfTaaState.active = 0u;
+    return true;
 }
 
 void LLPipeline::copyRenderTarget(LLRenderTarget* src, LLRenderTarget* dst)
@@ -10151,16 +10316,24 @@ void LLPipeline::renderFinalize()
         std::swap(sourceBuffer, targetBuffer);
     }
 
-     if (RenderFSAAType == 1)
+     const U32 eff_fsaa = (RenderFSAAType == 3 && !wolf_taa_available()) ? 2U : RenderFSAAType;
+     if (eff_fsaa == 1)
     {
         applyFXAA(sourceBuffer, targetBuffer);
         std::swap(sourceBuffer, targetBuffer);
     }
-    else if (RenderFSAAType == 2)
+    else if (eff_fsaa == 2)
     {
         generateSMAABuffers(sourceBuffer);
         applySMAA(sourceBuffer, targetBuffer);
         std::swap(sourceBuffer, targetBuffer);
+    }
+    else if (eff_fsaa == 3)
+    {
+        if (wolfApplyTAA(sourceBuffer, targetBuffer))
+        {
+            std::swap(sourceBuffer, targetBuffer);
+        }
     }
 
     // <FS:Beq> Restore shader post proc for Vignette
@@ -10222,7 +10395,11 @@ void LLPipeline::renderFinalize()
             break;
         case 5:
         {
-            if (RenderFSAAType > 0)
+            if (RenderFSAAType == 3 && mWolfTaaHistory[sWolfTaaState.history_write_index & 1u].isComplete())
+            {
+                visualizeBuffers(&mWolfTaaHistory[sWolfTaaState.history_write_index & 1u], sourceBuffer, 0);
+            }
+            else if (RenderFSAAType > 0)
             {
                 visualizeBuffers(&mFXAAMap, sourceBuffer, 0);
             }
@@ -11166,6 +11343,15 @@ void LLPipeline::renderDeferredLighting()
     sWolfEnvPostPassPending = false;
 
     screen_target->flush();
+
+    if (mWolfProjJitterActive)
+    {
+        gGL.matrixMode(LLRender::MM_PROJECTION);
+        gGL.loadMatrix(mWolfSavedUnjitteredProj);
+        set_current_projection(glm::make_mat4(mWolfSavedUnjitteredProj));
+        gGL.matrixMode(LLRender::MM_MODELVIEW);
+        mWolfProjJitterActive = false;
+    }
 
     if (!gCubeSnapshot)
     {

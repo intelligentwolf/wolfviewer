@@ -100,8 +100,8 @@ namespace
     constexpr S32 GROUND_MAX = 256;            // tracktool/plan.py:20 GRID_MAX
     constexpr U16 GROUND_UNKNOWN = 0xFFFF;     // DESIGN.md 10: 0xFFFF = not known
     constexpr size_t OTHERS_MAX = 2000;        // tracktool/plan.py:19 MAX_OTHERS
-    // tracktool/plan.py:14-18 the planner's limits (a request over them is refused as bad)
-    constexpr size_t MAX_REGIONS = 4, MAX_LINES = 12, MAX_CLICKS = 40, MAX_STATIONS = 8, MAX_SIGNALS = 40;
+    // tracktool/plan.py the planner's limits (a request over them is refused as bad)
+    constexpr size_t MAX_REGIONS = 16, MAX_LINES = 12, MAX_CLICKS = 120, MAX_STATIONS = 16, MAX_SIGNALS = 80;
     constexpr size_t MAX_TURNTABLES = 4;       // DESIGN.md 10 REQ turntables: at most 4 (tracktool/plan.py turntables > 4: refused)
     constexpr F64 TT_PIT_EXTRA_M = 0.3;        // DESIGN.md 10 / tracktool/layout.py:47 TT_PIT_EXTRA: the pit ring at size / 2 + 0.3
     constexpr S32 TT_SPARE_M = 1;              // DESIGN.md 10: the longest train a deck turns is the deck less 1 m (Turntable.cs TT_SPARE_M)
@@ -141,12 +141,12 @@ namespace
     // being marked
     const LLColor4 COL_TUNNEL(0.55f, 0.55f, 0.65f, 1.f);
     const LLColor4 COL_TUNNEL_MARK(0.82f, 0.63f, 1.f, 1.f);
-    constexpr size_t MAX_TUNNELS = 8;          // tracktool/tunnels.py:63 MAX_TUNNELS (plan.py parse refuses more)
+    constexpr size_t MAX_TUNNELS = 16;         // tracktool/tunnels.py:64 MAX_TUNNELS (plan.py parse refuses more)
     constexpr F64 TUNNEL_MIN_M = 20.0;         // tracktool/tunnels.py:56 MIN_LEN
     // [TRACK TOOL CUTTINGS 2026-11-17] DESIGN.md 3.6: the ground lowered along the line where the resident chooses it
     const LLColor4 COL_CUTTING(0.45f, 0.29f, 0.12f, 1.f);       // CHOSEN: earth brown, darker than COL_BANK so the two differ
     const LLColor4 COL_CUTTING_MARK(0.95f, 0.78f, 0.52f, 1.f);  // CHOSEN: a waiting cutting-only hill's posts, light earth
-    constexpr size_t MAX_CUTTINGS = 8;         // DESIGN.md 3.6 contract: REQ cuttings "at most 8 ... like tunnels"
+    constexpr size_t MAX_CUTTINGS = 16;        // tracktool/cuts.py MAX_CUTTINGS
     constexpr F64 CUTTING_MIN_M = 20.0;        // DESIGN.md 3.6 "The levels": a cutting is fitted as a tunnel, at least MIN_LEN 20 m
     // DESIGN.md 3.6 "The cross-section" (formation f = rail - 0.75; the side starts 5.0 m out; 1:2 to CUT_ROCK_AT 4 m deep, else
     // 1:1.5; a wall face 5.2 m out where deeper than CUT_WALL_AT 8 m): where the preview draws the tops of a cutting's sides.
@@ -1865,7 +1865,7 @@ bool WolfFloaterTrack::buildRequest(LLSD& req, std::string& why) const
     WolfCoreTrGroundBox gb{};
     if (!tr->track_choose_ground_box(x1, y1, x2, y2, GROUND_MARGIN_M, GROUND_MAX, &gb))
     {
-        why = "This railway is too big to plan in one go (more than 2 km across). Lay it as two layouts: draw and lay the first "
+        why = "This railway is too big to plan in one go (more than 8 km across). Lay it as two layouts: draw and lay the first "
               "part, then draw the rest from its end.";
         return false;
     }

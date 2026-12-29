@@ -357,6 +357,7 @@ LLGLSLShader        gWolfSnowTrackStampProgram;
 LLGLSLShader        gWolfSurfCurlProgram;
 LLGLSLShader        gWolfGodRaysProgram;
 LLGLSLShader        gWolfCloudDeckProgram;   // <WolfViewer 2026-10-07/>
+LLGLSLShader        gWolfVolumetricLightProgram; // [NEXTGEN VOL] pipeline.cpp wolfVolumetricLighting
 LLGLSLShader        gWolfUnderSeaProgram;    // [UNDERSEA 2026-11-09/] ticket 652: the swaying sea plants (wolfundersea.cpp)
 LLGLSLShader        gWolfPaintGrassProgram;  // [MESH GRASS 2026-12-10/] wolfterraingrass.cpp: 3D mesh grass
 LLGLSLShader        gWolfFarProxyProgram;    // [W107 FAR HLOD 2026-11-14/] a region's far proxy model (wolffarproxy.cpp)
@@ -1654,6 +1655,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gExposureProgramNoFade.unload();
         gLuminanceProgram.unload();
         gDeferredPostGammaCorrectProgram.unload();
+        gWolfVolumetricLightProgram.unload();
         gLegacyPostGammaCorrectProgram.unload();
         gDeferredPostTonemapProgram.unload();
         gNoPostTonemapProgram.unload();
@@ -3132,6 +3134,20 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         }
     }
     // </WolfViewer>
+
+    if (success && WolfCoreLoader::hasShaderVault())
+    {
+        gWolfVolumetricLightProgram.mName = "Wolf Volumetric Light Post Process";
+        gWolfVolumetricLightProgram.mShaderFiles.clear();
+        gWolfVolumetricLightProgram.clearPermutations();
+        gWolfVolumetricLightProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
+        gWolfVolumetricLightProgram.mShaderFiles.push_back(make_pair("deferred/wolfVolumetricLightF.glsl", GL_FRAGMENT_SHADER));
+        gWolfVolumetricLightProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gWolfVolumetricLightProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "Wolf volumetric lighting shader failed: disabled" << LL_ENDL;
+        }
+    }
 
     // [WOLF ENV TAKRAM 2026-10-12] The native Wolf sky, translated from three-geospatial (atmosphere, clouds) and
     // Filament (exposure, AgX): the atmosphere's precompute and the clouds' passes build their own programs

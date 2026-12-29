@@ -66,6 +66,7 @@ uniform mat4 inv_modelview;
 #else
 uniform float wolf_avatar_snow;
 uniform float wolf_avatar_wet;
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
 #endif
 #endif
 
@@ -493,6 +494,7 @@ void main()
 #else // mode is not DIFFUSE_ALPHA_MODE_BLEND, encode to gbuffer
     // deferred path               // See: C++: addDeferredAttachment(), shader: softenLightF.glsl
 
+    float flag = GBUFFER_FLAG_HAS_ATMOS;
 #if !defined(HAS_SKIN) && !defined(IS_HUD)
     float wolf_not_em = 1.0 - clamp(emissive, 0.0, 1.0);
     float wolf_sc = wolfSnowCoverView(vary_position, norm) * wolf_not_em;
@@ -557,9 +559,11 @@ void main()
         glossiness = mix(glossiness, 0.08, av_snow);
         env *= (1.0 - av_snow);
     }
+    vec4 wolf_mat_spec = vec4(spec.rgb, glossiness);
+    wolfPrepareLegacyAvatarSkin(diffcol.rgb, av_wet, av_snow, emissive, false, wolf_mat_spec, flag);
+    spec.rgb = wolf_mat_spec.rgb;
+    glossiness = wolf_mat_spec.a;
 #endif
-
-    float flag = GBUFFER_FLAG_HAS_ATMOS;
 
     frag_data[0] = max(vec4(diffcol.rgb, emissive), vec4(0));        // gbuffer is sRGB for legacy materials
     frag_data[1] = max(vec4(spec.rgb, glossiness), vec4(0));           // XYZ = Specular color. W = Specular exponent.

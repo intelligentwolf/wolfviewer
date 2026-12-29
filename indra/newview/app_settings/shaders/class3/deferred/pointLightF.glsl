@@ -69,6 +69,8 @@ void pbrPunctual(vec3 diffuseColor, vec3 specularColor,
 
 GBufferInfo getGBuffer(vec2 screenpos);
 
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
+
 void main()
 {
     vec3 final_color = vec3(0);
@@ -77,6 +79,7 @@ void main()
     GBufferInfo gb = getGBuffer(tc);
 
     vec3 n = gb.normal;
+    float wolf_skin_curv = wolfComputeSkinCurvature(pos, n);
 
     vec3 diffuse = gb.albedo.rgb;
     vec4 spec    = gb.specular;
@@ -118,36 +121,42 @@ void main()
         vec3 diffPunc = vec3(0);
         vec3 specPunc = vec3(0);
 
-        pbrPunctual(diffuseColor, specularColor, perceptualRoughness, metallic, n.xyz, v, normalize(lv), nl, diffPunc, specPunc);
-
-        final_color += intensity* clamp(nl * (diffPunc + specPunc), vec3(0), vec3(10));
+        if (!wolfApplyLocalLightSkin(true, diffuseColor, perceptualRoughness, n.xyz, v, lv, intensity, 1.0, wolf_skin_curv, wolfDecodePbrSkinWeight(spec), final_color))
+        {
+            pbrPunctual(diffuseColor, specularColor, perceptualRoughness, metallic, n.xyz, v, normalize(lv), nl, diffPunc, specPunc);
+            final_color += intensity* clamp(nl * (diffPunc + specPunc), vec3(0), vec3(10));
+        }
     }
     else
     {
-        if (nl < 0.0)
+        float wolf_leg_skin_w = wolfDecodeLegacySkinWeight(gb.gbufferFlag);
+        if (nl < 0.0 && (wolf_leg_skin_w <= 0.01 || dot(n, l) <= -0.48))
         {
             discard;
         }
         diffuse = srgb_to_linear(diffuse);
         spec.rgb = srgb_to_linear(spec.rgb);
 
-        float lit = nl * dist_atten * legK;
-
-        final_color = color.rgb*lit*diffuse;
-
-        if (spec.a > 0.0)
+        if (!wolfApplyLocalLightSkin(false, diffuse, spec.a, n, v, lv, color.rgb * dist_atten * legK, 1.0, wolf_skin_curv, wolf_leg_skin_w, final_color))
         {
-            lit = min(nl*6.0, 1.0) * dist_atten * legK;
+            float lit = nl * dist_atten * legK;
 
-            float sa = nh;
-            float fres = pow(1 - vh, 5) * 0.4+0.5;
-            float gtdenom = 2 * nh;
-            float gt = max(0,(min(gtdenom * nv / vh, gtdenom * nl / vh)));
+            final_color = color.rgb*lit*diffuse;
 
-            if (nh > 0.0)
+            if (spec.a > 0.0)
             {
-                float scol = fres*texture(lightFunc, vec2(nh, spec.a)).r*gt/(nh*nl);
-                final_color += lit*scol*color.rgb*spec.rgb;
+                lit = min(nl*6.0, 1.0) * dist_atten * legK;
+
+                float sa = nh;
+                float fres = pow(1 - vh, 5) * 0.4+0.5;
+                float gtdenom = 2 * nh;
+                float gt = max(0,(min(gtdenom * nv / vh, gtdenom * nl / vh)));
+
+                if (nh > 0.0)
+                {
+                    float scol = fres*texture(lightFunc, vec2(nh, spec.a)).r*gt/(nh*nl);
+                    final_color += lit*scol*color.rgb*spec.rgb;
+                }
             }
         }
 

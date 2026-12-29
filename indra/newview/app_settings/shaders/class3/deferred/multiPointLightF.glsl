@@ -67,6 +67,8 @@ void pbrPunctual(vec3 diffuseColor, vec3 specularColor,
 
 GBufferInfo getGBuffer(vec2 screenpos);
 
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
+
 void main()
 {
     vec3 final_color = vec3(0, 0, 0);
@@ -80,6 +82,7 @@ void main()
     GBufferInfo gb = getGBuffer(tc);
 
     vec3 n = gb.normal;
+    float wolf_skin_curv = wolfComputeSkinCurvature(pos, n);
 
     vec4 spec    = gb.specular;
     vec3 diffuse = gb.albedo.rgb;
@@ -125,8 +128,11 @@ void main()
                 float nl = 0;
                 vec3 diff = vec3(0);
                 vec3 specPunc = vec3(0);
-                pbrPunctual(diffuseColor, specularColor, perceptualRoughness, metallic, n.xyz, v, lv, nl, diff, specPunc);
-                final_color += intensity * clamp(nl * (diff + specPunc), vec3(0), vec3(10));
+                if (!wolfApplyLocalLightSkin(true, diffuseColor, perceptualRoughness, n.xyz, v, lv, intensity, 1.0, wolf_skin_curv, wolfDecodePbrSkinWeight(spec), final_color))
+                {
+                    pbrPunctual(diffuseColor, specularColor, perceptualRoughness, metallic, n.xyz, v, lv, nl, diff, specPunc);
+                    final_color += intensity * clamp(nl * (diff + specPunc), vec3(0), vec3(10));
+                }
             }
         }
     }
@@ -134,6 +140,7 @@ void main()
     {
         diffuse = srgb_to_linear(diffuse);
         spec.rgb = srgb_to_linear(spec.rgb);
+        float wolf_leg_skin_w = wolfDecodeLegacySkinWeight(gb.gbufferFlag);
 
         // As of OSX 10.6.7 ATI Apple's crash when using a variable size loop
         for (int i = 0; i < LIGHT_COUNT; ++i)
@@ -143,6 +150,12 @@ void main()
             dist /= light[i].w;
             if (dist <= 1.0)
             {
+                if (wolf_leg_skin_w > 0.01)
+                {
+                    float dist_atten = calcLegacyDistanceAttenuation(dist, light_col[i].a);
+                    wolfApplyLocalLightSkin(false, diffuse, spec.a, n, v, lv, light_col[i].rgb * dist_atten, 1.0, wolf_skin_curv, wolf_leg_skin_w, final_color);
+                    continue;
+                }
                 float nl = dot(n, lv);
                 if (nl > 0.0)
                 {

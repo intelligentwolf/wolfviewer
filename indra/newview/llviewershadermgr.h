@@ -228,6 +228,7 @@ extern LLGLSLShader         gWolfSnowTrackStampProgram;
 extern LLGLSLShader         gWolfSurfCurlProgram;   // [SURF 2026-09-07 phase 2] wolfsurfcurl.cpp
 extern LLGLSLShader         gWolfGodRaysProgram;
 extern LLGLSLShader         gWolfCloudDeckProgram;   // <WolfViewer 2026-10-07/> the cloud layer to fly through
+extern LLGLSLShader         gWolfVolumetricLightProgram; // [NEXTGEN VOL] 3D shadow-mapped sun shafts & local light cones
 extern LLGLSLShader         gWolfUnderSeaProgram;    // [UNDERSEA 2026-11-09] wolfundersea.cpp: the swaying sea plants
 extern LLGLSLShader         gWolfPaintGrassProgram;  // [MESH GRASS 2026-12-10] wolfterraingrass.cpp: painted 3D mesh grass
 extern LLGLSLShader         gWolfFarProxyProgram;    // [W107 FAR HLOD 2026-11-14] wolffarproxy.cpp: a region's far proxy model into the G-buffer

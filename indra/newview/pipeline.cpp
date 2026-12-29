@@ -34,6 +34,7 @@
 #include <algorithm>   // [W107 PIPELINE 2026-11-14/] std::is_sorted, std::sort, std::inplace_merge, std::unique, std::lower_bound (the nearby lights)
 #include "wolfgame.h"   // [WOLF GAME 2026-10-09/] roleplay desaturate / blur
 #include "wolfdryvolumes.h"   // [WOLF SEA TUNNEL 2026-10-28/] no sun shafts inside a sea tunnel
+#include "wolfweather.h"      // [NEXTGEN VOL] live rain/snow/fog extinction for volumetric shafts
 #include "wolfvknative.h"
 
 // library includes
@@ -8955,9 +8956,201 @@ void LLPipeline::wolfCloudDeck()
         gCopyProgram.unbind();
         gGL.setSceneBlendType(LLRender::BT_ALPHA);
     }
-    mRT->screen.flush();
 }
 // </WolfViewer>
+
+void LLPipeline::wolfVolumetricLighting()
+{
+    static LLCachedControl<bool> vol_on(gSavedSettings, "WolfVolumetricLighting", true);
+    static LLCachedControl<bool> has_hdr(gSavedSettings, "RenderHDREnabled", true);
+    const WolfCoreApi* wc = WolfCoreLoader::api();
+    if (!vol_on || gCubeSnapshot || !has_hdr || gGLManager.mGLVersion <= 4.05f
+        || !gWolfVolumetricLightProgram.isComplete()
+        || !wc || wc->struct_size < offsetof(WolfCoreApi, pack_volumetric_lights) + sizeof(wc->pack_volumetric_lights)
+        || !wc->pack_volumetric_lights)
+    {
+        return;
+    }
+
+    LLEnvironment& env = LLEnvironment::instance();
+    LLSettingsSky::ptr_t psky = env.getCurrentSky();
+    if (!psky)
+    {
+        return;
+    }
+
+    LLViewerCamera* cam = LLViewerCamera::getInstance();
+    const bool underwater = cam->cameraUnderWater() && !WolfDryVolumes::instance().cameraInside();
+    if (underwater)
+    {
+        return;
+    }
+
+    const bool sun_up = env.getIsSunUp();
+    LLVector3 light_world = sun_up ? env.getSunDirection() : env.getMoonDirection();
+    if (light_world.normalize() < 1e-4f)
+    {
+        light_world.set(0.f, 0.f, -1.f);
+    }
+
+    const glm::mat4 mv = glm::make_mat4(gGLLastModelView);
+    const glm::vec3 sun_view = glm::normalize(glm::vec3(mv * glm::vec4(light_world.mV[VX], light_world.mV[VY], light_world.mV[VZ], 0.f)));
+
+    LLColor3 sun_col(sun_up ? mSunDiffuse : mMoonDiffuse);
+    LLColor3 amb_col(psky->getTotalAmbient());
+    if (WolfEnvironmentRender::skyActive())
+    {
+        WolfEepReference::surfaceLights(psky, sun_col, amb_col);
+    }
+
+    const WolfWeatherProfile& wp = WolfWeather::instance().activeProfile();
+    const F32 weather_lvl = wp.mEnabled ? llclamp((F32)wp.mLevel * 0.25f, 0.25f, 1.f) : 0.f;
+    const F32 rain_i = (wp.mKind == WolfWeatherProfile::RAIN) ? weather_lvl : 0.f;
+    const F32 snow_i = (wp.mKind == WolfWeatherProfile::SNOW) ? weather_lvl : 0.f;
+
+    WolfCoreVolLightCandidate candidates[32]{};
+    U32 cand_count = 0;
+    const F32 light_scale = 1.f;
+    for (auto iter = mNearbyLights.begin(); iter != mNearbyLights.end() && cand_count < 32; ++iter)
+    {
+        LLDrawable* drawablep = iter->drawable;
+        if (!drawablep)
+        {
+            continue;
+        }
+        LLVOVolume* volume = drawablep->getVOVolume();
+        if (!volume || (volume->isAttachment() && !sRenderAttachedLights))
+        {
+            continue;
+        }
+        const F32 s = volume->getLightRadius() * 1.5f;
+        if (s <= 0.25f)
+        {
+            continue;
+        }
+        LLColor3 col = volume->getLightLinearColor() * light_scale;
+        if (WolfEnvironmentRender::skyActive())
+        {
+            col = WolfEnvironmentRender::physicalLightColor(col, volume->isLightSpotlight());
+        }
+        if (col.magVecSquared() < 0.002f)
+        {
+            continue;
+        }
+        const LLVector3 pos_agent = drawablep->getPositionAgent();
+        const glm::vec3 pos_v = glm::vec3(mv * glm::vec4(pos_agent.mV[VX], pos_agent.mV[VY], pos_agent.mV[VZ], 1.f));
+        WolfCoreVolLightCandidate& c = candidates[cand_count++];
+        c.pos_view[0] = pos_v.x;
+        c.pos_view[1] = pos_v.y;
+        c.pos_view[2] = pos_v.z;
+        c.radius = s;
+        c.color_lin[0] = col.mV[0];
+        c.color_lin[1] = col.mV[1];
+        c.color_lin[2] = col.mV[2];
+        c.falloff = volume->getLightFalloff(DEFERRED_LIGHT_FALLOFF);
+        if (volume->isLightSpotlight())
+        {
+            LLVector3 at_axis(0.f, 0.f, -1.f);
+            at_axis *= volume->getRenderRotation();
+            at_axis.normVec();
+            const glm::vec3 dir_v = glm::normalize(glm::vec3(mv * glm::vec4(at_axis.mV[VX], at_axis.mV[VY], at_axis.mV[VZ], 0.f)));
+            const LLVector3 params = volume->getSpotLightParams();
+            c.dir_view[0] = dir_v.x;
+            c.dir_view[1] = dir_v.y;
+            c.dir_view[2] = dir_v.z;
+            c.cos_half_angle = cosf(llclamp(params.mV[0] * 0.5f, 0.08f, 1.45f));
+            c.is_spot = 1;
+        }
+        else
+        {
+            c.dir_view[0] = 0.f;
+            c.dir_view[1] = 0.f;
+            c.dir_view[2] = -1.f;
+            c.cos_half_angle = -2.f;
+            c.is_spot = 0;
+        }
+    }
+
+    WolfCoreVolFrameIn vin{};
+    vin.frame_index = gFrameCount;
+    vin.sun_dir_view[0] = sun_view.x;
+    vin.sun_dir_view[1] = sun_view.y;
+    vin.sun_dir_view[2] = sun_view.z;
+    vin.sun_dir_world_z = light_world.mV[VZ];
+    vin.sun_color_lin[0] = sun_col.mV[0];
+    vin.sun_color_lin[1] = sun_col.mV[1];
+    vin.sun_color_lin[2] = sun_col.mV[2];
+    vin.sky_ambient_lin[0] = amb_col.mV[0];
+    vin.sky_ambient_lin[1] = amb_col.mV[1];
+    vin.sky_ambient_lin[2] = amb_col.mV[2];
+    vin.rain_intensity = rain_i;
+    vin.snow_intensity = snow_i;
+    vin.fog_density_hint = WolfWeather::fogExtinction();
+    vin.sun_up = sun_up ? 1 : 0;
+    vin.camera_underwater = 0;
+    vin.has_sun_shadows = (RenderShadowDetail > 0 && getSunShadowTarget(0) && getSunShadowTarget(0)->isComplete()) ? 1 : 0;
+    vin.candidates = candidates;
+    vin.candidate_count = cand_count;
+
+    WolfCoreVolFrameOut vout{};
+    wc->pack_volumetric_lights(&vin, &vout);
+    if (!vout.active)
+    {
+        return;
+    }
+
+    LL_PROFILE_GPU_ZONE("wolf volumetric lighting");
+    static LLStaticHashedString s_uVolSunDir("uVolSunDirView");
+    static LLStaticHashedString s_uVolSunCol("uVolSunColor");
+    static LLStaticHashedString s_uVolParams("uVolParams");
+    static LLStaticHashedString s_uVolFlags("uVolFlags");
+    static LLStaticHashedString s_uVolCount("uVolLightCount");
+    static LLStaticHashedString s_uVolPosRad("uVolLightPosRad");
+    static LLStaticHashedString s_uVolColFall("uVolLightColFall");
+    static LLStaticHashedString s_uVolDirCone("uVolLightDirCone");
+
+    mRT->screen.bindTarget();
+    {
+        LLGLDepthTest depth_test(GL_FALSE, GL_FALSE);
+        LLGLEnable blend(GL_BLEND);
+        gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
+
+        LLGLSLShader& sh = gWolfVolumetricLightProgram;
+        sh.bind();
+        sh.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &mRT->deferredScreen, true);
+        bindShadowMaps(sh);
+
+        F32 smat[16 * 6];
+        for (U32 i = 0; i < 6; ++i)
+        {
+            std::memcpy(&smat[i * 16], glm::value_ptr(mSunShadowMatrix[i]), sizeof(F32) * 16);
+        }
+        sh.uniformMatrix4fv(LLShaderMgr::DEFERRED_SHADOW_MATRIX, 6, false, smat);
+        sh.uniform4fv(LLShaderMgr::DEFERRED_SHADOW_CLIP, 1, mSunClipPlanes.mV);
+
+        const glm::mat4 inv_proj = glm::inverse(glm::make_mat4(gGLLastProjection));
+        sh.uniformMatrix4fv(LLShaderMgr::INVERSE_PROJECTION_MATRIX, 1, false, glm::value_ptr(inv_proj));
+        sh.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)mRT->deferredScreen.getWidth(), (F32)mRT->deferredScreen.getHeight());
+
+        sh.uniform3fv(s_uVolSunDir, 1, vin.sun_dir_view);
+        sh.uniform3fv(s_uVolSunCol, 1, vout.sun_color_scaled);
+        sh.uniform4f(s_uVolParams, vout.ray_max_dist, vout.mie_g, vout.temporal_phase, vout.sun_shaft_density);
+        sh.uniform2f(s_uVolFlags, (F32)vout.use_sun_shafts, vout.local_fog_density);
+        sh.uniform1i(s_uVolCount, (S32)vout.packed_light_count);
+        if (vout.packed_light_count > 0)
+        {
+            sh.uniform4fv(s_uVolPosRad, vout.packed_light_count, vout.light_pos_rad);
+            sh.uniform4fv(s_uVolColFall, vout.packed_light_count, vout.light_col_fall);
+            sh.uniform4fv(s_uVolDirCone, vout.packed_light_count, vout.light_dir_cone);
+        }
+
+        mScreenTriangleVB->setBuffer();
+        mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+        sh.unbind();
+        gGL.setSceneBlendType(LLRender::BT_ALPHA);
+    }
+    mRT->screen.flush();
+}
 
 void LLPipeline::wolfGodRays(LLRenderTarget* dst)
 {
@@ -10253,6 +10446,7 @@ void LLPipeline::renderFinalize()
 
     wolfCloudDeck();   // <WolfViewer 2026-10-07/> into the lit HDR frame, before the tone mapping
     WolfEnvironmentRender::zonePass();   // [WOLF ENV 2026-10-12/] a zone's light over the finished frame (the clouds and fog: renderDeferredLighting)
+    wolfVolumetricLighting();            // [NEXTGEN VOL] 3D shadow-mapped sun shafts & local light cones into linear HDR
     WolfEnvironmentRender::captureFinal();   // [WOLF ENV TAKRAM 2026-10-12/] the debug capture's finished frame
 
     static LLCachedControl<bool> has_hdr(gSavedSettings, "RenderHDREnabled", true);

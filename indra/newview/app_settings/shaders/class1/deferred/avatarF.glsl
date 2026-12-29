@@ -41,6 +41,8 @@ in vec3 vary_position;
 void mirrorClip(vec3 pos);
 vec4 encodeNormal(vec3 n, float env, float gbuffer_flag);
 
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
+
 void main()
 {
     mirrorClip(vary_position);
@@ -64,9 +66,12 @@ void main()
     vec4 spec_out = (av_wet > 0.001) ? vec4(vec3(0.24 * av_wet), mix(0.0, 0.86, av_wet)) : vec4(0.0);
     float env = 0.30 * av_wet;
 
+    float flag = GBUFFER_FLAG_HAS_ATMOS;
+    wolfPrepareLegacyAvatarSkin(col, av_wet, av_snow, 0.0, true, spec_out, flag);
+
     frag_data[0] = vec4(col, 0.0);
     frag_data[1] = spec_out;
-    frag_data[2] = encodeNormal(nvn.xyz, env, GBUFFER_FLAG_HAS_ATMOS);
+    frag_data[2] = encodeNormal(nvn.xyz, env, flag);
 
 #if defined(HAS_EMISSIVE)
     frag_data[3] = vec4(0);

@@ -260,6 +260,55 @@ typedef struct WolfCoreTaaFrameOut
     uint8_t  reserved;
 } WolfCoreTaaFrameOut;
 
+#define WOLFCORE_MAX_VOL_LIGHTS 8
+
+typedef struct WolfCoreVolLightCandidate
+{
+    float    pos_view[3];
+    float    radius;
+    float    color_lin[3];
+    float    falloff;
+    float    dir_view[3];
+    float    cos_half_angle;
+    uint8_t  is_spot;
+    uint8_t  _pad[3];
+} WolfCoreVolLightCandidate;
+
+typedef struct WolfCoreVolFrameIn
+{
+    uint32_t                         frame_index;
+    float                            sun_dir_view[3];
+    float                            sun_dir_world_z;
+    float                            sun_color_lin[3];
+    float                            sky_ambient_lin[3];
+    float                            rain_intensity;
+    float                            snow_intensity;
+    float                            fog_density_hint;
+    uint8_t                          sun_up;
+    uint8_t                          camera_underwater;
+    uint8_t                          has_sun_shadows;
+    uint8_t                          _pad;
+    const WolfCoreVolLightCandidate* candidates;
+    uint32_t                         candidate_count;
+} WolfCoreVolFrameIn;
+
+typedef struct WolfCoreVolFrameOut
+{
+    uint8_t  active;
+    uint8_t  use_sun_shafts;
+    uint8_t  packed_light_count;
+    uint8_t  _pad;
+    float    ray_max_dist;
+    float    mie_g;
+    float    temporal_phase;
+    float    sun_shaft_density;
+    float    local_fog_density;
+    float    sun_color_scaled[3];
+    float    light_pos_rad[WOLFCORE_MAX_VOL_LIGHTS * 4];
+    float    light_col_fall[WOLFCORE_MAX_VOL_LIGHTS * 4];
+    float    light_dir_cone[WOLFCORE_MAX_VOL_LIGHTS * 4];
+} WolfCoreVolFrameOut;
+
 /**
  * Function table returned by wolfcore_get_api(WOLFCORE_ABI_VERSION).
  * New functions in future revisions MUST be appended at the end; check struct_size before calling
@@ -461,6 +510,13 @@ struct WolfCoreApi
     void (WOLFCORE_CALL *taa_begin_frame)(
         const WolfCoreTaaFrameIn* in,
         WolfCoreTaaFrameOut*      out);
+
+    /**
+     * Rank and pack visible atmospheric sun shafts and local volumetric light cones for deferred raymarching.
+     */
+    void (WOLFCORE_CALL *pack_volumetric_lights)(
+        const WolfCoreVolFrameIn* in,
+        WolfCoreVolFrameOut*      out);
 };
 
 /* ============================================================================

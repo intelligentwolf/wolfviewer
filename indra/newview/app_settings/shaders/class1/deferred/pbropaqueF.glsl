@@ -76,6 +76,7 @@ uniform mat4 inv_modelview;
 #else
 uniform float wolf_avatar_snow;
 uniform float wolf_avatar_wet;
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
 #endif
 
 void main()
@@ -128,6 +129,7 @@ void main()
 
     tnorm *= gl_FrontFacing ? 1.0 : -1.0;
 
+    float wolf_skin_a = 0.0;
 #if !defined(HAS_SKIN)
     float wolf_em = clamp(max(emissive.r, max(emissive.g, emissive.b)), 0.0, 1.0);
     float wolf_sc = wolfSnowCoverView(vary_position, tnorm) * (1.0 - wolf_em);
@@ -186,11 +188,12 @@ void main()
         spec.g = mix(spec.g, 0.85, av_snow);
         spec.b = mix(spec.b, 0.0, av_snow);
     }
+    wolfPreparePbrAvatarSkin(col, spec.rgb, av_wet, av_snow, wolf_em, wolf_skin_a);
 #endif
 
     // See: C++: addDeferredAttachments(), GLSL: softenLightF
     frag_data[0] = max(vec4(col, 0.0), vec4(0));                                                   // Diffuse
-    frag_data[1] = max(vec4(spec.rgb,0.0), vec4(0));                                    // PBR linear packed Occlusion, Roughness, Metal.
+    frag_data[1] = max(vec4(spec.rgb, wolf_skin_a), vec4(0));                            // PBR linear packed Occlusion, Roughness, Metal, skin tag.
     frag_data[2] = encodeNormal(tnorm, 0, GBUFFER_FLAG_HAS_PBR); // normal, environment intensity, flags
 
 #if defined(HAS_EMISSIVE)

@@ -92,6 +92,8 @@ void pbrPunctual(vec3 diffuseColor, vec3 specularColor,
 
 GBufferInfo getGBuffer(vec2 screenpos);
 
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
+
 void main()
 {
     vec3 final_color = vec3(0,0,0);
@@ -126,6 +128,7 @@ void main()
     GBufferInfo gb = getGBuffer(tc);
 
     vec3 n = gb.normal;
+    float wolf_skin_curv = wolfComputeSkinCurvature(pos, n);
 
     float dist_atten = calcLegacyDistanceAttenuation(dist, falloff);
     if (dist_atten <= 0.0)
@@ -172,8 +175,16 @@ void main()
             float amb_da = 0.0;
 
             lv = normalize(lv);
+            float wolf_pbr_skin_w = wolfDecodePbrSkinWeight(spec);
 
-            if (nl > 0.0)
+            if (wolf_pbr_skin_w > 0.01)
+            {
+                amb_da += (clamp(nl, 0.0, 1.0)*0.5 + 0.5) * proj_ambiance;
+                dlit = getProjectedLightDiffuseColor( l_dist, proj_tc.xy );
+                vec3 intensity = dist_atten * dlit * pbrK;
+                wolfApplyLocalLightSkin(true, diffuseColor, perceptualRoughness, n.xyz, v, lv, intensity, shadow, wolf_skin_curv, wolf_pbr_skin_w, final_color);
+            }
+            else if (nl > 0.0)
             {
                 amb_da += (nl*0.5 + 0.5) * proj_ambiance;
 
@@ -207,8 +218,16 @@ void main()
         {
             float amb_da = 0;
             float lit = 0.0;
+            float wolf_leg_skin_w = wolfDecodeLegacySkinWeight(gb.gbufferFlag);
 
-            if (nl > 0.0)
+            if (wolf_leg_skin_w > 0.01)
+            {
+                dlit = getProjectedLightDiffuseColor( l_dist, proj_tc.xy );
+                wolfApplyLocalLightSkin(false, diffuse, spec.a, n, v, lv, dlit * dist_atten * legK, shadow, wolf_skin_curv, wolf_leg_skin_w, final_color);
+                amb_da += (clamp(nl, 0.0, 1.0)*0.5+0.5) * proj_ambiance;
+                lit = clamp(nl, 0.0, 1.0) * dist_atten * legK;
+            }
+            else if (nl > 0.0)
             {
                 lit = nl * dist_atten * legK;
 
@@ -224,7 +243,7 @@ void main()
             final_color += diffuse.rgb * amb_rgb * max(dot(-normalize(lv), n), 0.0);
         }
 
-        if (spec.a > 0.0)
+        if (spec.a > 0.0 && wolfDecodeLegacySkinWeight(gb.gbufferFlag) <= 0.01)
         {
             dlit *= min(nl*6.0, 1.0) * dist_atten * legK;
 

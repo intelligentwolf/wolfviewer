@@ -710,6 +710,19 @@ namespace
             out_text = "void wolfMicroReliefPOM(sampler2D normalTex, vec2 baseUv, vec3 viewPos, vec3 vN, vec3 vT, vec3 vB, out vec2 outUvOffset, out float outMicroAo) { outUvOffset = vec2(0.0); outMicroAo = 1.0; }\n";
             return true;
         }
+        if (norm == "wolftk/wolfNextGenSkinF.glsl")
+        {
+            out_text =
+                "void wolfPreparePbrAvatarSkin(vec3 linCol, inout vec3 orm, float avWet, float avSnow, float emMask, out float outSpecAlpha) { outSpecAlpha = 0.0; }\n"
+                "void wolfPrepareLegacyAvatarSkin(vec3 srgbCol, float avWet, float avSnow, float emissive, bool isSystemAvatar, inout vec4 specOut, inout float gbufferFlag) {}\n"
+                "float wolfDecodePbrSkinWeight(vec4 specInfo) { return 0.0; }\n"
+                "float wolfDecodeLegacySkinWeight(float gbufferFlag) { return 0.0; }\n"
+                "float wolfComputeSkinCurvature(vec3 posView, vec3 normView) { return 0.0; }\n"
+                "void wolfApplySunSkinPbr(vec3 diffuseColor, float perceptualRoughness, vec3 norm, vec3 v, vec3 lightDir, vec3 sunlitLinear, float scol, float curv, float skinW, int classicMode, float wolfPhys, inout vec3 color) {}\n"
+                "void wolfApplySunSkinLegacy(vec3 baseColorLin, vec3 norm, vec3 v, vec3 lightDir, vec3 sunlitLinear, float scol, float curv, float skinW, int classicMode, inout vec3 color) {}\n"
+                "bool wolfApplyLocalLightSkin(bool isPbr, vec3 diffuseLin, float roughnessOrGloss, vec3 n, vec3 v, vec3 lvUnnorm, vec3 intensityLin, float shadowVal, float curv, float skinW, inout vec3 accumColor) { return false; }\n";
+            return true;
+        }
         return false;
     }
 

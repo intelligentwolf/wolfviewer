@@ -136,6 +136,7 @@ void adjustIrradiance(inout vec3 irradiance, float ambocc)
 }
 
 #wolf_include "wolftk/wolfNextGenGiF.glsl"
+#wolf_include "wolftk/wolfNextGenSkinF.glsl"
 
 void main()
 {
@@ -144,6 +145,7 @@ void main()
     vec4  pos          = getPositionWithDepth(tc, depth);
 
     GBufferInfo gb = getGBuffer(tc);
+    float wolf_skin_curv = wolfComputeSkinCurvature(pos.xyz, gb.normal);
 
     vec3 colorEmissive = gb.emissive.rgb;
     float envIntensity = gb.envIntensity;
@@ -216,6 +218,7 @@ void main()
 
         vec3 v = -normalize(pos.xyz);
         color = pbrBaseLight(diffuseColor, specularColor, metallic, v, gb.normal, perceptualRoughness, light_dir, sunlit_linear, scol, radiance, irradiance, colorEmissive, ao, additive, atten);
+        wolfApplySunSkinPbr(diffuseColor, perceptualRoughness, gb.normal, v, light_dir, sunlit_linear, scol, wolf_skin_curv, wolfDecodePbrSkinWeight(spec), classic_mode, wolf_phys, color);
     }
     else if (GET_GBUFFER_FLAG(gb.gbufferFlag, GBUFFER_FLAG_HAS_HDRI))
     {
@@ -277,6 +280,7 @@ void main()
         }
 
         color.rgb *= baseColor.rgb;
+        wolfApplySunSkinLegacy(baseColor.rgb, gb.normal, -normalize(pos.xyz), light_dir, sunlit_linear, scol, wolf_skin_curv, wolfDecodeLegacySkinWeight(gb.gbufferFlag), classic_mode, color.rgb);
 
         vec3 refnormpersp = reflect(pos.xyz, gb.normal);
 

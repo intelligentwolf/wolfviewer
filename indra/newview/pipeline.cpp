@@ -8978,11 +8978,12 @@ void LLPipeline::wolfRayTracedLighting()
     }
 
     const LLVector3 cam_pos = cam->getOrigin();
-    constexpr F32 RT_RADIUS = 160.f;
+    constexpr F32 RT_RADIUS = 96.f;
     constexpr F32 RT_RADIUS_SQ = RT_RADIUS * RT_RADIUS;
-    constexpr U32 MAX_RT_INSTANCES = 768;
-    constexpr U32 MAX_UPLOADS_PER_FRAME = 16;
-    constexpr size_t MAX_UPLOAD_BYTES_PER_FRAME = 3u * 1024u * 1024u;
+    constexpr U32 MAX_RT_INSTANCES = 192;
+    constexpr U32 MAX_UPLOADS_PER_FRAME = 6;
+    constexpr size_t MAX_UPLOAD_BYTES_PER_FRAME = 1024u * 1024u;
+    constexpr U32 MAX_GROUP_TRIS = 8192u;
 
     static const U32 RT_PASS_TYPES[] = {
         LLRenderPass::PASS_SIMPLE,
@@ -9017,6 +9018,14 @@ void LLPipeline::wolfRayTracedLighting()
     size_t upload_bytes = 0;
     std::vector<F32> pos_scratch;
     std::vector<U32> idx_scratch;
+    std::vector<U32> remap;
+    struct SeenSpan
+    {
+        const LLVertexBuffer* vb;
+        U32 start;
+        U32 end;
+    };
+    std::vector<SeenSpan> seen_spans;
 
     auto collectOctree = [&](auto&& self, OctreeNode* node) -> void
     {
@@ -9054,11 +9063,12 @@ void LLPipeline::wolfRayTracedLighting()
             cam_pos.mV[VY] >= r_orig.mV[VY] - RT_RADIUS && cam_pos.mV[VY] <= r_orig.mV[VY] + r_w + RT_RADIUS)
         {
             constexpr F32 STEP = 8.f;
-            constexpr S32 N = 20; // 20 x 20 quads = 160m x 160m
+            constexpr S32 N = 24; // 24 x 24 quads = 192m x 192m
             const F32 snap_x = floorf((cam_pos.mV[VX] - r_orig.mV[VX]) / 16.f) * 16.f - (N * STEP * 0.5f);
             const F32 snap_y = floorf((cam_pos.mV[VY] - r_orig.mV[VY]) / 16.f) * 16.f - (N * STEP * 0.5f);
-            const F32 h_mid = region->getLand().resolveHeightRegion(llclamp(snap_x + N * STEP * 0.5f, 0.f, r_w),
-                                                                      llclamp(snap_y + N * STEP * 0.5f, 0.f, r_w));
+            F32 h_mid = region->getLand().resolveHeightRegion(llclamp(snap_x + N * STEP * 0.5f, 0.f, r_w),
+                                                              llclamp(snap_y + N * STEP * 0.5f, 0.f, r_w));
+            if (!std::isfinite(h_mid) || fabsf(h_mid) > 32768.f) h_mid = 0.f;
             const U64 terr_key = (1ULL << 63) | (region->getHandle() & 0x7FFFFFFFFFFFFFFFULL);
             const U32 terr_ver = static_cast<U32>(
                 (static_cast<S32>(snap_x) * 73856093) ^
@@ -9078,7 +9088,8 @@ void LLPipeline::wolfRayTracedLighting()
                         const F32 ly = iy * STEP;
                         const F32 rx = llclamp(snap_x + lx, 0.f, r_w);
                         const F32 ry = llclamp(snap_y + ly, 0.f, r_w);
-                        const F32 hz = region->getLand().resolveHeightRegion(rx, ry);
+                        F32 hz = region->getLand().resolveHeightRegion(rx, ry);
+                        if (!std::isfinite(hz) || fabsf(hz) > 32768.f) hz = 0.f;
                         const size_t vo = static_cast<size_t>(iy * (N + 1) + ix) * 3u;
                         pos_scratch[vo + 0] = lx;
                         pos_scratch[vo + 1] = ly;
@@ -9154,14 +9165,17 @@ void LLPipeline::wolfRayTracedLighting()
         {
             pos_scratch.clear();
             idx_scratch.clear();
+            seen_spans.clear();
             const LLMatrix4* gm = &group->mWolfRenderMatrix;
 
             for (U32 type : RT_PASS_TYPES)
             {
+                if (idx_scratch.size() / 3u >= MAX_GROUP_TRIS) break;
                 auto it = group->mDrawMap.find(type);
                 if (it == group->mDrawMap.end()) continue;
                 for (const LLPointer<LLDrawInfo>& info : it->second)
                 {
+                    if (idx_scratch.size() / 3u >= MAX_GROUP_TRIS) break;
                     if (info.isNull() || info->mModelMatrix != gm || info->mCount < 3u || (info->mCount % 3u) != 0u) continue;
                     const LLVertexBuffer* vb = info->mVertexBuffer.get();
                     if (!vb || !vb->getMappedData() || !vb->getMappedIndices() || !vb->hasDataType(LLVertexBuffer::TYPE_VERTEX)) continue;
@@ -9169,35 +9183,68 @@ void LLPipeline::wolfRayTracedLighting()
                     const bool is_u32 = (vb->getIndicesSize() == vb->getNumIndices() * sizeof(U32));
                     if (!is_u16 && !is_u32) continue;
                     if (info->mStart > info->mEnd || info->mEnd >= vb->getNumVerts() || info->mOffset + info->mCount > vb->getNumIndices()) continue;
+                    const U32 span_tris = info->mCount / 3u;
+                    if (idx_scratch.size() / 3u + span_tris > MAX_GROUP_TRIS) continue;
 
-                    const U32 base_v = static_cast<U32>(pos_scratch.size() / 3u);
+                    const U32 s_start = info->mOffset;
+                    const U32 s_end = info->mOffset + info->mCount;
+                    bool dup = false;
+                    for (const SeenSpan& sp : seen_spans)
+                    {
+                        if (sp.vb == vb && s_start < sp.end && s_end > sp.start)
+                        {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (dup) continue;
+                    seen_spans.push_back({ vb, s_start, s_end });
+
                     const U32 span_v = static_cast<U32>(info->mEnd - info->mStart + 1u);
-                    const U8* vsrc = vb->getMappedData() + vb->getOffset(LLVertexBuffer::TYPE_VERTEX) + static_cast<size_t>(info->mStart) * 16u;
-                    pos_scratch.resize(static_cast<size_t>(base_v + span_v) * 3u);
-                    for (U32 v = 0; v < span_v; ++v)
-                    {
-                        std::memcpy(&pos_scratch[static_cast<size_t>(base_v + v) * 3u], vsrc, 12u);
-                        vsrc += 16u;
-                    }
-                    const size_t idx_start = idx_scratch.size();
-                    idx_scratch.resize(idx_start + info->mCount);
-                    if (is_u16)
-                    {
-                        const U16* isrc = reinterpret_cast<const U16*>(vb->getMappedIndices()) + info->mOffset;
-                        for (U32 k = 0; k < info->mCount; ++k)
+                    remap.assign(span_v, UINT32_MAX);
+                    const U8* vbase = vb->getMappedData() + vb->getOffset(LLVertexBuffer::TYPE_VERTEX);
+                    const U16* isrc16 = is_u16 ? (reinterpret_cast<const U16*>(vb->getMappedIndices()) + info->mOffset) : nullptr;
+                    const U32* isrc32 = is_u32 ? (reinterpret_cast<const U32*>(vb->getMappedIndices()) + info->mOffset) : nullptr;
+
+                    auto validPos = [](const F32 p[3]) -> bool {
+                        return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) &&
+                               fabsf(p[0]) <= 32768.f && fabsf(p[1]) <= 32768.f && fabsf(p[2]) <= 32768.f;
+                    };
+                    auto emitVert = [&](U32 raw, const F32 p[3]) -> U32 {
+                        U32& slot = remap[raw - info->mStart];
+                        if (slot == UINT32_MAX)
                         {
-                            const U32 raw = isrc[k];
-                            idx_scratch[idx_start + k] = (raw >= info->mStart && raw <= info->mEnd) ? (base_v + raw - info->mStart) : base_v;
+                            slot = static_cast<U32>(pos_scratch.size() / 3u);
+                            pos_scratch.push_back(p[0]);
+                            pos_scratch.push_back(p[1]);
+                            pos_scratch.push_back(p[2]);
                         }
-                    }
-                    else
+                        return slot;
+                    };
+
+                    for (U32 k = 0; k + 2u < info->mCount; k += 3u)
                     {
-                        const U32* isrc = reinterpret_cast<const U32*>(vb->getMappedIndices()) + info->mOffset;
-                        for (U32 k = 0; k < info->mCount; ++k)
-                        {
-                            const U32 raw = isrc[k];
-                            idx_scratch[idx_start + k] = (raw >= info->mStart && raw <= info->mEnd) ? (base_v + raw - info->mStart) : base_v;
-                        }
+                        const U32 r0 = is_u16 ? isrc16[k + 0u] : isrc32[k + 0u];
+                        const U32 r1 = is_u16 ? isrc16[k + 1u] : isrc32[k + 1u];
+                        const U32 r2 = is_u16 ? isrc16[k + 2u] : isrc32[k + 2u];
+                        if (r0 == r1 || r1 == r2 || r0 == r2) continue;
+                        if (r0 < info->mStart || r0 > info->mEnd ||
+                            r1 < info->mStart || r1 > info->mEnd ||
+                            r2 < info->mStart || r2 > info->mEnd) continue;
+
+                        F32 p0[3], p1[3], p2[3];
+                        std::memcpy(p0, vbase + static_cast<size_t>(r0) * 16u, 12u);
+                        std::memcpy(p1, vbase + static_cast<size_t>(r1) * 16u, 12u);
+                        std::memcpy(p2, vbase + static_cast<size_t>(r2) * 16u, 12u);
+                        if (!validPos(p0) || !validPos(p1) || !validPos(p2)) continue;
+
+                        const LLVector3 e1(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+                        const LLVector3 e2(p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]);
+                        if ((e1 % e2).lengthSquared() < 1e-8f) continue;
+
+                        idx_scratch.push_back(emitVert(r0, p0));
+                        idx_scratch.push_back(emitVert(r1, p1));
+                        idx_scratch.push_back(emitVert(r2, p2));
                     }
                 }
             }
@@ -9303,11 +9350,11 @@ void LLPipeline::wolfRayTracedLighting()
     params.sun_dir_world[0] = sun_dir.mV[VX];
     params.sun_dir_world[1] = sun_dir.mV[VY];
     params.sun_dir_world[2] = sun_dir.mV[VZ];
-    params.gi_max_dist = 48.f;
+    params.gi_max_dist = 36.f;
     params.sun_color_lin[0] = sun_col.mV[0];
     params.sun_color_lin[1] = sun_col.mV[1];
     params.sun_color_lin[2] = sun_col.mV[2];
-    params.refl_max_dist = 180.f;
+    params.refl_max_dist = 128.f;
     params.sky_zenith_lin[0] = amb_col.mV[0] * 0.9f;
     params.sky_zenith_lin[1] = amb_col.mV[1] * 1.0f;
     params.sky_zenith_lin[2] = amb_col.mV[2] * 1.25f;

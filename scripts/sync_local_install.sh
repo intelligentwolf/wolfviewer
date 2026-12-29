@@ -46,13 +46,16 @@ mkdir -p "$TARGET_DIR/app_settings/shaders/spv"
 rsync -a --exclude="shaders/spv/" "$PACKAGED_DIR/app_settings/" "$TARGET_DIR/app_settings/"
 rsync -a --delete "$PACKAGED_DIR/app_settings/shaders/spv/" "$TARGET_DIR/app_settings/shaders/spv/"
 
-# 2. Sync skins and build_data.json.
+# 2. Sync skins, build_data.json, and top-level featuretable_linux.txt.
 if [ -d "$PACKAGED_DIR/skins" ]; then
     rsync -a "$PACKAGED_DIR/skins/" "$TARGET_DIR/skins/"
 fi
 cp -a "$PACKAGED_DIR/build_data.json" "$TARGET_DIR/build_data.json"
 if [ -f "$PACKAGED_DIR/bin/build_data.json" ]; then
     cp -a "$PACKAGED_DIR/bin/build_data.json" "$TARGET_DIR/bin/build_data.json"
+fi
+if [ -f "$PACKAGED_DIR/featuretable_linux.txt" ]; then
+    cp -a "$PACKAGED_DIR/featuretable_linux.txt" "$TARGET_DIR/featuretable_linux.txt"
 fi
 
 # 3. Install libwolfcore.so atomically.

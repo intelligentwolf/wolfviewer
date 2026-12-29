@@ -72,6 +72,7 @@ uniform mat4 inv_modelview;
 #if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
 #wolf_include "deferred/wolfSnowDetailF.glsl"
+#wolf_include "wolftk/wolfNextGenPomF.glsl"
 #else
 uniform float wolf_avatar_snow;
 uniform float wolf_avatar_wet;
@@ -81,7 +82,21 @@ void main()
 {
     mirrorClip(vary_position);
 
-    vec4 basecolor = texture(diffuseMap, base_color_texcoord.xy).rgba;
+    vec2 wolf_pom_ofs = vec2(0.0);
+    float wolf_pom_ao = 1.0;
+    float sign = vary_sign;
+    vec3 vN = vary_normal;
+    vec3 vT = vary_tangent.xyz;
+    vec3 vB = sign * cross(vN, vT);
+#if !defined(HAS_SKIN)
+    wolfMicroReliefPOM(bumpMap, normal_texcoord.xy, vary_position, normalize(vN), normalize(vT), normalize(vB), wolf_pom_ofs, wolf_pom_ao);
+#endif
+    vec2 wolf_base_uv = base_color_texcoord.xy + wolf_pom_ofs;
+    vec2 wolf_norm_uv = normal_texcoord.xy + wolf_pom_ofs;
+    vec2 wolf_orm_uv = metallic_roughness_texcoord.xy + wolf_pom_ofs;
+    vec2 wolf_emi_uv = emissive_texcoord.xy + wolf_pom_ofs;
+
+    vec4 basecolor = texture(diffuseMap, wolf_base_uv).rgba;
     basecolor.rgb = srgb_to_linear(basecolor.rgb);
 
     basecolor *= vertex_color;
@@ -94,12 +109,7 @@ void main()
     vec3 col = basecolor.rgb;
 
     // from mikktspace.com
-    vec3 vNt = texture(bumpMap, normal_texcoord.xy).xyz*2.0-1.0;
-    float sign = vary_sign;
-    vec3 vN = vary_normal;
-    vec3 vT = vary_tangent.xyz;
-
-    vec3 vB = sign * cross(vN, vT);
+    vec3 vNt = texture(bumpMap, wolf_norm_uv).xyz*2.0-1.0;
     vec3 tnorm = normalize( vNt.x * vT + vNt.y * vB + vNt.z * vN );
 
     // RGB = Occlusion, Roughness, Metal
@@ -107,13 +117,14 @@ void main()
     //   occlusion 1.0
     //   roughness 0.0
     //   metal     0.0
-    vec3 spec = texture(specularMap, metallic_roughness_texcoord.xy).rgb;
+    vec3 spec = texture(specularMap, wolf_orm_uv).rgb;
+    spec.r *= wolf_pom_ao;
 
     spec.g *= roughnessFactor;
     spec.b *= metallicFactor;
 
     vec3 emissive = emissiveColor;
-    emissive *= srgb_to_linear(texture(emissiveMap, emissive_texcoord.xy).rgb);
+    emissive *= srgb_to_linear(texture(emissiveMap, wolf_emi_uv).rgb);
 
     tnorm *= gl_FrontFacing ? 1.0 : -1.0;
 

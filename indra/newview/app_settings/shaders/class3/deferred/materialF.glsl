@@ -62,6 +62,7 @@ uniform mat4 inv_modelview;
 #if !defined(HAS_SKIN)
 #wolf_include "wolftk/wolfSnowCoverF.glsl"
 #wolf_include "deferred/wolfSnowDetailF.glsl"
+#wolf_include "wolftk/wolfNextGenPomF.glsl"
 #else
 uniform float wolf_avatar_snow;
 uniform float wolf_avatar_wet;
@@ -324,16 +325,38 @@ void main()
     mirrorClip(vary_position);
     waterClip();
 
+    vec2 wolf_pom_ofs = vec2(0.0);
+    float wolf_pom_ao = 1.0;
+#if (DIFFUSE_ALPHA_MODE != DIFFUSE_ALPHA_MODE_BLEND) && !defined(IS_HUD) && !defined(HAS_SKIN) && defined(HAS_NORMAL_MAP)
+    vec3 wolf_vn = normalize(vary_normal);
+    vec3 wolf_vt = normalize(vary_tangent.xyz);
+    vec3 wolf_vb = vary_sign * cross(wolf_vn, wolf_vt);
+    wolfMicroReliefPOM(bumpMap, vary_texcoord1.xy, vary_position, wolf_vn, wolf_vt, wolf_vb, wolf_pom_ofs, wolf_pom_ao);
+#endif
+
     // diffcol == diffuse map combined with vertex color
-    vec4 diffcol = texture(diffuseMap, vary_texcoord0.xy);
+    vec4 diffcol = texture(diffuseMap, vary_texcoord0.xy + wolf_pom_ofs);
     diffcol.rgb *= vertex_color.rgb;
     alphaMask(diffcol.a);
+    diffcol.rgb *= mix(1.0, wolf_pom_ao, 0.65);
 
     // spec == specular map combined with specular color
-    vec4 spec = getSpecular();
+#ifdef HAS_SPECULAR_MAP
+    vec4 spec = texture(specularMap, vary_texcoord2.xy + wolf_pom_ofs);
+    spec.rgb *= specular_color.rgb;
+#else
+    vec4 spec = vec4(specular_color.rgb, 1.0);
+#endif
     float env = env_intensity * spec.a;
     float glossiness = specular_color.a;
-    vec3 norm = getNormal(glossiness);
+#ifdef HAS_NORMAL_MAP
+    vec4 wolf_nt = texture(bumpMap, vary_texcoord1.xy + wolf_pom_ofs);
+    glossiness *= wolf_nt.a;
+    wolf_nt.xyz = wolf_nt.xyz * 2.0 - 1.0;
+    vec3 norm = normalize(wolf_nt.x * vary_tangent.xyz + wolf_nt.y * (vary_sign * cross(vary_normal, vary_tangent.xyz)) + wolf_nt.z * vary_normal);
+#else
+    vec3 norm = normalize(vary_normal);
+#endif
 
     float emissive = getEmissive(diffcol);
 

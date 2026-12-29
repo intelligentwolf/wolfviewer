@@ -319,8 +319,20 @@ vec3 getPoissonSample(int i) {
     return POISSON3D_SAMPLES[i] * 2 - 1;
 }
 
+#wolf_include "wolftk/wolfNextGenSsrF.glsl"
+
+float wolfSsrMinGloss()
+{
+    return wolfSsrMinGlossValue();
+}
+
 float tapScreenSpaceReflection(int totalSamples, vec2 tc, vec3 viewPos, vec3 n, inout vec4 collectedColor, sampler2D source, float glossiness)
 {
+    float wolf_hits = 0.0;
+    if (wolfTapSSR(totalSamples, tc, viewPos, n, collectedColor, glossiness, wolf_hits))
+    {
+        return wolf_hits;
+    }
 #ifdef TRANSPARENT_SURFACE
 collectedColor = vec4(1, 0, 1, 1);
     return 0;

@@ -770,6 +770,7 @@ void tapHeroProbe(inout vec3 glossenv, vec3 pos, vec3 norm, float glossiness)
 
 
 bool wolf_water_probe_only = false;
+float wolfSsrMinGloss();
 
 void doProbeSample(inout vec3 ambenv, inout vec3 glossenv,
         vec2 tc, vec3 pos, vec3 norm, float glossiness, bool transparent, vec3 amblit)
@@ -788,7 +789,7 @@ void doProbeSample(inout vec3 ambenv, inout vec3 glossenv,
     glossenv = sampleProbes(pos, normalize(refnormpersp), lod);
 
 #if defined(SSR)
-    if (!wolf_water_probe_only && cube_snapshot != 1 && glossiness >= 0.9)
+    if (!wolf_water_probe_only && cube_snapshot != 1 && glossiness >= wolfSsrMinGloss())
     {
         vec4 ssr = vec4(0);
         if (transparent)
@@ -909,7 +910,8 @@ void sampleReflectionProbesLegacy(inout vec3 ambenv, inout vec3 glossenv, inout 
     }
 
 #if defined(SSR)
-    if (cube_snapshot != 1)
+    float min_ssr_gloss = wolfSsrMinGloss();
+    if (cube_snapshot != 1 && (glossiness >= min_ssr_gloss || envIntensity > 0.02))
     {
         vec4 ssr = vec4(0);
 
@@ -920,11 +922,18 @@ void sampleReflectionProbesLegacy(inout vec3 ambenv, inout vec3 glossenv, inout 
         }
         else
         {
-            tapScreenSpaceReflection(1, tc, pos, norm, ssr, sceneMap, glossiness);
+            float eff_gloss = (glossiness >= min_ssr_gloss) ? glossiness : clamp(0.55 + 0.45 * envIntensity, 0.55, 0.98);
+            tapScreenSpaceReflection(1, tc, pos, norm, ssr, sceneMap, eff_gloss);
         }
 
-        glossenv = mix(glossenv, ssr.rgb, ssr.a);
-        legacyenv = mix(legacyenv, ssr.rgb, ssr.a);
+        if (glossiness >= min_ssr_gloss)
+        {
+            glossenv = mix(glossenv, ssr.rgb, ssr.a);
+        }
+        if (envIntensity > 0.02)
+        {
+            legacyenv = mix(legacyenv, ssr.rgb, ssr.a);
+        }
     }
 #endif
 

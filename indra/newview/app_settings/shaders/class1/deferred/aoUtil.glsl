@@ -57,6 +57,8 @@ vec4 getPositionAo(vec2 pos_screen)
     return pos;
 }
 
+#wolf_include "wolftk/wolfNextGenAoF.glsl"
+
 vec2 getKern(int i)
 {
     vec2 kern[8];
@@ -76,6 +78,12 @@ vec2 getKern(int i)
 //calculate decreases in ambient lighting when crowded out (SSAO)
 float calcAmbientOcclusion(vec4 pos, vec3 norm, vec2 pos_screen)
 {
+    float wolf_ao = 1.0;
+    if (wolfCalcGTAO(pos, norm, pos_screen, wolf_ao))
+    {
+        return wolf_ao;
+    }
+
     float ret = 1.0;
     vec3 pos_world = pos.xyz;
     vec2 noise_reflect = texture(noiseMap, pos_screen.xy * (screen_res / 128)).xy;

@@ -33,6 +33,7 @@ out vec4 frag_color;
 in vec2 vary_fragcoord;
 
 uniform vec3 sun_dir;
+#define WOLF_SUN_DIR_DECLARED 1
 uniform float shadow_bias;
 
 vec4 getNorm(vec2 pos_screen);
@@ -41,6 +42,8 @@ vec4 getPosition(vec2 pos_screen);
 float sampleDirectionalShadow(vec3 pos, vec3 norm, vec2 pos_screen);
 float sampleSpotShadow(vec3 pos, vec3 norm, int index, vec2 pos_screen);
 
+#wolf_include "wolftk/wolfNextGenContactF.glsl"
+
 void main()
 {
     vec2 pos_screen = vary_fragcoord.xy;
@@ -48,7 +51,7 @@ void main()
     vec4 norm       = getNorm(pos_screen);
 
     vec4 col;
-    col.r = sampleDirectionalShadow(pos.xyz, norm.xyz, pos_screen);
+    col.r = sampleDirectionalShadow(pos.xyz, norm.xyz, pos_screen) * wolfContactShadow(pos.xyz, norm.xyz, pos_screen);
     col.g = 1.0f;
     col.b = sampleSpotShadow(pos.xyz, norm.xyz, 0, pos_screen);
     col.a = sampleSpotShadow(pos.xyz, norm.xyz, 1, pos_screen);

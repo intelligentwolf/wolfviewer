@@ -135,6 +135,8 @@ void adjustIrradiance(inout vec3 irradiance, float ambocc)
 #endif
 }
 
+#wolf_include "wolftk/wolfNextGenGiF.glsl"
+
 void main()
 {
     vec2  tc           = vary_fragcoord.xy;
@@ -203,6 +205,10 @@ void main()
         sampleReflectionProbes(irradiance, radiance, tc, pos.xyz, gb.normal, gloss, false, amblit_linear);
 
         adjustIrradiance(irradiance, ambocc);
+        vec3 wolf_gi_bounce;
+        vec3 wolf_bent_n;
+        wolfComputeSSGI(tc, pos.xyz, gb.normal, light_dir, sunlit_linear, ambocc, wolf_gi_bounce, wolf_bent_n);
+        irradiance += wolf_gi_bounce;
 
         vec3 diffuseColor;
         vec3 specularColor;
@@ -248,6 +254,10 @@ void main()
         sampleReflectionProbesLegacy(irradiance, glossenv, legacyenv, tc, pos.xyz, gb.normal, spec.a, envIntensity, false, amblit_linear);
 
         adjustIrradiance(irradiance, ambocc);
+        vec3 wolf_gi_bounce;
+        vec3 wolf_bent_n;
+        wolfComputeSSGI(tc, pos.xyz, gb.normal, light_dir, sunlit_linear, ambocc, wolf_gi_bounce, wolf_bent_n);
+        irradiance += wolf_gi_bounce;
 
         // apply lambertian IBL only (see pbrIbl)
         color.rgb = irradiance;

@@ -51,6 +51,8 @@ uniform mat4 inv_proj;
 uniform vec2 screen_res;
 uniform int sun_up_factor;
 
+#wolf_include "wolftk/wolfNextGenShadowF.glsl"
+
 float pcfShadow(sampler2DShadow shadowMap, vec3 norm, vec4 stc, float bias_mul, vec2 pos_screen, vec3 light_dir)
 {
 #if defined(SUN_SHADOW)
@@ -95,6 +97,11 @@ float pcfSpotShadow(sampler2DShadow shadowMap, vec4 stc, float bias_scale, vec2 
 
 float sampleDirectionalShadow(vec3 pos, vec3 norm, vec2 pos_screen)
 {
+    float wolf_shad = 1.0;
+    if (wolfDirectionalShadow(pos, norm, pos_screen, wolf_shad))
+    {
+        return wolf_shad;
+    }
 #if defined(SUN_SHADOW)
     float shadow = 0.0f;
     vec3 light_dir = normalize((sun_up_factor == 1) ? sun_dir : moon_dir);
@@ -196,6 +203,11 @@ float sampleDirectionalShadow(vec3 pos, vec3 norm, vec2 pos_screen)
 
 float sampleSpotShadow(vec3 pos, vec3 norm, int index, vec2 pos_screen)
 {
+    float wolf_spot = 1.0;
+    if (wolfSpotShadow(pos, norm, index, pos_screen, wolf_spot))
+    {
+        return wolf_spot;
+    }
 #if defined(SPOT_SHADOW)
     float shadow = 0.0f;
     pos += norm * spot_shadow_offset;

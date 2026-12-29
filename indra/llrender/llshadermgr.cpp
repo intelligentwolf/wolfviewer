@@ -676,6 +676,40 @@ namespace
                 "vec4 wolfStarfoldPlanet(vec3 dir) { return vec4(0.0); }\n";
             return true;
         }
+        if (norm == "wolftk/wolfNextGenAoF.glsl")
+        {
+            out_text = "bool wolfCalcGTAO(vec4 pos, vec3 norm, vec2 pos_screen, out float out_ao) { out_ao = 1.0; return false; }\n";
+            return true;
+        }
+        if (norm == "wolftk/wolfNextGenShadowF.glsl")
+        {
+            out_text =
+                "bool wolfDirectionalShadow(vec3 pos, vec3 norm, vec2 pos_screen, out float out_shadow) { out_shadow = 1.0; return false; }\n"
+                "bool wolfSpotShadow(vec3 pos, vec3 norm, int index, vec2 pos_screen, out float out_shadow) { out_shadow = 1.0; return false; }\n";
+            return true;
+        }
+        if (norm == "wolftk/wolfNextGenContactF.glsl")
+        {
+            out_text = "float wolfContactShadow(vec3 pos, vec3 norm, vec2 pos_screen) { return 1.0; }\n";
+            return true;
+        }
+        if (norm == "wolftk/wolfNextGenGiF.glsl")
+        {
+            out_text = "void wolfComputeSSGI(vec2 tc, vec3 pos, vec3 norm, vec3 light_dir, vec3 sunlit_linear, float ambocc, out vec3 out_bounce, out vec3 out_bent_norm) { out_bounce = vec3(0.0); out_bent_norm = norm; }\n";
+            return true;
+        }
+        if (norm == "wolftk/wolfNextGenSsrF.glsl")
+        {
+            out_text =
+                "float wolfSsrMinGlossValue() { return 0.9; }\n"
+                "bool wolfTapSSR(int totalSamples, vec2 tc, vec3 viewPos, vec3 n, inout vec4 collectedColor, float glossiness, out float out_hits) { out_hits = 0.0; return false; }\n";
+            return true;
+        }
+        if (norm == "wolftk/wolfNextGenPomF.glsl")
+        {
+            out_text = "void wolfMicroReliefPOM(sampler2D normalTex, vec2 baseUv, vec3 viewPos, vec3 vN, vec3 vT, vec3 vB, out vec2 outUvOffset, out float outMicroAo) { outUvOffset = vec2(0.0); outMicroAo = 1.0; }\n";
+            return true;
+        }
         return false;
     }
 

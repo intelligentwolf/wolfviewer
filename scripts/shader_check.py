@@ -173,6 +173,14 @@ OPEN_SOURCE_STUBS = {
         "#endif\n"
         "uniform vec3 wolf_region_origin;\n"
         "uniform mat4 wolf_inv_view;\n"
+        "#ifndef WOLF_INV_MODELVIEW_DEFINED\n"
+        "uniform mat4 inv_modelview;\n"
+        "#define WOLF_INV_MODELVIEW_DEFINED 1\n"
+        "#endif\n"
+        "uniform vec4 wolf_obj_snow_u;\n"
+        "uniform vec4 wolf_obj_snow_v;\n"
+        "uniform vec4 wolf_obj_snow_up;\n"
+        "uniform vec4 wolf_obj_snow_cfg;\n"
         "float wolfHash12I(ivec2 p) { return 0.0; }\n"
         "float wolfHash13I(ivec3 p) { return 0.0; }\n"
         "float wolfSnowNoise(vec2 p) { return 0.0; }\n"
@@ -180,6 +188,9 @@ OPEN_SOURCE_STUBS = {
         "float wolfSnowSparkle(vec3 region_pos, vec3 view_pos) { return 0.0; }\n"
         "float wolfShelterCellOpen(vec2 texelCoord, float worldZ) { return 1.0; }\n"
         "float wolfShelterOpenAt(vec3 region_pos) { return 1.0; }\n"
+        "vec3 wolfObjectLocalSurfPos(vec3 view_pos) { return vec3(0.0); }\n"
+        "float wolfDynShelterCellOpen(vec2 texelCoord, float localH) { return 1.0; }\n"
+        "float wolfDynShelterOpenAt(vec3 localSurfPos) { return 1.0; }\n"
         "float wolfSnowCoverWeight(vec3 region_pos, float world_up, vec2 noise_offset) { return 0.0; }\n"
         "float wolfSnowCoverView(vec3 view_pos, vec3 view_norm) { return 0.0; }\n"
         "void wolfRainSurface(vec3 region_pos, float world_up, float ao_val, float snow_cover, float view_dist, out float wet_damp, out float puddle_mask, out vec2 ripple_slope, out vec2 puddle_fx) { wet_damp = 0.0; puddle_mask = 0.0; ripple_slope = vec2(0.0); puddle_fx = vec2(0.0); }\n"
@@ -218,6 +229,26 @@ OPEN_SOURCE_STUBS = {
     ),
     "deferred/wolfStarfoldSkyF.glsl": (
         "vec4 wolfStarfoldPlanet(vec3 dir) { return vec4(0.0); }\n"
+    ),
+    "wolftk/wolfNextGenAoF.glsl": (
+        "bool wolfCalcGTAO(vec4 pos, vec3 norm, vec2 pos_screen, out float out_ao) { out_ao = 1.0; return false; }\n"
+    ),
+    "wolftk/wolfNextGenShadowF.glsl": (
+        "bool wolfDirectionalShadow(vec3 pos, vec3 norm, vec2 pos_screen, out float out_shadow) { out_shadow = 1.0; return false; }\n"
+        "bool wolfSpotShadow(vec3 pos, vec3 norm, int index, vec2 pos_screen, out float out_shadow) { out_shadow = 1.0; return false; }\n"
+    ),
+    "wolftk/wolfNextGenContactF.glsl": (
+        "float wolfContactShadow(vec3 pos, vec3 norm, vec2 pos_screen) { return 1.0; }\n"
+    ),
+    "wolftk/wolfNextGenGiF.glsl": (
+        "void wolfComputeSSGI(vec2 tc, vec3 pos, vec3 norm, vec3 light_dir, vec3 sunlit_linear, float ambocc, out vec3 out_bounce, out vec3 out_bent_norm) { out_bounce = vec3(0.0); out_bent_norm = norm; }\n"
+    ),
+    "wolftk/wolfNextGenSsrF.glsl": (
+        "float wolfSsrMinGlossValue() { return 0.9; }\n"
+        "bool wolfTapSSR(int totalSamples, vec2 tc, vec3 viewPos, vec3 n, inout vec4 collectedColor, float glossiness, out float out_hits) { out_hits = 0.0; return false; }\n"
+    ),
+    "wolftk/wolfNextGenPomF.glsl": (
+        "void wolfMicroReliefPOM(sampler2D normalTex, vec2 baseUv, vec3 viewPos, vec3 vN, vec3 vT, vec3 vB, out vec2 outUvOffset, out float outMicroAo) { outUvOffset = vec2(0.0); outMicroAo = 1.0; }\n"
     ),
 }
 
@@ -372,11 +403,11 @@ def settings_scenarios():
     preset_midhigh_mac = replace(preset_mid, name="preset-MidHigh-mac", probe_level=1, transparent_water=True)
     preset_high = replace(d, name="preset-High", shadow_detail=1, ssao=True, reflections_enabled=True,
                           probe_level=2, terrain_detail=0, terrain_mapping=3, transparent_water=True,
-                          ssr=False, mirrors=False)
+                          ssr=True, mirrors=False)
     preset_high_mac = replace(preset_high, name="preset-High-mac", probe_level=1)
     preset_highultra_mac = replace(d, name="preset-HighUltra-mac", shadow_detail=2, ssao=True,
                                    reflections_enabled=True, probe_level=2, terrain_detail=0,
-                                   terrain_mapping=3, transparent_water=True, ssr=False, mirrors=False)
+                                   terrain_mapping=3, transparent_water=True, ssr=True, mirrors=False)
     presets = [
         preset_low,
         preset_lowmid,
@@ -411,7 +442,7 @@ def settings_scenarios():
     out += [
         replace(preset_high, name="preset-High-no-ssao", ssao=False),
         replace(preset_high, name="preset-High-no-water", transparent_water=False),
-        replace(preset_high, name="preset-High-ssr", ssr=True),
+        replace(preset_high, name="preset-High-no-ssr", ssr=False),
         replace(preset_mid, name="preset-Mid-water", transparent_water=True),
         replace(preset_mid, name="preset-Mid-ssao", ssao=True),
         replace(d, name="shadow1-probe0", shadow_detail=1, probe_level=0),

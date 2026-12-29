@@ -35,6 +35,7 @@
 #include "wolfgame.h"   // [WOLF GAME 2026-10-09/] roleplay desaturate / blur
 #include "wolfdryvolumes.h"   // [WOLF SEA TUNNEL 2026-10-28/] no sun shafts inside a sea tunnel
 #include "wolfweather.h"      // [NEXTGEN VOL] live rain/snow/fog extinction for volumetric shafts
+#include "llsurface.h"        // [NEXTGEN RT] terrain height sampling for ray-query terrain BLAS
 #include "wolfvknative.h"
 
 // library includes
@@ -8959,6 +8960,359 @@ void LLPipeline::wolfCloudDeck()
 }
 // </WolfViewer>
 
+void LLPipeline::wolfRayTracedLighting()
+{
+    static LLCachedControl<bool> rt_on(gSavedSettings, "WolfRayTracing", true);
+    static LLCachedControl<bool> has_hdr(gSavedSettings, "RenderHDREnabled", true);
+    if (!rt_on || gCubeSnapshot || !has_hdr || !gGLManager.mIsNativeVulkan || !WolfVkNative::rayTracingSupported())
+    {
+        return;
+    }
+
+    LLEnvironment& env = LLEnvironment::instance();
+    LLSettingsSky::ptr_t psky = env.getCurrentSky();
+    LLViewerCamera* cam = LLViewerCamera::getInstance();
+    if (!psky || !cam || (cam->cameraUnderWater() && !WolfDryVolumes::instance().cameraInside()))
+    {
+        return;
+    }
+
+    const LLVector3 cam_pos = cam->getOrigin();
+    constexpr F32 RT_RADIUS = 160.f;
+    constexpr F32 RT_RADIUS_SQ = RT_RADIUS * RT_RADIUS;
+    constexpr U32 MAX_RT_INSTANCES = 768;
+    constexpr U32 MAX_UPLOADS_PER_FRAME = 16;
+    constexpr size_t MAX_UPLOAD_BYTES_PER_FRAME = 3u * 1024u * 1024u;
+
+    static const U32 RT_PASS_TYPES[] = {
+        LLRenderPass::PASS_SIMPLE,
+        LLRenderPass::PASS_FULLBRIGHT,
+        LLRenderPass::PASS_SHINY,
+        LLRenderPass::PASS_BUMP,
+        LLRenderPass::PASS_FULLBRIGHT_SHINY,
+        LLRenderPass::PASS_MATERIAL,
+        LLRenderPass::PASS_MATERIAL_ALPHA_EMISSIVE,
+        LLRenderPass::PASS_SPECMAP,
+        LLRenderPass::PASS_SPECMAP_EMISSIVE,
+        LLRenderPass::PASS_NORMMAP,
+        LLRenderPass::PASS_NORMMAP_EMISSIVE,
+        LLRenderPass::PASS_NORMSPEC,
+        LLRenderPass::PASS_NORMSPEC_EMISSIVE,
+        LLRenderPass::PASS_GLTF_PBR
+    };
+
+    struct RtCand
+    {
+        LLSpatialGroup* group = nullptr;
+        F32             dist_sq = 0.f;
+    };
+
+    std::vector<RtCand> cands;
+    cands.reserve(256);
+
+    std::vector<WolfCoreVkRtInstance> instances;
+    instances.reserve(256);
+
+    U32 uploads_done = 0;
+    size_t upload_bytes = 0;
+    std::vector<F32> pos_scratch;
+    std::vector<U32> idx_scratch;
+
+    auto collectOctree = [&](auto&& self, OctreeNode* node) -> void
+    {
+        if (!node) return;
+        const LLVector4a& c = node->getCenter();
+        const LLVector4a& sz = node->getSize();
+        const F32 dx = llmax(0.f, fabsf(c[0] - cam_pos.mV[VX]) - sz[0]);
+        const F32 dy = llmax(0.f, fabsf(c[1] - cam_pos.mV[VY]) - sz[1]);
+        const F32 dz = llmax(0.f, fabsf(c[2] - cam_pos.mV[VZ]) - sz[2]);
+        const F32 d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > RT_RADIUS_SQ) return;
+
+        auto* group = static_cast<LLSpatialGroup*>(node->getListener(0));
+        if (group && !group->mDrawMap.empty() && !group->hasState(LLSpatialGroup::GEOM_DIRTY | LLSpatialGroup::MESH_DIRTY))
+        {
+            const F32 gdx = c[0] - cam_pos.mV[VX];
+            const F32 gdy = c[1] - cam_pos.mV[VY];
+            const F32 gdz = c[2] - cam_pos.mV[VZ];
+            cands.push_back({ group, gdx * gdx + gdy * gdy + gdz * gdz });
+        }
+        for (U32 i = 0; i < node->getChildCount(); ++i)
+        {
+            self(self, node->getChild(i));
+        }
+    };
+
+    for (LLViewerRegion* region : LLWorld::getInstance()->getRegionList())
+    {
+        if (!region || !region->isAlive()) continue;
+
+        // 1. Snapped camera-local terrain patch mesh for this region (high-bit key avoids group pointer collision)
+        const LLVector3 r_orig = region->getOriginAgent();
+        const F32 r_w = region->getWidth();
+        if (cam_pos.mV[VX] >= r_orig.mV[VX] - RT_RADIUS && cam_pos.mV[VX] <= r_orig.mV[VX] + r_w + RT_RADIUS &&
+            cam_pos.mV[VY] >= r_orig.mV[VY] - RT_RADIUS && cam_pos.mV[VY] <= r_orig.mV[VY] + r_w + RT_RADIUS)
+        {
+            constexpr F32 STEP = 8.f;
+            constexpr S32 N = 20; // 20 x 20 quads = 160m x 160m
+            const F32 snap_x = floorf((cam_pos.mV[VX] - r_orig.mV[VX]) / 16.f) * 16.f - (N * STEP * 0.5f);
+            const F32 snap_y = floorf((cam_pos.mV[VY] - r_orig.mV[VY]) / 16.f) * 16.f - (N * STEP * 0.5f);
+            const F32 h_mid = region->getLand().resolveHeightRegion(llclamp(snap_x + N * STEP * 0.5f, 0.f, r_w),
+                                                                      llclamp(snap_y + N * STEP * 0.5f, 0.f, r_w));
+            const U64 terr_key = (1ULL << 63) | (region->getHandle() & 0x7FFFFFFFFFFFFFFFULL);
+            const U32 terr_ver = static_cast<U32>(
+                (static_cast<S32>(snap_x) * 73856093) ^
+                (static_cast<S32>(snap_y) * 19349663) ^
+                (static_cast<S32>(h_mid * 4.f) * 83492791));
+
+            if (!WolfVkNative::rayTracerHasMesh(terr_key, terr_ver) && uploads_done < MAX_UPLOADS_PER_FRAME)
+            {
+                pos_scratch.resize(static_cast<size_t>((N + 1) * (N + 1)) * 3u);
+                idx_scratch.clear();
+                idx_scratch.reserve(static_cast<size_t>(N * N) * 6u);
+                for (S32 iy = 0; iy <= N; ++iy)
+                {
+                    for (S32 ix = 0; ix <= N; ++ix)
+                    {
+                        const F32 lx = ix * STEP;
+                        const F32 ly = iy * STEP;
+                        const F32 rx = llclamp(snap_x + lx, 0.f, r_w);
+                        const F32 ry = llclamp(snap_y + ly, 0.f, r_w);
+                        const F32 hz = region->getLand().resolveHeightRegion(rx, ry);
+                        const size_t vo = static_cast<size_t>(iy * (N + 1) + ix) * 3u;
+                        pos_scratch[vo + 0] = lx;
+                        pos_scratch[vo + 1] = ly;
+                        pos_scratch[vo + 2] = hz;
+                    }
+                }
+                for (S32 iy = 0; iy < N; ++iy)
+                {
+                    for (S32 ix = 0; ix < N; ++ix)
+                    {
+                        const U32 a = static_cast<U32>(iy * (N + 1) + ix);
+                        const U32 b = a + 1u;
+                        const U32 c = a + static_cast<U32>(N + 1);
+                        const U32 d = c + 1u;
+                        idx_scratch.push_back(a); idx_scratch.push_back(b); idx_scratch.push_back(d);
+                        idx_scratch.push_back(a); idx_scratch.push_back(d); idx_scratch.push_back(c);
+                    }
+                }
+                if (WolfVkNative::rayTracerUploadMesh(terr_key, terr_ver, pos_scratch.data(),
+                                                      static_cast<U32>((N + 1) * (N + 1)),
+                                                      idx_scratch.data(), static_cast<U32>(idx_scratch.size())))
+                {
+                    ++uploads_done;
+                    upload_bytes += pos_scratch.size() * sizeof(F32) + idx_scratch.size() * sizeof(U32);
+                }
+            }
+            if (WolfVkNative::rayTracerHasMesh(terr_key, terr_ver))
+            {
+                WolfCoreVkRtInstance ti{};
+                ti.mesh_key = terr_key;
+                ti.geom_version = terr_ver;
+                ti.transform_3x4[0] = 1.f;
+                ti.transform_3x4[5] = 1.f;
+                ti.transform_3x4[10] = 1.f;
+                ti.transform_3x4[3] = r_orig.mV[VX] + snap_x - cam_pos.mV[VX];
+                ti.transform_3x4[7] = r_orig.mV[VY] + snap_y - cam_pos.mV[VY];
+                ti.transform_3x4[11] = -cam_pos.mV[VZ];
+                ti.albedo_lin[0] = 0.24f;
+                ti.albedo_lin[1] = 0.28f;
+                ti.albedo_lin[2] = 0.18f;
+                ti.roughness = 0.88f;
+                instances.push_back(ti);
+            }
+        }
+
+        // 2. Static opaque volume partition groups within RT_RADIUS
+        if (LLSpatialPartition* part = region->getSpatialPartition(LLViewerRegion::PARTITION_VOLUME))
+        {
+            if (part->mOctree)
+            {
+                collectOctree(collectOctree, part->mOctree);
+            }
+        }
+    }
+
+    if (cands.size() > MAX_RT_INSTANCES)
+    {
+        std::nth_element(cands.begin(), cands.begin() + MAX_RT_INSTANCES, cands.end(),
+                         [](const RtCand& a, const RtCand& b) { return a.dist_sq < b.dist_sq; });
+        cands.resize(MAX_RT_INSTANCES);
+    }
+
+    for (const RtCand& cand : cands)
+    {
+        LLSpatialGroup* group = cand.group;
+        if (!group) continue;
+        const U64 key = static_cast<U64>(reinterpret_cast<uintptr_t>(group));
+        const U32 ver = group->mWolfGeomVersion;
+
+        if (!WolfVkNative::rayTracerHasMesh(key, ver) &&
+            uploads_done < MAX_UPLOADS_PER_FRAME &&
+            upload_bytes < MAX_UPLOAD_BYTES_PER_FRAME)
+        {
+            pos_scratch.clear();
+            idx_scratch.clear();
+            const LLMatrix4* gm = &group->mWolfRenderMatrix;
+
+            for (U32 type : RT_PASS_TYPES)
+            {
+                auto it = group->mDrawMap.find(type);
+                if (it == group->mDrawMap.end()) continue;
+                for (const LLPointer<LLDrawInfo>& info : it->second)
+                {
+                    if (info.isNull() || info->mModelMatrix != gm || info->mCount < 3u || (info->mCount % 3u) != 0u) continue;
+                    const LLVertexBuffer* vb = info->mVertexBuffer.get();
+                    if (!vb || !vb->getMappedData() || !vb->getMappedIndices() || !vb->hasDataType(LLVertexBuffer::TYPE_VERTEX)) continue;
+                    const bool is_u16 = (vb->getIndicesSize() == vb->getNumIndices() * sizeof(U16));
+                    const bool is_u32 = (vb->getIndicesSize() == vb->getNumIndices() * sizeof(U32));
+                    if (!is_u16 && !is_u32) continue;
+                    if (info->mStart > info->mEnd || info->mEnd >= vb->getNumVerts() || info->mOffset + info->mCount > vb->getNumIndices()) continue;
+
+                    const U32 base_v = static_cast<U32>(pos_scratch.size() / 3u);
+                    const U32 span_v = static_cast<U32>(info->mEnd - info->mStart + 1u);
+                    const U8* vsrc = vb->getMappedData() + vb->getOffset(LLVertexBuffer::TYPE_VERTEX) + static_cast<size_t>(info->mStart) * 16u;
+                    pos_scratch.resize(static_cast<size_t>(base_v + span_v) * 3u);
+                    for (U32 v = 0; v < span_v; ++v)
+                    {
+                        std::memcpy(&pos_scratch[static_cast<size_t>(base_v + v) * 3u], vsrc, 12u);
+                        vsrc += 16u;
+                    }
+                    const size_t idx_start = idx_scratch.size();
+                    idx_scratch.resize(idx_start + info->mCount);
+                    if (is_u16)
+                    {
+                        const U16* isrc = reinterpret_cast<const U16*>(vb->getMappedIndices()) + info->mOffset;
+                        for (U32 k = 0; k < info->mCount; ++k)
+                        {
+                            const U32 raw = isrc[k];
+                            idx_scratch[idx_start + k] = (raw >= info->mStart && raw <= info->mEnd) ? (base_v + raw - info->mStart) : base_v;
+                        }
+                    }
+                    else
+                    {
+                        const U32* isrc = reinterpret_cast<const U32*>(vb->getMappedIndices()) + info->mOffset;
+                        for (U32 k = 0; k < info->mCount; ++k)
+                        {
+                            const U32 raw = isrc[k];
+                            idx_scratch[idx_start + k] = (raw >= info->mStart && raw <= info->mEnd) ? (base_v + raw - info->mStart) : base_v;
+                        }
+                    }
+                }
+            }
+
+            if (pos_scratch.size() >= 9u && idx_scratch.size() >= 3u)
+            {
+                const size_t bytes = pos_scratch.size() * sizeof(F32) + idx_scratch.size() * sizeof(U32);
+                if (bytes <= 4u * 1024u * 1024u &&
+                    WolfVkNative::rayTracerUploadMesh(key, ver, pos_scratch.data(),
+                                                      static_cast<U32>(pos_scratch.size() / 3u),
+                                                      idx_scratch.data(), static_cast<U32>(idx_scratch.size())))
+                {
+                    ++uploads_done;
+                    upload_bytes += bytes;
+                }
+            }
+        }
+
+        if (WolfVkNative::rayTracerHasMesh(key, ver) && instances.size() < MAX_RT_INSTANCES)
+        {
+            F32 alb_r = 0.42f, alb_g = 0.40f, alb_b = 0.38f, rough = 0.65f;
+            for (U32 type : RT_PASS_TYPES)
+            {
+                auto it = group->mDrawMap.find(type);
+                if (it == group->mDrawMap.end() || it->second.empty()) continue;
+                const LLDrawInfo* di = it->second.front().get();
+                if (!di) continue;
+                if (di->mGLTFMaterial.notNull())
+                {
+                    alb_r = llclamp(di->mGLTFMaterial->mBaseColor.mV[0], 0.04f, 0.95f);
+                    alb_g = llclamp(di->mGLTFMaterial->mBaseColor.mV[1], 0.04f, 0.95f);
+                    alb_b = llclamp(di->mGLTFMaterial->mBaseColor.mV[2], 0.04f, 0.95f);
+                    rough = llclamp(di->mGLTFMaterial->mRoughnessFactor, 0.08f, 1.0f);
+                }
+                else
+                {
+                    alb_r = llclamp(di->mSpecColor.mV[0] * 0.45f, 0.05f, 0.90f);
+                    alb_g = llclamp(di->mSpecColor.mV[1] * 0.45f, 0.05f, 0.90f);
+                    alb_b = llclamp(di->mSpecColor.mV[2] * 0.45f, 0.05f, 0.90f);
+                    rough = llclamp(1.f - di->mSpecColor.mV[3], 0.12f, 0.95f);
+                }
+                break;
+            }
+            const LLVector3 t = group->mWolfRenderMatrix.getTranslation();
+            WolfCoreVkRtInstance inst{};
+            inst.mesh_key = key;
+            inst.geom_version = ver;
+            inst.transform_3x4[0] = 1.f;
+            inst.transform_3x4[5] = 1.f;
+            inst.transform_3x4[10] = 1.f;
+            inst.transform_3x4[3] = t.mV[VX] - cam_pos.mV[VX];
+            inst.transform_3x4[7] = t.mV[VY] - cam_pos.mV[VY];
+            inst.transform_3x4[11] = t.mV[VZ] - cam_pos.mV[VZ];
+            inst.albedo_lin[0] = alb_r;
+            inst.albedo_lin[1] = alb_g;
+            inst.albedo_lin[2] = alb_b;
+            inst.roughness = rough;
+            instances.push_back(inst);
+        }
+    }
+
+    if (instances.empty())
+    {
+        return;
+    }
+
+    const bool sun_up = env.getIsSunUp();
+    LLVector3 sun_dir = sun_up ? env.getSunDirection() : env.getMoonDirection();
+    if (sun_dir.normalize() < 1e-4f)
+    {
+        sun_dir.set(0.f, 0.f, 1.f);
+    }
+    LLColor3 sun_col(sun_up ? mSunDiffuse : mMoonDiffuse);
+    LLColor3 amb_col(psky->getTotalAmbient());
+    if (WolfEnvironmentRender::skyActive())
+    {
+        WolfEepReference::surfaceLights(psky, sun_col, amb_col);
+    }
+
+    const glm::mat4 mv = glm::make_mat4(gGLLastModelView);
+    const glm::mat4 proj = glm::make_mat4(gGLLastProjection);
+    const glm::mat4 inv_proj = glm::inverse(proj);
+    glm::mat4 rot_mv = mv;
+    rot_mv[3] = glm::vec4(0.f, 0.f, 0.f, 1.f);
+    const glm::mat4 view_to_world = glm::transpose(rot_mv);
+    const glm::mat4 world_to_clip = proj * rot_mv;
+
+    WolfCoreVkRtFrameParams params{};
+    std::memcpy(params.inv_proj, glm::value_ptr(inv_proj), sizeof(params.inv_proj));
+    std::memcpy(params.view_to_world, glm::value_ptr(view_to_world), sizeof(params.view_to_world));
+    std::memcpy(params.world_to_clip, glm::value_ptr(world_to_clip), sizeof(params.world_to_clip));
+    params.sun_dir_world[0] = sun_dir.mV[VX];
+    params.sun_dir_world[1] = sun_dir.mV[VY];
+    params.sun_dir_world[2] = sun_dir.mV[VZ];
+    params.gi_max_dist = 48.f;
+    params.sun_color_lin[0] = sun_col.mV[0];
+    params.sun_color_lin[1] = sun_col.mV[1];
+    params.sun_color_lin[2] = sun_col.mV[2];
+    params.refl_max_dist = 180.f;
+    params.sky_zenith_lin[0] = amb_col.mV[0] * 0.9f;
+    params.sky_zenith_lin[1] = amb_col.mV[1] * 1.0f;
+    params.sky_zenith_lin[2] = amb_col.mV[2] * 1.25f;
+    params.gi_strength = 0.65f;
+    params.sky_horizon_lin[0] = amb_col.mV[0] * 1.15f;
+    params.sky_horizon_lin[1] = amb_col.mV[1] * 1.10f;
+    params.sky_horizon_lin[2] = amb_col.mV[2] * 1.05f;
+    params.refl_strength = 0.72f;
+    params.frame_index = gFrameCount;
+    static LLCachedControl<bool> ssr_on(gSavedSettings, "RenderScreenSpaceReflections", false);
+    params.ssr_enabled = ssr_on ? 1u : 0u;
+
+    WolfVkNative::renderRayTracedLighting(&mRT->deferredScreen, &mRT->screen,
+                                          instances.data(), static_cast<U32>(instances.size()), &params);
+}
+
 void LLPipeline::wolfVolumetricLighting()
 {
     static LLCachedControl<bool> vol_on(gSavedSettings, "WolfVolumetricLighting", true);
@@ -10446,6 +10800,7 @@ void LLPipeline::renderFinalize()
 
     wolfCloudDeck();   // <WolfViewer 2026-10-07/> into the lit HDR frame, before the tone mapping
     WolfEnvironmentRender::zonePass();   // [WOLF ENV 2026-10-12/] a zone's light over the finished frame (the clouds and fog: renderDeferredLighting)
+    wolfRayTracedLighting();             // [NEXTGEN RT] closed-source VK_KHR_ray_query hybrid RTGI & off-screen RT reflections
     wolfVolumetricLighting();            // [NEXTGEN VOL] 3D shadow-mapped sun shafts & local light cones into linear HDR
     WolfEnvironmentRender::captureFinal();   // [WOLF ENV TAKRAM 2026-10-12/] the debug capture's finished frame
 

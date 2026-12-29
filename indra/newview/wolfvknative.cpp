@@ -35,6 +35,7 @@
 #include "llwindow.h"
 
 #include "vk/wolfvkbuffer.h"
+#include "vk/wolfcoreloader.h"
 #include "vk/wolfvkdevice.h"
 #include "vk/wolfvkimage.h"
 #include "vk/wolfvkloader.h"
@@ -3485,6 +3486,40 @@ namespace
             return static_cast<size_t>(h);
         }
     };
+
+    WolfCoreVkRayTracer* sRayTracer = nullptr;
+    bool sRayTracerInitAttempted = false;
+
+    bool hasRtAbi(const WolfCoreVkApi* vk)
+    {
+        return vk && vk->struct_size >= offsetof(WolfCoreVkApi, rt_render_frame) + sizeof(vk->rt_render_frame)
+            && vk->rt_supported && vk->rt_create && vk->rt_destroy
+            && vk->rt_has_mesh && vk->rt_upload_mesh && vk->rt_drop_mesh && vk->rt_render_frame;
+    }
+
+    WolfCoreVkRayTracer* ensureRayTracer()
+    {
+        if (sRayTracer) return sRayTracer;
+        if (sRayTracerInitAttempted || !sActive || !sDevice.hasDevice() || sDevice.hung()) return nullptr;
+        sRayTracerInitAttempted = true;
+        const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+        if (!hasRtAbi(vk) || !vk->rt_supported(sDevice.nativeHandle())) return nullptr;
+        sRayTracer = vk->rt_create(sDevice.nativeHandle());
+        return sRayTracer;
+    }
+
+    void destroyRayTracer()
+    {
+        if (sRayTracer)
+        {
+            if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi(); hasRtAbi(vk))
+            {
+                vk->rt_destroy(sRayTracer);
+            }
+            sRayTracer = nullptr;
+        }
+        sRayTracerInitAttempted = false;
+    }
 
     std::unordered_map<ShadowBatchPipeKey, VkPipeline, ShadowBatchPipeKeyHash> sShadowBatchPipelines;
 
@@ -7551,6 +7586,69 @@ void recDropCaptureSlot(S32 slot_idx)
     sRecCap.mSlots[slot_idx].mHasDepth = false;
 }
 
+bool rayTracingSupported()
+{
+    if (!sActive || !sDevice.hasDevice() || sDevice.hung()) return false;
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    return hasRtAbi(vk) && vk->rt_supported(sDevice.nativeHandle()) != 0u;
+}
+
+bool rayTracerHasMesh(U64 mesh_key, U32 geom_version)
+{
+    WolfCoreVkRayTracer* rt = ensureRayTracer();
+    if (!rt) return false;
+    return WolfCoreLoader::vkApi()->rt_has_mesh(rt, mesh_key, geom_version) != 0u;
+}
+
+bool rayTracerUploadMesh(U64 mesh_key, U32 geom_version, const F32* pos_xyz, U32 vert_count, const U32* indices, U32 idx_count)
+{
+    WolfCoreVkRayTracer* rt = ensureRayTracer();
+    if (!rt) return false;
+    return WolfCoreLoader::vkApi()->rt_upload_mesh(rt, mesh_key, geom_version, pos_xyz, vert_count, indices, idx_count) != 0u;
+}
+
+void rayTracerDropMesh(U64 mesh_key)
+{
+    if (!sRayTracer) return;
+    if (const WolfCoreVkApi* vk = WolfCoreLoader::vkApi(); hasRtAbi(vk))
+    {
+        vk->rt_drop_mesh(sRayTracer, mesh_key);
+    }
+}
+
+bool renderRayTracedLighting(LLRenderTarget* deferred_rt, LLRenderTarget* screen_rt,
+                             const void* instances, U32 instance_count, const void* frame_params)
+{
+    WolfCoreVkRayTracer* rt = ensureRayTracer();
+    if (!rt || !deferred_rt || !screen_rt || !frame_params || instance_count == 0) return false;
+    if (!ensureFrameOpen() || sFrameCmd == VK_NULL_HANDLE) return false;
+    endActivePass();
+
+    WolfVkRenderTarget* vk_def = sRenderTargetOwner.getOrBuild(*deferred_rt);
+    WolfVkRenderTarget* vk_scr = sRenderTargetOwner.getOrBuild(*screen_rt);
+    if (!vk_def || !vk_scr || !vk_def->isComplete() || !vk_scr->isComplete()) return false;
+
+    const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
+    const bool ok = vk->rt_render_frame(
+        rt,
+        static_cast<void*>(sFrameCmd),
+        vk_def->nativeHandle(),
+        vk_scr->nativeHandle(),
+        static_cast<const WolfCoreVkRtInstance*>(instances),
+        instance_count,
+        static_cast<const WolfCoreVkRtFrameParams*>(frame_params)) != 0u;
+    if (ok)
+    {
+        if (WolfVkImage* col = vk_scr->image(0))
+        {
+            sFrameCmdImages.insert(col->image());
+        }
+        sActiveTarget = nullptr;
+        resetPassState();
+    }
+    return ok;
+}
+
 bool recReadCaptureSlot(S32 slot_idx, void* dst_rgba, size_t dst_bytes)
 {
     if (!dst_rgba || slot_idx < 0 || slot_idx >= static_cast<S32>(REC_SLOTS)) return false;
@@ -7607,6 +7705,7 @@ void shutdown()
     {
         sDevice.waitIdleAndFlushDeferred();
 
+        destroyRayTracer();
         shutdownTimestampPool();
 
         for (auto& kv : sShadowBatchPipelines)

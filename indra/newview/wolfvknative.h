@@ -132,6 +132,14 @@ namespace WolfVkNative
     // GPU timestamp marker after sun shadow cascades finish.
     void markPhaseShadowsDone();
 
+    // Closed-source WolfCore VK_KHR_ray_query hybrid RTGI & off-screen RT reflections.
+    bool rayTracingSupported();
+    bool rayTracerHasMesh(U64 mesh_key, U32 geom_version);
+    bool rayTracerUploadMesh(U64 mesh_key, U32 geom_version, const F32* pos_xyz, U32 vert_count, const U32* indices, U32 idx_count);
+    void rayTracerDropMesh(U64 mesh_key);
+    bool renderRayTracedLighting(LLRenderTarget* deferred_rt, LLRenderTarget* screen_rt,
+                                 const void* instances, U32 instance_count, const void* frame_params);
+
     // WolfVR Native Vulkan capture, depth readback, desktop eye preview blit, and HUD/UI layer readback.
     U32 maxViewportDimension();
     bool vrEnsureCapture(U32 width, U32 height, bool want_depth, U32& out_dw, U32& out_dh);

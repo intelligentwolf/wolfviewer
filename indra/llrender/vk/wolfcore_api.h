@@ -540,6 +540,35 @@ typedef struct WolfCoreVkProgram       WolfCoreVkProgram;
 typedef struct WolfCoreVkPipelineCache WolfCoreVkPipelineCache;
 typedef struct WolfCoreVkFrameUniforms WolfCoreVkFrameUniforms;
 typedef struct WolfCoreVkShaderMirror  WolfCoreVkShaderMirror;
+typedef struct WolfCoreVkRayTracer     WolfCoreVkRayTracer;
+
+typedef struct WolfCoreVkRtInstance
+{
+    uint64_t mesh_key;
+    uint32_t geom_version;
+    uint32_t flags;
+    float    transform_3x4[12];
+    float    albedo_lin[3];
+    float    roughness;
+} WolfCoreVkRtInstance;
+
+typedef struct WolfCoreVkRtFrameParams
+{
+    float    inv_proj[16];
+    float    view_to_world[16];
+    float    world_to_clip[16];
+    float    sun_dir_world[3];
+    float    gi_max_dist;
+    float    sun_color_lin[3];
+    float    refl_max_dist;
+    float    sky_zenith_lin[3];
+    float    gi_strength;
+    float    sky_horizon_lin[3];
+    float    refl_strength;
+    uint32_t frame_index;
+    uint8_t  ssr_enabled;
+    uint8_t  reserved[3];
+} WolfCoreVkRtFrameParams;
 
 typedef void (WOLFCORE_CALL *PFN_wolfcore_vk_log_cb)(
     int32_t     level,
@@ -1081,6 +1110,15 @@ typedef struct WolfCoreVkApi
     uint8_t  (WOLFCORE_CALL *shader_mirror_bind_samplers)(WolfCoreVkShaderMirror* m, void* cmd, WolfCoreVkFrameUniforms* ring, const WolfCoreVkDescriptorImageInfo* by_binding, uint32_t binding_count, const WolfCoreVkDescriptorImageInfo* fallback);
     uint8_t  (WOLFCORE_CALL *shader_mirror_prepare_blocks)(WolfCoreVkShaderMirror* m, WolfCoreVkFrameUniforms* ring, const uint32_t* offsets, uint32_t count, uint64_t* out_set2, uint32_t out_sorted[8], uint32_t* out_sorted_count);
     uint8_t  (WOLFCORE_CALL *shader_mirror_bind_blocks)(WolfCoreVkShaderMirror* m, void* cmd, WolfCoreVkFrameUniforms* ring, const uint32_t* offsets, uint32_t count);
+
+    /* Hybrid VK_KHR_ray_query RTGI & Off-Screen RT Reflections (v1.6.0+) */
+    uint8_t              (WOLFCORE_CALL *rt_supported)(WolfCoreVkDevice* d);
+    WolfCoreVkRayTracer* (WOLFCORE_CALL *rt_create)(WolfCoreVkDevice* d);
+    void                 (WOLFCORE_CALL *rt_destroy)(WolfCoreVkRayTracer* rt);
+    uint8_t              (WOLFCORE_CALL *rt_has_mesh)(WolfCoreVkRayTracer* rt, uint64_t mesh_key, uint32_t geom_version);
+    uint8_t              (WOLFCORE_CALL *rt_upload_mesh)(WolfCoreVkRayTracer* rt, uint64_t mesh_key, uint32_t geom_version, const float* positions_xyz, uint32_t vertex_count, const uint32_t* indices, uint32_t index_count);
+    void                 (WOLFCORE_CALL *rt_drop_mesh)(WolfCoreVkRayTracer* rt, uint64_t mesh_key);
+    uint8_t              (WOLFCORE_CALL *rt_render_frame)(WolfCoreVkRayTracer* rt, void* cmd, WolfCoreVkRenderTarget* deferred_rt, WolfCoreVkRenderTarget* screen_rt, const WolfCoreVkRtInstance* instances, uint32_t instance_count, const WolfCoreVkRtFrameParams* params);
 } WolfCoreVkApi;
 
 /* ============================================================================

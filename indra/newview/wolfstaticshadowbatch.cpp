@@ -1014,6 +1014,10 @@ void WolfStaticShadowBatch::drawPass(PassCounts& counts)
 
 void WolfStaticShadowBatch::releaseGroup(LLSpatialGroup* group)
 {
+    if (gGLManager.mIsNativeVulkan && group)
+    {
+        WolfVkNative::rayTracerDropMesh(static_cast<U64>(reinterpret_cast<uintptr_t>(group)));
+    }
     Record* rec = (Record*)group->mWolfStaticBatch;
     if (!rec)
     {
@@ -1031,6 +1035,10 @@ void WolfStaticShadowBatch::releaseGroup(LLSpatialGroup* group)
 
 void WolfStaticShadowBatch::dropCopy(LLSpatialGroup* group)
 {
+    if (gGLManager.mIsNativeVulkan && group)
+    {
+        WolfVkNative::rayTracerDropMesh(static_cast<U64>(reinterpret_cast<uintptr_t>(group)));
+    }
     Record* rec = (Record*)group->mWolfStaticBatch;
     if (rec)
     {

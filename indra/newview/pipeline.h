@@ -160,6 +160,7 @@ public:
     void generateGlow(LLRenderTarget* src);
     void wolfGodRays(LLRenderTarget* dst);   // <WolfViewer 2026-09-06> underwater sunlight shafts
     void wolfCloudDeck();                    // <WolfViewer 2026-10-07> a cloud layer to fly through
+    void wolfRayTracedLighting();            // [NEXTGEN RT] closed-source VK_KHR_ray_query hybrid RTGI & RT reflections
     void wolfVolumetricLighting();           // [NEXTGEN VOL] 3D shadow-mapped sun shafts & local light cones
     bool wolfPhotoFilter(LLRenderTarget* src, LLRenderTarget* dst);   // <WolfViewer 2026-09-18> World > Photo Effects
     bool wolfPhotoPass(LLRenderTarget* src, LLRenderTarget* dst, S32 mode, F32 strength);   // [WOLF GAME 2026-10-09] one run of that pass

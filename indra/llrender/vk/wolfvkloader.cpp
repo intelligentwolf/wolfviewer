@@ -28,7 +28,7 @@ namespace WolfVkLoader
         static_assert(sizeof(WolfVkFunctions) % sizeof(void*) == 0u, "WolfVkFunctions must be pointer-sized slots");
         constexpr uint32_t count = static_cast<uint32_t>(sizeof(WolfVkFunctions) / sizeof(void*));
         const WolfCoreVkApi* vk = WolfCoreLoader::vkApi();
-        if (!vk || vk->loader_copy_functions(nullptr, 0u) != count)
+        if (!vk || vk->loader_copy_functions(nullptr, 0u) < count)
         {
             gVk = WolfVkFunctions{};
             return;

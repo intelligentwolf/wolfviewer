@@ -36,6 +36,7 @@ public:
     WolfVkRenderTarget& operator=(const WolfVkRenderTarget&) = delete;
 
     void init(WolfVkDevice& device);
+    WolfCoreVkRenderTarget* nativeHandle() const { return mImpl; }
 
     bool allocate(uint32_t resx, uint32_t resy, uint32_t gl_color_fmt, bool depth, bool shared, std::string& error);
     bool addColorAttachment(uint32_t gl_color_fmt, std::string& error);

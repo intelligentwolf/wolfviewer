@@ -19,9 +19,15 @@
 
 #include <algorithm>
 
+#include "indra_constants.h"
 #include "llagent.h"
+#include "lldrawable.h"
+#include "lldrawpool.h"
+#include "llface.h"
 #include "llframetimer.h"
+#include "llgltfmaterial.h"
 #include "llglslshader.h"
+#include "llmaterial.h"
 #include "llrender.h"
 #include "llsurface.h"
 #include "llshadermgr.h"
@@ -30,6 +36,7 @@
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
 #include "llviewerregion.h"
+#include "llviewertexture.h"
 #include "llvolume.h"
 #include "llworld.h"
 #include "llprimitive.h"
@@ -62,6 +69,60 @@ namespace
     constexpr F32 HULL_MIN_ALPHA = 0.05f;
     // Smaller than this is not a hull (a buoy, a board).
     constexpr F32 HULL_MIN_HALF_M = 0.25f;
+
+    const LLUUID sUiInvisible("f54a0c32-3cd1-d49a-5b4f-7b792bebc204");
+
+    // Exclude invisible, transparent, alpha-blended, and alpha-masked faces (such as waterline
+    // shadow quads with all-zero texture alpha) so they never punch an air box into the sea.
+    bool isHullFaceVisible(LLViewerObject* o, S32 f)
+    {
+        const S32 nte = (S32)o->getNumTEs();
+        const LLTextureEntry* te = (f >= 0 && f < nte) ? o->getTE((U8)f) : nullptr;
+        if (!te)
+        {
+            return true;
+        }
+        if (te->getColor().mV[VALPHA] < HULL_MIN_ALPHA)
+        {
+            return false;
+        }
+        const LLUUID& tid = te->getID();
+        if (tid == IMG_TRANSPARENT || tid == IMG_INVISIBLE || tid == IMG_ALPHA_GRAD_2D || tid == IMG_ALPHA_GRAD || tid == sUiInvisible)
+        {
+            return false;
+        }
+        if (const LLGLTFMaterial* gltf = te->getGLTFRenderMaterial())
+        {
+            return gltf->mAlphaMode != LLGLTFMaterial::ALPHA_MODE_BLEND
+                && gltf->mAlphaMode != LLGLTFMaterial::ALPHA_MODE_MASK;
+        }
+        const LLMaterial* mat = te->getMaterialParams();
+        if (mat)
+        {
+            const U8 mode = mat->getDiffuseAlphaMode();
+            // DIFFUSE_ALPHA_MODE_NONE / EMISSIVE ignore or repurpose diffuse alpha rather than clipping.
+            return mode != LLMaterial::DIFFUSE_ALPHA_MODE_BLEND
+                && mode != LLMaterial::DIFFUSE_ALPHA_MODE_MASK;
+        }
+        LLFace* face = (o->mDrawable && f >= 0 && f < o->mDrawable->getNumFaces()) ? o->mDrawable->getFace(f) : nullptr;
+        if (face)
+        {
+            const U32 pool = face->getPoolType();
+            if (face->isInAlphaPool()
+                || pool == LLDrawPool::POOL_ALPHA_MASK
+                || pool == LLDrawPool::POOL_FULLBRIGHT_ALPHA_MASK
+                || pool == LLDrawPool::POOL_GLTF_PBR_ALPHA_MASK)
+            {
+                return false;
+            }
+        }
+        LLViewerTexture* tex = face ? face->getTexture() : o->getTEImage((U8)f);
+        if (tex && (tex->getPrimaryFormat() == GL_ALPHA || tex->getIsAlphaMask()))
+        {
+            return false;
+        }
+        return true;
+    }
 
     // A segment of the hull's skin where it crosses one level, in the boat's (a, b) plane.
     struct Seg
@@ -567,9 +628,43 @@ U64 WolfDryVolumes::hullSignature(LLViewerObject* root)
         if (vol)
         {
             mix((U64)vol->getNumVolumeFaces());
+            const S32 nte = (S32)o->getNumTEs();
             for (S32 f = 0; f < vol->getNumVolumeFaces(); ++f)
             {
                 mix((U64)(U32)vol->getVolumeFace(f).mNumIndices);
+                mix(isHullFaceVisible(o, f) ? 1ULL : 0ULL);
+                const LLTextureEntry* te = f < nte ? o->getTE((U8)f) : nullptr;
+                if (te)
+                {
+                    const LLUUID& tid = te->getID();
+                    U64 w0 = 0, w1 = 0;
+                    memcpy(&w0, tid.mData, 8);
+                    memcpy(&w1, tid.mData + 8, 8);
+                    mix(w0);
+                    mix(w1);
+                    mix((U64)(S64)llround(te->getColor().mV[VALPHA] * 255.f));
+                    if (const LLGLTFMaterial* gltf = te->getGLTFRenderMaterial())
+                    {
+                        mix(0x100ULL | (U64)gltf->mAlphaMode);
+                    }
+                    else if (const LLMaterial* mat = te->getMaterialParams())
+                    {
+                        mix(0x200ULL | (U64)mat->getDiffuseAlphaMode());
+                    }
+                    LLFace* face = (o->mDrawable && f < o->mDrawable->getNumFaces()) ? o->mDrawable->getFace(f) : nullptr;
+                    if (face)
+                    {
+                        mix((U64)face->getPoolType());
+                    }
+                    LLViewerTexture* tex = face ? face->getTexture() : o->getTEImage((U8)f);
+                    if (tex)
+                    {
+                        const U64 tflags = (tex->getDiscardLevel() >= 0 ? 1ULL : 0ULL)
+                            | (tex->getIsAlphaMask() ? 2ULL : 0ULL)
+                            | (tex->getPrimaryFormat() == GL_ALPHA ? 4ULL : 0ULL);
+                        mix(tflags);
+                    }
+                }
             }
         }
         const LLVector3 sc = o->getScale();
@@ -730,12 +825,9 @@ bool WolfDryVolumes::measureHull(LLViewerObject* root, HullProfile& out, S32& tr
         p.mScale = o->getScale();
         p.mRot = is_root ? LLQuaternion() : o->getRotation();
         p.mPos = is_root ? LLVector3::zero : o->getPosition();
-        const S32 nte = (S32)o->getNumTEs();
         for (S32 f = 0; f < vol->getNumVolumeFaces(); ++f)
         {
-            // volume face f is drawn with texture entry f (llvovolume.cpp regenFaces: facep->setTEOffset(i))
-            const LLTextureEntry* te = f < nte ? o->getTE((U8)f) : nullptr;
-            if (te && te->getColor().mV[VALPHA] < HULL_MIN_ALPHA)
+            if (!isHullFaceVisible(o, f))
             {
                 continue;
             }

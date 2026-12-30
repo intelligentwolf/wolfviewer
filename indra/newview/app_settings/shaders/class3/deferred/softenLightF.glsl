@@ -210,7 +210,7 @@ void main()
         vec3 wolf_gi_bounce;
         vec3 wolf_bent_n;
         wolfComputeSSGI(tc, pos.xyz, gb.normal, light_dir, sunlit_linear, ambocc, wolf_gi_bounce, wolf_bent_n);
-        float wolf_bent_open = mix(1.0, clamp(0.82 + 0.36 * dot(wolf_bent_n, normalize(light_dir + vec3(0.0, 0.0, 0.35))), 0.72, 1.20), 1.0 - clamp(ambocc, 0.0, 1.0));
+        float wolf_bent_open = mix(1.0, clamp(0.82 + 0.36 * dot(wolf_bent_n, normalize(light_dir + vec3(0.0, 0.0, 0.35))), 0.84, 1.03), 1.0 - clamp(ambocc, 0.0, 1.0));
         irradiance = irradiance * wolf_bent_open + wolf_gi_bounce;
 
         vec3 diffuseColor;
@@ -220,6 +220,7 @@ void main()
         vec3 v = -normalize(pos.xyz);
         color = pbrBaseLight(diffuseColor, specularColor, metallic, v, gb.normal, perceptualRoughness, light_dir, sunlit_linear, scol, radiance, irradiance, colorEmissive, ao, additive, atten);
         wolfApplySunSkinPbr(diffuseColor, perceptualRoughness, gb.normal, v, light_dir, sunlit_linear, scol, wolf_skin_curv, wolfDecodePbrSkinWeight(spec), classic_mode, wolf_phys, color);
+        wolfApplyEepHighlightShoulder(wolf_phys, cube_snapshot, 1.0 - clamp(max(colorEmissive.r, max(colorEmissive.g, colorEmissive.b)), 0.0, 1.0), color);
     }
     else if (GET_GBUFFER_FLAG(gb.gbufferFlag, GBUFFER_FLAG_HAS_HDRI))
     {
@@ -261,7 +262,7 @@ void main()
         vec3 wolf_gi_bounce;
         vec3 wolf_bent_n;
         wolfComputeSSGI(tc, pos.xyz, gb.normal, light_dir, sunlit_linear, ambocc, wolf_gi_bounce, wolf_bent_n);
-        float wolf_bent_open = mix(1.0, clamp(0.82 + 0.36 * dot(wolf_bent_n, normalize(light_dir + vec3(0.0, 0.0, 0.35))), 0.72, 1.20), 1.0 - clamp(ambocc, 0.0, 1.0));
+        float wolf_bent_open = mix(1.0, clamp(0.82 + 0.36 * dot(wolf_bent_n, normalize(light_dir + vec3(0.0, 0.0, 0.35))), 0.84, 1.03), 1.0 - clamp(ambocc, 0.0, 1.0));
         irradiance = irradiance * wolf_bent_open + wolf_gi_bounce;
 
         // apply lambertian IBL only (see pbrIbl)
@@ -318,6 +319,8 @@ void main()
 
             }
         }
+
+        wolfApplyEepHighlightShoulder(wolf_phys, cube_snapshot, 1.0 - clamp(baseColor.a, 0.0, 1.0), color.rgb);
 
         // the legacy fullbright mask: the texture's own colour. [WOLF ENV 2026-10-12 physical] As a
         // fullbright surface's luminance (300 cd/m2, wolf_fullbright, pre-exposed), as fullbrightF.glsl;

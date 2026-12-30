@@ -143,7 +143,7 @@ void main()
 
             final_color = color.rgb*lit*diffuse;
 
-            if (spec.a > 0.0)
+            if (!wolfApplyLegacyLocalLightSpec(spec, n, v, lv, color.rgb * dist_atten * legK, 1.0, final_color) && spec.a > 0.0)
             {
                 lit = min(nl*6.0, 1.0) * dist_atten * legK;
 

@@ -146,12 +146,10 @@ vec3 calcPointLightOrSpotLight(vec3 light_col, vec3 npos, vec3 diffuse, vec4 spe
         //normalize light vector
         lv = normalize(lv);
 
-        //distance attenuation
-        float dist_atten_wolf = wolfPunctualAtten(dist * inverted_la, inverted_la / 1.5) / 3.14159265;   // [WOLF ENV 2026-10-12 physical] candela -> lux, Lambert's 1 / pi
+        //distance attenuation (display-referred legacy falloff; matches pointLightF.glsl / WolfEnvironmentRender::physicalLightColor)
         float dist_atten = clamp(1.0 - (dist - 1.0*(1.0 - fa)) / fa, 0.0, 1.0);
         dist_atten *= dist_atten;
         dist_atten *= 2.0f;
-        if (wolf_phys > 0.5) dist_atten = dist_atten_wolf;
 
         if (dist_atten <= 0.0)
         {
@@ -168,9 +166,9 @@ vec3 calcPointLightOrSpotLight(vec3 light_col, vec3 npos, vec3 diffuse, vec4 spe
         float lit = 0.0f;
 
         float amb_da = ambiance;
-        if (da >= 0)
+        if (da > 0.0)
         {
-            lit = wolf_phys > 0.5 ? da * dist_atten : clamp(da * dist_atten, 0.0, 1.0);
+            lit = clamp(da * dist_atten, 0.0, 1.0);
             col = lit * light_col * diffuse;
             amb_da += (da*0.5 + 0.5) * ambiance;
         }
@@ -194,9 +192,9 @@ vec3 calcPointLightOrSpotLight(vec3 light_col, vec3 npos, vec3 diffuse, vec4 spe
             float gtdenom = 2 * nh;
             float gt = max(0, min(gtdenom * nv / vh, gtdenom * da / vh));
 
-            if (nh > 0.0)
+            if (nh > 0.0 && da > 0.0)
             {
-                float scol = fres*texture(lightFunc, vec2(nh, spec.a)).r*gt / (nh*da);
+                float scol = fres*texture(lightFunc, vec2(nh, spec.a)).r*gt / max(nh*da, 1e-4);
                 vec3 speccol = lit*scol*light_col.rgb*spec.rgb;
                 speccol = clamp(speccol, vec3(0), vec3(1));
                 col += speccol;
@@ -535,9 +533,13 @@ void main()
     puddleMask *= wolf_not_em;
     vec3 wCol = diffcol.rgb;
     vec3 wSpec = spec.rgb;
-    wolfApplyLegacyPuddle(wCol, norm, puddleN, vary_position, wetDamp, puddleMask, puddleFx, snowGuard, wSpec, glossiness, env);
-    diffcol.rgb = wCol;
-    spec.rgb = wSpec;
+    float wGloss = glossiness;
+    vec3 wNorm = norm;
+    wolfApplyLegacyPuddle(wCol, wNorm, puddleN, vary_position, wetDamp, puddleMask, puddleFx, snowGuard, wSpec, wGloss, env);
+    diffcol.rgb = mix(diffcol.rgb, wCol, wolf_not_em);
+    norm = normalize(mix(norm, wNorm, wolf_not_em));
+    spec.rgb = mix(spec.rgb, wSpec, wolf_not_em);
+    glossiness = mix(glossiness, wGloss, wolf_not_em);
 #elif defined(HAS_SKIN) && !defined(IS_HUD)
     float wolf_not_em = 1.0 - clamp(emissive, 0.0, 1.0);
     vec3 wnorm = (inv_modelview * vec4(norm, 0.0)).xyz;

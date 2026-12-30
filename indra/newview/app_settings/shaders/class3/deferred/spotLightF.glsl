@@ -243,7 +243,9 @@ void main()
             final_color += diffuse.rgb * amb_rgb * max(dot(-normalize(lv), n), 0.0);
         }
 
-        if (spec.a > 0.0 && wolfDecodeLegacySkinWeight(gb.gbufferFlag) <= 0.01)
+        if (wolfDecodeLegacySkinWeight(gb.gbufferFlag) <= 0.01 &&
+            !wolfApplyLegacyLocalLightSpec(spec, n, v, lv, dlit * dist_atten * legK, shadow, final_color) &&
+            spec.a > 0.0)
         {
             dlit *= min(nl*6.0, 1.0) * dist_atten * legK;
 

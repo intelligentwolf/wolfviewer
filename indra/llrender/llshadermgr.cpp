@@ -697,7 +697,8 @@ namespace
         {
             out_text =
                 "void wolfComputeSSGI(vec2 tc, vec3 pos, vec3 norm, vec3 light_dir, vec3 sunlit_linear, float ambocc, out vec3 out_bounce, out vec3 out_bent_norm) { out_bounce = vec3(0.0); out_bent_norm = norm; }\n"
-                "bool wolfApplyLegacyMicroPbr(vec3 baseColorLin, vec4 specLinAndGloss, float envIntensity, vec3 posView, vec3 normView, vec3 lightDir, vec3 sunlitLin, float sunVis, float ambocc, vec3 glossenv, vec3 legacyenv, float fullbrightMask, float skinWeight, int classicMode, float wolfPhys, inout vec3 color) { return false; }\n";
+                "bool wolfApplyLegacyMicroPbr(vec3 baseColorLin, vec4 specLinAndGloss, float envIntensity, vec3 posView, vec3 normView, vec3 lightDir, vec3 sunlitLin, float sunVis, float ambocc, vec3 glossenv, vec3 legacyenv, float fullbrightMask, float skinWeight, int classicMode, float wolfPhys, inout vec3 color) { return false; }\n"
+                "void wolfApplyEepHighlightShoulder(float wolfPhys, int cubeSnapshot, float keepMask, inout vec3 color) {}\n";
             return true;
         }
         if (norm == "wolftk/wolfNextGenSsrF.glsl")
@@ -722,7 +723,8 @@ namespace
                 "float wolfComputeSkinCurvature(vec3 posView, vec3 normView) { return 0.0; }\n"
                 "void wolfApplySunSkinPbr(vec3 diffuseColor, float perceptualRoughness, vec3 norm, vec3 v, vec3 lightDir, vec3 sunlitLinear, float scol, float curv, float skinW, int classicMode, float wolfPhys, inout vec3 color) {}\n"
                 "void wolfApplySunSkinLegacy(vec3 baseColorLin, vec3 norm, vec3 v, vec3 lightDir, vec3 sunlitLinear, float scol, float curv, float skinW, int classicMode, inout vec3 color) {}\n"
-                "bool wolfApplyLocalLightSkin(bool isPbr, vec3 diffuseLin, float roughnessOrGloss, vec3 n, vec3 v, vec3 lvUnnorm, vec3 intensityLin, float shadowVal, float curv, float skinW, inout vec3 accumColor) { return false; }\n";
+                "bool wolfApplyLocalLightSkin(bool isPbr, vec3 diffuseLin, float roughnessOrGloss, vec3 n, vec3 v, vec3 lvUnnorm, vec3 intensityLin, float shadowVal, float curv, float skinW, inout vec3 accumColor) { return false; }\n"
+                "bool wolfApplyLegacyLocalLightSpec(vec4 specLinAndGloss, vec3 n, vec3 v, vec3 lvUnnorm, vec3 lightColAtten, float shadowVal, inout vec3 accumColor) { return false; }\n";
             return true;
         }
         return false;

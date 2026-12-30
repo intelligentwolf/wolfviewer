@@ -171,7 +171,7 @@ void main()
 
                     vec3 col = light_col[i].rgb * lit * diffuse;
 
-                    if (spec.a > 0.0)
+                    if (!wolfApplyLegacyLocalLightSpec(spec, n, v, lv, light_col[i].rgb * dist_atten, 1.0, col) && spec.a > 0.0)
                     {
                         lit        = min(nl * 6.0, 1.0) * dist_atten;
                         float fres = pow(1 - vh, 5) * 0.4 + 0.5;

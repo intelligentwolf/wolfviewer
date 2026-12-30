@@ -137,12 +137,10 @@ vec3 calcPointLightOrSpotLight(vec3 light_col, vec3 diffuse, vec3 v, vec3 n, vec
         //normalize light vector
         lv = normalize(lv);
 
-        //distance attenuation
-        float dist_atten_wolf = wolfPunctualAtten(dist * inverted_la, inverted_la / 1.5) / 3.14159265;   // [WOLF ENV 2026-10-12 physical] candela -> lux, Lambert's 1 / pi
+        //distance attenuation (display-referred legacy falloff; matches pointLightF.glsl / WolfEnvironmentRender::physicalLightColor)
         float dist_atten = clamp(1.0-(dist-1.0*(1.0-fa))/fa, 0.0, 1.0);
         dist_atten *= dist_atten;
         dist_atten *= 2.0f;
-        if (wolf_phys > 0.5) dist_atten = dist_atten_wolf;
 
         if (dist_atten <= 0.0)
         {
@@ -162,7 +160,7 @@ vec3 calcPointLightOrSpotLight(vec3 light_col, vec3 diffuse, vec3 v, vec3 n, vec
         float amb_da = 0.0;//ambiance;
         if (da > 0)
         {
-            lit = wolf_phys > 0.5 ? da * dist_atten : clamp(da * dist_atten, 0.0, 1.0);
+            lit = clamp(da * dist_atten, 0.0, 1.0);
             col = lit * light_col * diffuse;
             amb_da += (da*0.5+0.5) * ambiance;
         }

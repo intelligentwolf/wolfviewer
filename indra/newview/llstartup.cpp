@@ -186,6 +186,7 @@
 #include "llviewerstatsrecorder.h"
 #include "llviewerthrottle.h"
 #include "llviewerwindow.h"
+#include "wolfvkbridge.h"
 #include "llvoavatar.h"
 #include "llvoavatarself.h"
 #include "llweb.h"
@@ -789,8 +790,14 @@ bool idle_startup()
         //
         // Initialize stuff that doesn't need data from simulators
         //
-        std::string lastGPU = gSavedSettings.getString("LastGPUString");
-        std::string thisGPU = LLFeatureManager::getInstance()->getGPUString();
+        const std::string lastGLGPU = gSavedSettings.getString("LastGPUString");
+        const std::string lastGPU = gGLManager.mIsNativeVulkan
+            ? (gSavedSettings.getString("LastVulkanGPUString").empty() ? lastGLGPU : gSavedSettings.getString("LastVulkanGPUString"))
+            : lastGLGPU;
+        const std::string thisGPU = LLFeatureManager::getInstance()->getGPUString();
+        const bool isAutoVkFallback = !gGLManager.mIsNativeVulkan
+            && (WolfVkBridge::fellBackThisRun() || gSavedSettings.getU32("WolfVulkanAutoFailures") > 0)
+            && !lastGLGPU.empty() && !LLFeatureManager::isSamePhysicalGPU(lastGLGPU, thisGPU);
 
         GrowlManager::initiateManager(); // <FS> Growl support
 
@@ -818,7 +825,7 @@ bool idle_startup()
         {
             LLNotificationsUtil::add("DisplaySetToRecommendedFeatureChange");
         }
-        else if (!lastGPU.empty() && !LLFeatureManager::isSamePhysicalGPU(lastGPU, thisGPU))
+        else if (!lastGPU.empty() && !LLFeatureManager::isSamePhysicalGPU(lastGPU, thisGPU) && !isAutoVkFallback)
         {
             LLSD subs;
             subs["LAST_GPU"] = lastGPU;
@@ -839,7 +846,18 @@ bool idle_startup()
         LLStartUp::startLLProxy();
 
         gSavedSettings.setS32("LastFeatureVersion", LLFeatureManager::getInstance()->getVersion());
-        gSavedSettings.setString("LastGPUString", thisGPU);
+        if (gGLManager.mIsNativeVulkan)
+        {
+            gSavedSettings.setString("LastVulkanGPUString", thisGPU);
+            if (lastGLGPU.empty())
+            {
+                gSavedSettings.setString("LastGPUString", thisGPU);
+            }
+        }
+        else if (!isAutoVkFallback)
+        {
+            gSavedSettings.setString("LastGPUString", thisGPU);
+        }
 
         std::string xml_file = LLUI::locateSkin("xui_version.xml");
         LLXMLNodePtr root;

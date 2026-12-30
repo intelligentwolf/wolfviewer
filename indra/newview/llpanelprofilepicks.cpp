@@ -40,6 +40,7 @@
 #include "lllineeditor.h"
 #include "llnotificationsutil.h"
 #include "llstartup.h"
+#include "llstring.h"
 #include "llpanelavatar.h"
 #include "llpanelprofile.h"
 #include "llparcel.h"
@@ -1058,6 +1059,27 @@ void LLPanelProfilePick::sendUpdate()
     pick_data.parcel_id = mParcelId;
     pick_data.name = getPickName();
     pick_data.desc = mPickDescription->getValue().asString();
+    auto clamp_pick_field = [](LLUICtrl* ctrl, std::string& text, S32 max_bytes)
+    {
+        if (static_cast<S32>(text.size()) <= max_bytes)
+        {
+            return;
+        }
+        const size_t total_chars = utf8str_to_wstring(text).length();
+        text = utf8str_truncate(text, max_bytes);
+        const size_t kept_chars = utf8str_to_wstring(text).length();
+        if (ctrl)
+        {
+            ctrl->setValue(text);
+        }
+        LLSD args;
+        args["KEPT"] = static_cast<LLSD::Integer>(kept_chars);
+        args["TOTAL"] = static_cast<LLSD::Integer>(total_chars);
+        args["MAX_BYTES"] = max_bytes;
+        LLNotificationsUtil::add("WolfPasteTruncated", args);
+    };
+    clamp_pick_field(mPickName, pick_data.name, LLAvatarPropertiesProcessor::UDP_MAX_PICK_NAME_BYTES);
+    clamp_pick_field(mPickDescription, pick_data.desc, LLAvatarPropertiesProcessor::UDP_MAX_PICK_DESC_BYTES);
     pick_data.snapshot_id = mSnapshotCtrl->getImageAssetID();
     pick_data.pos_global = getPosGlobal();
     pick_data.sort_order = 0;

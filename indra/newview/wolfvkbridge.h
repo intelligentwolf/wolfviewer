@@ -61,6 +61,8 @@ namespace WolfVkBridge
 
     // Vulkan is presenting the window (device + swapchain live).
     bool isActive();
+    // True when this session fell back automatically from Vulkan to OpenGL.
+    bool fellBackThisRun();
 
     // Called where the viewer would call LLWindow::swapBuffers(). Returns true when Vulkan presented the frame
     // (the GL swap must then be skipped); false when Vulkan is not active and GL should swap as before.

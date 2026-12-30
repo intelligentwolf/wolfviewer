@@ -50,6 +50,7 @@
 #include "llscrollcontainer.h"
 #include "llstartup.h"
 #include "llstatusbar.h"
+#include "llstring.h"
 #include "lltabcontainer.h"
 #include "lltexteditor.h"
 #include "lltexturectrl.h"
@@ -1377,6 +1378,27 @@ void LLPanelProfileClassified::sendUpdate()
     c_data.category = getCategory() + 1;
     c_data.name = getClassifiedName();
     c_data.description = getDescription();
+    auto clamp_classified_field = [](LLUICtrl* ctrl, std::string& text, S32 max_bytes)
+    {
+        if (static_cast<S32>(text.size()) <= max_bytes)
+        {
+            return;
+        }
+        const size_t total_chars = utf8str_to_wstring(text).length();
+        text = utf8str_truncate(text, max_bytes);
+        const size_t kept_chars = utf8str_to_wstring(text).length();
+        if (ctrl)
+        {
+            ctrl->setValue(text);
+        }
+        LLSD args;
+        args["KEPT"] = static_cast<LLSD::Integer>(kept_chars);
+        args["TOTAL"] = static_cast<LLSD::Integer>(total_chars);
+        args["MAX_BYTES"] = max_bytes;
+        LLNotificationsUtil::add("WolfPasteTruncated", args);
+    };
+    clamp_classified_field(mClassifiedNameEdit, c_data.name, LLAvatarPropertiesProcessor::UDP_MAX_CLASSIFIED_NAME_BYTES);
+    clamp_classified_field(mClassifiedDescEdit, c_data.description, LLAvatarPropertiesProcessor::UDP_MAX_CLASSIFIED_DESC_BYTES);
     c_data.parcel_id = getParcelId();
     c_data.snapshot_id = getSnapshotId();
     c_data.pos_global = getPosGlobal();

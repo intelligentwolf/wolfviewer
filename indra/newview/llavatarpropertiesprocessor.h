@@ -284,10 +284,14 @@ public:
     void sendClassifiedInfoRequest(const LLUUID& classified_id);
 
     // LLUDP profile byte ceilings (OpenSim UDPPacketBuffer.BUFFER_SIZE = 4096, message_template.msg Variable 1/2):
-    static constexpr S32 UDP_MAX_NOTES_BYTES         = 4000; // AvatarNotesUpdate (60 B hdr + 4001 B <= 4096 B)
-    static constexpr S32 UDP_MAX_ABOUT_TEXT_BYTES    = 2048; // AvatarPropertiesUpdate/Reply (<= 3169 B <= 4096 B)
-    static constexpr S32 UDP_MAX_FL_ABOUT_TEXT_BYTES = 254;  // DB_USER_FL_ABOUT_STR_LEN (Variable 1: 254 + NUL = 255)
-    static constexpr S32 UDP_MAX_PROFILE_URL_BYTES   = 254;  // DB_USER_PROFILE_URL_STR_LEN (Variable 1: 254 + NUL = 255)
+    static constexpr S32 UDP_MAX_NOTES_BYTES           = 4000; // AvatarNotesUpdate (60 B hdr + 4001 B <= 4096 B)
+    static constexpr S32 UDP_MAX_ABOUT_TEXT_BYTES      = 2048; // AvatarPropertiesUpdate/Reply (<= 3169 B <= 4096 B)
+    static constexpr S32 UDP_MAX_FL_ABOUT_TEXT_BYTES   = 254;  // DB_USER_FL_ABOUT_STR_LEN (Variable 1: 254 + NUL = 255)
+    static constexpr S32 UDP_MAX_PROFILE_URL_BYTES     = 254;  // DB_USER_PROFILE_URL_STR_LEN (Variable 1: 254 + NUL = 255)
+    static constexpr S32 UDP_MAX_PICK_NAME_BYTES       = 254;  // PickInfoUpdate Name (Variable 1: 254 + NUL = 255)
+    static constexpr S32 UDP_MAX_PICK_DESC_BYTES       = 3800; // PickInfoUpdate Desc (Variable 2, fits 4096 B UDP packet)
+    static constexpr S32 UDP_MAX_CLASSIFIED_NAME_BYTES = 254;  // ClassifiedInfoUpdate Name (Variable 1: 254 + NUL = 255)
+    static constexpr S32 UDP_MAX_CLASSIFIED_DESC_BYTES = 3800; // ClassifiedInfoUpdate Desc (Variable 2, fits 4096 B UDP packet)
 
     // HTTP AgentProfile capability ceilings (matching panel_profile_*.xml XUI max_length):
     static constexpr S32 HTTP_MAX_NOTES_BYTES        = 65530;

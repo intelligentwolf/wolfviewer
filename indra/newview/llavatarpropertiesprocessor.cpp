@@ -758,10 +758,19 @@ void LLAvatarPropertiesProcessor::sendPickInfoUpdate(const LLPickData* new_pick)
     //legacy var need to be deleted
     msg->addBOOL(_PREHASH_TopPick, false);
 
+    const std::string pick_name = utf8str_truncate(new_pick->name, UDP_MAX_PICK_NAME_BYTES);
+    const std::string pick_desc = utf8str_truncate(new_pick->desc, UDP_MAX_PICK_DESC_BYTES);
+    if (pick_name.size() < new_pick->name.size() || pick_desc.size() < new_pick->desc.size())
+    {
+        LL_WARNS() << "PickInfoUpdate truncated fields to UDP limits (name "
+                   << new_pick->name.size() << "->" << pick_name.size()
+                   << ", desc " << new_pick->desc.size() << "->" << pick_desc.size() << ")" << LL_ENDL;
+    }
+
     // fills in on simulator if null
     msg->addUUID(_PREHASH_ParcelID, new_pick->parcel_id);
-    msg->addString(_PREHASH_Name, new_pick->name);
-    msg->addString(_PREHASH_Desc, new_pick->desc);
+    msg->addString(_PREHASH_Name, pick_name);
+    msg->addString(_PREHASH_Desc, pick_desc);
     msg->addUUID(_PREHASH_SnapshotID, new_pick->snapshot_id);
     msg->addVector3d(_PREHASH_PosGlobal, new_pick->pos_global);
 
@@ -791,9 +800,18 @@ void LLAvatarPropertiesProcessor::sendClassifiedInfoUpdate(const LLAvatarClassif
 
     msg->nextBlock(_PREHASH_Data);
     msg->addUUID(_PREHASH_ClassifiedID, c_data->classified_id);
+    const std::string cls_name = utf8str_truncate(c_data->name, UDP_MAX_CLASSIFIED_NAME_BYTES);
+    const std::string cls_desc = utf8str_truncate(c_data->description, UDP_MAX_CLASSIFIED_DESC_BYTES);
+    if (cls_name.size() < c_data->name.size() || cls_desc.size() < c_data->description.size())
+    {
+        LL_WARNS() << "ClassifiedInfoUpdate truncated fields to UDP limits (name "
+                   << c_data->name.size() << "->" << cls_name.size()
+                   << ", desc " << c_data->description.size() << "->" << cls_desc.size() << ")" << LL_ENDL;
+    }
+
     msg->addU32(_PREHASH_Category, c_data->category);
-    msg->addString(_PREHASH_Name, c_data->name);
-    msg->addString(_PREHASH_Desc, c_data->description);
+    msg->addString(_PREHASH_Name, cls_name);
+    msg->addString(_PREHASH_Desc, cls_desc);
     msg->addUUID(_PREHASH_ParcelID, c_data->parcel_id);
     msg->addU32(_PREHASH_ParentEstate, 0);
     msg->addUUID(_PREHASH_SnapshotID, c_data->snapshot_id);

@@ -7163,6 +7163,19 @@
       <key>Backup</key>
       <integer>0</integer>
     </map>
+    <key>LastVulkanGPUString</key>
+    <map>
+      <key>Comment</key>
+      <string>[DO NOT MODIFY] previous Native Vulkan GPU id string for tracking hardware changes separately from OpenGL</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+      <key>Backup</key>
+      <integer>0</integer>
+    </map>
     <key>LastFeatureVersion</key>
     <map>
       <key>Comment</key>

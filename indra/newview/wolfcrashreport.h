@@ -66,6 +66,8 @@ namespace WolfCrashReport
     /// crash stack there - written only by this file's crash handler, so an OS kill, a power cut or a forced logoff
     /// (no handler ran) leaves none.
     bool runLeftCrashStack(const std::string& folder);
+    /// Returns the single-lined FatalMessage recorded in `folder`'s static_debug_info.log (max 500 chars), or empty.
+    std::string runFatalMessage(const std::string& folder);
 
     /// [BETA CRASH NOTICE 2026-11-12] The time of the newest crash stack (crash_stack.txt, written only by this file's
     /// crash handler) that an earlier run of THIS build left after `after`, sent or not, within the 30 days a crash

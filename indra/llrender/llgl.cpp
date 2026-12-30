@@ -3870,14 +3870,4 @@ LLGLSPipelineBlendSkyBox::LLGLSPipelineBlendSkyBox(bool depth_test, bool depth_w
     gGL.setSceneBlendType(LLRender::BT_ALPHA);
 }
 
-#if LL_WINDOWS
-// Expose desired use of high-performance graphics processor to Optimus driver and to AMD driver
-// https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm
-extern "C"
-{
-    __declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
-    __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
-#endif
-
 

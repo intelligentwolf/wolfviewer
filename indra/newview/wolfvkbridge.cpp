@@ -1388,37 +1388,61 @@ void decideBackend()
         }
         else if (gSavedSettings.getBOOL("WolfVulkanStartOK") && gSavedSettings.getString("WolfRenderBackend") == "vulkan")
         {
-            LL_WARNS("Vulkan") << "The last Vulkan session (" << last_run << ") crashed (" << (stack ? "its crash stack is in its dump folder" : "exec marker")
-                               << ")" << LL_ENDL;
+            const std::string fatal_msg = WolfCrashReport::runFatalMessage(last_run);
+            std::string fatal_lower = fatal_msg;
+            LLStringUtil::toLower(fatal_lower);
+            const bool is_ll_errs = fatal_lower.find(" error #") != std::string::npos;
+            const bool is_gfx_related =
+                fatal_lower.find("vulkan") != std::string::npos ||
+                fatal_lower.find("wolfvk") != std::string::npos ||
+                fatal_lower.find("wolfcore") != std::string::npos ||
+                fatal_lower.find("llrender/") != std::string::npos ||
+                fatal_lower.find("llwindow/") != std::string::npos ||
+                fatal_lower.find("pipeline.cpp") != std::string::npos ||
+                fatal_lower.find("shader") != std::string::npos ||
+                fatal_lower.find("opengl") != std::string::npos ||
+                fatal_lower.find("ggl") != std::string::npos ||
+                fatal_lower.find("swapchain") != std::string::npos;
+            if (is_ll_errs && !is_gfx_related)
             {
-                const std::string cache_dir = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "");
-                LLDirIterator it(cache_dir, "wolfvk_pipelines*.bin");
-                std::string name;
-                while (it.next(name))
+                LL_INFOS("Vulkan") << "The last Vulkan session (" << last_run
+                                   << ") ended in a non-graphics viewer assertion; keeping Vulkan and pipeline cache: "
+                                   << fatal_msg << LL_ENDL;
+            }
+            else
+            {
+                LL_WARNS("Vulkan") << "The last Vulkan session (" << last_run << ") crashed (" << (stack ? "its crash stack is in its dump folder" : "exec marker")
+                                   << ")" << LL_ENDL;
                 {
-                    LLFile::remove(gDirUtilp->getExpandedFilename(LL_PATH_CACHE, name));
+                    const std::string cache_dir = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "");
+                    LLDirIterator it(cache_dir, "wolfvk_pipelines*.bin");
+                    std::string name;
+                    while (it.next(name))
+                    {
+                        LLFile::remove(gDirUtilp->getExpandedFilename(LL_PATH_CACHE, name));
+                    }
+                    LL_WARNS("Vulkan") << "Cleared Vulkan pipeline cache after previous session crash (" << last_run << ")" << LL_ENDL;
                 }
-                LL_WARNS("Vulkan") << "Cleared Vulkan pipeline cache after previous session crash (" << last_run << ")" << LL_ENDL;
-            }
 #if LL_DARWIN
-            // macOS 12+ ships MoltenVK in-bundle; Apple's deprecated OpenGL 4.1 (16-sampler limit) cannot link
-            // deferred shaders and runs at ~1 FPS, so never auto-lock macOS onto OpenGL after a crash.
-            clearAutomaticFailures();
-            gSavedSettings.setBOOL("WolfVulkanStartOK", true);
-            LL_WARNS("Vulkan") << "macOS 12+: keeping Native Vulkan (MoltenVK/Metal) enabled after clearing pipeline cache" << LL_ENDL;
+                // macOS 12+ ships MoltenVK in-bundle; Apple's deprecated OpenGL 4.1 (16-sampler limit) cannot link
+                // deferred shaders and runs at ~1 FPS, so never auto-lock macOS onto OpenGL after a crash.
+                clearAutomaticFailures();
+                gSavedSettings.setBOOL("WolfVulkanStartOK", true);
+                LL_WARNS("Vulkan") << "macOS 12+: keeping Native Vulkan (MoltenVK/Metal) enabled after clearing pipeline cache" << LL_ENDL;
 #else
-            recordAutomaticFailure(WolfVkRetryRule::Failure::PER_VERSION);
-            if (!nextStartRetries())
-            {
-                gSavedSettings.setString("WolfRenderBackend", "opengl");
-                sLastError = "WolfViewer closed unexpectedly while drawing with Vulkan, more than once";
-                rememberNotice("WolfVulkanCrashedTwice", sLastError);
-                sState = State::FELL_BACK;
-                sCrashedTwice = true;   // [round 4 W4] its own status line
-                gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
-                return;
-            }
+                recordAutomaticFailure(WolfVkRetryRule::Failure::PER_VERSION);
+                if (!nextStartRetries())
+                {
+                    gSavedSettings.setString("WolfRenderBackend", "opengl");
+                    sLastError = "WolfViewer closed unexpectedly while drawing with Vulkan, more than once";
+                    rememberNotice("WolfVulkanCrashedTwice", sLastError);
+                    sState = State::FELL_BACK;
+                    sCrashedTwice = true;   // [round 4 W4] its own status line
+                    gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
+                    return;
+                }
 #endif
+            }
         }
     }
     // [G5 2026-11-11] the bounded retry (rule at recordAutomaticFailure): an "opengl" the viewer saved itself goes back to
@@ -1782,6 +1806,11 @@ void initAfterGL(LLWindow* window)
 bool isActive()
 {
     return WolfVkNative::isActive() || sState == State::VULKAN_ACTIVE;
+}
+
+bool fellBackThisRun()
+{
+    return sState == State::FELL_BACK;
 }
 
 void onResize()

@@ -2185,13 +2185,31 @@ LLViewerWindow::LLViewerWindow(const Params& p)
     WolfVkBridge::initAfterGL(mWindow);
     // <FS:Ansariel> Exodus vignette
 
-    if (LLFeatureManager::getInstance()->isSafe()
-        || (gSavedSettings.getS32("LastFeatureVersion") != LLFeatureManager::getInstance()->getVersion())
-        || (!LLFeatureManager::isSamePhysicalGPU(gSavedSettings.getString("LastGPUString"), LLFeatureManager::getInstance()->getGPUString()))
-        || (gSavedSettings.getBOOL("ProbeHardwareOnStartup")))
     {
-        LLFeatureManager::getInstance()->applyRecommendedSettings();
-        gSavedSettings.setBOOL("ProbeHardwareOnStartup", false);
+        const std::string thisGPU = LLFeatureManager::getInstance()->getGPUString();
+        const std::string lastGLGPU = gSavedSettings.getString("LastGPUString");
+        const std::string lastGPU = gGLManager.mIsNativeVulkan
+            ? (gSavedSettings.getString("LastVulkanGPUString").empty() ? lastGLGPU : gSavedSettings.getString("LastVulkanGPUString"))
+            : lastGLGPU;
+        const bool gpuChanged = !LLFeatureManager::isSamePhysicalGPU(lastGPU, thisGPU);
+        const bool isAutoVkFallback = !gGLManager.mIsNativeVulkan
+            && (WolfVkBridge::fellBackThisRun() || gSavedSettings.getU32("WolfVulkanAutoFailures") > 0)
+            && !lastGLGPU.empty() && gpuChanged;
+
+        if (isAutoVkFallback)
+        {
+            LL_INFOS("RenderInit") << "Automatic Vulkan-to-OpenGL fallback on dual-GPU system (previous: "
+                                   << lastGLGPU << ", OpenGL: " << thisGPU
+                                   << "): preserving graphics settings and LastGPUString" << LL_ENDL;
+        }
+        if (LLFeatureManager::getInstance()->isSafe()
+            || (gSavedSettings.getS32("LastFeatureVersion") != LLFeatureManager::getInstance()->getVersion())
+            || (gpuChanged && !isAutoVkFallback)
+            || (gSavedSettings.getBOOL("ProbeHardwareOnStartup")))
+        {
+            LLFeatureManager::getInstance()->applyRecommendedSettings();
+            gSavedSettings.setBOOL("ProbeHardwareOnStartup", false);
+        }
     }
 
     if (gGLManager.mIsNativeVulkan && gGLManager.mIsApple && !gSavedSettings.getBOOL("WolfMacVulkanPresetMigrated"))

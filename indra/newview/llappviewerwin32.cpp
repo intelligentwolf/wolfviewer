@@ -1881,3 +1881,14 @@ void LLAppViewerWin32::detectRunningAsAdmin()
     }
 }
 // </FS:TJ>
+
+#if LL_WINDOWS
+// Exported directly from the viewer executable so MSVC always places these symbols in
+// WolfViewerOS-Release.exe's PE export table (not stripped inside static library llrender).
+// https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm
+extern "C"
+{
+    __declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+    __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif

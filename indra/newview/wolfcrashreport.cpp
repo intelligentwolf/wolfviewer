@@ -1816,6 +1816,18 @@ bool WolfCrashReport::runLeftCrashStack(const std::string& folder)
     return file_time(stack) != 0;
 }
 
+std::string WolfCrashReport::runFatalMessage(const std::string& folder)
+{
+    if (folder.size() != 41 || folder.compare(0, 5, "dump-") != 0 || !LLUUID::validate(folder.substr(5))) return std::string();
+    const std::string path = gDirUtilp->getExpandedFilename(LL_PATH_LOGS, "") + folder + gDirUtilp->getDirDelimiter() + "static_debug_info.log";
+    std::string raw;
+    if (!read_file(path, 1024 * 1024, raw)) return std::string();
+    LLSD info;
+    std::istringstream in(raw);
+    if (LLSDSerialize::fromXML(info, in, false) <= 0 || !info.isMap() || !info.has("FatalMessage")) return std::string();
+    return one_line(info["FatalMessage"].asString(), 500);
+}
+
 time_t WolfCrashReport::newestCrashOfThisBuild(S32 revision, time_t after)
 {
     // The folders checkDriverCrash looks at (sent or not), as it finds them.

@@ -2486,8 +2486,11 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
     static LLStaticHashedString s_rain_int("wolf_rain_intensity");
     static LLStaticHashedString s_weather_time("wolf_weather_time");
     static LLStaticHashedString s_indoors("wolf_indoors");
+    static LLStaticHashedString s_auto_pbr("wolf_auto_pbr");
     static LLStaticHashedString s_obj_cfg("wolf_obj_snow_cfg");
+    static LLCachedControl<bool> auto_pbr(gSavedSettings, "WolfAutoPBR", true);
     if (!shader) return;
+    shader->uniform1f(s_auto_pbr, auto_pbr ? 1.f : 0.f);
     mLastObjSnowShader = nullptr;
     mLastObjSnowMode = 255;
     mLastObjSnowRootId.setNull();
@@ -2514,7 +2517,7 @@ void WolfWeather::bindSnowCover(LLGLSLShader* shader, LLViewerRegion* regionp)
         shader->uniform1f(s_rain_wet, 0.f);
         shader->uniform1f(s_rain_int, 0.f);
         shader->uniform1f(s_weather_time, 0.f);
-        shader->uniform1f(s_indoors, 0.f);
+        shader->uniform1f(s_indoors, llclamp(mIndoors, 0.f, 1.f));
         if (unit > -1 && LLViewerFetchedTexture::sWhiteImagep.notNull())
         {
             gGL.getTexUnit(unit)->bind(LLViewerFetchedTexture::sWhiteImagep.get());

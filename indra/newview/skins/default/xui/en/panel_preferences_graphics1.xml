@@ -302,6 +302,17 @@
           <check_box.commit_callback
            function="Pref.RenderOptionUpdate" />
         </check_box>
+        <check_box
+         control_name="WolfAutoPBR"
+         height="16"
+         initial_value="true"
+         label="Auto-PBR on Legacy Surfaces"
+         layout="topleft"
+         left_delta="0"
+         name="WolfAutoPBR"
+         tool_tip="Adds subtle surface relief and a natural matte/satin light response to older textures that have no normal or specular map of their own. Untick to draw legacy surfaces completely flat as authored. Takes effect immediately."
+         top_pad="1"
+         width="185" />
         <text
          type="string"
          length="1"

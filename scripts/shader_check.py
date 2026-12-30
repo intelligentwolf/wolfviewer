@@ -164,6 +164,7 @@ OPEN_SOURCE_STUBS = {
         "uniform float wolf_rain_intensity;\n"
         "uniform float wolf_weather_time;\n"
         "uniform float wolf_indoors;\n"
+        "uniform float wolf_auto_pbr;\n"
         "uniform sampler2D wolfShelterMap;\n"
         "uniform vec2 wolf_shelter_origin;\n"
         "uniform float wolf_shelter_size;\n"

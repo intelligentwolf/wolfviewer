@@ -2687,6 +2687,10 @@
                 <menu_item_check.on_check function="CheckControl" parameter="WolfAdaptiveDrawDistance" />
                 <menu_item_check.on_click function="ToggleControl" parameter="WolfAdaptiveDrawDistance" />
             </menu_item_check>
+            <menu_item_check label="Auto-PBR on Legacy Surfaces" name="WolfAutoPBR">
+                <menu_item_check.on_check function="CheckControl" parameter="WolfAutoPBR" />
+                <menu_item_check.on_click function="ToggleControl" parameter="WolfAutoPBR" />
+            </menu_item_check>
             <menu_item_separator />
             <menu_item_check label="Show Script Effects (explosions, fire...)" name="WolfFXEnabled">
                 <menu_item_check.on_check function="CheckControl" parameter="WolfFXEnabled" />

@@ -63,9 +63,13 @@ macro (check_shaders _target)
           endif ()
         endforeach ()
       endif ()
+      set(SHADER_CHECK_JOBS "6" CACHE STRING "Max parallel glslangValidator workers for shader_check.py")
+      set(SHADER_CHECK_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/shader_check_gl_cache")
       set(SHADER_CHECK_ARGS
           --glslang "${GLSLANG_VALIDATOR}"
           --shaders "${SHADER_CHECK_SHADERS_DIR}"
+          --jobs "${SHADER_CHECK_JOBS}"
+          --cache "${SHADER_CHECK_CACHE_DIR}"
           --json "${CMAKE_CURRENT_BINARY_DIR}/shader_check.json")
       set(_SHADER_CHECK_EXTRA_DEPS "")
       if (_SHADER_CHECK_WC_DIR)
@@ -83,7 +87,10 @@ macro (check_shaders _target)
       endif ()
       add_custom_command(
           OUTPUT "${SHADER_CHECK_STAMP}"
+          COMMAND ${CMAKE_COMMAND} -E rm -rf "${SHADER_CHECK_CACHE_DIR}"
+          COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_CHECK_CACHE_DIR}"
           COMMAND ${PYTHON_EXECUTABLE} "${SCRIPTS_DIR}/shader_check.py" ${SHADER_CHECK_ARGS}
+          COMMAND ${CMAKE_COMMAND} -E rm -rf "${SHADER_CHECK_CACHE_DIR}"
           COMMAND ${CMAKE_COMMAND} -E touch "${SHADER_CHECK_STAMP}"
           DEPENDS "${SCRIPTS_DIR}/shader_check.py" ${_SHADER_CHECK_EXTRA_DEPS} ${SHADER_CHECK_INPUTS}
           COMMENT "Checking that every shader program variant compiles and links (scripts/shader_check.py)"

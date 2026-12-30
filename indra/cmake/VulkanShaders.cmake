@@ -86,11 +86,15 @@ macro (wolfvk_compile_shaders _target)
         file(GLOB _WOLFVK_WC_LIBS CONFIGURE_DEPENDS "${_WOLFVK_WC_DIR}/*wolfcore*")
         file(GLOB_RECURSE WOLFVK_GLSL_INPUTS CONFIGURE_DEPENDS "${WOLFVK_SHADERS_DIR}/*.glsl")
         set(WOLFVK_STAMP "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.stamp")
+        set(WOLFVK_SHADER_JOBS "6" CACHE STRING "Max parallel glslangValidator workers for wolfvk_shaders")
+        set(WOLFVK_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shader_cache")
         # --no-fail: GL compile failures are the check_shaders target's to report (ShaderCheck.cmake, which fails the build on
         # any outside scripts/shader_check_known.txt). [G7 2026-11-11] --vulkan-min-ratio fails THIS step, whatever --no-fail
         # says, when the SPIR-V store would be mostly missing (scripts/spv_store_check.py MIN_RATIO, the packaging check).
         set(WOLFVK_ARGS --glslang "${GLSLANG_VALIDATOR}" --shaders "${WOLFVK_SHADERS_DIR}" --vulkan-out "${WOLFVK_SPV_DIR}"
             --wolfcore-dir "${_WOLFVK_WC_DIR}"
+            --jobs "${WOLFVK_SHADER_JOBS}"
+            --cache "${WOLFVK_CACHE_DIR}"
             --vulkan-min-ratio 0.6
             --vulkan-reuse-if-fresh
             --json "${CMAKE_CURRENT_BINARY_DIR}/wolfvk_shaders.json")
@@ -105,14 +109,19 @@ macro (wolfvk_compile_shaders _target)
         endif ()
         add_custom_command(
             OUTPUT "${WOLFVK_STAMP}"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${WOLFVK_SPV_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${WOLFVK_CACHE_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${WOLFVK_SPV_DIR}" "${WOLFVK_CACHE_DIR}"
             COMMAND ${PYTHON_EXECUTABLE} "${SCRIPTS_DIR}/shader_check.py" ${WOLFVK_ARGS}
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${WOLFVK_CACHE_DIR}"
             COMMAND ${CMAKE_COMMAND} -E touch "${WOLFVK_STAMP}"
             DEPENDS "${SCRIPTS_DIR}/shader_check.py" "${_WOLFVK_WC_DIR}/tools/shader_vulkan.py" "${_WOLFVK_WC_DIR}/tools/spv_reflect.py" ${_WOLFVK_WC_LIBS} ${WOLFVK_GLSL_INPUTS}
             COMMENT "Compiling every shader program variant to Vulkan SPIR-V (scripts/shader_check.py --vulkan-out)"
             VERBATIM
             )
         add_custom_target(wolfvk_shaders ALL DEPENDS "${WOLFVK_STAMP}")
+        if (TARGET check_shaders)
+          add_dependencies(wolfvk_shaders check_shaders)
+        endif ()
         add_dependencies(${_target} wolfvk_shaders)
       endif ()
     endif ()

@@ -282,34 +282,41 @@ void main()
         }
 
         color.rgb *= baseColor.rgb;
-        wolfApplySunSkinLegacy(baseColor.rgb, gb.normal, -normalize(pos.xyz), light_dir, sunlit_linear, scol, wolf_skin_curv, wolfDecodeLegacySkinWeight(gb.gbufferFlag), classic_mode, color.rgb);
+        float wolf_leg_skin_w = wolfDecodeLegacySkinWeight(gb.gbufferFlag);
+        wolfApplySunSkinLegacy(baseColor.rgb, gb.normal, -normalize(pos.xyz), light_dir, sunlit_linear, scol, wolf_skin_curv, wolf_leg_skin_w, classic_mode, color.rgb);
 
-        vec3 refnormpersp = reflect(pos.xyz, gb.normal);
-
-        if (spec.a > 0.0)
+        bool wolf_handled_leg_pbr = wolfApplyLegacyMicroPbr(
+            baseColor.rgb, spec, envIntensity, pos.xyz, gb.normal,
+            light_dir.xyz, sunlit_linear, scol, ambocc,
+            glossenv, legacyenv, baseColor.a, wolf_leg_skin_w,
+            classic_mode, wolf_phys, color.rgb);
+        if (!wolf_handled_leg_pbr)
         {
-            vec3  lv = light_dir.xyz;
-            vec3  h, l, v = -normalize(pos.xyz);
-            float nh, nl, nv, vh, lightDist;
-            vec3 n = gb.normal;
-            calcHalfVectors(lv, n, v, h, l, nh, nl, nv, vh, lightDist);
-
-            if (nl > 0.0 && nh > 0.0)
+            if (spec.a > 0.0)
             {
-                float lit = min(nl*6.0, 1.0);
+                vec3  lv = light_dir.xyz;
+                vec3  h, l, v = -normalize(pos.xyz);
+                float nh, nl, nv, vh, lightDist;
+                vec3 n = gb.normal;
+                calcHalfVectors(lv, n, v, h, l, nh, nl, nv, vh, lightDist);
 
-                float sa = nh;
-                float fres = pow(1 - vh, 5) * 0.4+0.5;
-                float gtdenom = 2 * nh;
-                float gt = max(0,(min(gtdenom * nv / vh, gtdenom * nl / vh)));
+                if (nl > 0.0 && nh > 0.0)
+                {
+                    float lit = min(nl*6.0, 1.0);
 
-                scol *= fres*texture(lightFunc, vec2(nh, spec.a)).r*gt/(nh*nl);
-                color.rgb += lit*scol*sunlit_linear.rgb*spec.rgb;
+                    float sa = nh;
+                    float fres = pow(1 - vh, 5) * 0.4+0.5;
+                    float gtdenom = 2 * nh;
+                    float gt = max(0,(min(gtdenom * nv / vh, gtdenom * nl / vh)));
+
+                    scol *= fres*texture(lightFunc, vec2(nh, spec.a)).r*gt/(nh*nl);
+                    color.rgb += lit*scol*sunlit_linear.rgb*spec.rgb;
+                }
+
+                // add radiance map
+                applyGlossEnv(color, glossenv, spec, pos.xyz, gb.normal);
+
             }
-
-            // add radiance map
-            applyGlossEnv(color, glossenv, spec, pos.xyz, gb.normal);
-
         }
 
         // the legacy fullbright mask: the texture's own colour. [WOLF ENV 2026-10-12 physical] As a
@@ -317,7 +324,7 @@ void main()
         // as the plain 0..1 colour it was a constant the exposure did not scale.
         color.rgb = mix(color.rgb, baseColor.rgb * (wolf_phys > 0.5 ? wolf_fullbright : 1.0), baseColor.a);
 
-        if (envIntensity > 0.0)
+        if (!wolf_handled_leg_pbr && envIntensity > 0.0)
         {  // add environment map
             applyLegacyEnv(color, legacyenv, spec, pos.xyz, gb.normal, envIntensity);
         }

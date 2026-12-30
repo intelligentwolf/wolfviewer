@@ -2228,7 +2228,9 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
 
     const bool active_av_snow = snow_on_avatars && (mAvatarSnow > 0.f);
     const bool surface_active = (mSnowCover > 0.f || mRainWetness > 0.f || active_av_snow);
-    const U8 eff_mode = surface_active ? mode : 0;
+    // Keep avatar attachment tag (mode 2 -> cfg.x = 3) active even in dry weather
+    // so closed-source Auto-PBR never adds architectural gloss to hair/fur/clothing.
+    const U8 eff_mode = (mode == 2) ? 2 : (surface_active ? mode : 0);
 
     if (shader == mLastObjSnowShader && eff_mode == mLastObjSnowMode
         && (eff_mode != 1 || (root_id == mLastObjSnowRootId && model_matrix == mLastObjSnowMatrix)))
@@ -2257,6 +2259,15 @@ void WolfWeather::applyObjectSnow(LLGLSLShader* shader, U8 mode, const LLUUID& r
 
     if (eff_mode == 2)
     {
+        if (!surface_active)
+        {
+            shader->uniform4f(s_cfg, 3.f, 0.f, 0.f, 0.f);
+            mLastObjSnowShader = shader;
+            mLastObjSnowMode = 2;
+            mLastObjSnowRootId.setNull();
+            mLastObjSnowMatrix = model_matrix;
+            return;
+        }
         glm::vec3 up(0.f, 0.f, 1.f);
         if (model_matrix)
         {

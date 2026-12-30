@@ -242,6 +242,7 @@ OPEN_SOURCE_STUBS = {
     ),
     "wolftk/wolfNextGenGiF.glsl": (
         "void wolfComputeSSGI(vec2 tc, vec3 pos, vec3 norm, vec3 light_dir, vec3 sunlit_linear, float ambocc, out vec3 out_bounce, out vec3 out_bent_norm) { out_bounce = vec3(0.0); out_bent_norm = norm; }\n"
+        "bool wolfApplyLegacyMicroPbr(vec3 baseColorLin, vec4 specLinAndGloss, float envIntensity, vec3 posView, vec3 normView, vec3 lightDir, vec3 sunlitLin, float sunVis, float ambocc, vec3 glossenv, vec3 legacyenv, float fullbrightMask, float skinWeight, int classicMode, float wolfPhys, inout vec3 color) { return false; }\n"
     ),
     "wolftk/wolfNextGenSsrF.glsl": (
         "float wolfSsrMinGlossValue() { return 0.9; }\n"

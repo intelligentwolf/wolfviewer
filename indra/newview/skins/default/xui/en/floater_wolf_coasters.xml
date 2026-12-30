@@ -1,46 +1,119 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
-<!-- [WOLF COASTERS 2026-12-30] Roller Coasters and Waterslides (wolffloatercoasters.cpp). Ticket 1537, Indi Moon:
-     "roller coasters and waterslides". Uses translucent WolfGlass chrome matching floater_wolf_lifts.xml (w136).
-     Persona: a region owner who wants to build a wooden roller coaster, steel roller coaster, or downhill waterslide.
-     Story: "I pick the ride kind and height, click the route on the ground, see the 3D track/flume and supports, press Build." -->
+<!--
+  WolfViewer: Coaster & Waterslide Studio (wolffloatercoasters.cpp, ticket 1537).
+  Redesigned 2026-12-30 with WolfHudKit Gunmetal Console cards, live 3D vehicle turntable preview
+  powered by the actual sculpted v2 mesh models (wolfridepreviewmesh.h), 4-column live engineering specs,
+  and Fitts's Law footer separation with inline 2-click Start Over confirmation.
+
+  Persona: A Wolf Territories parcel or region owner who wants to place a custom roller coaster or
+           downhill waterslide with realistic mesh & PBR visuals in under a minute.
+  Story:   "I pick Wooden Coaster, Steel Coaster, or Waterslide while inspecting the 3D vehicle preview,
+            choose Gentle/Thrill/Tall, click waypoints on my land, check the live track stats, and hit Build Ride."
+  Flow:    1. Open floater -> camera moves to Look from Above & ground pen arms automatically.
+           2. Pick Ride Style card + preview vehicle in 3D turntable.
+           3. Pick Height & Thrill card.
+           4. Click/drag terrain waypoints; review live Length / Drop / Supports / Est. Speed.
+           5. Click Build Ride (bottom-right). Destructive Start Over sits bottom-left with inline confirmation.
+-->
 <floater
  can_close="true"
  can_minimize="true"
  can_resize="false"
- height="392"
+ height="646"
  layout="topleft"
  name="wolf_coasters"
  help_topic="wolf_coasters"
  save_rect="true"
  single_instance="true"
  title="Roller Coasters and Waterslides"
- width="500">
-    <text follows="left|top" font="SansSerifBold" height="40" layout="topleft" left="16" name="coasters_hint" top="26" width="468" word_wrap="true" />
-    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="kind_heading" top="70" width="468">1. What kind of ride?</text>
-    <radio_group follows="left|top" height="22" layout="topleft" left="16" name="coasters_kind" top="92" width="468"
-     tool_tip="Wooden coaster: classic timber loop. Steel coaster: fast banked steel loop. Waterslide: downhill half-pipe water flume with tube and splash pool.">
-        <radio_item height="20" label="Wooden coaster" layout="topleft" left="0" name="wood" top="0" value="wood" width="150" />
-        <radio_item height="20" label="Steel coaster" layout="topleft" left="162" name="steel" top="0" value="steel" width="142" />
-        <radio_item height="20" label="Waterslide" layout="topleft" left="316" name="slide" top="0" value="slide" width="130" />
-    </radio_group>
-    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="height_heading" top="118" width="60">Height:</text>
-    <radio_group follows="left|top" height="22" layout="topleft" left="82" name="coasters_height" top="118" width="402"
-     tool_tip="Gentle: family hills or lower launch tower. Thrill: balanced height and speed. Tall: big mountain drops and taller launch tower.">
-        <radio_item height="20" label="Gentle" layout="topleft" left="0" name="low" top="0" value="low" width="110" />
-        <radio_item height="20" label="Thrill" layout="topleft" left="124" name="med" top="0" value="med" width="110" />
-        <radio_item height="20" label="Tall" layout="topleft" left="248" name="high" top="0" value="high" width="110" />
-    </radio_group>
-    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="where_heading" top="150" width="468">2. Click the route on the ground</text>
-    <button follows="left|top" height="44" label="Undo last point" layout="topleft" left="16" name="coasters_undo" top="174" width="144"
-     tool_tip="Take the last point you clicked back (Backspace)" />
-    <button follows="left|top" height="44" label="Start over" layout="topleft" left="168" name="coasters_start_over" top="174" width="124"
-     tool_tip="Clear the drawing and click a new route" />
-    <button follows="left|top" height="44" label="Look from above" layout="topleft" left="300" name="coasters_top_view" top="174" width="184"
-     tool_tip="Turn the camera to look down on the route, so a click lands where you point" />
-    <text follows="left|top" height="40" layout="topleft" left="16" name="coasters_plan" top="226" width="468" word_wrap="true" />
-    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="build_heading" top="270" width="468">3. Build it</text>
-    <button follows="left|top" font="SansSerifLarge" height="44" label="Build" layout="topleft" left="16" name="coasters_build" top="294" width="200"
-     tool_tip="Build the stations, tracks or flume, supports, and car or inner-tube here" />
-    <progress_bar color_bar="0.3 0.85 0.4 1" follows="left|top" height="10" layout="topleft" left="228" name="coasters_progress" top="311" visible="false" width="256" />
-    <text follows="left|top" height="44" layout="topleft" left="16" name="coasters_status" top="344" width="468" word_wrap="true">To take a ride down, touch its station or splash pool.</text>
+ width="520">
+
+    <!-- 1. Header & Step Guidance -->
+    <text follows="left|top" layout="topleft" left="14" top="26" width="340" height="20" font="SansSerifBold" text_color="WolfHudKitText" use_ellipses="true" name="coasters_hdr">Coaster &amp; Waterslide Studio</text>
+    <text follows="right|top" layout="topleft" left="358" top="28" width="148" height="16" halign="right" font="SansSerifSmallBold" text_color="WolfHudKitAmber" name="coasters_pts_pill">0 / 10 points</text>
+    <text follows="left|top" layout="topleft" left="14" top="46" width="492" height="30" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_hint" />
+
+    <!-- 2. 3D Vehicle Turntable + Ride Style Cards -->
+    <icon follows="left|top" layout="topleft" left="10" top="82" width="500" height="180" image_name="WolfHudKit_Inlay" color="WolfHudKitInlay" mouse_opaque="false" name="style_inlay" />
+    <panel follows="left|top" layout="topleft" left="18" top="90" width="214" height="164" background_visible="false" name="preview_panel"
+     tool_tip="Live 3D preview of the ride vehicle you will build. Drag left or right to rotate." />
+
+    <button follows="left|top" layout="topleft" left="240" top="90" width="262" height="50" name="kind_wood" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Classic timber trestle loop with crimson &amp; brass 2-seat PBR coaster car" />
+    <text follows="left|top" layout="topleft" left="254" top="98" width="234" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="kind_wood_title">Wooden Coaster</text>
+    <text follows="left|top" layout="topleft" left="254" top="116" width="234" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="kind_wood_sub">Timber trestle • Crimson/brass car</text>
+
+    <button follows="left|top" layout="topleft" left="240" top="147" width="262" height="50" name="kind_steel" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Fast high-banked tubular steel loop with cobalt aero 2-seat PBR coaster car" />
+    <text follows="left|top" layout="topleft" left="254" top="155" width="234" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="kind_steel_title">Steel Coaster</text>
+    <text follows="left|top" layout="topleft" left="254" top="173" width="234" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="kind_steel_sub">Banked steel spine • Cobalt aero car</text>
+
+    <button follows="left|top" layout="topleft" left="240" top="204" width="262" height="50" name="kind_slide" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.22"
+     tool_tip="Downhill half-pipe water flume with striped inflatable tube, launch tower and splash pool" />
+    <text follows="left|top" layout="topleft" left="254" top="212" width="234" height="16" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="kind_slide_title">Waterslide</text>
+    <text follows="left|top" layout="topleft" left="254" top="230" width="234" height="15" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="kind_slide_sub">Half-pipe flume • Striped tube &amp; pool</text>
+
+    <!-- 3. Height & Thrill Profile Cards -->
+    <text follows="left|top" layout="topleft" left="14" top="272" width="492" height="16" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="height_hdr">HEIGHT &amp; THRILL PROFILE</text>
+
+    <button follows="left|top" layout="topleft" left="10" top="292" width="160" height="54" name="height_low" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20"
+     tool_tip="Gentle: family-friendly hills and a lower launch tower" />
+    <text follows="left|top" layout="topleft" left="18" top="302" width="144" height="16" halign="center" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="height_low_title">Gentle</text>
+    <text follows="left|top" layout="topleft" left="18" top="321" width="144" height="15" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="height_low_sub">Family cruise</text>
+
+    <button follows="left|top" layout="topleft" left="180" top="292" width="160" height="54" name="height_med" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20"
+     tool_tip="Thrill: balanced lift height, sweeping airtime and banking" />
+    <text follows="left|top" layout="topleft" left="188" top="302" width="144" height="16" halign="center" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="height_med_title">Thrill</text>
+    <text follows="left|top" layout="topleft" left="188" top="321" width="144" height="15" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="height_med_sub">Balanced airtime</text>
+
+    <button follows="left|top" layout="topleft" left="350" top="292" width="160" height="54" name="height_high" is_toggle="true" label="" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_disabled_selected="WolfHudKit_KeyLit" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" hover_glow_amount="0.20"
+     tool_tip="Tall: towering first drop and maximum speed" />
+    <text follows="left|top" layout="topleft" left="358" top="302" width="144" height="16" halign="center" font="SansSerifBold" text_color="WolfHudKitText" mouse_opaque="false" name="height_high_title">Tall</text>
+    <text follows="left|top" layout="topleft" left="358" top="321" width="144" height="15" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" mouse_opaque="false" name="height_high_sub">Big plunge</text>
+
+    <!-- 4. Live Engineering Readout & Route Tools -->
+    <icon follows="left|top" layout="topleft" left="10" top="356" width="500" height="166" image_name="WolfHudKit_Inlay" color="WolfHudKitInlay" mouse_opaque="false" name="route_inlay" />
+
+    <text follows="left|top" layout="topleft" left="22" top="366" width="112" height="13" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="lbl_length">LENGTH</text>
+    <text follows="left|top" layout="topleft" left="22" top="381" width="112" height="22" halign="center" font="SansSerifLarge" text_color="WolfHudKitText" name="stat_length">--</text>
+
+    <text follows="left|top" layout="topleft" left="142" top="366" width="112" height="13" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="lbl_drop">MAX DROP</text>
+    <text follows="left|top" layout="topleft" left="142" top="381" width="112" height="22" halign="center" font="SansSerifLarge" text_color="WolfHudKitText" name="stat_drop">--</text>
+
+    <text follows="left|top" layout="topleft" left="262" top="366" width="112" height="13" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="lbl_supports">SUPPORTS</text>
+    <text follows="left|top" layout="topleft" left="262" top="381" width="112" height="22" halign="center" font="SansSerifLarge" text_color="WolfHudKitText" name="stat_supports">--</text>
+
+    <text follows="left|top" layout="topleft" left="382" top="366" width="116" height="13" halign="center" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="lbl_speed">EST. SPEED</text>
+    <text follows="left|top" layout="topleft" left="382" top="381" width="116" height="22" halign="center" font="SansSerifLarge" text_color="WolfHudKitAmber" name="stat_speed">--</text>
+
+    <text follows="left|top" layout="topleft" left="22" top="412" width="476" height="34" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_plan" />
+
+    <button follows="left|top" layout="topleft" left="20" top="450" width="234" height="44" name="coasters_top_view" label="Look from Above" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Move the camera overhead so clicking the ground places waypoints accurately" />
+    <button follows="left|top" layout="topleft" left="266" top="450" width="234" height="44" name="coasters_undo" label="Undo Last Point" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Remove the most recently placed waypoint (Backspace)" />
+
+    <text follows="left|top" layout="topleft" left="22" top="500" width="476" height="16" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_tips">Drag points to reshape  •  Ctrl+click line adds bend  •  Right-click removes</text>
+
+    <!-- 5. Progress, Persistent Accessible Status & Fitts's Law Footer -->
+    <progress_bar color_bar="0.3 0.85 0.4 1" follows="left|top" height="10" layout="topleft" left="14" name="coasters_progress" top="530" visible="false" width="492" />
+    <text follows="left|top" height="36" layout="topleft" left="14" name="coasters_status" top="544" width="492" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitText">Click the boarding station on dry land to begin. Touch any station or pool after building to manage or ride.</text>
+
+    <button follows="left|top" layout="topleft" left="14" top="588" width="128" height="44" name="coasters_start_over" label="Start Over" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Clear all waypoints and start a new ride layout" />
+    <button follows="left|top" layout="topleft" left="148" top="588" width="78" height="44" name="coasters_keep" label="Keep" tab_stop="true" visible="false"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Keep your current ride layout" />
+    <button follows="left|top" layout="topleft" left="314" top="588" width="192" height="44" name="coasters_build" font="SansSerifBold" label="Build Ride" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.26"
+     tool_tip="Build the mesh station, tracks or flume, supports, and PBR ride vehicle here" />
 </floater>

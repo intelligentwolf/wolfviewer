@@ -35,21 +35,23 @@
 #include "llfloaterreg.h"
 #include "llfloatertools.h"
 #include "llfocusmgr.h"
+#include "llfontgl.h"
 #include "llframetimer.h"
 #include "llgl.h"
 #include "llinventoryfunctions.h"
 #include "llinventorymodel.h"
 #include "llinventorymodelbackgroundfetch.h"
 #include "llinventoryobserver.h"
+#include "lllocalcliprect.h"
 #include "llnotificationsutil.h"
 #include "llprogressbar.h"
-#include "llradiogroup.h"
 #include "llrender.h"
 #include "llsurface.h"
 #include "lltextbox.h"
 #include "lltooldraganddrop.h"
 #include "lltoolmgr.h"
 #include "lluicolortable.h"
+#include "lluictrlfactory.h"
 #include "llviewercamera.h"
 #include "llviewerinventory.h"
 #include "llviewerobjectlist.h"
@@ -58,12 +60,14 @@
 #include "wolfadaptivedrawdistance.h"
 #include "wolfcave.h"
 #include "wolfgrid.h"
+#include "wolfridepreviewmesh.h"
 
 namespace
 {
     constexpr S32 VCH = -76911;
     const std::string PREFIX = "WolfRide1|";
     const std::string KIT_DESC = "wolfride-kit";
+    const LLUUID LEGACY_V1_BOX_ASSET("109a52b0-38e3-43ba-8e59-d49bf2ad1858"); // v1 untextured prim kit; auto-upgrade to v2 mesh+PBR
     const std::string KIT_FOLDER = "Roller Coasters and Waterslides";
     const char* GIVE_URL = "https://wolfstorm.app/php/wolfrides.php";
     const char* GIVE_BODY = "{\"action\":\"give\"}";
@@ -97,6 +101,7 @@ namespace
         {
             if (!item || item->getIsLinkType() || item->getType() != LLAssetType::AT_OBJECT
                 || item->getInventoryType() != LLInventoryType::IT_OBJECT) return false;
+            if (item->getAssetUUID() == LEGACY_V1_BOX_ASSET) return false;
             std::string d = item->getDescription();
             LLStringUtil::trimHead(d);
             LLStringUtil::toLower(d);
@@ -323,63 +328,263 @@ bool WolfCoasters::onObjectChat(const LLUUID& source, const LLUUID& owner, U8 ch
     return true;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════════
+// WolfRidePreview — interactive 3D turntable of the actual sculpted v2 ride vehicles
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+WolfRidePreview::WolfRidePreview(const Params& p)
+    : LLView(p)
+{
+    setKind(0);
+    mTurn.reset();
+}
+
+void WolfRidePreview::setKind(S32 kind)
+{
+    mKind = llclamp(kind, 0, 2);
+    if (mKind == 1) mMesh = &WolfRidePreviewData::STEEL_CAR;
+    else if (mKind == 2) mMesh = &WolfRidePreviewData::SLIDE_TUBE;
+    else mMesh = &WolfRidePreviewData::WOOD_CAR;
+}
+
+bool WolfRidePreview::handleMouseDown(S32 x, S32 y, MASK mask)
+{
+    mDragging = true;
+    mLastX = x;
+    gFocusMgr.setMouseCapture(this);
+    return true;
+}
+
+bool WolfRidePreview::handleMouseUp(S32 x, S32 y, MASK mask)
+{
+    if (mDragging)
+    {
+        mDragging = false;
+        gFocusMgr.setMouseCapture(nullptr);
+        mTurn.reset();
+    }
+    return true;
+}
+
+void WolfRidePreview::onMouseCaptureLost()
+{
+    mDragging = false;
+    mTurn.reset();
+}
+
+bool WolfRidePreview::handleHover(S32 x, S32 y, MASK mask)
+{
+    if (mDragging)
+    {
+        mYaw += (F32)(x - mLastX) * 0.014f;
+        mLastX = x;
+    }
+    return LLView::handleHover(x, y, mask);
+}
+
+void WolfRidePreview::draw()
+{
+    const LLRect r = getLocalRect();
+    LLLocalClipRect clip(r);
+    gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
+
+    // Dark Wolf studio backdrop gradient
+    static const LLColor4 BG_TOP(0.085f, 0.105f, 0.145f, 1.f);
+    static const LLColor4 BG_BOT(0.145f, 0.175f, 0.225f, 1.f);
+    static const LLColor4 RIM(0.32f, 0.37f, 0.45f, 0.70f);
+    static const LLColor4 CAPTION_COL(0.76f, 0.80f, 0.87f, 0.90f);
+
+    gGL.begin(LLRender::TRIANGLES);
+    gGL.color4fv(BG_TOP.mV); gGL.vertex2i(r.mLeft, r.mTop);
+    gGL.color4fv(BG_BOT.mV); gGL.vertex2i(r.mLeft, r.mBottom);
+    gGL.color4fv(BG_BOT.mV); gGL.vertex2i(r.mRight, r.mBottom);
+    gGL.color4fv(BG_TOP.mV); gGL.vertex2i(r.mLeft, r.mTop);
+    gGL.color4fv(BG_BOT.mV); gGL.vertex2i(r.mRight, r.mBottom);
+    gGL.color4fv(BG_TOP.mV); gGL.vertex2i(r.mRight, r.mTop);
+    gGL.end();
+
+    if (mMesh && mMesh->nv > 0 && mMesh->nt > 0)
+    {
+        if (!mDragging)
+        {
+            mPhase += (F_TWO_PI / 18.f) * llmin(mTurn.getElapsedTimeF32(), 0.1f);
+            mTurn.reset();
+            if (mPhase > F_TWO_PI) mPhase -= F_TWO_PI;
+        }
+        const F32 yaw = mYaw + (mKind == 2 ? mPhase : 0.48f * sinf(mPhase));
+        const F32 elev = (mKind == 2 ? 28.f : 18.f) * DEG_TO_RAD;
+        const F32 ca = cosf(yaw), sa = sinf(yaw), ce = cosf(elev), se = sinf(elev);
+
+        // Compute tight radius so vehicle fills turntable gracefully
+        const F32 half_ext = (mKind == 2) ? 0.88f : 1.56f;
+        const F32 px_per_m = 0.43f * (F32)llmin(r.getWidth(), r.getHeight()) / half_ext * (mKind == 2 ? 1.0f : 1.16f);
+        const F32 cx = (F32)r.getCenterX();
+        const F32 cy = (F32)r.getCenterY() + 6.f;
+
+        mProj.resize(mMesh->nv);
+        for (S32 i = 0; i < mMesh->nv; ++i)
+        {
+            const F32 vx = (F32)mMesh->v[i * 3] * 0.01f;
+            const F32 vy = (F32)mMesh->v[i * 3 + 1] * 0.01f;
+            const F32 vz = (F32)mMesh->v[i * 3 + 2] * 0.01f;
+            const F32 x1 = vx * ca - vy * sa;
+            const F32 y1 = vx * sa + vy * ca;
+            const F32 y2 = y1 * ce - vz * se;
+            const F32 z2 = y1 * se + vz * ce;
+            mProj[i].set(cx + x1 * px_per_m, cy + z2 * px_per_m, y2);
+        }
+
+        mOrder.clear();
+        mOrder.reserve(mMesh->nt);
+        for (S32 i = 0; i < mMesh->nt; ++i)
+        {
+            const U16 a = mMesh->t[i * 4], b = mMesh->t[i * 4 + 1], c = mMesh->t[i * 4 + 2];
+            const LLVector3 &pa = mProj[a], &pb = mProj[b], &pc = mProj[c];
+            const F32 cross = (pb.mV[0] - pa.mV[0]) * (pc.mV[1] - pa.mV[1]) - (pc.mV[0] - pa.mV[0]) * (pb.mV[1] - pa.mV[1]);
+            if (cross < 0.f) continue;
+            mOrder.emplace_back(pa.mV[2] + pb.mV[2] + pc.mV[2], (U32)i);
+        }
+        std::sort(mOrder.begin(), mOrder.end(), [](const std::pair<F32, U32>& l, const std::pair<F32, U32>& rr) { return l.first > rr.first; });
+
+        LLVector3 key(-0.45f, -0.55f, 0.72f); key.normalize();
+        LLVector3 rim(0.60f, 0.40f, 0.35f); rim.normalize();
+        gGL.begin(LLRender::TRIANGLES);
+        for (const auto& o : mOrder)
+        {
+            const U32 i = o.second;
+            const U16 a = mMesh->t[i * 4], b = mMesh->t[i * 4 + 1], c = mMesh->t[i * 4 + 2], g = mMesh->t[i * 4 + 3];
+            const WolfRidePreviewData::RGB& rgb = mMesh->g[llmin<S32>(g, mMesh->ng - 1)];
+            const LLVector3 &pa = mProj[a], &pb = mProj[b], &pc = mProj[c];
+            LLVector3 n = (pb - pa) % (pc - pa);
+            n.normalize();
+            const F32 shade = llmin(1.18f, 0.38f + 0.62f * llmax(0.f, fabsf(n * key)) + 0.22f * llmax(0.f, n * rim));
+            gGL.color4f(rgb.r * shade, rgb.g * shade, rgb.b * shade, 1.f);
+            gGL.vertex2f(pa.mV[0], pa.mV[1]);
+            gGL.vertex2f(pb.mV[0], pb.mV[1]);
+            gGL.vertex2f(pc.mV[0], pc.mV[1]);
+        }
+        gGL.end();
+    }
+
+    // Subtle crisp frame outline
+    gGL.begin(LLRender::LINES);
+    gGL.color4fv(RIM.mV);
+    gGL.vertex2i(r.mLeft, r.mBottom);   gGL.vertex2i(r.mRight, r.mBottom);
+    gGL.vertex2i(r.mRight, r.mBottom);  gGL.vertex2i(r.mRight, r.mTop);
+    gGL.vertex2i(r.mRight, r.mTop);     gGL.vertex2i(r.mLeft, r.mTop);
+    gGL.vertex2i(r.mLeft, r.mTop);      gGL.vertex2i(r.mLeft, r.mBottom);
+    gGL.end();
+
+    const std::string caption = (mKind == 2) ? "Waterslide Tube • Drag to rotate"
+                              : (mKind == 1) ? "Steel Aero Car • Drag to rotate"
+                                             : "Wood Classic Car • Drag to rotate";
+    LLFontGL::getFontSansSerifSmall()->renderUTF8(caption, 0, r.getCenterX(), r.mBottom + 10, CAPTION_COL, LLFontGL::HCENTER, LLFontGL::VCENTER);
+    LLView::draw();
+}
+
 WolfFloaterCoasters::WolfFloaterCoasters(const LLSD& key) : LLFloater(key) {}
 
 WolfFloaterCoasters::~WolfFloaterCoasters()
 {
+    if (mPreview && gFocusMgr.getMouseCapture() == mPreview) gFocusMgr.setMouseCapture(nullptr);
     if (WolfToolTunnel::instanceExists() && WolfToolTunnel::getInstance()->hostIs(this)) WolfToolTunnel::getInstance()->detach();
 }
 
 size_t WolfFloaterCoasters::minPoints() const { return isCoaster() ? 3u : 2u; }
-bool WolfFloaterCoasters::isCoaster() const { return !mKind || mKind->getSelectedIndex() != 2; }
+bool WolfFloaterCoasters::isCoaster() const { return mKindIdx != 2; }
 
 std::string WolfFloaterCoasters::kindWord() const
 {
-    if (!mKind) return "wood";
-    const S32 i = mKind->getSelectedIndex();
-    if (i == 1) return "steel";
-    if (i == 2) return "slide";
+    if (mKindIdx == 1) return "steel";
+    if (mKindIdx == 2) return "slide";
     return "wood";
 }
 
 std::string WolfFloaterCoasters::kindName() const
 {
-    const std::string k = kindWord();
-    if (k == "steel") return "steel roller coaster";
-    if (k == "slide") return "waterslide";
+    if (mKindIdx == 1) return "steel roller coaster";
+    if (mKindIdx == 2) return "waterslide";
     return "wooden roller coaster";
 }
 
 std::string WolfFloaterCoasters::heightWord() const
 {
-    if (!mHeight) return "med";
-    const S32 i = mHeight->getSelectedIndex();
-    if (i == 0) return "low";
-    if (i == 2) return "high";
+    if (mHeightIdx == 0) return "low";
+    if (mHeightIdx == 2) return "high";
     return "med";
+}
+
+void WolfFloaterCoasters::selectKind(S32 idx)
+{
+    if (mBuilding) return;
+    mKindIdx = llclamp(idx, 0, 2);
+    if (mPreview) mPreview->setKind(mKindIdx);
+    cancelClearConfirm();
+    changed();
+}
+
+void WolfFloaterCoasters::selectHeight(S32 idx)
+{
+    if (mBuilding) return;
+    mHeightIdx = llclamp(idx, 0, 2);
+    cancelClearConfirm();
+    changed();
+}
+
+void WolfFloaterCoasters::cancelClearConfirm()
+{
+    if (!mConfirmClear) return;
+    mConfirmClear = false;
+    if (mStartOverBtn) mStartOverBtn->setLabel("Start Over");
+    if (mKeepBtn) mKeepBtn->setVisible(false);
 }
 
 bool WolfFloaterCoasters::postBuild()
 {
+    mPtsPill = getChild<LLTextBox>("coasters_pts_pill");
     mHint = getChild<LLTextBox>("coasters_hint");
-    mKind = getChild<LLRadioGroup>("coasters_kind");
-    mHeight = getChild<LLRadioGroup>("coasters_height");
+    mKindBtn[0] = getChild<LLButton>("kind_wood");
+    mKindBtn[1] = getChild<LLButton>("kind_steel");
+    mKindBtn[2] = getChild<LLButton>("kind_slide");
+    mHeightBtn[0] = getChild<LLButton>("height_low");
+    mHeightBtn[1] = getChild<LLButton>("height_med");
+    mHeightBtn[2] = getChild<LLButton>("height_high");
+    mStatLen = getChild<LLTextBox>("stat_length");
+    mStatDrop = getChild<LLTextBox>("stat_drop");
+    mStatSup = getChild<LLTextBox>("stat_supports");
+    mStatSpeed = getChild<LLTextBox>("stat_speed");
     mUndoBtn = getChild<LLButton>("coasters_undo");
     mStartOverBtn = getChild<LLButton>("coasters_start_over");
+    mKeepBtn = getChild<LLButton>("coasters_keep");
     mTopViewBtn = getChild<LLButton>("coasters_top_view");
     mPlanInfo = getChild<LLTextBox>("coasters_plan");
     mBuildBtn = getChild<LLButton>("coasters_build");
     mProgress = getChild<LLProgressBar>("coasters_progress");
     mStatus = getChild<LLTextBox>("coasters_status");
-    mKind->setCommitCallback([this](LLUICtrl*, const LLSD&) { changed(); });
-    mHeight->setCommitCallback([this](LLUICtrl*, const LLSD&) { changed(); });
-    mUndoBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { undoPoint(); });
+
+    if (LLPanel* holder = findChild<LLPanel>("preview_panel"))
+    {
+        WolfRidePreview::Params p;
+        p.name = "ride_turntable_preview";
+        p.rect = holder->getLocalRect();
+        p.follows.flags = FOLLOWS_ALL;
+        mPreview = LLUICtrlFactory::create<WolfRidePreview>(p);
+        holder->addChild(mPreview);
+    }
+
+    for (S32 i = 0; i < 3; ++i)
+    {
+        mKindBtn[i]->setClickedCallback([this, i](LLUICtrl*, const LLSD&) { selectKind(i); });
+        mHeightBtn[i]->setClickedCallback([this, i](LLUICtrl*, const LLSD&) { selectHeight(i); });
+    }
+    mUndoBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { cancelClearConfirm(); undoPoint(); });
     mStartOverBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { startOver(); });
+    mKeepBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { cancelClearConfirm(); setStatus("Layout kept.", false); updateControls(); });
     mTopViewBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { lookFromAbove(); });
-    mBuildBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { onBuild(); });
+    mBuildBtn->setClickedCallback([this](LLUICtrl*, const LLSD&) { cancelClearConfirm(); onBuild(); });
     mProgress->setVisible(false);
-    mKind->setSelectedIndex(0);
-    mHeight->setSelectedIndex(1);
+    selectKind(0);
+    selectHeight(1);
     return true;
 }
 
@@ -426,8 +631,10 @@ void WolfFloaterCoasters::onClose(bool app_quitting)
         endBuilding(std::string(), false);
         mClicks.clear();
         mPlanText.clear();
+        mStatLenStr = mStatDropStr = mStatSupStr = mStatSpeedStr = "--";
         mOpenNote = "The window was closed while your ride was being built. The ride kit carries on by itself and tidies itself away when finished.";
     }
+    cancelClearConfirm();
     stopBox();
     mPlan.clear();
     mPlanOk = false;
@@ -452,6 +659,7 @@ void WolfFloaterCoasters::clickAt(F32 x, F32 y)
         return;
     }
     mClicks.push_back(p);
+    cancelClearConfirm();
     setStatus(std::string(), false);
     changed();
 }
@@ -462,6 +670,7 @@ void WolfFloaterCoasters::moveClick(S32 k, F32 x, F32 y, bool)
     if (!rgn || mBuilding || k < 0 || (size_t)k >= mClicks.size()) return;
     const F32 w = rgn->getWidth();
     mClicks[k].set(llclamp(x, 0.f, w - 1.f), llclamp(y, 0.f, w - 1.f));
+    cancelClearConfirm();
     changed();
 }
 
@@ -482,6 +691,7 @@ void WolfFloaterCoasters::removeClick(S32 k)
         return;
     }
     mClicks.erase(mClicks.begin() + k);
+    cancelClearConfirm();
     setStatus(llformat("Point %d was taken out.", k + 1), false);
     changed();
 }
@@ -511,6 +721,7 @@ void WolfFloaterCoasters::insertClickNear(F32 x, F32 y)
     }
     if (best_d > INSERT_NEAR_M) { setStatus("Ctrl+click on the route line to insert a bend.", true); return; }
     mClicks.insert(mClicks.begin() + (ptrdiff_t)best_idx, LLVector2(x, y));
+    cancelClearConfirm();
     setStatus("A bend was added - drag it where you want it.", false);
     changed();
 }
@@ -519,7 +730,7 @@ void WolfFloaterCoasters::setStatus(const std::string& text, bool error)
 {
     if (!mStatus) return;
     mStatus->setText(text);
-    mStatus->setColor(LLUIColorTable::instance().getColor(error ? "AlertCautionTextColor" : "LabelTextColor"));
+    mStatus->setColor(LLUIColorTable::instance().getColor(error ? "AlertCautionTextColor" : "WolfHudKitText"));
 }
 
 void WolfFloaterCoasters::penStopped() { updateControls(); }
@@ -686,10 +897,21 @@ void WolfFloaterCoasters::onBuild()
 void WolfFloaterCoasters::startOver()
 {
     if (mBuilding) return;
+    if (mClicks.size() >= 2 && !mConfirmClear)
+    {
+        mConfirmClear = true;
+        if (mStartOverBtn) mStartOverBtn->setLabel("Confirm Clear");
+        if (mKeepBtn) mKeepBtn->setVisible(true);
+        setStatus("Press Confirm Clear to remove all waypoints, or Keep to continue editing.", true);
+        updateControls();
+        return;
+    }
+    cancelClearConfirm();
     mClicks.clear();
     mPlan.clear();
     mPlanOk = false;
     mPlanText.clear();
+    mStatLenStr = mStatDropStr = mStatSupStr = mStatSpeedStr = "--";
     setStatus(isCoaster() ? "Click where the boarding station goes." : "Click where the top launch tower goes.", false);
     changed();
 }
@@ -742,13 +964,19 @@ void WolfFloaterCoasters::onBoxLine(const LLUUID& source, const std::string& tex
             }
             mPlanOk = mPlan.size() >= 2;
             const S32 sups = atoi(f[6].c_str()), drop = atoi(f[7].c_str());
-            mPlanText = llformat("%s m long, %d m drop, %d support%s.", f[5].c_str(), drop, sups, sups == 1 ? "" : "s");
-            if (f.size() >= 10 && !f[9].empty()) mPlanText += " " + f[9];
-            mPlanInfo->setColor(LLUIColorTable::instance().getColor("LabelTextColor"));
+            mStatLenStr = f[5] + " m";
+            mStatDropStr = llformat("%d m", drop);
+            mStatSupStr = llformat("%d", sups);
+            const F32 v_cap = (mKindIdx == 1) ? 20.0f : (mKindIdx == 2 ? 13.5f : 16.0f);
+            const F32 v_est = llmin(v_cap, sqrtf(2.f * 9.81f * llmax(1.f, (F32)drop)) * 0.85f);
+            mStatSpeedStr = llformat("%.0f km/h", v_est * 3.6f);
+            mPlanText = (f.size() >= 10 && !f[9].empty()) ? f[9] : std::string("Ready to build! Drag any waypoint to refine the curve.");
+            mPlanInfo->setColor(LLUIColorTable::instance().getColor("WolfHudKitTextDim"));
         }
         else
         {
             mPlanOk = false;
+            mStatLenStr = mStatDropStr = mStatSupStr = mStatSpeedStr = "--";
             mPlanText = f[5].empty() ? std::string("This route cannot be built.") : f[5];
             mPlanInfo->setColor(LLUIColorTable::instance().getColor("AlertCautionTextColor"));
         }
@@ -778,6 +1006,7 @@ void WolfFloaterCoasters::onBoxLine(const LLUUID& source, const std::string& tex
             mPlan.clear();
             mPlanOk = false;
             mPlanText.clear();
+            mStatLenStr = mStatDropStr = mStatSupStr = mStatSpeedStr = "--";
             setStatus("Built! " + said, false);
         }
         else
@@ -1101,12 +1330,36 @@ void WolfFloaterCoasters::updateControls()
 {
     if (!mHint) return;
     setTextIfChanged(mHint, onWolf() ? routeHint() : std::string("Roller Coasters and Waterslides works on Wolf Territories regions only."));
-    mKind->setEnabled(!mBuilding);
-    mHeight->setEnabled(!mBuilding);
+    if (mPtsPill)
+    {
+        const std::string pill = mPlanOk && !mPlanDirty && mBox == BOX_READY
+            ? llformat("Ready (%u pts)", (U32)mClicks.size())
+            : llformat("%u / %u points", (U32)mClicks.size(), (U32)MAX_POINTS);
+        setTextIfChanged(mPtsPill, pill);
+    }
+    for (S32 i = 0; i < 3; ++i)
+    {
+        if (mKindBtn[i])
+        {
+            mKindBtn[i]->setEnabled(!mBuilding);
+            mKindBtn[i]->setToggleState(i == mKindIdx);
+        }
+        if (mHeightBtn[i])
+        {
+            mHeightBtn[i]->setEnabled(!mBuilding);
+            mHeightBtn[i]->setToggleState(i == mHeightIdx);
+        }
+    }
     mUndoBtn->setEnabled(!mBuilding && !mClicks.empty());
     mStartOverBtn->setEnabled(!mBuilding && !mClicks.empty());
+    if (mKeepBtn) mKeepBtn->setVisible(mConfirmClear && !mBuilding && !mClicks.empty());
     mBuildBtn->setEnabled(!mBuilding && mPlanOk && !mPlanDirty && mBox == BOX_READY && mClicks.size() >= minPoints());
+    const bool showStats = mClicks.size() >= minPoints() && !mPlanDirty && mBox == BOX_READY;
+    setTextIfChanged(mStatLen, showStats ? mStatLenStr : std::string("--"));
+    setTextIfChanged(mStatDrop, showStats ? mStatDropStr : std::string("--"));
+    setTextIfChanged(mStatSup, showStats ? mStatSupStr : std::string("--"));
+    setTextIfChanged(mStatSpeed, showStats ? mStatSpeedStr : std::string("--"));
     std::string info;
-    if (mClicks.size() >= minPoints() && !mPlanDirty && mBox == BOX_READY) info = mPlanText;
+    if (showStats) info = mPlanText;
     setTextIfChanged(mPlanInfo, info);
 }

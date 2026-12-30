@@ -1,6 +1,6 @@
 /**
  * @file wolffloatercoasters.h
- * @brief WolfViewer: Roller Coasters and Waterslides - lay out wooden/steel coasters and downhill waterslides (ticket 1537).
+ * @brief WolfViewer: Roller Coasters and Waterslides Studio (ticket 1537).
  *
  * $LicenseInfo:firstyear=2026&license=viewerlgpl$
  * WolfViewer — Wolf Territories Grid
@@ -17,24 +17,52 @@
 #define WOLF_FLOATER_COASTERS_H
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "llfloater.h"
+#include "llframetimer.h"
 #include "lluuid.h"
+#include "llview.h"
 #include "v2math.h"
 #include "v3math.h"
 #include "wolffloatertunnels.h"
 
 class LLButton;
 class LLProgressBar;
-class LLRadioGroup;
 class LLTextBox;
+
+namespace WolfRidePreviewData { struct MeshDef; }
 
 namespace WolfCoasters
 {
     /** A "WolfRide1|..." line from an object to this agent (llRegionSayTo): the Coasters window's, never chat. */
     bool onObjectChat(const LLUUID& source, const LLUUID& owner, U8 chat_type, const std::string& text);
 }
+
+/** Interactive 3D turntable preview widget displaying the real sculpted v2 ride vehicles (coaster cars / inner tube). */
+class WolfRidePreview : public LLView
+{
+public:
+    explicit WolfRidePreview(const Params& p);
+    void setKind(S32 kind); // 0 = wood coaster car, 1 = steel coaster car, 2 = waterslide inner-tube
+    bool handleMouseDown(S32 x, S32 y, MASK mask) override;
+    bool handleMouseUp(S32 x, S32 y, MASK mask) override;
+    void onMouseCaptureLost() override;
+    bool handleHover(S32 x, S32 y, MASK mask) override;
+    void draw() override;
+
+private:
+    S32 mKind = 0;
+    const WolfRidePreviewData::MeshDef* mMesh = nullptr;
+    F32 mYaw = -0.68f;
+    F32 mPhase = 0.f;
+    bool mDragging = false;
+    S32 mLastX = 0;
+    LLFrameTimer mTurn;
+    std::vector<LLVector3> mProj;
+    std::vector<std::pair<F32, U32>> mOrder;
+};
 
 class WolfFloaterCoasters : public LLFloater, public WolfRouteHost
 {
@@ -81,6 +109,9 @@ private:
     std::string kindName() const;
     std::string heightWord() const;
     std::string pointsText() const;
+    void selectKind(S32 idx);
+    void selectHeight(S32 idx);
+    void cancelClearConfirm();
     void changed();
     void sendPlan();
     void onBuild();
@@ -98,16 +129,31 @@ private:
     void endBuilding(const std::string& why, bool error);
     void setTextIfChanged(LLTextBox* box, const std::string& text);
 
+    LLTextBox* mPtsPill = nullptr;
     LLTextBox* mHint = nullptr;
-    LLRadioGroup* mKind = nullptr;
-    LLRadioGroup* mHeight = nullptr;
+    WolfRidePreview* mPreview = nullptr;
+    LLButton* mKindBtn[3] = {};
+    LLButton* mHeightBtn[3] = {};
+    LLTextBox* mStatLen = nullptr;
+    LLTextBox* mStatDrop = nullptr;
+    LLTextBox* mStatSup = nullptr;
+    LLTextBox* mStatSpeed = nullptr;
     LLButton* mUndoBtn = nullptr;
     LLButton* mStartOverBtn = nullptr;
+    LLButton* mKeepBtn = nullptr;
     LLButton* mTopViewBtn = nullptr;
     LLTextBox* mPlanInfo = nullptr;
     LLButton* mBuildBtn = nullptr;
     LLProgressBar* mProgress = nullptr;
     LLTextBox* mStatus = nullptr;
+
+    S32 mKindIdx = 0;    // 0 wood, 1 steel, 2 slide
+    S32 mHeightIdx = 1;  // 0 low (Gentle), 1 med (Thrill), 2 high (Tall)
+    bool mConfirmClear = false;
+    std::string mStatLenStr = "--";
+    std::string mStatDropStr = "--";
+    std::string mStatSupStr = "--";
+    std::string mStatSpeedStr = "--";
 
     std::vector<LLVector2> mClicks;
     LLUUID mRegionAt;

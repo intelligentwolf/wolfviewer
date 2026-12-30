@@ -283,6 +283,16 @@ public:
 
     void sendClassifiedInfoRequest(const LLUUID& classified_id);
 
+    // LLUDP profile byte ceilings (OpenSim UDPPacketBuffer.BUFFER_SIZE = 4096, message_template.msg Variable 1/2):
+    static constexpr S32 UDP_MAX_NOTES_BYTES         = 4000; // AvatarNotesUpdate (60 B hdr + 4001 B <= 4096 B)
+    static constexpr S32 UDP_MAX_ABOUT_TEXT_BYTES    = 2048; // AvatarPropertiesUpdate/Reply (<= 3169 B <= 4096 B)
+    static constexpr S32 UDP_MAX_FL_ABOUT_TEXT_BYTES = 254;  // DB_USER_FL_ABOUT_STR_LEN (Variable 1: 254 + NUL = 255)
+    static constexpr S32 UDP_MAX_PROFILE_URL_BYTES   = 254;  // DB_USER_PROFILE_URL_STR_LEN (Variable 1: 254 + NUL = 255)
+
+    // HTTP AgentProfile capability ceilings (matching panel_profile_*.xml XUI max_length):
+    static constexpr S32 HTTP_MAX_NOTES_BYTES        = 65530;
+    static constexpr S32 HTTP_MAX_ABOUT_TEXT_BYTES   = 65000;
+
     void sendAvatarPropertiesUpdate(const LLAvatarData* avatar_props); // <FS:Ansariel> UDP profiles
 
     void sendPickInfoUpdate(const LLPickData* new_pick);
@@ -292,7 +302,7 @@ public:
     void sendFriendRights(const LLUUID& avatar_id, S32 rights);
 
     // <FS> OpenSim
-    void sendNotes(const LLUUID& avatar_id, const std::string notes);
+    void sendNotes(const LLUUID& avatar_id, const std::string& notes);
     void sendPickDelete(const LLUUID& pick_id);
 
     void sendClassifiedDelete(const LLUUID& classified_id);

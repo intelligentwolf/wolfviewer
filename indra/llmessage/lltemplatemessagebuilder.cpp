@@ -31,6 +31,7 @@
 #include "llmessagetemplate.h"
 #include "llmath.h"
 #include "llquaternion.h"
+#include "llstring.h"
 #include "u64.h"
 #include "v3dmath.h"
 #include "v3math.h"
@@ -319,9 +320,32 @@ void LLTemplateMessageBuilder::addData(const char *varname, const void *data, EM
             LL_WARNS() << "Field " << varname << " is a Variable 1 but program "
                    << "attempted to stuff more than 255 bytes in "
                    << "(" << size << ").  Clamping size and truncating data." << LL_ENDL;
-            size = 255;
-            char *truncate = (char *)data;
-            truncate[254] = 0; // array size is 255 but the last element index is 254
+            if (data != NULL && size > 0 && static_cast<const char*>(data)[size - 1] == '\0')
+            {
+                // Copy 255 bytes (indices 0..254) so utf8str_truncate sees byte 254 and
+                // backs up past any multi-byte UTF-8 character straddling byte 254.
+                std::string truncated(static_cast<const char*>(data), 255);
+                truncated = utf8str_truncate(truncated, 254);
+                const S32 clamped_size = static_cast<S32>(truncated.size()) + 1;
+                mCurrentSDataBlock->addData(vnamep, truncated.c_str(), clamped_size, type, var_data->getSize());
+                mCurrentSendTotal += clamped_size;
+            }
+            else
+            {
+                char clamped_buf[255];
+                if (data != NULL)
+                {
+                    memcpy(clamped_buf, data, 254);
+                    clamped_buf[254] = '\0';
+                }
+                else
+                {
+                    memset(clamped_buf, 0, sizeof(clamped_buf));
+                }
+                mCurrentSDataBlock->addData(vnamep, clamped_buf, 255, type, var_data->getSize());
+                mCurrentSendTotal += 255;
+            }
+            return;
         }
 
         // no correct size for MVT_VARIABLE, instead we need to tell how many bytes the size will be encoded as
@@ -617,7 +641,7 @@ bool LLTemplateMessageBuilder::isMessageFull(const char* blockname) const
     return false;
 }
 
-static S32 buildBlock(U8* buffer, S32 buffer_size, const LLMessageBlock* template_data, LLMsgData* message_data)
+static S32 buildBlock(U8* buffer, S32 buffer_size, const LLMessageBlock* template_data, LLMsgData* message_data, bool& build_failed)
 {
     S32 result = 0;
     LLMsgData::msg_blk_data_map_t::const_iterator block_iter = message_data->mMemberBlocks.find(template_data->mName);
@@ -631,18 +655,17 @@ static S32 buildBlock(U8* buffer, S32 buffer_size, const LLMessageBlock* templat
     {
         // remember that mBlockNumber is a S32
         U8 temp_block_number = (U8)mbci->mBlockNumber;
-        if ((S32)(result + sizeof(U8)) < MAX_BUFFER_SIZE)
+        if ((S32)(result + sizeof(U8)) < buffer_size)
         {
             memcpy(&buffer[result], &temp_block_number, sizeof(U8));
             result += sizeof(U8);
         }
         else
         {
-            // Just reporting error is likely not enough. Need
-            // to check how to abort or error out gracefully
-            // from this function. XXXTBD
-            LL_ERRS() << "buildBlock failed. Message excedding "
-                    << "sendBuffersize." << LL_ENDL;
+            LL_WARNS() << "buildBlock failed. Block header exceeds buffer size "
+                       << buffer_size << " in message " << template_data->mName << "." << LL_ENDL;
+            build_failed = true;
+            return 0;
         }
     }
     else if (template_data->mType == MBT_MULTIPLE)
@@ -677,6 +700,19 @@ static S32 buildBlock(U8* buffer, S32 buffer_size, const LLMessageBlock* templat
                 S32 data_size = mvci.getDataSize();
                 if(data_size > 0)
                 {
+                    // Check length prefix + payload before writing into buffer.
+                    const S32 payload_size = (mvci.getData() != NULL && mvci.getSize() > 0) ? mvci.getSize() : 0;
+                    if (result + data_size + payload_size >= buffer_size)
+                    {
+                        LL_WARNS() << "buildBlock failed in message " << template_data->mName
+                                   << " block " << mbci->mName
+                                   << " field " << mvci.getName()
+                                   << ". Attempted to pack " << (result + data_size + payload_size)
+                                   << " bytes into a buffer with size " << buffer_size << "." << LL_ENDL;
+                        build_failed = true;
+                        return 0;
+                    }
+
                     // The type is MVT_VARIABLE, which means that we
                     // need to encode a size argument. Otherwise,
                     // there is no need.
@@ -716,14 +752,13 @@ static S32 buildBlock(U8* buffer, S32 buffer_size, const LLMessageBlock* templat
                     }
                     else
                     {
-                        // Just reporting error is likely not
-                        // enough. Need to check how to abort or error
-                        // out gracefully from this function. XXXTBD
-                        LL_ERRS() << "buildBlock failed. "
-                            << "Attempted to pack "
-                            << (result + mvci.getSize())
-                            << " bytes into a buffer with size "
-                            << buffer_size << "." << LL_ENDL;
+                        LL_WARNS() << "buildBlock failed in message " << template_data->mName
+                                   << " block " << mbci->mName
+                                   << " field " << mvci.getName()
+                                   << ". Attempted to pack " << (result + mvci.getSize())
+                                   << " bytes into a buffer with size " << buffer_size << "." << LL_ENDL;
+                        build_failed = true;
+                        return 0;
                     }
                 }
             }
@@ -813,13 +848,26 @@ U32 LLTemplateMessageBuilder::buildMessage(
 
     // fast forward through the offset and build the message
     result += offset_to_data;
+    bool build_failed = false;
     for(LLMessageTemplate::message_block_map_t::const_iterator
             iter = mCurrentSMessageTemplate->mMemberBlocks.begin(),
             end = mCurrentSMessageTemplate->mMemberBlocks.end();
          iter != end;
         ++iter)
     {
-        result += buildBlock(buffer + result, buffer_size - result, *iter, mCurrentSMessageData);
+        if (result >= buffer_size)
+        {
+            LL_WARNS() << "buildMessage failed in message " << mCurrentSMessageTemplate->mName
+                       << ". Buffer exhausted at offset " << result << " / " << buffer_size << "." << LL_ENDL;
+            mbSBuilt = false;
+            return 0;
+        }
+        result += buildBlock(buffer + result, buffer_size - result, *iter, mCurrentSMessageData, build_failed);
+        if (build_failed)
+        {
+            mbSBuilt = false;
+            return 0;
+        }
     }
     mbSBuilt = true;
 

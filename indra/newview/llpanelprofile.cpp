@@ -31,6 +31,7 @@
 #include "llavatarnamecache.h"
 #include "llsdutil.h"
 #include "llslurl.h"
+#include "llstring.h"
 #include "lldateutil.h" //ageFromDate
 
 // UI
@@ -104,6 +105,36 @@ static const std::string PANEL_PROFILE_VIEW = "panel_profile_view";
 
 static const std::string PROFILE_PROPERTIES_CAP = "AgentProfile";
 static const std::string PROFILE_IMAGE_UPLOAD_CAP = "UploadAgentProfileImage";
+
+static bool is_udp_profile_mode()
+{
+#ifdef OPENSIM
+    return LLGridManager::instance().isInOpenSim()
+        && gAgent.getRegionCapability(PROFILE_PROPERTIES_CAP).empty();
+#else
+    return false;
+#endif
+}
+
+static void clamp_udp_profile_editor_text(LLTextEditor* editor, std::string& text, S32 max_bytes)
+{
+    if (static_cast<S32>(text.size()) <= max_bytes)
+    {
+        return;
+    }
+    const size_t total_chars = utf8str_to_wstring(text).length();
+    text = utf8str_truncate(text, max_bytes);
+    const size_t kept_chars = utf8str_to_wstring(text).length();
+    if (editor)
+    {
+        editor->setValue(text);
+    }
+    LLSD args;
+    args["KEPT"] = static_cast<LLSD::Integer>(kept_chars);
+    args["TOTAL"] = static_cast<LLSD::Integer>(total_chars);
+    args["MAX_BYTES"] = max_bytes;
+    LLNotificationsUtil::add("WolfPasteTruncated", args);
+}
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -1039,6 +1070,9 @@ bool LLPanelProfileSecondLife::handleDragAndDrop(S32 x, S32 y, MASK mask, bool d
 // <FS:Beq> restore UDP profiles for opensim that does not support the cap
 void LLPanelProfileSecondLife::updateData()
 {
+    mDescriptionEdit->setMaxTextLength(is_udp_profile_mode()
+        ? LLAvatarPropertiesProcessor::UDP_MAX_ABOUT_TEXT_BYTES
+        : LLAvatarPropertiesProcessor::HTTP_MAX_ABOUT_TEXT_BYTES);
 #ifdef OPENSIM
     if (LLGridManager::instance().isInOpenSim() && gAgent.getRegionCapability(PROFILE_PROPERTIES_CAP).empty())
     {
@@ -1076,7 +1110,13 @@ void LLPanelProfileSecondLife::apply(LLAvatarData* data)
     if (LLGridManager::instance().isInOpenSim() && getIsLoaded() && getSelfProfile())
     {
         data->image_id = mImageId;
-        data->about_text = mDescriptionEdit->getValue().asString();
+        std::string about = mDescriptionEdit->getValue().asString();
+        if (gAgent.getRegionCapability(PROFILE_PROPERTIES_CAP).empty())
+        {
+            clamp_udp_profile_editor_text(mDescriptionEdit, about, LLAvatarPropertiesProcessor::UDP_MAX_ABOUT_TEXT_BYTES);
+            mDescriptionText = about;
+        }
+        data->about_text = about;
         data->allow_publish = mShowInSearchCheckbox->getValue();
 
         LLAvatarPropertiesProcessor::getInstance()->sendAvatarPropertiesUpdate(data);
@@ -2464,7 +2504,8 @@ void LLPanelProfileSecondLife::onSaveDescriptionChanges()
                 avatar_data.agent_id = gAgentID;
                 avatar_data.avatar_id = gAgentID;
                 avatar_data.image_id = mImageId;
-                avatar_data.about_text = mDescriptionEdit->getValue().asString();
+                clamp_udp_profile_editor_text(mDescriptionEdit, mDescriptionText, LLAvatarPropertiesProcessor::UDP_MAX_ABOUT_TEXT_BYTES);
+                avatar_data.about_text = mDescriptionText;
                 avatar_data.allow_publish = mShowInSearchCheckbox->getValue();
 
                 LLAvatarPropertiesProcessor::getInstance()->sendAvatarPropertiesUpdate(&avatar_data);
@@ -2904,6 +2945,10 @@ void LLPanelProfileFirstLife::onOpen(const LLSD& key)
 {
     LLPanelProfilePropertiesProcessorTab::onOpen(key); // <FS:Beq/> alter ancestry to re-enable UDP
 
+    mDescriptionEdit->setMaxTextLength(is_udp_profile_mode()
+        ? LLAvatarPropertiesProcessor::UDP_MAX_FL_ABOUT_TEXT_BYTES
+        : LLAvatarPropertiesProcessor::HTTP_MAX_ABOUT_TEXT_BYTES);
+
     if (!getSelfProfile())
     {
         // Otherwise as the only focusable element it will be selected
@@ -3136,7 +3181,8 @@ void LLPanelProfileFirstLife::onSaveDescriptionChanges()
                 avatar_data.agent_id = gAgentID;
                 avatar_data.avatar_id = gAgentID;
                 avatar_data.fl_image_id = mImageId;
-                avatar_data.fl_about_text = mDescriptionEdit->getValue().asString();
+                clamp_udp_profile_editor_text(mDescriptionEdit, mCurrentDescription, LLAvatarPropertiesProcessor::UDP_MAX_FL_ABOUT_TEXT_BYTES);
+                avatar_data.fl_about_text = mCurrentDescription;
 
                 LLAvatarPropertiesProcessor::getInstance()->sendAvatarPropertiesUpdate(&avatar_data);
             }
@@ -3184,6 +3230,9 @@ void LLPanelProfileFirstLife::onClickPreview()
 
 void LLPanelProfileFirstLife::processProperties(void * data, EAvatarProcessorType type)
 {
+    mDescriptionEdit->setMaxTextLength(is_udp_profile_mode()
+        ? LLAvatarPropertiesProcessor::UDP_MAX_FL_ABOUT_TEXT_BYTES
+        : LLAvatarPropertiesProcessor::HTTP_MAX_ABOUT_TEXT_BYTES);
     if (APT_PROPERTIES == type)
     {
         const LLAvatarData* avatar_data = static_cast<const LLAvatarData*>(data);
@@ -3227,7 +3276,13 @@ void LLPanelProfileFirstLife::processProperties(const LLAvatarData* avatar_data)
 void LLPanelProfileFirstLife::apply(LLAvatarData* data)
 {
     data->fl_image_id = mImageId;
-    data->fl_about_text = mDescriptionEdit->getValue().asString();
+    std::string fl_about = mDescriptionEdit->getValue().asString();
+    if (is_udp_profile_mode())
+    {
+        clamp_udp_profile_editor_text(mDescriptionEdit, fl_about, LLAvatarPropertiesProcessor::UDP_MAX_FL_ABOUT_TEXT_BYTES);
+        mCurrentDescription = fl_about;
+    }
+    data->fl_about_text = fl_about;
 }
 #endif
 // </FS:Beq>
@@ -3292,6 +3347,9 @@ LLPanelProfileNotes::~LLPanelProfileNotes()
 // <FS:Beq> Restore UDP profiles
 void LLPanelProfileNotes::updateData()
 {
+    mNotesEditor->setMaxTextLength(is_udp_profile_mode()
+        ? LLAvatarPropertiesProcessor::UDP_MAX_NOTES_BYTES
+        : LLAvatarPropertiesProcessor::HTTP_MAX_NOTES_BYTES);
 #ifdef OPENSIM
     if (LLGridManager::instance().isInOpenSim() && gAgent.getRegionCapability(PROFILE_PROPERTIES_CAP).empty())
     {
@@ -3335,6 +3393,10 @@ void LLPanelProfileNotes::onOpen(const LLSD& key)
 {
     LLPanelProfileTab::onOpen(key);
 
+    mNotesEditor->setMaxTextLength(is_udp_profile_mode()
+        ? LLAvatarPropertiesProcessor::UDP_MAX_NOTES_BYTES
+        : LLAvatarPropertiesProcessor::HTTP_MAX_NOTES_BYTES);
+
     resetData();
 }
 
@@ -3374,6 +3436,7 @@ void LLPanelProfileNotes::onSaveNotesChanges()
 #ifdef OPENSIM
     else if (LLGridManager::instance().isInOpenSim())
     {
+        clamp_udp_profile_editor_text(mNotesEditor, mCurrentNotes, LLAvatarPropertiesProcessor::UDP_MAX_NOTES_BYTES);
         LLAvatarPropertiesProcessor::getInstance()->sendNotes(getAvatarId(), mCurrentNotes);
     }
 #endif

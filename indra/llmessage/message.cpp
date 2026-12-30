@@ -1190,6 +1190,16 @@ S32 LLMessageSystem::sendMessage(const LLHost &host)
         return 1;
     }
 
+    if (mSendSize <= 0)
+    {
+        LL_WARNS("Messaging") << "sendMessage - Dropping oversized or invalid UDP message "
+                << (mMessageBuilder->getMessageName() ? mMessageBuilder->getMessageName() : "<unknown>")
+                << " (buildMessage returned " << mSendSize << ")" << LL_ENDL;
+        mSendReliable = false;
+        mReliablePacketParams.clear();
+        return 0;
+    }
+
     // zero out the flags and packetid. Subtract 1 here so that we do
     // not overwrite the offset if it was set set in buildMessage().
     memset(mSendBuffer, 0, LL_PACKET_ID_SIZE - 1);
@@ -2776,6 +2786,11 @@ S32 LLMessageSystem::zeroCodeAdjustCurrentSendTotal()
     }
     // TODO: babbage: remove this horror
     mMessageBuilder->setBuilt(false);
+
+    if (mSendSize < (S32)LL_PACKET_ID_SIZE)
+    {
+        return 0;
+    }
 
     S32 count = mSendSize;
 

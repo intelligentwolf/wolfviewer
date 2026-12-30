@@ -38,10 +38,17 @@
 // Linden library includes
 #include "llavataractions.h" // for getProfileUrl
 #include "lldate.h"
+#include "lldbstrings.h"
+#include "llstring.h"
 #include "lltrans.h"
 #include "llui.h"               // LLUI::getLanguage()
 #include "message.h"
 #include "llappviewer.h"
+
+static_assert(LLAvatarPropertiesProcessor::UDP_MAX_FL_ABOUT_TEXT_BYTES == DB_USER_FL_ABOUT_STR_LEN,
+              "FLAboutText is Variable 1 (254 UTF-8 bytes + NUL)");
+static_assert(LLAvatarPropertiesProcessor::UDP_MAX_PROFILE_URL_BYTES == DB_USER_PROFILE_URL_STR_LEN,
+              "ProfileURL is Variable 1 (254 UTF-8 bytes + NUL)");
 
 LLAvatarPropertiesProcessor::LLAvatarPropertiesProcessor()
 {
@@ -204,13 +211,29 @@ void LLAvatarPropertiesProcessor::sendAvatarClassifiedsRequest(const LLUUID& ava
 // <FS:Ansariel> UDP profiles
 void LLAvatarPropertiesProcessor::sendAvatarPropertiesUpdate(const LLAvatarData* avatar_props)
 {
+    if (!avatar_props)
+    {
+        return;
+    }
+
     if (!gAgent.isInitialized() || (gAgent.getID() == LLUUID::null))
     {
         LL_WARNS() << "Sending avatarinfo update DENIED - invalid agent" << LL_ENDL;
         return;
     }
 
-    LL_WARNS() << "Sending avatarinfo update. This trims profile descriptions!!!" << LL_ENDL;
+    const std::string about_text = utf8str_truncate(avatar_props->about_text, UDP_MAX_ABOUT_TEXT_BYTES);
+    const std::string fl_about_text = utf8str_truncate(avatar_props->fl_about_text, UDP_MAX_FL_ABOUT_TEXT_BYTES);
+    const std::string profile_url = utf8str_truncate(avatar_props->profile_url, UDP_MAX_PROFILE_URL_BYTES);
+    if (about_text.size() < avatar_props->about_text.size() ||
+        fl_about_text.size() < avatar_props->fl_about_text.size() ||
+        profile_url.size() < avatar_props->profile_url.size())
+    {
+        LL_WARNS() << "AvatarPropertiesUpdate truncated profile fields to UDP limits (about "
+                   << avatar_props->about_text.size() << "->" << about_text.size()
+                   << ", fl_about " << avatar_props->fl_about_text.size() << "->" << fl_about_text.size()
+                   << ", url " << avatar_props->profile_url.size() << "->" << profile_url.size() << ")" << LL_ENDL;
+    }
 
     // This value is required by sendAvatarPropertiesUpdate method.
     //A profile should never be mature. (From the original code)
@@ -226,12 +249,12 @@ void LLAvatarPropertiesProcessor::sendAvatarPropertiesUpdate(const LLAvatarData*
 
     msg->addUUIDFast        (_PREHASH_ImageID,      avatar_props->image_id);
     msg->addUUIDFast        (_PREHASH_FLImageID,    avatar_props->fl_image_id);
-    msg->addStringFast  (_PREHASH_AboutText,    avatar_props->about_text);
-    msg->addStringFast  (_PREHASH_FLAboutText,  avatar_props->fl_about_text);
+    msg->addStringFast  (_PREHASH_AboutText,    about_text);
+    msg->addStringFast  (_PREHASH_FLAboutText,  fl_about_text);
 
     msg->addBOOL(_PREHASH_AllowPublish, avatar_props->allow_publish);
     msg->addBOOL(_PREHASH_MaturePublish, mature);
-    msg->addString(_PREHASH_ProfileURL, avatar_props->profile_url);
+    msg->addString(_PREHASH_ProfileURL, profile_url);
 
     gAgent.sendReliableMessage();
 }
@@ -856,10 +879,17 @@ void LLAvatarPropertiesProcessor::sendAvatarGroupsRequest(const LLUUID& avatar_i
     sendGenericRequest(avatar_id, APT_GROUPS, "avatargroupsrequest");
 }
 
-void LLAvatarPropertiesProcessor::sendNotes(const LLUUID& avatar_id, const std::string notes)
+void LLAvatarPropertiesProcessor::sendNotes(const LLUUID& avatar_id, const std::string& notes)
 {
     if(!avatar_id.isNull())
     {
+        const std::string clamped_notes = utf8str_truncate(notes, UDP_MAX_NOTES_BYTES);
+        if (clamped_notes.size() < notes.size())
+        {
+            LL_WARNS() << "AvatarNotesUpdate truncated notes from " << notes.size()
+                       << " to " << clamped_notes.size() << " UTF-8 bytes" << LL_ENDL;
+        }
+
         LLMessageSystem* msg = gMessageSystem;
 
         // setup message header
@@ -870,7 +900,7 @@ void LLAvatarPropertiesProcessor::sendNotes(const LLUUID& avatar_id, const std::
 
         msg->nextBlockFast(_PREHASH_Data);
         msg->addUUID(_PREHASH_TargetID, avatar_id);
-        msg->addString(_PREHASH_Notes, notes);
+        msg->addString(_PREHASH_Notes, clamped_notes);
 
         gAgent.sendReliableMessage();
     }

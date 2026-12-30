@@ -445,7 +445,7 @@ void WolfFloaterLifts::onOpen(const LLSD& key)
         return;
     }
     // one pen: the Tunnels and Terraform windows draw with it too (wolffloaterterraform.cpp onOpen, the same)
-    for (const char* other : { "wolf_tunnels", "wolf_terraform" })
+    for (const char* other : { "wolf_coasters", "wolf_tunnels", "wolf_terraform" })
     {
         if (LLFloaterReg::instanceVisible(other))
         {
@@ -1143,7 +1143,7 @@ void WolfFloaterLifts::giveCameraBack()
 bool WolfFloaterLifts::penAllowed() const
 {
     if (!mPenWanted || mBuilding || !getVisible() || isMinimized() || !onWolf() || LLApp::isExiting()) return false;
-    if (LLFloaterReg::instanceVisible("wolf_tunnels") || LLFloaterReg::instanceVisible("wolf_terraform")) return false;
+    if (LLFloaterReg::instanceVisible("wolf_coasters") || LLFloaterReg::instanceVisible("wolf_tunnels") || LLFloaterReg::instanceVisible("wolf_terraform")) return false;
     return gAgent.getRegion() != nullptr;
 }
 

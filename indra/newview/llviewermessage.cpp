@@ -35,6 +35,7 @@
 #include "wolffloatergreedy.h"   // [GREEDY WINDOW 2026-11-10/] a Greedy table's "WolfGreedy1|" lines
 #include "wolfair.h"             // <WolfViewer 2026-11-01/> Wolf Air: the flight deck's dogfight band hears its plane
 #include "wolffloaterlifts.h"    // [WOLF LIFTS 2026-11-10/] the lift kit's "WolfLift1|" lines
+#include "wolffloatercoasters.h" // [WOLF COASTERS 2026-12-30/] the ride kit's "WolfRide1|" lines
 #include "wolffloatertrack.h"    // [TRACK TOOL 2026-11-14/] WolfTrackTool::onAlert
 #include "wolffloaterfishing.h"   // [WOLF FISHING 2026-11-10/] the fishing rod's "WolfFish1|" lines
 #include "wolfsuitcase.h" // <WolfViewer 2026-10-12/> an accepted offer abroad -> look at My Suitcase again
@@ -2882,6 +2883,11 @@ void process_chat_from_simulator(LLMessageSystem *msg, void **user_data)
         // [WOLF LIFTS 2026-11-10] the lift kit's "WolfLift1|..." lines to the Cable Cars and Ski Lifts window
         // (wolffloaterlifts.h), taken the same way. </WolfViewer>
         if (WolfLifts::onObjectChat(from_id, owner_id, type_temp, helm_line))
+        {
+            return;
+        }
+        // [WOLF COASTERS 2026-12-30] ticket 1537: the ride kit's "WolfRide1|..." lines
+        if (WolfCoasters::onObjectChat(from_id, owner_id, type_temp, helm_line))
         {
             return;
         }

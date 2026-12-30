@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!-- [WOLF COASTERS 2026-12-30] Roller Coasters and Waterslides (wolffloatercoasters.cpp). Ticket 1537, Indi Moon:
+     "roller coasters and waterslides". Uses translucent WolfGlass chrome matching floater_wolf_lifts.xml (w136).
+     Persona: a region owner who wants to build a wooden roller coaster, steel roller coaster, or downhill waterslide.
+     Story: "I pick the ride kind and height, click the route on the ground, see the 3D track/flume and supports, press Build." -->
+<floater
+ can_close="true"
+ can_minimize="true"
+ can_resize="false"
+ height="392"
+ layout="topleft"
+ name="wolf_coasters"
+ help_topic="wolf_coasters"
+ save_rect="true"
+ single_instance="true"
+ title="Roller Coasters and Waterslides"
+ width="500">
+    <text follows="left|top" font="SansSerifBold" height="40" layout="topleft" left="16" name="coasters_hint" top="26" width="468" word_wrap="true" />
+    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="kind_heading" top="70" width="468">1. What kind of ride?</text>
+    <radio_group follows="left|top" height="22" layout="topleft" left="16" name="coasters_kind" top="92" width="468"
+     tool_tip="Wooden coaster: classic timber loop. Steel coaster: fast banked steel loop. Waterslide: downhill half-pipe water flume with tube and splash pool.">
+        <radio_item height="20" label="Wooden coaster" layout="topleft" left="0" name="wood" top="0" value="wood" width="150" />
+        <radio_item height="20" label="Steel coaster" layout="topleft" left="162" name="steel" top="0" value="steel" width="142" />
+        <radio_item height="20" label="Waterslide" layout="topleft" left="316" name="slide" top="0" value="slide" width="130" />
+    </radio_group>
+    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="height_heading" top="118" width="60">Height:</text>
+    <radio_group follows="left|top" height="22" layout="topleft" left="82" name="coasters_height" top="118" width="402"
+     tool_tip="Gentle: family hills or lower launch tower. Thrill: balanced height and speed. Tall: big mountain drops and taller launch tower.">
+        <radio_item height="20" label="Gentle" layout="topleft" left="0" name="low" top="0" value="low" width="110" />
+        <radio_item height="20" label="Thrill" layout="topleft" left="124" name="med" top="0" value="med" width="110" />
+        <radio_item height="20" label="Tall" layout="topleft" left="248" name="high" top="0" value="high" width="110" />
+    </radio_group>
+    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="where_heading" top="150" width="468">2. Click the route on the ground</text>
+    <button follows="left|top" height="44" label="Undo last point" layout="topleft" left="16" name="coasters_undo" top="174" width="144"
+     tool_tip="Take the last point you clicked back (Backspace)" />
+    <button follows="left|top" height="44" label="Start over" layout="topleft" left="168" name="coasters_start_over" top="174" width="124"
+     tool_tip="Clear the drawing and click a new route" />
+    <button follows="left|top" height="44" label="Look from above" layout="topleft" left="300" name="coasters_top_view" top="174" width="184"
+     tool_tip="Turn the camera to look down on the route, so a click lands where you point" />
+    <text follows="left|top" height="40" layout="topleft" left="16" name="coasters_plan" top="226" width="468" word_wrap="true" />
+    <text follows="left|top" font="SansSerifBold" height="20" layout="topleft" left="16" name="build_heading" top="270" width="468">3. Build it</text>
+    <button follows="left|top" font="SansSerifLarge" height="44" label="Build" layout="topleft" left="16" name="coasters_build" top="294" width="200"
+     tool_tip="Build the stations, tracks or flume, supports, and car or inner-tube here" />
+    <progress_bar color_bar="0.3 0.85 0.4 1" follows="left|top" height="10" layout="topleft" left="228" name="coasters_progress" top="311" visible="false" width="256" />
+    <text follows="left|top" height="44" layout="topleft" left="16" name="coasters_status" top="344" width="468" word_wrap="true">To take a ride down, touch its station or splash pool.</text>
+</floater>

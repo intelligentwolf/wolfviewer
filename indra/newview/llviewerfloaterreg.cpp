@@ -167,6 +167,7 @@
 #include "wolffloaterbuildinggen.h"   // [BUILDING GENERATOR 2026-11-01/]
 #include "wolffloaterterraform.h" // [WOLF TERRAFORM 2026-10-23/] the Terraform window
 #include "wolffloaterlifts.h"     // [WOLF LIFTS 2026-11-10/] Cable Cars and Ski Lifts (ticket 691)
+#include "wolffloatercoasters.h"  // [WOLF COASTERS 2026-12-30/] Roller Coasters and Waterslides (ticket 1537)
 #include "wolffloatertrack.h"     // [TRACK TOOL 2026-11-14/] Lay Railway Track
 #include "wolffloaterroads.h"     // Build Roads, Bridges & Tunnels
 #include "wolffloaterfishing.h"    // [WOLF FISHING 2026-11-10/] Fishing (ticket 679)
@@ -737,6 +738,7 @@ void LLViewerFloaterReg::registerFloaters()
     LLFloaterReg::add("wolf_animator", "floater_wolf_animator.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterAnimator>);   // [WOLF ANIMATOR 2026-11-05/] describe a movement, get an animation (ticket 547)
     LLFloaterReg::add("wolf_building_gen", "floater_wolf_building_gen.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterBuildingGen>);   // [BUILDING GENERATOR 2026-11-01/] describe a building, the yard plans and builds it
     LLFloaterReg::add("wolf_lifts", "floater_wolf_lifts.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterLifts>);   // [WOLF LIFTS 2026-11-10/] ticket 691
+    LLFloaterReg::add("wolf_coasters", "floater_wolf_coasters.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterCoasters>);   // [WOLF COASTERS 2026-12-30/] ticket 1537
     LLFloaterReg::add("wolf_track", "floater_wolf_track.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterTrack>);   // [TRACK TOOL 2026-11-14/] Lay Railway Track
     LLFloaterReg::add("wolf_roads", "floater_wolf_roads.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterRoads>);   // Build Roads, Bridges & Tunnels
     LLFloaterReg::add("wolf_fishing", "floater_wolf_fishing.xml", (LLFloaterBuildFunc)&LLFloaterReg::build<WolfFloaterFishing>);   // [WOLF FISHING 2026-11-10/] ticket 679

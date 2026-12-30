@@ -2012,8 +2012,12 @@
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_track" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
-            <menu_item_call label="Cable Cars and Ski Lifts..." name="WolfWorldLifts">
+            <menu_item_call label="Cable Cars, Ski Lifts and Ziplines..." name="WolfWorldLifts">
                 <menu_item_call.on_click function="Floater.Show" parameter="wolf_lifts" />
+                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+            </menu_item_call>
+            <menu_item_call label="Roller Coasters and Waterslides..." name="WolfWorldCoasters">
+                <menu_item_call.on_click function="Floater.Show" parameter="wolf_coasters" />
                 <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
             </menu_item_call>
             <menu_item_separator>
@@ -2817,8 +2821,12 @@
                <menu_item_call.on_click function="Floater.Show" parameter="wolf_track" />
                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
            </menu_item_call>
-           <menu_item_call label="Cable Cars and Ski Lifts..." name="WolfBuildLifts">
+           <menu_item_call label="Cable Cars, Ski Lifts and Ziplines..." name="WolfBuildLifts">
                <menu_item_call.on_click function="Floater.Show" parameter="wolf_lifts" />
+               <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
+           </menu_item_call>
+           <menu_item_call label="Roller Coasters and Waterslides..." name="WolfBuildCoasters">
+               <menu_item_call.on_click function="Floater.Show" parameter="wolf_coasters" />
                <menu_item_call.on_visible function="WolfGrid.IsOnWolfTerritories" />
            </menu_item_call>
        </menu>

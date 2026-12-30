@@ -541,7 +541,7 @@ void WolfFloaterTrack::onOpen(const LLSD& key)
         return;
     }
     // one pen: the Tunnels, Terraform and Lifts windows draw with it too (wolffloaterlifts.cpp:445-453 the same)
-    for (const char* other : { "wolf_tunnels", "wolf_terraform", "wolf_lifts" })
+    for (const char* other : { "wolf_tunnels", "wolf_terraform", "wolf_lifts", "wolf_coasters" })
     {
         if (LLFloaterReg::instanceVisible(other))
         {
@@ -4657,7 +4657,7 @@ bool WolfFloaterTrack::penAllowed() const
 {
     if (!mPenWanted || busy() || !getVisible() || isMinimized() || !onWolf() || LLApp::isExiting()) return false;
     if (LLFloaterReg::instanceVisible("wolf_tunnels") || LLFloaterReg::instanceVisible("wolf_terraform")
-        || LLFloaterReg::instanceVisible("wolf_lifts")) return false;
+        || LLFloaterReg::instanceVisible("wolf_lifts") || LLFloaterReg::instanceVisible("wolf_coasters")) return false;
     return gAgent.getRegion() != nullptr;
 }
 
@@ -4701,7 +4701,7 @@ void WolfFloaterTrack::draw()
     }
     // one pen at a time, the window opened last keeps it: the Tunnels, Terraform or Lifts window opened after this one puts
     // this one away (as this one puts them away in onOpen); the drawing is kept for the next open
-    for (const char* other : { "wolf_tunnels", "wolf_terraform", "wolf_lifts" })
+    for (const char* other : { "wolf_tunnels", "wolf_terraform", "wolf_lifts", "wolf_coasters" })
     {
         if (!mStartPending && LLFloaterReg::instanceVisible(other) && !busy())
         {

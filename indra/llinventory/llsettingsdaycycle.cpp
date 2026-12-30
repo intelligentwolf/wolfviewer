@@ -238,6 +238,10 @@ bool LLSettingsDay::initialize(bool validate_frames)
             LL_WARNS("DAYCYCLE") << "Invalid frame data" << LL_ENDL;
             continue;
         }
+        if (keyframe->getName().empty() && !name.empty())
+        {
+            keyframe->setName(name);
+        }
 
         used[name] = keyframe;
     }

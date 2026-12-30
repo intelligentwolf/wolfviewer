@@ -346,9 +346,16 @@ protected:
 public:
     struct CompareDistanceGreater
     {
-        bool operator()(const LLFace* const& lhs, const LLFace* const& rhs)
+        bool operator()(const LLFace* const& lhs, const LLFace* const& rhs) const
         {
-            return !lhs || (rhs && (lhs->mDistance > rhs->mDistance)); // farthest = first
+            if (lhs == rhs || !rhs) return false;
+            if (!lhs) return true;
+            const F32 ld = lhs->mDistance;
+            const F32 rd = rhs->mDistance;
+            const bool lnan = std::isnan(ld);
+            const bool rnan = std::isnan(rd);
+            if (lnan != rnan) return lnan;
+            return !lnan && (ld > rd); // farthest = first
         }
     };
 

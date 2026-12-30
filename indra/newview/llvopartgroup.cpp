@@ -840,6 +840,10 @@ void LLParticlePartition::addGeometryCount(LLSpatialGroup* group, U32& vertex_co
         }
 
         LLAlphaObject* obj = (LLAlphaObject*) drawablep->getVObj().get();
+        if (!obj)
+        {
+            continue;
+        }
         obj->mDepth = 0.f;
 
         U32 count = 0;
@@ -848,23 +852,49 @@ void LLParticlePartition::addGeometryCount(LLSpatialGroup* group, U32& vertex_co
             drawablep->updateFaceSize(j);
 
             LLFace* facep = drawablep->getFace(j);
-            if ( !facep || !facep->hasGeometry())
+            if (!facep || !facep->hasGeometry())
             {
                 continue;
             }
 
-            vertex_count += facep->getGeomCount();
-            index_count += facep->getIndicesCount();
+            const U32 fg = facep->getGeomCount();
+            const U32 fi = facep->getIndicesCount();
+            if (fg != 4 || fi != 6)
+            {
+                continue;
+            }
+
+            const F32 dist = (facep->mCenterLocal - camera->getOrigin()) * camera->getAtAxis();
+            if (!llfinite(dist))
+            {
+                continue;
+            }
+
+            // Guard U16 index overflow in LLParticlePartition::rebuildGeom (geom_idx wraps past 65532 verts).
+            if (vertex_count + fg > 65532u || index_count + fi > 65535u)
+            {
+                if (count > 0)
+                {
+                    obj->mDepth /= (F32)count;
+                }
+                return;
+            }
+
+            vertex_count += fg;
+            index_count += fi;
 
             count++;
-            facep->mDistance = (facep->mCenterLocal - camera->getOrigin()) * camera->getAtAxis();
-            obj->mDepth += facep->mDistance;
+            facep->mDistance = dist;
+            obj->mDepth += dist;
 
             mFaceList.push_back(facep);
-            llassert(facep->getIndicesCount() < 65536);
+            llassert(fi < 65536);
         }
 
-        obj->mDepth /= count;
+        if (count > 0)
+        {
+            obj->mDepth /= (F32)count;
+        }
     }
 }
 
@@ -885,6 +915,11 @@ void LLParticlePartition::getGeometry(LLSpatialGroup* group)
     group->clearDrawMap();
 
     LLVertexBuffer* buffer = group->mVertexBuffer;
+    if (!buffer)
+    {
+        mFaceList.clear();
+        return;
+    }
 
     LLStrider<LLVector4a> verticesp;
     LLStrider<LLVector3> normalsp;
@@ -892,11 +927,16 @@ void LLParticlePartition::getGeometry(LLSpatialGroup* group)
     LLStrider<LLColor4U> colorsp;
     LLStrider<LLColor4U> emissivep;
 
-    buffer->getVertexStrider(verticesp);
-    buffer->getNormalStrider(normalsp);
-    buffer->getTexCoord0Strider(texcoordsp);
-    buffer->getColorStrider(colorsp);
-    buffer->getEmissiveStrider(emissivep);
+    if (!buffer->getVertexStrider(verticesp) ||
+        !buffer->getNormalStrider(normalsp) ||
+        !buffer->getTexCoord0Strider(texcoordsp) ||
+        !buffer->getColorStrider(colorsp) ||
+        !buffer->getEmissiveStrider(emissivep))
+    {
+        group->clearDrawMap();
+        mFaceList.clear();
+        return;
+    }
 
     S32 geom_idx = 0;
     S32 indices_idx = 0;
@@ -906,7 +946,15 @@ void LLParticlePartition::getGeometry(LLSpatialGroup* group)
     for (std::vector<LLFace*>::iterator i = mFaceList.begin(); i != mFaceList.end(); ++i)
     {
         LLFace* facep = *i;
+        if (!facep || !facep->getDrawable() || facep->getDrawable()->isDead())
+        {
+            continue;
+        }
         LLAlphaObject* object = (LLAlphaObject*) facep->getViewerObject();
+        if (!object || object->isDead())
+        {
+            continue;
+        }
 
         facep->setGeomIndex(geom_idx);
         facep->setIndicesIndex(indices_idx);

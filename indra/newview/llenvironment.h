@@ -289,7 +289,7 @@ public:
 
         void                            setSkyTrack(S32 trackno);
 
-        LLSettingsDay::ptr_t            getDayCycle() const     { return mDayCycle; }
+        virtual LLSettingsDay::ptr_t    getDayCycle() const     { return mDayCycle; }
         LLSettingsSky::ptr_t            getSky() const          { return mSky; }
         LLSettingsWater::ptr_t          getWater() const        { return mWater; }
         LLSettingsDay::Seconds          getDayLength() const    { return mDayLength; }
@@ -344,6 +344,7 @@ public:
 
         virtual bool                applyTimeDelta(const LLSettingsBase::Seconds& delta) override;
         virtual void                animate() override;
+        LLSettingsDay::ptr_t        getDayCycle() const override { return mNextInstance ? mNextInstance->getDayCycle() : mDayCycle; }
 // [RLVa:KB] - @setenv
                 bool                isTransition() override { return true; }
 // [/RLVa:KB]

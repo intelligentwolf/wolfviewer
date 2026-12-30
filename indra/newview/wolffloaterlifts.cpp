@@ -445,7 +445,7 @@ void WolfFloaterLifts::onOpen(const LLSD& key)
         return;
     }
     // one pen: the Tunnels and Terraform windows draw with it too (wolffloaterterraform.cpp onOpen, the same)
-    for (const char* other : { "wolf_tunnels", "wolf_terraform" })
+    for (const char* other : { "wolf_coasters", "wolf_tunnels", "wolf_terraform" })
     {
         if (LLFloaterReg::instanceVisible(other))
         {
@@ -606,6 +606,12 @@ std::string WolfFloaterLifts::escapeText() const
 
 std::string WolfFloaterLifts::markerLabel(size_t k) const
 {
+    if (kindWord() == "zip")
+    {
+        if (k == 0) return "Top launch";
+        if (mClicks.size() >= 2 && k + 1 == mClicks.size()) return "Bottom landing";
+        return "Bend";
+    }
     if (k == 0) return "Bottom station";
     if (mClicks.size() >= 2 && k + 1 == mClicks.size()) return "Top station";
     return "Bend";
@@ -613,9 +619,10 @@ std::string WolfFloaterLifts::markerLabel(size_t k) const
 
 std::string WolfFloaterLifts::routeHint() const
 {
-    if (mBuilding) return "Building your lift - the parts are being put in place.";
-    if (mClicks.empty()) return "Click on the ground where the BOTTOM station goes.";
-    if (mClicks.size() == 1) return "Now click where the TOP station goes (to bend the line, click the bend first). Too far to click? Alt + drag moves the camera.";
+    const bool is_zip = (kindWord() == "zip");
+    if (mBuilding) return is_zip ? "Building your zipline - the parts are being put in place." : "Building your lift - the parts are being put in place.";
+    if (mClicks.empty()) return is_zip ? "Click on the ground where the TOP launch deck goes (the higher end)." : "Click on the ground where the BOTTOM station goes.";
+    if (mClicks.size() == 1) return is_zip ? "Now click lower down where the BOTTOM landing goes (to bend the wire, click the bend first). Too far to click? Alt + drag moves the camera." : "Now click where the TOP station goes (to bend the line, click the bend first). Too far to click? Alt + drag moves the camera.";
     // [W104 FEATFIX 2026-11-11 A5] after a failure the kit is tried again when the drawing changes, after a short wait
     if (mBox == BOX_NONE && mBoxBackoff > 0.0)
     {
@@ -675,7 +682,10 @@ void WolfFloaterLifts::changed()
 
 std::string WolfFloaterLifts::kindWord() const
 {
-    return mKind && mKind->getSelectedIndex() == 1 ? "chair" : "car";
+    if (!mKind) return "car";
+    const S32 idx = mKind->getSelectedIndex();
+    if (idx == 2) return "zip";
+    return idx == 1 ? "chair" : "car";
 }
 
 std::string WolfFloaterLifts::pointsText() const
@@ -714,7 +724,8 @@ void WolfFloaterLifts::onBuild()
     mProgress->setValue(0.f);
     mProgress->setVisible(true);
     say("WLIFT|" + mBox8 + "|build|" + kindWord() + "|" + pointsText());
-    setStatus("Building your " + std::string(kindWord() == "chair" ? "chair lift" : "cable car") + " - the parts are being put in place.", false);
+    const std::string k = kindWord();
+    setStatus("Building your " + std::string(k == "chair" ? "chair lift" : (k == "zip" ? "zipline" : "cable car")) + " - the parts are being put in place.", false);
     updateControls();
 }
 
@@ -725,7 +736,7 @@ void WolfFloaterLifts::startOver()
     mPlan.clear();
     mPlanOk = false;
     mPlanText.clear();
-    setStatus("Click on the ground where the bottom station goes.", false);
+    setStatus(kindWord() == "zip" ? "Click on the ground where the top launch deck goes." : "Click on the ground where the bottom station goes.", false);
     changed();
 }
 
@@ -1132,7 +1143,7 @@ void WolfFloaterLifts::giveCameraBack()
 bool WolfFloaterLifts::penAllowed() const
 {
     if (!mPenWanted || mBuilding || !getVisible() || isMinimized() || !onWolf() || LLApp::isExiting()) return false;
-    if (LLFloaterReg::instanceVisible("wolf_tunnels") || LLFloaterReg::instanceVisible("wolf_terraform")) return false;
+    if (LLFloaterReg::instanceVisible("wolf_coasters") || LLFloaterReg::instanceVisible("wolf_tunnels") || LLFloaterReg::instanceVisible("wolf_terraform")) return false;
     return gAgent.getRegion() != nullptr;
 }
 

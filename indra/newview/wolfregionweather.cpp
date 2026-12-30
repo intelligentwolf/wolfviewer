@@ -598,12 +598,13 @@ void WolfRegionWeather::recomputeParcelApplies()
 // <WolfViewer 2026-10-03> The module stamps its day cycle with this name (WolfSim
 // WolfAutoEnvironmentModule.CYCLE_NAME, written as the day cycle's "name").
 static const std::string WOLF_AUTO_CYCLE_NAME("Jimmy Olsen's Automatic Environment");
+static const std::string WOLF_ENV_CYCLE_NAME("Wolf Environment");
 
 bool WolfRegionWeather::autoEnvRealSky() const
 {
     if (!autoEnvSky()) return false;
     LLSettingsDay::ptr_t day = LLEnvironment::instance().getCurrentDay();
-    return day && day->getName() == WOLF_AUTO_CYCLE_NAME;
+    return day && (day->getName() == WOLF_AUTO_CYCLE_NAME || day->getName() == WOLF_ENV_CYCLE_NAME);
 }
 
 F64 WolfRegionWeather::autoEnvSkyTime() const

@@ -9358,11 +9358,11 @@ void LLPipeline::wolfRayTracedLighting()
     params.sky_zenith_lin[0] = amb_col.mV[0] * 0.9f;
     params.sky_zenith_lin[1] = amb_col.mV[1] * 1.0f;
     params.sky_zenith_lin[2] = amb_col.mV[2] * 1.25f;
-    params.gi_strength = 1.15f;
+    params.gi_strength = 0.85f;
     params.sky_horizon_lin[0] = amb_col.mV[0] * 1.15f;
     params.sky_horizon_lin[1] = amb_col.mV[1] * 1.10f;
     params.sky_horizon_lin[2] = amb_col.mV[2] * 1.05f;
-    params.refl_strength = 0.95f;
+    params.refl_strength = 0.80f;
     params.frame_index = gFrameCount;
     static LLCachedControl<bool> ssr_on(gSavedSettings, "RenderScreenSpaceReflections", false);
     params.ssr_enabled = ssr_on ? 1u : 0u;

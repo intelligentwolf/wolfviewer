@@ -10862,6 +10862,9 @@ void LLPipeline::renderFinalize()
     wolfVolumetricLighting();            // [NEXTGEN VOL] 3D shadow-mapped sun shafts & local light cones into linear HDR
     WolfEnvironmentRender::captureFinal();   // [WOLF ENV TAKRAM 2026-10-12/] the debug capture's finished frame
 
+    const U32 eff_fsaa = (RenderFSAAType == 3 && !wolf_taa_available()) ? 2U : RenderFSAAType;
+    const bool taa_will_run = (eff_fsaa == 3 && sWolfTaaState.active && gWolfTaaProgram.isComplete()
+        && mWolfTaaHistory[0].isComplete() && mWolfTaaHistory[1].isComplete());
     static LLCachedControl<bool> has_hdr(gSavedSettings, "RenderHDREnabled", true);
     bool hdr = gGLManager.mGLVersion > 4.05f && has_hdr();
     if (hdr)
@@ -10872,8 +10875,10 @@ void LLPipeline::renderFinalize()
 
         generateExposure(&mLuminanceMap, &mExposureMap);
 
+        // TAA (eff_fsaa == 3) performs its own post-resolve RCAS pass; skip pre-TAA CAS so
+        // jittered single-frame edges aren't double-sharpened into temporal shimmer.
         const F32 cas_sharpness = wolf_cas_sharpness();   // [VR SHARPEN 2026-11-07/]
-        bool apply_cas = cas_sharpness != 0.0f && gCASProgram.isComplete() && gCASLegacyGammaProgram.isComplete();
+        bool apply_cas = !taa_will_run && cas_sharpness != 0.0f && gCASProgram.isComplete() && gCASLegacyGammaProgram.isComplete();
 
         tonemap(&mRT->screen, apply_cas ? &mRT->deferredLight : &mPostPingMap, !apply_cas);
 
@@ -10923,7 +10928,6 @@ void LLPipeline::renderFinalize()
         std::swap(sourceBuffer, targetBuffer);
     }
 
-     const U32 eff_fsaa = (RenderFSAAType == 3 && !wolf_taa_available()) ? 2U : RenderFSAAType;
      if (eff_fsaa == 1)
     {
         applyFXAA(sourceBuffer, targetBuffer);

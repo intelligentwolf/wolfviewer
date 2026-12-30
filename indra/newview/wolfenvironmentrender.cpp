@@ -1470,7 +1470,9 @@ namespace
             // [WolfViewer 2026-10-19] a fixed curve of the stock share (coverFromShare): the same on every visit, whichever way the
             // camera faces; the screen readings no longer move it
             const F32 eepShareNow = psky ? WolfEepReference::cloudCoveredFraction(psky) : 0.f;
-            const F32 eepCover = coverFromShare(eepShareNow);
+            const bool realSkyCover = WolfRegionWeather::instance().autoEnvRealSky() && d.mHaveWeather && !z.hasClouds;
+            const F32 effectiveShare = realSkyCover ? llmax(eepShareNow, weatherCover(d)) : eepShareNow;
+            const F32 eepCover = coverFromShare(effectiveShare);
             const F32 coverTarget = llclamp(z.hasClouds ? z.clouds : (psky ? eepCover : weatherCover(d)), 0.f, 1.f);
             // [WolfViewer round 17] the EEP's cloud_shadow steps (a region's 120 s sky transition, a day cycle's keyframes, a
             // crossing): the clouds' coverage follows over GENUS_TAU (20 s, as the genus layers do) instead of jumping -
@@ -1500,7 +1502,7 @@ namespace
                 {
                     const bool realSky = WolfRegionWeather::instance().autoEnvRealSky();
                     const F32 share = (psky && WolfEnvironmentRender::eepDriven()) ? eepShareNow : 0.f;   // as the genus block's w.total
-                    const bool eepCapsWeather = psky && WolfEnvironmentRender::eepDriven() && (!realSky || d.mWeatherLow > share + 0.15f);
+                    const bool eepCapsWeather = psky && WolfEnvironmentRender::eepDriven() && !realSky;
                     const F32 total = llclamp(eepCapsWeather ? share : llmax(d.mWeatherCloud, share), 0.f, 1.f);
                     thinMax = llmin(0.8f, 1.f - total);
                     nightSolidShare = total;
@@ -1544,7 +1546,7 @@ namespace
             {
                 const F32 eepShare = llclamp(WolfEepReference::cloudCoveredFraction(psky), 0.f, 1.f);
                 const bool realSky = WolfRegionWeather::instance().autoEnvRealSky();
-                if (!realSky || w.low > eepShare + 0.15f)
+                if (!realSky)
                 {
                     const F32 rawMax = llmax(llmax(w.total, w.low), llmax(w.medium, w.high));
                     if (rawMax > eepShare && rawMax > 1e-4f)

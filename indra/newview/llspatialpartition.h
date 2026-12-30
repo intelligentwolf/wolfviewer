@@ -229,9 +229,16 @@ public:
 
     struct CompareDistanceGreater
     {
-        bool operator()(const LLSpatialGroup* const& lhs, const LLSpatialGroup* const& rhs)
+        bool operator()(const LLSpatialGroup* const& lhs, const LLSpatialGroup* const& rhs) const
         {
-            return lhs->mDistance > rhs->mDistance;
+            if (lhs == rhs || !rhs) return false;
+            if (!lhs) return true;
+            const F32 ld = lhs->mDistance;
+            const F32 rd = rhs->mDistance;
+            const bool lnan = std::isnan(ld);
+            const bool rnan = std::isnan(rd);
+            if (lnan != rnan) return lnan;
+            return !lnan && (ld > rd);
         }
     };
 

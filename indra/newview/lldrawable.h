@@ -225,26 +225,34 @@ public:
 
     struct CompareDistanceGreater
     {
-        bool operator()(const LLDrawable* const& lhs, const LLDrawable* const& rhs)
+        bool operator()(const LLDrawable* const& lhs, const LLDrawable* const& rhs) const
         {
-            return lhs->mDistanceWRTCamera < rhs->mDistanceWRTCamera; // farthest = last
+            if (lhs == rhs || !rhs) return false;
+            if (!lhs) return true;
+            const F32 ld = lhs->mDistanceWRTCamera;
+            const F32 rd = rhs->mDistanceWRTCamera;
+            const bool lnan = std::isnan(ld);
+            const bool rnan = std::isnan(rd);
+            if (lnan != rnan) return lnan;
+            return !lnan && (ld < rd); // farthest = last
         }
     };
 
     struct CompareDistanceGreaterVisibleFirst
     {
-        bool operator()(const LLDrawable* const& lhs, const LLDrawable* const& rhs)
+        bool operator()(const LLDrawable* const& lhs, const LLDrawable* const& rhs) const
         {
-            if (lhs->isVisible() && !rhs->isVisible())
-            {
-                return true; //visible things come first
-            }
-            else if (!lhs->isVisible() && rhs->isVisible())
-            {
-                return false; //rhs is visible, comes first
-            }
-
-            return lhs->mDistanceWRTCamera < rhs->mDistanceWRTCamera; // farthest = last
+            if (lhs == rhs || !rhs) return false;
+            if (!lhs) return true;
+            const bool lvis = lhs->isVisible();
+            const bool rvis = rhs->isVisible();
+            if (lvis != rvis) return lvis; // visible things come first
+            const F32 ld = lhs->mDistanceWRTCamera;
+            const F32 rd = rhs->mDistanceWRTCamera;
+            const bool lnan = std::isnan(ld);
+            const bool rnan = std::isnan(rd);
+            if (lnan != rnan) return lnan;
+            return !lnan && (ld < rd); // farthest = last
         }
     };
 

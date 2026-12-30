@@ -304,11 +304,47 @@ void WolfFloaterWeatherReport::showSky()
             if ((F32)kv.first <= frac) best = kv.second;
         }
         if (!best && !track.empty()) best = track.rbegin()->second;
+        std::string name;
         if (best)
         {
-            const std::string name = best->getName();
-            const size_t sp = name.find(' ');
-            if (name.rfind("AutoSky", 0) == 0) using_sky = sp != std::string::npos ? name.substr(sp + 1) : std::string("the earlier look (no weather code yet)");
+            name = best->getName();
+        }
+        if (name.empty())
+        {
+            const LLSD settings = day->getSettings();
+            const LLSD tracks = settings["tracks"];
+            if (tracks.isArray() && tracks.size() > 1 && tracks[1].isArray())
+            {
+                bool found = false;
+                F32 best_key = -1.f;
+                std::string last_name;
+                for (LLSD::array_const_iterator it = tracks[1].beginArray(); it != tracks[1].endArray(); ++it)
+                {
+                    if (!it->isMap() || !(*it).has("key_name")) continue;
+                    const F32 k = (F32)(*it)["key_keyframe"].asReal();
+                    const std::string kn = (*it)["key_name"].asString();
+                    last_name = kn;
+                    if (k <= frac && k >= best_key)
+                    {
+                        best_key = k;
+                        name = kn;
+                        found = true;
+                    }
+                }
+                if (!found && !last_name.empty())
+                {
+                    name = last_name;
+                }
+            }
+        }
+        const size_t sp = name.find(' ');
+        if (name.rfind("AutoSky", 0) == 0)
+        {
+            using_sky = sp != std::string::npos ? name.substr(sp + 1) : std::string("the earlier look (no weather code yet)");
+        }
+        else if (WolfRegionWeather::instance().autoEnvRealSky() && day->getName() == "Wolf Environment")
+        {
+            using_sky = "Wolf Environment (automatic weather sky)";
         }
     }
     t += "\nSky in use: " + (using_sky.empty() ? std::string("not the automatic sky (the region or parcel has its own)") : using_sky);

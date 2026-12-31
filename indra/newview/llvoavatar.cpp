@@ -7225,17 +7225,16 @@ void LLVOAvatar::resetAnimations()
 }
 
 //-----------------------------------------------------------------------------
-// remapMotionID()
+// remap_motion_id_for_sex()
 // Override selectively based on avatar sex and whether we're using new animations.
 //-----------------------------------------------------------------------------
-// virtual
-LLUUID LLVOAvatar::remapMotionID(const LLUUID& id)
+static LLUUID remap_motion_id_for_sex(const LLUUID& id, ESex sex)
 {
     static LLCachedControl<bool> use_new_walk_run(gSavedSettings, "UseNewWalkRun");
     LLUUID result = id;
 
     // start special case female walk for female avatars
-    if (getSex() == SEX_FEMALE)
+    if (sex == SEX_FEMALE)
     {
         if (id == ANIM_AGENT_WALK)
         {
@@ -7274,10 +7273,19 @@ LLUUID LLVOAvatar::remapMotionID(const LLUUID& id)
         {
             result = ANIM_AGENT_SIT;
         }
-
     }
 
     return result;
+}
+
+//-----------------------------------------------------------------------------
+// remapMotionID()
+// Override selectively based on avatar sex and whether we're using new animations.
+//-----------------------------------------------------------------------------
+// virtual
+LLUUID LLVOAvatar::remapMotionID(const LLUUID& id)
+{
+    return remap_motion_id_for_sex(id, getSex());
 }
 
 //-----------------------------------------------------------------------------
@@ -7373,7 +7381,41 @@ bool LLVOAvatar::stopMotion(const LLUUID& id, bool stop_immediate)
         gAgent.onAnimStop(remap_id);
     }
 
-    return LLCharacter::stopMotion(remap_id, stop_immediate);
+    bool stopped = LLCharacter::stopMotion(remap_id, stop_immediate);
+    if (id == ANIM_AGENT_WALK)
+    {
+        const LLUUID variants[] = { ANIM_AGENT_WALK, ANIM_AGENT_WALK_NEW, ANIM_AGENT_FEMALE_WALK, ANIM_AGENT_FEMALE_WALK_NEW };
+        for (const LLUUID& variant : variants)
+        {
+            if (variant != remap_id && LLCharacter::stopMotion(variant, stop_immediate))
+            {
+                stopped = true;
+            }
+        }
+    }
+    else if (id == ANIM_AGENT_RUN)
+    {
+        const LLUUID variants[] = { ANIM_AGENT_RUN, ANIM_AGENT_RUN_NEW, ANIM_AGENT_FEMALE_RUN_NEW };
+        for (const LLUUID& variant : variants)
+        {
+            if (variant != remap_id && LLCharacter::stopMotion(variant, stop_immediate))
+            {
+                stopped = true;
+            }
+        }
+    }
+    else if (id == ANIM_AGENT_SIT || id == ANIM_AGENT_SIT_FEMALE)
+    {
+        const LLUUID variants[] = { ANIM_AGENT_SIT, ANIM_AGENT_SIT_FEMALE };
+        for (const LLUUID& variant : variants)
+        {
+            if (variant != remap_id && LLCharacter::stopMotion(variant, stop_immediate))
+            {
+                stopped = true;
+            }
+        }
+    }
+    return stopped;
 }
 
 //-----------------------------------------------------------------------------
@@ -11259,6 +11301,20 @@ void LLVOAvatar::applyParsedAppearanceMessage(LLAppearanceMessageContents& conte
                 // <FS:Ansariel> [Legacy Bake]
                 //updateSexDependentLayerSets();
                 updateSexDependentLayerSets(false);
+                for (const auto& anim_pair : mPlayingAnimations)
+                {
+                    const LLUUID& anim_id = anim_pair.first;
+                    const LLUUID old_remap = remap_motion_id_for_sex(anim_id, old_sex);
+                    const LLUUID new_remap = remap_motion_id_for_sex(anim_id, new_sex);
+                    if (old_remap != new_remap && isMotionActive(old_remap))
+                    {
+                        LLCharacter::stopMotion(old_remap, false);
+                        if (getOverallAppearance() == AOA_NORMAL)
+                        {
+                            LLCharacter::startMotion(new_remap, 0.f);
+                        }
+                    }
+                }
             }
         }
 

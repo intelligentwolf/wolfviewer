@@ -75,8 +75,8 @@ namespace WolfCloudGenus
             // 23 over 900 m (rules 3, 19, 21, 22): sigma 0.0256 /m = sigmaWater(LWC) -> LWC = 0.0256 x 2 x 1000 x 10e-6 / 3 / 1e-3.
             // Repeat 2: the UiT Tromso webcam 10-26 16:49 local shows separate Sc fragments 2 - 10 deg wide at ~1 km: 50 - 500 m
             R["Sc"]           = { 1.0f, 0.6f, 1.0f, 0.5f,  0.6f, { 0.f, 0.f, 0.f, 1.f },      0.17f,  0.f,  0.f,   true, 0.f, 2.f, false };
-            // a uniform thin sheet, no cauliflower
-            R["St"]           = { 0.3f, 0.0f, 1.0f, 0.9f,  0.3f, { 0.f, 0.f, 0.f, 1.f },      0.25f,  0.f,  0.f,   true, 0.f, 1.f, false };
+            // a sheet with light 3D erosion so overcast stays textured rather than flat (#1576)
+            R["St"]           = { 0.45f, 0.20f, 1.0f, 0.9f,  0.3f, { 0.f, 0.f, 0.f, 1.f },      0.25f,  0.f,  0.f,   true, 0.f, 1.f, false };
             // the ground slab, in the shadow map (round 8): the march's optical depth to the light at a sample is two short
             // steps plus the shadow map's column (clouds.frag:528-545 marchOpticalDepth + sampleShadowOpticalDepth), so a
             // slab left out of the map was lit by the unattenuated beam throughout - the sun's warm colour, not the fog's grey
@@ -101,7 +101,7 @@ namespace WolfCloudGenus
             // (Rossow & Schiffer 1999 and Marsden 2002, as Sc above; above 23 is nimbostratus). The densest column is set to 23 over
             // the 2,500 m of rule 13: sigma 0.0092 /m -> LWC = 0.0092 x 2 x 1000 x 10e-6 / 3 / 1e-3 = 0.061 (the 2,000 m of rule 7
             // gives 18). The water formula, as make() uses for ice < 1
-            R["As"]           = { 0.3f, 0.0f, 1.0f, 0.9f,  0.3f, { 0.f, 0.f, 0.f, 1.f },      0.061f, 0.4f, 0.f,   true, 0.f, 1.f, false };
+            R["As"]           = { 0.50f, 0.25f, 1.0f, 0.9f,  0.3f, { 0.f, 0.f, 0.f, 1.f },      0.061f, 0.4f, 0.f,   true, 0.f, 1.f, false };
             // a thin veil eroded little; the filaments come from the texture stretched along the wind; ice.
             // [WolfViewer 2026-10-26] IWC 0.0068 (was 0.03). Paul at ICELAND 10-26 (09:03Z, sun on the horizon): the cirrus a
             // "burning comet" - with 0.03 g/m3 (sigma 1.64 /km) the 2 km layer had a vertical optical depth up to 3.3 (6-13 on a
@@ -120,7 +120,7 @@ namespace WolfCloudGenus
             // a transparent veil: IWC 0.008 over 2 km -> tau 0.9 (section 8.4 tau <~ 1). Filter 0.6 [10-26 fourth pass] (was 0.2):
             // at the partial coverage the EEP's share leaves it, 0.2 cut the veil into hard-edged ribbons (ICELAND 14:35Z, Cs
             // shown at 0.38); WMO Cirrostratus "veil of fibrous (hair-like) or smooth appearance" - fibre 0.4
-            R["Cs"]           = { 0.2f, 0.0f, 1.0f, 0.9f,  0.6f, { 0.f, 0.f, 0.f, 1.f },      0.008f, 1.f,  0.f,   false, 0.4f, 1.f, false };
+            R["Cs"]           = { 0.45f, 0.25f, 1.0f, 0.9f,  0.6f, { 0.f, 0.f, 0.f, 1.f },      0.008f, 1.f,  0.f,   false, 0.4f, 1.f, false };
             // grains < 1 deg (exponent 2: small separate elements); repeat 16: WMO Cirrocumulus elements "apparent width of less
             // than one degree" - the middle channel's cells over 2 km, 250 - 31 m, under 2 deg from 7.5 km
             R["Cc"]           = { 0.8f, 0.0f, 2.0f, 0.5f,  0.4f, { 0.f, 0.f, 0.f, 1.f },      0.03f,  1.f,  0.f,   false, 0.f, 16.f, false };

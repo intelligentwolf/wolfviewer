@@ -139,10 +139,10 @@
       <key>lwc_g_m3</key><real>0.17</real><key>ice</key><real>0</real><key>absorption</key><real>0</real>
       <key>shadow</key><boolean>true</boolean><key>fibre</key><real>0</real><key>repeat</key><real>1</real><!-- [2026-10-26] 1: a finer repeat re-introduced cloud-sized weather cells (extruded columns, see low_mid_tile_m) --><key>streaks</key><boolean>false</boolean>
     </map>
-    <!-- Stratus: a uniform thin sheet, no cauliflower. -->
+    <!-- Stratus: a sheet with gentle 3D erosion so overcast stays textured (#1576). -->
     <key>St</key>
     <map>
-      <key>shape</key><real>0.3</real><key>detail</key><real>0.0</real><key>exponent</key><real>1.0</real>
+      <key>shape</key><real>0.45</real><key>detail</key><real>0.2</real><key>exponent</key><real>1.0</real>
       <key>bias</key><real>0.9</real><key>filter</key><real>0.3</real>
       <key>profile</key><array><real>0</real><real>0</real><real>0</real><real>1</real></array>
       <key>lwc_g_m3</key><real>0.25</real><key>ice</key><real>0</real><key>absorption</key><real>0</real>
@@ -184,7 +184,7 @@
          23, the top of ISCCP's altostratus band (above it is nimbostratus); 0.3 gave 112, the TROMSO "cardboard cut-out". -->
     <key>As</key>
     <map>
-      <key>shape</key><real>0.3</real><key>detail</key><real>0.0</real><key>exponent</key><real>1.0</real>
+      <key>shape</key><real>0.5</real><key>detail</key><real>0.25</real><key>exponent</key><real>1.0</real>
       <key>bias</key><real>0.9</real><key>filter</key><real>0.3</real>
       <key>profile</key><array><real>0</real><real>0</real><real>0</real><real>1</real></array>
       <key>lwc_g_m3</key><real>0.061</real><key>ice</key><real>0.4</real><key>absorption</key><real>0</real>
@@ -216,7 +216,7 @@
          lookup, low-frequency variation only. Filter 0.6 (was 0.2): at partial coverage 0.2 cut hard-edged ribbons. -->
     <key>Cs</key>
     <map>
-      <key>shape</key><real>0.2</real><key>detail</key><real>0.0</real><key>exponent</key><real>1.0</real>
+      <key>shape</key><real>0.45</real><key>detail</key><real>0.25</real><key>exponent</key><real>1.0</real>
       <key>bias</key><real>0.9</real><key>filter</key><real>0.6</real>
       <key>profile</key><array><real>0</real><real>0</real><real>0</real><real>1</real></array>
       <key>lwc_g_m3</key><real>0.008</real><key>ice</key><real>1</real><key>absorption</key><real>0</real>

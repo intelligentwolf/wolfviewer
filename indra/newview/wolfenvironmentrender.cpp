@@ -1072,7 +1072,7 @@ namespace
      * (WolfEepReference::cloudCoveredFraction, view-independent), through the points that were measured:
      *   share 0        -> 0      (no clouds: audit S9, 2026-10-14)
      *   share 0.108    -> 0.38   (Iceland 10-13 and 10-19: the loop's own settle, scale 3.3 - 3.7, memory w66 round 7)
-     *   share 1        -> 0.88   (#616 2026-12-02: close overcast deck gaps while keeping shape detail below overcast)
+     *   share 1        -> 0.62   (#1576 2026-12-31: keep 3D cloud shapes under uncapped real-weather overcast; 0.88 > 0.72 flattened overcast into a featureless sheet)
      * The screen readings (measureCloudCover) now set the thinning and the clouds' colour only.
      */
     F32 coverFromShare(F32 share)
@@ -1080,7 +1080,7 @@ namespace
         share = llclamp(share, 0.f, 1.f);
         if (share <= 0.f) return 0.f;
         if (share <= 0.108f) return share * (0.38f / 0.108f);
-        return 0.38f + (share - 0.108f) * ((0.88f - 0.38f) / (1.f - 0.108f));
+        return 0.38f + (share - 0.108f) * ((0.62f - 0.38f) / (1.f - 0.108f));
     }
 
     /**
@@ -1504,7 +1504,9 @@ namespace
                     const F32 share = (psky && WolfEnvironmentRender::eepDriven()) ? eepShareNow : 0.f;   // as the genus block's w.total
                     const bool eepCapsWeather = psky && WolfEnvironmentRender::eepDriven() && !realSky;
                     const F32 total = llclamp(eepCapsWeather ? share : llmax(d.mWeatherCloud, share), 0.f, 1.f);
-                    thinMax = llmin(0.8f, 1.f - total);
+                    // Preserve subtle daytime volumetric edge translucency on dry overcast while keeping night/rain decks opaque (#247, #460, #1576).
+                    const F32 dryDayFloor = (sNext.sunUp && d.mPrecipitation <= 0.f) ? 0.15f : 0.f;
+                    thinMax = llmin(0.8f, llmax(dryDayFloor, 1.f - total));
                     nightSolidShare = total;
                 }
                 // Ticket 460: thick night cloud decks (total >= 0.45, e.g. Tromso rain 0.5-1.0) keep thinMax -> 0 so stars do not shine

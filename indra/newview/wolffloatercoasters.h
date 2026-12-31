@@ -133,6 +133,8 @@ private:
     void executeClearAllRides();
     static void clearDerezCoro(std::vector<LLUUID> targets, LLUUID region_id);
     void changed();
+    bool sendWithPoints(const std::string& head, const std::string& tail, const std::string& token);
+    void extendLoop();
     void sendPlan();
     void onBuild();
     void startOver();
@@ -159,6 +161,7 @@ private:
     LLTextBox* mStatSup = nullptr;
     LLTextBox* mStatSpeed = nullptr;
     LLButton* mUndoBtn = nullptr;
+    LLButton* mExtendBtn = nullptr;
     LLButton* mStartOverBtn = nullptr;
     LLButton* mKeepBtn = nullptr;
     LLButton* mTopViewBtn = nullptr;

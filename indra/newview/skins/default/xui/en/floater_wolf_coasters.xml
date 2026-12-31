@@ -32,7 +32,7 @@
 
     <!-- 1. Header & Step Guidance -->
     <text follows="left|top" layout="topleft" left="14" top="26" width="340" height="20" font="SansSerifBold" text_color="WolfHudKitText" use_ellipses="true" name="coasters_hdr">Coaster &amp; Waterslide Studio</text>
-    <text follows="right|top" layout="topleft" left="358" top="28" width="148" height="16" halign="right" font="SansSerifSmallBold" text_color="WolfHudKitAmber" name="coasters_pts_pill">0 / 10 points</text>
+    <text follows="right|top" layout="topleft" left="330" top="28" width="176" height="16" halign="right" font="SansSerifSmallBold" text_color="WolfHudKitAmber" name="coasters_pts_pill">0 pts • Endless</text>
     <text follows="left|top" layout="topleft" left="14" top="46" width="492" height="30" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_hint" />
 
     <!-- 2. 3D Vehicle Turntable + Ride Style Cards -->
@@ -96,14 +96,17 @@
 
     <text follows="left|top" layout="topleft" left="22" top="412" width="476" height="34" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_plan" />
 
-    <button follows="left|top" layout="topleft" left="20" top="450" width="234" height="44" name="coasters_top_view" label="Look from Above" tab_stop="true"
+    <button follows="left|top" layout="topleft" left="20" top="450" width="152" height="44" name="coasters_top_view" label="Look from Above" tab_stop="true"
      image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
      tool_tip="Move the camera overhead so clicking the ground places waypoints accurately" />
-    <button follows="left|top" layout="topleft" left="266" top="450" width="234" height="44" name="coasters_undo" label="Undo Last Point" tab_stop="true"
+    <button follows="left|top" layout="topleft" left="183" top="450" width="154" height="44" name="coasters_extend" label="+ Extend Loop" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Add another full circuit with automatic overpass bridges to extend your roller coaster" />
+    <button follows="left|top" layout="topleft" left="348" top="450" width="152" height="44" name="coasters_undo" label="Undo Last Point" tab_stop="true"
      image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
      tool_tip="Remove the most recently placed waypoint (Backspace)" />
 
-    <text follows="left|top" layout="topleft" left="22" top="500" width="476" height="16" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_tips">Drag points to reshape  •  Ctrl+click line adds bend  •  Right-click removes</text>
+    <text follows="left|top" layout="topleft" left="22" top="500" width="476" height="16" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_tips">Unlimited points &amp; length  •  Drag to reshape  •  Ctrl+click adds bend</text>
 
     <!-- 5. Existing Rides on This Region (Per-Coaster ID + Remove / Clear Coasters) -->
     <icon follows="left|top" layout="topleft" left="10" top="530" width="500" height="88" image_name="WolfHudKit_Inlay" color="WolfHudKitInlay" mouse_opaque="false" name="rides_inlay" />

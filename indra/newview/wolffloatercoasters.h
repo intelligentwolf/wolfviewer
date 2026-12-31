@@ -29,6 +29,7 @@
 #include "wolffloatertunnels.h"
 
 class LLButton;
+class LLComboBox;
 class LLProgressBar;
 class LLTextBox;
 
@@ -89,6 +90,7 @@ public:
     std::string escapeText() const override;
     std::string markerLabel(size_t k) const override;
     std::string routeHint() const override;
+    bool joinClicks() const override;
     void renderRouteExtras(LLViewerRegion* rgn) override;
 
     /** A line from the set up box (WolfCoasters::onObjectChat). */
@@ -101,17 +103,35 @@ private:
         F32 mGround = 0.f;
         S32 mKind = 2;     // 0 = station/launch/pool, 1 = vertical support, 2 = air spline point
     };
+    struct RegionRide
+    {
+        std::string mKey;
+        std::string mRideId;
+        S32 mLine = 0;
+        std::string mLabel;
+        std::vector<LLUUID> mRoots;
+    };
     enum EBox { BOX_NONE, BOX_FINDING, BOX_READY };
+    enum EConfirm { CONFIRM_NONE, CONFIRM_START_OVER, CONFIRM_CLEAR_ONE, CONFIRM_CLEAR_ALL };
 
     size_t minPoints() const;
     bool isCoaster() const;
     std::string kindWord() const;
     std::string kindName() const;
     std::string heightWord() const;
+    std::string nextRideId() const;
     std::string pointsText() const;
     void selectKind(S32 idx);
     void selectHeight(S32 idx);
+    void setConfirm(EConfirm c);
     void cancelClearConfirm();
+    void scanRegionRides();
+    const RegionRide* selectedRegionRide() const;
+    void onClearOne();
+    void onClearAll();
+    void executeClearRide(const RegionRide& r);
+    void executeClearAllRides();
+    static void clearDerezCoro(std::vector<LLUUID> targets, LLUUID region_id);
     void changed();
     void sendPlan();
     void onBuild();
@@ -143,17 +163,25 @@ private:
     LLButton* mKeepBtn = nullptr;
     LLButton* mTopViewBtn = nullptr;
     LLTextBox* mPlanInfo = nullptr;
+    LLTextBox* mRidesCount = nullptr;
+    LLComboBox* mRidesCombo = nullptr;
+    LLButton* mClearOneBtn = nullptr;
+    LLButton* mClearAllBtn = nullptr;
     LLButton* mBuildBtn = nullptr;
     LLProgressBar* mProgress = nullptr;
     LLTextBox* mStatus = nullptr;
 
     S32 mKindIdx = 0;    // 0 wood, 1 steel, 2 slide
     S32 mHeightIdx = 1;  // 0 low (Gentle), 1 med (Thrill), 2 high (Tall)
-    bool mConfirmClear = false;
+    EConfirm mConfirm = CONFIRM_NONE;
     std::string mStatLenStr = "--";
     std::string mStatDropStr = "--";
     std::string mStatSupStr = "--";
     std::string mStatSpeedStr = "--";
+
+    std::vector<RegionRide> mRegionRides;
+    std::string mSelectedRideKey;
+    F64 mLastRideScan = 0.0;
 
     std::vector<LLVector2> mClicks;
     LLUUID mRegionAt;
@@ -176,6 +204,8 @@ private:
     S32 mPlanReq = 0;
     bool mPlanOk = false;
     std::vector<Node> mPlan;
+    std::vector<Node> mPlanPending;
+    S32 mPlanPendingReq = 0;
     std::string mPlanText;
 
     bool mBuilding = false;

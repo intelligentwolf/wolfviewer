@@ -1,25 +1,27 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <!--
   WolfViewer: Coaster & Waterslide Studio (wolffloatercoasters.cpp, ticket 1537).
+  Upgraded 2026-12-31 with smooth spline preview, per-coaster unique identifiers,
+  region ride scanner, Remove Ride, and Clear Coasters (including legacy v1/v2 rides).
   Redesigned 2026-12-30 with WolfHudKit Gunmetal Console cards, live 3D vehicle turntable preview
   powered by the actual sculpted v2 mesh models (wolfridepreviewmesh.h), 4-column live engineering specs,
-  and Fitts's Law footer separation with inline 2-click Start Over confirmation.
+  and Fitts's Law footer separation with inline 2-click destructive confirmations.
 
-  Persona: A Wolf Territories parcel or region owner who wants to place a custom roller coaster or
-           downhill waterslide with realistic mesh & PBR visuals in under a minute.
-  Story:   "I pick Wooden Coaster, Steel Coaster, or Waterslide while inspecting the 3D vehicle preview,
-            choose Gentle/Thrill/Tall, click waypoints on my land, check the live track stats, and hit Build Ride."
-  Flow:    1. Open floater -> camera moves to Look from Above & ground pen arms automatically.
+  Persona: A Wolf Territories parcel or region owner who wants to build multiple smooth roller coasters
+           or waterslides on one region, each with its own clear ID, and remove one or all cleanly.
+  Story:   "I pick Wooden Coaster, Steel Coaster, or Waterslide, check the 3D preview and next Ride ID,
+            click waypoints to see the smooth curved track, click Build Ride, and manage or clear rides below."
+  Flow:    1. Open floater -> camera moves to Look from Above & ground pen arms; existing rides listed below.
            2. Pick Ride Style card + preview vehicle in 3D turntable.
            3. Pick Height & Thrill card.
-           4. Click/drag terrain waypoints; review live Length / Drop / Supports / Est. Speed.
-           5. Click Build Ride (bottom-right). Destructive Start Over sits bottom-left with inline confirmation.
+           4. Click/drag terrain waypoints; review smooth 3D spline & live Length / Drop / Supports / Est. Speed.
+           5. Click Build Ride (bottom-right), or Remove Ride / Clear Coasters with inline 2-click confirm.
 -->
 <floater
  can_close="true"
  can_minimize="true"
  can_resize="false"
- height="646"
+ height="746"
  layout="topleft"
  name="wolf_coasters"
  help_topic="wolf_coasters"
@@ -103,17 +105,30 @@
 
     <text follows="left|top" layout="topleft" left="22" top="500" width="476" height="16" halign="center" font="SansSerifSmall" text_color="WolfHudKitTextDim" name="coasters_tips">Drag points to reshape  •  Ctrl+click line adds bend  •  Right-click removes</text>
 
-    <!-- 5. Progress, Persistent Accessible Status & Fitts's Law Footer -->
-    <progress_bar color_bar="0.3 0.85 0.4 1" follows="left|top" height="10" layout="topleft" left="14" name="coasters_progress" top="530" visible="false" width="492" />
-    <text follows="left|top" height="36" layout="topleft" left="14" name="coasters_status" top="544" width="492" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitText">Click the boarding station on dry land to begin. Touch any station or pool after building to manage or ride.</text>
+    <!-- 5. Existing Rides on This Region (Per-Coaster ID + Remove / Clear Coasters) -->
+    <icon follows="left|top" layout="topleft" left="10" top="530" width="500" height="88" image_name="WolfHudKit_Inlay" color="WolfHudKitInlay" mouse_opaque="false" name="rides_inlay" />
+    <text follows="left|top" layout="topleft" left="22" top="538" width="260" height="16" font="SansSerifSmallBold" text_color="WolfHudKitTextDim" name="region_rides_hdr">RIDES ON THIS REGION</text>
+    <text follows="right|top" layout="topleft" left="320" top="538" width="178" height="16" halign="right" font="SansSerifSmallBold" text_color="WolfHudKitAmber" name="region_rides_count">0 found</text>
+    <combo_box follows="left|top" layout="topleft" left="20" top="563" width="216" height="26" name="region_rides_combo"
+     tool_tip="Choose one coaster or waterslide currently on this region by its unique ID" />
+    <button follows="left|top" layout="topleft" left="244" top="558" width="122" height="38" name="clear_one_btn" label="Remove Ride" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Remove only the selected ride (and its car, station, tracks and supports) from this region" />
+    <button follows="left|top" layout="topleft" left="378" top="558" width="122" height="38" name="clear_all_btn" label="Clear Coasters" tab_stop="true"
+     image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
+     tool_tip="Remove ALL of your coasters and waterslides on this region (including older legacy rides)" />
 
-    <button follows="left|top" layout="topleft" left="14" top="588" width="128" height="44" name="coasters_start_over" label="Start Over" tab_stop="true"
+    <!-- 6. Progress, Persistent Accessible Status & Fitts's Law Footer -->
+    <progress_bar color_bar="0.3 0.85 0.4 1" follows="left|top" height="10" layout="topleft" left="14" name="coasters_progress" top="628" visible="false" width="492" />
+    <text follows="left|top" height="36" layout="topleft" left="14" name="coasters_status" top="642" width="492" word_wrap="true" font="SansSerifSmall" text_color="WolfHudKitText">Click the boarding station on dry land to begin. Touch any station or pool after building to manage or ride.</text>
+
+    <button follows="left|top" layout="topleft" left="14" top="688" width="128" height="44" name="coasters_start_over" label="Start Over" tab_stop="true"
      image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.18"
      tool_tip="Clear all waypoints and start a new ride layout" />
-    <button follows="left|top" layout="topleft" left="148" top="588" width="78" height="44" name="coasters_keep" label="Keep" tab_stop="true" visible="false"
+    <button follows="left|top" layout="topleft" left="150" top="688" width="84" height="44" name="coasters_keep" label="Keep" tab_stop="true" visible="false"
      image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_color="WolfHudKitImage" label_color="WolfHudKitText" hover_glow_amount="0.18"
-     tool_tip="Keep your current ride layout" />
-    <button follows="left|top" layout="topleft" left="314" top="588" width="192" height="44" name="coasters_build" font="SansSerifBold" label="Build Ride" tab_stop="true"
+     tool_tip="Cancel and keep your current layout or rides" />
+    <button follows="left|top" layout="topleft" left="314" top="688" width="192" height="44" name="coasters_build" font="SansSerifBold" label="Build Ride" tab_stop="true"
      image_unselected="WolfHudKit_Key" image_hover_unselected="WolfHudKit_Key" image_selected="WolfHudKit_KeyLit" image_hover_selected="WolfHudKit_KeyLit" image_pressed="WolfHudKit_KeyDown" image_pressed_selected="WolfHudKit_KeyDown" image_disabled="WolfHudKit_Key" image_color="WolfHudKitImage" image_color_disabled="WolfHudKitImageDisabled" label_color="WolfHudKitText" hover_glow_amount="0.26"
      tool_tip="Build the mesh station, tracks or flume, supports, and PBR ride vehicle here" />
 </floater>

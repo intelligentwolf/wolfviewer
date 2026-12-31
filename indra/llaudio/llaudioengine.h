@@ -321,6 +321,8 @@ protected:
 
 private:
     void setDefaults();
+    static void detachChannel(LLAudioChannel* channelp);
+    static void scrubAudioDataFromSource(LLAudioSource* sourcep, const LLUUID& audio_uuid, const LLAudioData* data);
     LLStreamingAudioInterface *mStreamingAudioImpl;
 
     // <FS:ND> Protect against corrupted sounds

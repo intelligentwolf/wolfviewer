@@ -8964,7 +8964,7 @@ void LLPipeline::wolfRayTracedLighting()
 {
     static LLCachedControl<bool> rt_on(gSavedSettings, "WolfRayTracing", true);
     static LLCachedControl<bool> has_hdr(gSavedSettings, "RenderHDREnabled", true);
-    if (!rt_on || gCubeSnapshot || !has_hdr || !gGLManager.mIsNativeVulkan || !WolfVkNative::rayTracingSupported())
+    if (!rt_on || gCubeSnapshot || sImpostorRender || !has_hdr || !gGLManager.mIsNativeVulkan || !WolfVkNative::rayTracingSupported())
     {
         return;
     }
@@ -9335,8 +9335,8 @@ void LLPipeline::wolfRayTracedLighting()
         WolfEepReference::surfaceLights(psky, sun_col, amb_col);
     }
 
-    const glm::mat4 mv = glm::make_mat4(gGLLastModelView);
-    const glm::mat4 proj = glm::make_mat4(gGLLastProjection);
+    const glm::mat4 mv = glm::make_mat4(gGLModelView);
+    const glm::mat4 proj = glm::make_mat4(mWolfProjJitterActive ? mWolfSavedUnjitteredProj : gGLProjection);
     const glm::mat4 inv_proj = glm::inverse(proj);
     glm::mat4 rot_mv = mv;
     rot_mv[3] = glm::vec4(0.f, 0.f, 0.f, 1.f);
@@ -9376,7 +9376,7 @@ void LLPipeline::wolfVolumetricLighting()
     static LLCachedControl<bool> vol_on(gSavedSettings, "WolfVolumetricLighting", true);
     static LLCachedControl<bool> has_hdr(gSavedSettings, "RenderHDREnabled", true);
     const WolfCoreApi* wc = WolfCoreLoader::api();
-    if (!vol_on || gCubeSnapshot || !has_hdr || gGLManager.mGLVersion <= 4.05f
+    if (!vol_on || gCubeSnapshot || sImpostorRender || !has_hdr || gGLManager.mGLVersion <= 4.05f
         || !gWolfVolumetricLightProgram.isComplete()
         || !wc || wc->struct_size < offsetof(WolfCoreApi, pack_volumetric_lights) + sizeof(wc->pack_volumetric_lights)
         || !wc->pack_volumetric_lights)
@@ -9405,7 +9405,7 @@ void LLPipeline::wolfVolumetricLighting()
         light_world.set(0.f, 0.f, -1.f);
     }
 
-    const glm::mat4 mv = glm::make_mat4(gGLLastModelView);
+    const glm::mat4 mv = glm::make_mat4(gGLModelView);
     const glm::vec3 sun_view = glm::normalize(glm::vec3(mv * glm::vec4(light_world.mV[VX], light_world.mV[VY], light_world.mV[VZ], 0.f)));
 
     LLColor3 sun_col(sun_up ? mSunDiffuse : mMoonDiffuse);
@@ -9524,6 +9524,7 @@ void LLPipeline::wolfVolumetricLighting()
     mRT->screen.bindTarget();
     {
         LLGLDepthTest depth_test(GL_FALSE, GL_FALSE);
+        LLGLDisable cull(GL_CULL_FACE);
         LLGLEnable blend(GL_BLEND);
         gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
 
@@ -9540,7 +9541,7 @@ void LLPipeline::wolfVolumetricLighting()
         sh.uniformMatrix4fv(LLShaderMgr::DEFERRED_SHADOW_MATRIX, 6, false, smat);
         sh.uniform4fv(LLShaderMgr::DEFERRED_SHADOW_CLIP, 1, mSunClipPlanes.mV);
 
-        const glm::mat4 inv_proj = glm::inverse(glm::make_mat4(gGLLastProjection));
+        const glm::mat4 inv_proj = glm::inverse(glm::make_mat4(mWolfProjJitterActive ? mWolfSavedUnjitteredProj : gGLProjection));
         sh.uniformMatrix4fv(LLShaderMgr::INVERSE_PROJECTION_MATRIX, 1, false, glm::value_ptr(inv_proj));
         sh.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)mRT->deferredScreen.getWidth(), (F32)mRT->deferredScreen.getHeight());
 
@@ -10858,8 +10859,6 @@ void LLPipeline::renderFinalize()
 
     wolfCloudDeck();   // <WolfViewer 2026-10-07/> into the lit HDR frame, before the tone mapping
     WolfEnvironmentRender::zonePass();   // [WOLF ENV 2026-10-12/] a zone's light over the finished frame (the clouds and fog: renderDeferredLighting)
-    wolfRayTracedLighting();             // [NEXTGEN RT] closed-source VK_KHR_ray_query hybrid RTGI & off-screen RT reflections
-    wolfVolumetricLighting();            // [NEXTGEN VOL] 3D shadow-mapped sun shafts & local light cones into linear HDR
     WolfEnvironmentRender::captureFinal();   // [WOLF ENV TAKRAM 2026-10-12/] the debug capture's finished frame
 
     const U32 eff_fsaa = (RenderFSAAType == 3 && !wolf_taa_available()) ? 2U : RenderFSAAType;
@@ -11899,6 +11898,19 @@ void LLPipeline::renderDeferredLighting()
         }
 
         gGL.setColorMask(true, true);
+    }
+
+    // Run RTGI/RT-reflections and volumetric shafts against the finished opaque deferred frame
+    // before post-deferred forward, avatar, water, and BLEND pools so foreground alpha/BLEND surfaces
+    // (such as ceilings using DiffuseAlphaMode=BLEND) properly occlude hidden background geometry (#1585).
+    if (!gCubeSnapshot && !sImpostorRender && screen_target == &mRT->screen)
+    {
+        screen_target->flush();
+        wolfRayTracedLighting();
+        wolfVolumetricLighting();
+        screen_target->bindTarget();
+        gGL.setColorMask(true, true);
+        gGL.setSceneBlendType(LLRender::BT_ALPHA);
     }
 
     // [WOLF ENV TAKRAM 2026-10-12] the native sky's clouds and aerial perspective over the opaque frame, before the

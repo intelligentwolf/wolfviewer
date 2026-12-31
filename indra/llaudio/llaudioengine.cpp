@@ -385,7 +385,9 @@ void LLAudioEngine::idle()
             }
             else
             {
-                // Still transferring/decoding: release channel so the unattached branch retries when ready.
+                // Still transferring/decoding: release channel from both sides so idle() never
+                // deletes sourcep while leaving a dangling mCurrentSourcep on channelp (#1579).
+                detachChannel(channelp);
                 sourcep->setChannel(NULL);
             }
             continue;
@@ -414,6 +416,7 @@ void LLAudioEngine::idle()
                 }
                 else
                 {
+                    detachChannel(channelp);
                     sourcep->setChannel(NULL);
                 }
             }
@@ -623,11 +626,7 @@ LLAudioChannel * LLAudioEngine::getFreeChannel(const F32 priority)
             // Channel is allocated but not playing right now, use it.
             if (!mChannels[i]->isPlaying() && !mChannels[i]->isWaiting())
             {
-                mChannels[i]->cleanup();
-                if (mChannels[i]->getSource())
-                {
-                    mChannels[i]->getSource()->setChannel(NULL);
-                }
+                detachChannel(mChannels[i]);
                 return mChannels[i];
             }
         }
@@ -642,6 +641,12 @@ LLAudioChannel * LLAudioEngine::getFreeChannel(const F32 priority)
     {
         LLAudioChannel *channelp = mChannels[i];
         LLAudioSource *sourcep = channelp->getSource();
+        if (!sourcep)
+        {
+            min_channelp = channelp;
+            min_priority = -1.f;
+            break;
+        }
         if (sourcep->getPriority() < min_priority)
         {
             min_channelp = channelp;
@@ -656,8 +661,7 @@ LLAudioChannel * LLAudioEngine::getFreeChannel(const F32 priority)
     }
 
     // Flush the minimum priority channel, and return it.
-    min_channelp->cleanup();
-    min_channelp->getSource()->setChannel(NULL);
+    detachChannel(min_channelp);
     return min_channelp;
 }
 
@@ -994,14 +998,77 @@ LLAudioData * LLAudioEngine::getAudioData(const LLUUID &audio_uuid)
     }
 }
 
+void LLAudioEngine::detachChannel(LLAudioChannel* channelp)
+{
+    if (!channelp)
+    {
+        return;
+    }
+    LLAudioSource* src = channelp->getSource();
+    channelp->setSource(NULL);
+    if (src && src->getChannel() == channelp)
+    {
+        src->setChannel(NULL);
+    }
+}
+
+void LLAudioEngine::scrubAudioDataFromSource(LLAudioSource* sourcep, const LLUUID& audio_uuid, const LLAudioData* data)
+{
+    if (!sourcep)
+    {
+        return;
+    }
+    for (auto qit = sourcep->mQueuedDataQueue.begin(); qit != sourcep->mQueuedDataQueue.end(); )
+    {
+        if (!*qit || *qit == data || (*qit)->getID() == audio_uuid)
+        {
+            qit = sourcep->mQueuedDataQueue.erase(qit);
+        }
+        else
+        {
+            ++qit;
+        }
+    }
+    for (auto pit = sourcep->mPreloadMap.begin(); pit != sourcep->mPreloadMap.end(); )
+    {
+        if (pit->first == audio_uuid || pit->second == data)
+        {
+            pit = sourcep->mPreloadMap.erase(pit);
+        }
+        else
+        {
+            ++pit;
+        }
+    }
+}
+
 void LLAudioEngine::addAudioSource(LLAudioSource *asp)
 {
+    if (!asp)
+    {
+        return;
+    }
+    source_map::iterator iter = mAllSources.find(asp->getID());
+    if (iter != mAllSources.end() && iter->second && iter->second != asp)
+    {
+        LLAudioSource* old_src = iter->second;
+        if (LLAudioChannel* ch = old_src->getChannel())
+        {
+            detachChannel(ch);
+        }
+        old_src->setChannel(NULL);
+        delete old_src;
+    }
     mAllSources[asp->getID()] = asp;
 }
 
 
 void LLAudioEngine::cleanupAudioSource(LLAudioSource *asp)
 {
+    if (!asp)
+    {
+        return;
+    }
     source_map::iterator iter;
     iter = mAllSources.find(asp->getID());
     if (iter == mAllSources.end())
@@ -1009,11 +1076,20 @@ void LLAudioEngine::cleanupAudioSource(LLAudioSource *asp)
         LL_WARNS() << "Cleaning up unknown audio source!" << LL_ENDL;
         return;
     }
-    else
+    LL_DEBUGS("AudioEngine") << "Cleaning up audio sources for "<< asp->getID() <<LL_ENDL;
+    if (iter->second == asp)
     {
-        LL_DEBUGS("AudioEngine") << "Cleaning up audio sources for "<< asp->getID() <<LL_ENDL;
         delete asp;
         mAllSources.erase(iter);
+    }
+    else
+    {
+        if (LLAudioChannel* ch = asp->getChannel())
+        {
+            detachChannel(ch);
+        }
+        asp->setChannel(NULL);
+        delete asp;
     }
 }
 
@@ -1726,6 +1802,10 @@ void LLAudioSource::addAudioData(LLAudioData *adp, const bool set_current)
         LL_WARNS("AudioEngine") << "LLAudioEngine instance doesn't exist!" << LL_ENDL;
         return;
     }
+    if (!adp)
+    {
+        return;
+    }
 
     if (set_current)
     {
@@ -2095,9 +2175,14 @@ void LLAudioEngine::removeAudioData(const LLUUID& audio_uuid)
     data_map::iterator iter = mAllData.find(audio_uuid);
     if (iter != mAllData.end())
     {
+        LLAudioData* data = iter->second;
+        if (mCurrentTransfer == audio_uuid)
+        {
+            mCurrentTransfer.setNull();
+        }
+
         uuid_vec_t delete_list;
-        source_map::iterator iter2;
-        for (iter2 = mAllSources.begin(); iter2 != mAllSources.end(); ++iter2)
+        for (source_map::iterator iter2 = mAllSources.begin(); iter2 != mAllSources.end(); ++iter2)
         {
             LLAudioSource* sourcep = iter2->second;
             if (!sourcep)
@@ -2105,49 +2190,65 @@ void LLAudioEngine::removeAudioData(const LLUUID& audio_uuid)
                 continue;
             }
 
-            if (sourcep->getCurrentData() && sourcep->getCurrentData()->getID() == audio_uuid)
+            LLAudioData* cur_data = sourcep->getCurrentData();
+            if (cur_data == data || (cur_data && cur_data->getID() == audio_uuid))
             {
                 delete_list.push_back(iter2->first);
             }
-
-            // <FS:TJ> [FIRE-35798] Fix crash when blacklisting sounds
-            for (auto qit = sourcep->mQueuedDataQueue.begin(); qit != sourcep->mQueuedDataQueue.end(); )
+            else
             {
-                if (*qit && (*qit)->getID() == audio_uuid)
-                {
-                    qit = sourcep->mQueuedDataQueue.erase(qit);
-                }
-                else
-                {
-                    ++qit;
-                }
+                scrubAudioDataFromSource(sourcep, audio_uuid, data);
             }
-            sourcep->mPreloadMap.erase(audio_uuid);
-            // </FS:TJ>
         }
 
-        uuid_vec_t::iterator delete_list_end = delete_list.end();
-        for (uuid_vec_t::iterator del_it = delete_list.begin(); del_it != delete_list_end; ++del_it)
+        for (uuid_vec_t::iterator del_it = delete_list.begin(); del_it != delete_list.end(); ++del_it)
         {
-            LLUUID source_id = *del_it;
-            LLAudioSource* sourcep = mAllSources[source_id];
-            LLAudioChannel* chan = sourcep->getChannel();
-            delete sourcep;
-            mAllSources.erase(source_id);
-            if (chan)
+            const LLUUID& source_id = *del_it;
+            source_map::iterator sit = mAllSources.find(source_id);
+            if (sit != mAllSources.end())
             {
-                chan->cleanup();
+                LLAudioSource* sourcep = sit->second;
+                if (sourcep)
+                {
+                    if (LLAudioChannel* chan = sourcep->getChannel())
+                    {
+                        detachChannel(chan);
+                    }
+                    sourcep->setChannel(NULL);
+                    delete sourcep;
+                }
+                mAllSources.erase(sit);
             }
         }
 
-        LLAudioData* data = iter->second;
+        // Also sweep live channels in case any channel still points to a source outside mAllSources (#1579).
+        for (S32 i = 0; i < LL_MAX_AUDIO_CHANNELS; ++i)
+        {
+            LLAudioChannel* chan = mChannels[i];
+            if (!chan)
+            {
+                continue;
+            }
+            LLAudioSource* src = chan->getSource();
+            if (!src)
+            {
+                continue;
+            }
+            LLAudioData* cur_data = src->getCurrentData();
+            if (cur_data == data || (cur_data && cur_data->getID() == audio_uuid))
+            {
+                detachChannel(chan);
+                src->mCurrentDatap = nullptr;
+            }
+            scrubAudioDataFromSource(src, audio_uuid, data);
+        }
+
         if (data)
         {
             LLAudioBuffer* buf = data->getBuffer();
             if (buf)
             {
-                S32 i;
-                for (i = 0; i < LL_MAX_AUDIO_BUFFERS; ++i)
+                for (S32 i = 0; i < LL_MAX_AUDIO_BUFFERS; ++i)
                 {
                     if (mBuffers[i] == buf)
                     {
@@ -2159,7 +2260,7 @@ void LLAudioEngine::removeAudioData(const LLUUID& audio_uuid)
             delete data;
         }
 
-        mAllData.erase(audio_uuid);
+        mAllData.erase(iter);
     }
 }
 // </FS:Ansariel>

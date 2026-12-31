@@ -76,6 +76,7 @@ namespace
     const LLUUID LEGACY_V1_BOX_ASSET("109a52b0-38e3-43ba-8e59-d49bf2ad1858"); // v1 untextured prim kit
     const LLUUID LEGACY_V2_BOX_ASSET("616504bb-0e0a-4f82-837f-c160d84acd8a"); // v2 mesh+PBR kit (no ride IDs / VCH clear)
     const LLUUID LEGACY_V3A_BOX_ASSET("a0eab864-b67e-496c-8efa-6e5763fb320c"); // v3 900m/10pt kit (pre-endless)
+    const LLUUID LEGACY_V3B_BOX_ASSET("328fa83f-3f9d-429a-817f-57a094afd4f1"); // v3b/v4 pre-uturn/v5 kit
     const std::string KIT_FOLDER = "Roller Coasters and Waterslides";
     const std::set<LLUUID> V2_ROOT_MESH_IDS = {
         LLUUID("f996e35f-28c7-5c9b-a73e-bb94057dd11a"), // Wolf Ride Station
@@ -92,13 +93,13 @@ namespace
     const char* GIVE_BODY = "{\"action\":\"give\"}";
     constexpr F32 GIVE_TIMEOUT_S = 30.f;
     constexpr S32 GIVE_WAIT_S = 30;
-    constexpr size_t MAX_POINTS = 256;
+    constexpr size_t MAX_POINTS = 512;
     constexpr size_t MAX_LINE = 1023;
     constexpr F32 SAME_CLICK_M = 1.f;
     constexpr F32 INSERT_NEAR_M = 6.f;
     constexpr F64 PLAN_WAIT_S = 0.6;
     constexpr F64 BUILD_QUIET_S = 60.0;
-    constexpr F64 BUILD_GIVE_UP_S = 120.0;
+    constexpr F64 BUILD_GIVE_UP_S = 240.0;
     constexpr F64 BOX_RETRY_FIRST_S = 30.0;
     constexpr F64 BOX_RETRY_MAX_S = 300.0;
     constexpr F32 TOP_VIEW_M = 110.f;
@@ -226,7 +227,7 @@ namespace
             if (!item || item->getIsLinkType() || item->getType() != LLAssetType::AT_OBJECT
                 || item->getInventoryType() != LLInventoryType::IT_OBJECT) return false;
             const LLUUID aid = item->getAssetUUID();
-            if (aid == LEGACY_V1_BOX_ASSET || aid == LEGACY_V2_BOX_ASSET || aid == LEGACY_V3A_BOX_ASSET) return false;
+            if (aid == LEGACY_V1_BOX_ASSET || aid == LEGACY_V2_BOX_ASSET || aid == LEGACY_V3A_BOX_ASSET || aid == LEGACY_V3B_BOX_ASSET) return false;
             std::string d = item->getDescription();
             LLStringUtil::trimHead(d);
             LLStringUtil::toLower(d);
@@ -1489,7 +1490,7 @@ void WolfFloaterCoasters::onBoxLine(const LLUUID& source, const std::string& tex
         LLUUID id;
         if (!LLUUID::validate(f[2]) || !id.set(f[2]) || id != source) return;
         if (mWaitFor.notNull() && id != mWaitFor) return;
-        if (f.size() < 6 || f[4] != "v3" || f[5] != "v4")
+        if (f.size() < 7 || f[4] != "v3" || f[5] != "v4" || f[6] != "v5")
         {
             say("WRIDE|" + f[2].substr(0, 8) + "|bye");
             return;

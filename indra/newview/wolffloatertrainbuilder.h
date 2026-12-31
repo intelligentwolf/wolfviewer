@@ -53,12 +53,14 @@ public:
         std::vector<LLVector3> verts;           // metres: +X forward, +Y left, Z up (trains.py "Vehicle frame")
         std::vector<Tri> tris;
         std::vector<std::string> groups;        // the names as the yard sent them
+        LLVector3 lo, hi;
         LLVector3 centre;
         F32 radius = 1.f;
     };
     static std::shared_ptr<const Mesh> parse(const LLSD& preview);
 
     void setMesh(std::shared_ptr<const Mesh> mesh);
+    void setGauge(const std::string& g) { mGauge = (g == "narrow") ? "narrow" : "standard"; }
     void setColours(const std::map<std::string, LLColor4>& colours) { mColours = colours; mPalette.clear(); }
     void setMessage(const std::string& text) { mMessage = text; }
 
@@ -72,6 +74,7 @@ private:
     const LLColor4& colourOf(U16 group);
 
     std::shared_ptr<const Mesh> mMesh;
+    std::string mGauge = "standard";
     std::map<std::string, LLColor4> mColours;
     std::vector<LLColor4> mPalette;            // per group of mMesh, built from mColours when either changes
     F32 mYaw = 0.5f;          // the middle of the swing (a drag moves it); 0 = side on, the train's +X to the right
@@ -112,6 +115,7 @@ public:
 private:
     void setStatus(const std::string& text, bool error);
     void onOpenReply(const LLSD& reply);
+    void populateClasses();
     void onClassChanged();
     void onLiveryChanged();
     void onStyleChanged();
@@ -140,7 +144,7 @@ private:
     static void requestCoro(LLHandle<LLFloater> h, std::string what, LLSD body);
     void onReply(const std::string& what, const LLSD& body, bool ok, const LLSD& reply, const std::string& error);
 
-    LLComboBox *mType = nullptr, *mLivery = nullptr, *mStyle = nullptr;
+    LLComboBox *mType = nullptr, *mGaugeFilter = nullptr, *mLivery = nullptr, *mStyle = nullptr;
     LLSliderCtrl *mCarriages = nullptr, *mSpeed = nullptr;
     LLColorSwatchCtrl *mMain = nullptr, *mSecond = nullptr, *mLower = nullptr, *mUpper = nullptr;
     LLLineEditor *mName = nullptr, *mNumber = nullptr, *mCompany = nullptr;

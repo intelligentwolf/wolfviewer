@@ -181,6 +181,8 @@ std::shared_ptr<const WolfTrainPreview::Mesh> WolfTrainPreview::parse(const LLSD
         if (a < 0 || b < 0 || c < 0 || a >= nv || b >= nv || c >= nv || g < 0 || g >= ng) return nullptr;
         m->tris.push_back(Tri{ (U32)a, (U32)b, (U32)c, (U16)g });
     }
+    m->lo = lo;
+    m->hi = hi;
     m->centre = (lo + hi) * 0.5f;
     const LLVector3 ext = hi - lo;
     m->radius = llmax(0.5f * llmax(ext.mV[0], ext.mV[1]), 0.5f * ext.mV[2], 1.f);
@@ -279,15 +281,45 @@ void WolfTrainPreview::draw()
     const F32 px_per_m = 0.47f * (F32)llmin(r.getWidth(), r.getHeight()) / m.radius * 1.6f;   // a long train: fill the width
     const F32 cx = (F32)r.getCenterX(), cy = (F32)r.getCenterY();
     const F32 ca = cosf(yaw), sa = sinf(yaw), ce = cosf(ELEVATION_RAD), se = sinf(ELEVATION_RAD);
-    mProj.resize(m.verts.size());
-    for (size_t i = 0; i < m.verts.size(); ++i)
+    auto projPt = [&](const LLVector3& wp) -> LLVector3
     {
-        const LLVector3 p = m.verts[i] - m.centre;
+        const LLVector3 p = wp - m.centre;
         const F32 x1 = p.mV[0] * ca - p.mV[1] * sa;
         const F32 y1 = p.mV[0] * sa + p.mV[1] * ca;
         const F32 y2 = y1 * ce - p.mV[2] * se;
         const F32 z2 = y1 * se + p.mV[2] * ce;
-        mProj[i].set(cx + x1 * px_per_m, cy + z2 * px_per_m, y2);
+        return LLVector3(cx + x1 * px_per_m, cy + z2 * px_per_m, y2);
+    };
+    // Subtle track strip scaled to the class's gauge (0.600 m narrow vs 1.435 m standard)
+    {
+        const bool is_ng = (mGauge == "narrow");
+        const F32 half_g = is_ng ? 0.30f : 0.7175f;
+        const F32 sl_hw = is_ng ? 0.65f : 1.25f;
+        const F32 step = is_ng ? 0.60f : 0.70f;
+        const F32 x0 = m.lo.mV[0] - 1.f, x1 = m.hi.mV[0] + 1.f;
+        const LLColor4 track_col = is_ng ? rgb(115, 191, 255) : rgb(120, 130, 148);
+        gGL.begin(LLRender::LINES);
+        gGL.color4f(track_col.mV[VRED], track_col.mV[VGREEN], track_col.mV[VBLUE], 0.7f);
+        for (F32 sgn : { -1.f, 1.f })
+        {
+            const LLVector3 a = projPt(LLVector3(x0, sgn * half_g, 0.f));
+            const LLVector3 b = projPt(LLVector3(x1, sgn * half_g, 0.f));
+            gGL.vertex2f(a.mV[0], a.mV[1]);
+            gGL.vertex2f(b.mV[0], b.mV[1]);
+        }
+        for (F32 sx = x0; sx <= x1; sx += step)
+        {
+            const LLVector3 a = projPt(LLVector3(sx, -sl_hw, -0.02f));
+            const LLVector3 b = projPt(LLVector3(sx, sl_hw, -0.02f));
+            gGL.vertex2f(a.mV[0], a.mV[1]);
+            gGL.vertex2f(b.mV[0], b.mV[1]);
+        }
+        gGL.end();
+    }
+    mProj.resize(m.verts.size());
+    for (size_t i = 0; i < m.verts.size(); ++i)
+    {
+        mProj[i] = projPt(m.verts[i]);
     }
     mOrder.clear();
     mOrder.reserve(m.tris.size());
@@ -338,6 +370,7 @@ WolfFloaterTrainBuilder::~WolfFloaterTrainBuilder()
 bool WolfFloaterTrainBuilder::postBuild()
 {
     mType = getChild<LLComboBox>("train_type");
+    mGaugeFilter = getChild<LLComboBox>("gauge_filter");
     mCarriages = getChild<LLSliderCtrl>("carriages");
     mCarriagesLabel = getChild<LLTextBox>("carriages_label");
     mStyle = getChild<LLComboBox>("carriage_style");
@@ -382,6 +415,8 @@ bool WolfFloaterTrainBuilder::postBuild()
     mUpper->set(DEFAULT_SECOND);
 
     mType->setCommitCallback([this](LLUICtrl*, const LLSD&) { onClassChanged(); });
+    mGaugeFilter->setValue("all");
+    mGaugeFilter->setCommitCallback([this](LLUICtrl*, const LLSD&) { populateClasses(); });
     mLivery->setCommitCallback([this](LLUICtrl*, const LLSD&) { onLiveryChanged(); });
     mStyle->setCommitCallback([this](LLUICtrl*, const LLSD&) { onStyleChanged(); });
     for (LLUICtrl* c : std::initializer_list<LLUICtrl*>{ mMain, mSecond, mLower, mUpper })
@@ -585,15 +620,31 @@ void WolfFloaterTrainBuilder::onOpenReply(const LLSD& reply)
     mBalanceNow = reply["balance"].isUndefined() ? -1 : reply["balance"].asInteger();
     mAvailable = reply["available"].isUndefined() ? -1 : reply["available"].asInteger();
     mType->removeall();
-    for (const LLSD& c : llsd::inArray(mCatalogue["classes"]))
-    {
-        mType->add(c["title"].asString(), c["id"]);
-    }
-    if (mCatalogue["classes"].size() > 0) mType->selectFirstItem();
     mReady = true;
     setStatus(std::string(), false);
-    onClassChanged();
+    populateClasses();
     if (reply["active"].isMap()) showOrder(reply["active"]);
+}
+
+void WolfFloaterTrainBuilder::populateClasses()
+{
+    if (!mType) return;
+    const std::string prev = mType->getValue().asString();
+    const std::string want = mGaugeFilter ? mGaugeFilter->getValue().asString() : std::string("all");
+    mType->removeall();
+    bool kept = false;
+    for (const LLSD& c : llsd::inArray(mCatalogue["classes"]))
+    {
+        const std::string g = (c["gauge"].asString() == "narrow") ? "narrow" : "standard";
+        if (want != "all" && g != want) continue;
+        const std::string id = c["id"].asString();
+        const std::string label = (g == "narrow" ? "[2 ft] " : "") + c["title"].asString();
+        mType->add(label, c["id"]);
+        if (id == prev) kept = true;
+    }
+    if (kept) mType->setValue(prev);
+    else if (mType->getItemCount() > 0) mType->selectFirstItem();
+    onClassChanged();
 }
 
 void WolfFloaterTrainBuilder::onClassChanged()
@@ -633,6 +684,7 @@ void WolfFloaterTrainBuilder::onClassChanged()
     onStyleChanged();
 
     const std::string id = (*c)["id"].asString();
+    mPreview->setGauge((*c)["gauge"].asString());
     auto it = sMeshes.find(id);
     if (it != sMeshes.end())
     {
@@ -707,14 +759,17 @@ void WolfFloaterTrainBuilder::updateFigures()
     const S32 seats = (*c)["fixed_seats"].asInteger() + n * (*c)["carriage_seats"].asInteger();
     const S32 speed = (S32)std::lround(mSpeed->getValueF32());
     LLStringUtil::format_map_t a;
+    const bool is_ng = ((*c)["gauge"].asString() == "narrow");
     a["[TITLE]"] = (*c)["title"].asString();
     a["[ERA]"] = (*c)["era_text"].asString();
+    a["[GAUGE]"] = is_ng ? "2 ft narrow gauge (0.600 m)" : "Standard gauge (4 ft 8½ in)";
     a["[LEN]"] = llformat("%.0f", len);
     a["[VEHICLES]"] = llformat("%d", vehicles);
     a["[SEATS]"] = llformat("%d", seats);
     a["[SPEED]"] = llformat("%d", speed);
     a["[KMH]"] = llformat("%d", (S32)std::lround(speed * 3.6));
     a["[ABOUT]"] = (*c)["desc"].asString();
+    a["[NOTE]"] = is_ng ? ("\n" + getString("narrow_note")) : std::string();
     mFigures->setText(getString(seats > 0 ? "figures" : "figures_no_seats", a));
 }
 

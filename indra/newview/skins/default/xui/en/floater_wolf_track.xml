@@ -56,6 +56,13 @@
         <radio_item height="20" label="Cutting" layout="topleft" left="278" name="cutting" top="24" value="cutting" width="72"
          tool_tip="Click on a line where the cutting starts, then where it ends. The ground there is dug down to the rails when the railway is laid, and put back if you remove it." />
     </radio_group>
+    <text follows="left|top" height="20" layout="topleft" left="260" name="gauge_heading" top="70" width="46"
+     tool_tip="Standard gauge (4 ft 8 1/2 in) for main-line trains, or 2 ft narrow gauge (0.600 m) for tight mountain curves and quarry lines.">Gauge:</text>
+    <combo_box follows="left|top" height="22" layout="topleft" left="308" name="track_gauge" top="68" width="176"
+     tool_tip="Standard (4 ft 8 1/2 in, curves from 80 m) or Narrow (2 ft / 0.600 m, curves down to 30 m, slate ballast, 12-20 m turntables)">
+        <combo_box.item label="Standard (4 ft 8½ in)" name="standard" value="standard" />
+        <combo_box.item label="Narrow (2 ft)" name="narrow" value="narrow" />
+    </combo_box>
     <button follows="left|top" height="26" label="Undo last point" layout="topleft" left="16" name="track_undo" top="118" width="128"
      tool_tip="Take the last point you clicked back (Backspace)" />
     <button follows="left|top" height="26" label="Finish this line" layout="topleft" left="150" name="track_finish" top="118" width="128"

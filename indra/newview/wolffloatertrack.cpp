@@ -415,6 +415,7 @@ bool WolfFloaterTrack::postBuild()
 {
     mHint = getChild<LLTextBox>("track_hint");
     mMode = getChild<LLRadioGroup>("track_mode");
+    mGaugeCombo = getChild<LLComboBox>("track_gauge");
     mUndoBtn = getChild<LLButton>("track_undo");
     mFinishBtn = getChild<LLButton>("track_finish");
     mStartOverBtn = getChild<LLButton>("track_start_over");
@@ -474,6 +475,11 @@ bool WolfFloaterTrack::postBuild()
     mRemoveBtn = mMinePanel->getChild<LLButton>("track_remove");
 
     mMode->setSelectedIndex(MODE_LINE);
+    if (mGaugeCombo)
+    {
+        mGaugeCombo->setValue("standard");
+        mGaugeCombo->setCommitCallback([this](LLUICtrl*, const LLSD&) { onGaugeChanged(); });
+    }
     mSide->setValue("left");
     mStyle->setValue("town");
     mMode->setCommitCallback([this](LLUICtrl*, const LLSD&) { onMode(); });
@@ -498,6 +504,7 @@ bool WolfFloaterTrack::postBuild()
     mItemsList->setCommitCallback([this](LLUICtrl*, const LLSD&) { onPickItem(); });
     // a new turntable's choices until the resident changes them (DESIGN.md 10: spread default 20)
     const Turntable tt_defaults;
+    syncTurntableSizes();
     mTTSize->setValue(llformat("%d", tt_defaults.mSize));
     mTTRoads->setValue(tt_defaults.mRoads);
     mTTSpread->setValue(tt_defaults.mSpread);
@@ -773,6 +780,42 @@ bool WolfFloaterTrack::lineEnd(const GP& p, F64 within, GP& end) const
         return false;
     end.x = ox; end.y = oy;
     return true;
+}
+
+void WolfFloaterTrack::syncTurntableSizes()
+{
+    if (!mTTSize) return;
+    const bool narrow = (mGauge == "narrow");
+    const S32 want[3] = { narrow ? 12 : 15, narrow ? 15 : 20, narrow ? 20 : 24 };
+    S32 cur = mTTSize->getValue().asInteger();
+    mTTSize->removeall();
+    bool found = false;
+    for (S32 s : want)
+    {
+        const std::string val = llformat("%d", s);
+        mTTSize->add(val + " m", val);
+        if (s == cur) found = true;
+    }
+    if (!found) cur = narrow ? 12 : 20;
+    mTTSize->setValue(llformat("%d", cur));
+    for (Turntable& t : mTurntables)
+    {
+        if (t.mSize != want[0] && t.mSize != want[1] && t.mSize != want[2])
+            t.mSize = narrow ? 20 : 15;
+    }
+}
+
+void WolfFloaterTrack::onGaugeChanged()
+{
+    if (!mGaugeCombo || busy()) return;
+    const std::string next = (mGaugeCombo->getValue().asString() == "narrow") ? "narrow" : "standard";
+    if (next == mGauge) return;
+    mGauge = next;
+    syncTurntableSizes();
+    setStatus(next == "narrow"
+        ? "Switched to Narrow (2 ft) gauge: tight 30 m curves, slate ballast and 12-20 m turntables."
+        : "Switched to Standard (4 ft 8 1/2 in) gauge: 80 m curves and 15-24 m turntables.", false);
+    changed();
 }
 
 void WolfFloaterTrack::onTurntableControls()
@@ -1345,6 +1388,9 @@ void WolfFloaterTrack::finishLine()
 void WolfFloaterTrack::startOver()
 {
     if (busy()) return;
+    mGauge = "standard";
+    if (mGaugeCombo) mGaugeCombo->setValue("standard");
+    syncTurntableSizes();
     mLines.clear();
     mStations.clear();
     mSignals.clear();
@@ -1819,13 +1865,17 @@ bool WolfFloaterTrack::buildRequest(LLSD& req, std::string& why) const
     }
     LLSD signals = LLSD::emptyArray();
     for (const Signal& s : mSignals) { signals.append(xy(s.mAt.x, s.mAt.y)); grow(s.mAt); }
-    // DESIGN.md 10 REQ turntables: [{at, size 15|20|24, roads 1..10, spread degrees, shed}]
+    // DESIGN.md 10 REQ turntables: [{at, size 12|15|20 (narrow) or 15|20|24 (standard), roads 1..10, spread degrees, shed}]
+    const bool narrow = (mGauge == "narrow");
     LLSD turntables = LLSD::emptyArray();
     for (const Turntable& t : mTurntables)
     {
+        S32 sz = t.mSize;
+        if (narrow ? (sz != 12 && sz != 15 && sz != 20) : (sz != 15 && sz != 20 && sz != 24))
+            sz = narrow ? 20 : 15;
         LLSD e;
         e["at"] = xy(t.mAt.x, t.mAt.y);
-        e["size"] = t.mSize;
+        e["size"] = sz;
         e["roads"] = t.mRoads;
         e["spread"] = t.mSpread;
         e["shed"] = t.mShed;
@@ -1970,6 +2020,7 @@ bool WolfFloaterTrack::buildRequest(LLSD& req, std::string& why) const
 
     req = LLSD::emptyMap();
     req["code"] = "NEW";   // DESIGN.md 10: the window always sends "NEW"; the server gives the real code at lay
+    req["gauge"] = mGauge;
     req["regions"] = regions;
     req["ground"] = ground;
     req["lines"] = lines;
@@ -2028,6 +2079,10 @@ void WolfFloaterTrack::applyPlan(const LLSD& plan, Plan& out) const
     if (!plan.isMap()) { out.mRefused = true; out.mProblemText = "The railway service sent back no plan."; return; }
     out.mOk = plan["ok"].asBoolean();
     const LLSD& layout = plan["layout"];
+    const bool narrow = (layout["gauge"].asString() == "narrow" || plan["summary"]["gauge"].asString() == "narrow");
+    const F64 half_gauge = narrow ? 0.30 : HALF_GAUGE_M;
+    const F64 sleeper_hw = narrow ? 0.65 : 1.2;
+    const F64 plat_edge = narrow ? 1.08 : PLATFORM_EDGE_M;
 
     auto nearestZ = [&](F64 x, F64 y, F64& z) -> bool
     {
@@ -2096,17 +2151,17 @@ void WolfFloaterTrack::applyPlan(const LLSD& plan, Plan& out) const
             const F64 dx = b.mdV[VX] - a.mdV[VX], dy = b.mdV[VY] - a.mdV[VY], len = sqrt(dx * dx + dy * dy);
             if (len < 1e-6) continue;
             const F64 nx = -dy / len, ny = dx / len;
-            for (F64 side : { -HALF_GAUGE_M, HALF_GAUGE_M })
+            for (F64 side : { -half_gauge, half_gauge })
             {
                 out.mRails.v.emplace_back(a.mdV[VX] + nx * side, a.mdV[VY] + ny * side, a.mdV[VZ]);
                 out.mRails.v.emplace_back(b.mdV[VX] + nx * side, b.mdV[VY] + ny * side, b.mdV[VZ]);
                 out.mRails.c.push_back(col);
             }
-            // a sleeper every 2 m (1.2 m each side of the middle: the kit's sleeper is 2.42 m long, tracktool/layout.py:27)
+            // a sleeper every 2 m (scaled to gauge: 1.30 m narrow vs 2.42 m standard)
             if (k % 2 == 0)
             {
-                out.mThin.v.emplace_back(a.mdV[VX] - nx * 1.2, a.mdV[VY] - ny * 1.2, a.mdV[VZ] - 0.05);
-                out.mThin.v.emplace_back(a.mdV[VX] + nx * 1.2, a.mdV[VY] + ny * 1.2, a.mdV[VZ] - 0.05);
+                out.mThin.v.emplace_back(a.mdV[VX] - nx * sleeper_hw, a.mdV[VY] - ny * sleeper_hw, a.mdV[VZ] - 0.05);
+                out.mThin.v.emplace_back(a.mdV[VX] + nx * sleeper_hw, a.mdV[VY] + ny * sleeper_hw, a.mdV[VZ] - 0.05);
                 out.mThin.c.push_back(col * 0.8f);
             }
             // a bank's or a viaduct's leg every 8 m: from the formation down to the land
@@ -2202,8 +2257,8 @@ void WolfFloaterTrack::applyPlan(const LLSD& plan, Plan& out) const
         const F64 s0 = st["s0"].asReal(), s1 = st["s1"].asReal();
         const std::string side = st["side"].asString();
         std::vector<std::pair<F64, F64>> bands;   // left offsets (negative = right) from the line's middle
-        if (side == "left" || side == "both") bands.emplace_back(PLATFORM_EDGE_M, PLATFORM_EDGE_M + PLATFORM_DEPTH_M);
-        if (side == "right" || side == "both") bands.emplace_back(-PLATFORM_EDGE_M - PLATFORM_DEPTH_M, -PLATFORM_EDGE_M);
+        if (side == "left" || side == "both") bands.emplace_back(plat_edge, plat_edge + PLATFORM_DEPTH_M);
+        if (side == "right" || side == "both") bands.emplace_back(-plat_edge - PLATFORM_DEPTH_M, -plat_edge);
         if (side == "island")
         {
             // DESIGN.md 10 PLAN stations: `loop` is the island's passing loop line. The platform's middle is half way between the
@@ -2345,7 +2400,7 @@ void WolfFloaterTrack::applyPlan(const LLSD& plan, Plan& out) const
     const LLSD& sm = plan["summary"];
     if (sm.isMap() && !out.mLines.empty())
     {
-        std::string t = llformat("%d m of track", sm["length_m"].asInteger());
+        std::string t = (narrow ? std::string("2 ft narrow gauge, ") : std::string()) + llformat("%d m of track", sm["length_m"].asInteger());
         const S32 curves = sm["curves"].asInteger();
         if (curves > 0)
         {
@@ -3444,7 +3499,9 @@ void WolfFloaterTrack::fillMineList()
         LLSD e;
         e["value"] = i;
         e["columns"][0]["column"] = "name";
-        e["columns"][0]["value"] = l["name"].asString().empty() ? std::string("Railway") : l["name"].asString();
+        const std::string base_name = l["name"].asString().empty() ? std::string("Railway") : l["name"].asString();
+        const bool is_ng = (l["gauge"].asString() == "narrow" || l["request"]["gauge"].asString() == "narrow");
+        e["columns"][0]["value"] = is_ng ? (base_name + " [2 ft]") : base_name;
         e["columns"][1]["column"] = "state";
         e["columns"][1]["value"] = stateWords(l["state"].asString());
         e["columns"][2]["column"] = "date";
@@ -3474,6 +3531,7 @@ void WolfFloaterTrack::loadDrawing(const LLSD& req)
 {
     // DESIGN.md 10 REQ: lines, stations, signals, turntables (a stored request has no ground or others: the server keeps only
     // the drawing, track_tool_lib.php tt_lay_insert, so they are always gathered again by buildRequest)
+    mGauge = (req["gauge"].asString() == "narrow") ? "narrow" : "standard";
     mLines.clear();
     mStations.clear();
     mSignals.clear();
@@ -3543,6 +3601,7 @@ bool WolfFloaterTrack::requestFor(const LLSD& stored, const std::vector<LLUUID>&
 {
     // the drawing in the window is kept as it is: the stored one is put in its place only while its REQ is made
     const std::vector<Line> lines = mLines;
+    const std::string saved_gauge = mGauge;
     const std::vector<Station> stations = mStations;
     const std::vector<Signal> signals = mSignals;
     const std::vector<Turntable> turntables = mTurntables;
@@ -3556,6 +3615,7 @@ bool WolfFloaterTrack::requestFor(const LLSD& stored, const std::vector<LLUUID>&
     mReplaceLaid = own_laid;   // its own pieces are not "someone else's railway"
     const bool ok = buildRequest(req, why);
     mLines = lines;
+    mGauge = saved_gauge;
     mStations = stations;
     mSignals = signals;
     mTurntables = turntables;
@@ -4239,6 +4299,8 @@ void WolfFloaterTrack::onChange()
             if (!ok) { f->setStatus("That railway could not be fetched: " + error, true); return; }
             if (f->busy()) return;
             f->loadDrawing(reply["request"]);
+            if (f->mGaugeCombo) f->mGaugeCombo->setValue(f->mGauge);
+            f->syncTurntableSizes();
             // DESIGN.md 10: Change = a new layout that replaces this one once it is laid everywhere; until then both stand, and
             // this one's pieces are not counted as someone else's railway in the plan
             const LLSD& layout = reply["layout"];
@@ -4800,6 +4862,7 @@ void WolfFloaterTrack::updateControls()
     const bool b = busy();
     setTextIfChanged(mHint, onWolf() ? routeHint() : std::string("Lay Railway Track works on Wolf Territories regions only."));
     mMode->setEnabled(!b);
+    if (mGaugeCombo) mGaugeCombo->setEnabled(!b);
     mUndoBtn->setEnabled(!b && !drawingEmpty());
     mFinishBtn->setEnabled(!b && mCurLine >= 0);
     mStartOverBtn->setEnabled(!b && !drawingEmpty() && !mAsking);

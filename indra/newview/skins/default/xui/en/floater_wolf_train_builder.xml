@@ -33,12 +33,13 @@
     <string name="carriages_fixed">It comes as one set: nothing to add.</string>
     <string name="carriages_how_many">How many %s</string>
     <!-- [LEN] [VEHICLES] [SEATS] [SPEED] [KMH]: worked out from the catalogue's figures (make_preview.py catalogue) -->
+    <string name="narrow_note">Requires 2 ft narrow-gauge track laid with the Track Tool (choose Narrow (2 ft)).</string>
     <string name="figures">[TITLE] ([ERA])
-About [LEN] m long: [VEHICLES] vehicles, [SEATS] seats. Top speed [SPEED] m/s ([KMH] km/h).
-[ABOUT]</string>
+[GAUGE]. About [LEN] m long: [VEHICLES] vehicles, [SEATS] seats. Top speed [SPEED] m/s ([KMH] km/h).
+[ABOUT][NOTE]</string>
     <string name="figures_no_seats">[TITLE] ([ERA])
-About [LEN] m long: [VEHICLES] vehicles. Top speed [SPEED] m/s ([KMH] km/h).
-[ABOUT]</string>
+[GAUGE]. About [LEN] m long: [VEHICLES] vehicles. Top speed [SPEED] m/s ([KMH] km/h).
+[ABOUT][NOTE]</string>
     <string name="price">Yard [BASE] + [N] vehicles [EACH] = [TOTAL] credits</string>
     <string name="price_one">Yard [BASE] + 1 vehicle [EACH] = [TOTAL] credits</string>
     <string name="balance_unknown">Reading your AI credits...</string>
@@ -69,9 +70,15 @@ About [LEN] m long: [VEHICLES] vehicles. Top speed [SPEED] m/s ([KMH] km/h).
     <text follows="left|top" height="150" layout="topleft" left="12" name="figures_text" top="294" width="330" wrap="true" />
     <text follows="left|top" height="110" layout="topleft" left="12" name="help_text" top="456" width="330" wrap="true">It arrives in your inventory in a train box. Rez the box beside your own track (laid with the track tool), touch it and choose Put on track. Then click the engine's cab to drive. The colours, name, number, company lettering and logo are yours: the train carries no other railway's name or emblem.</text>
 
-    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="type_label" top="26" width="352">1. Kind of train</text>
-    <combo_box follows="left|top" height="23" layout="topleft" left="356" name="train_type" top="44" width="352"
-     tool_tip="Steam, diesel, high-speed, bullet train or shunter" />
+    <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="type_label" top="26" width="160">1. Kind of train</text>
+    <combo_box follows="left|top" height="21" layout="topleft" left="532" name="gauge_filter" top="22" width="176"
+     tool_tip="Show all trains, standard gauge only, or 2 ft narrow-gauge trains only">
+        <combo_box.item label="All gauges" name="all" value="all" />
+        <combo_box.item label="Standard gauge" name="standard" value="standard" />
+        <combo_box.item label="Narrow (2 ft)" name="narrow" value="narrow" />
+    </combo_box>
+    <combo_box follows="left|top" height="23" layout="topleft" left="356" name="train_type" top="46" width="352"
+     tool_tip="Steam, diesel, high-speed, bullet train, shunter or 2 ft narrow gauge" />
 
     <text follows="left|top" font="SansSerifBold" height="16" layout="topleft" left="356" name="carriages_head" top="78" width="352">2. Carriages</text>
     <text follows="left|top" height="16" layout="topleft" left="356" name="carriages_label" top="98" width="352">How many coaches</text>

@@ -252,6 +252,8 @@ private:
     void onMode();
     void onStationControls();
     void onTurntableControls();
+    void onGaugeChanged();
+    void syncTurntableSizes();
     /** The end of a drawn line (not a loop; a branch's far end) within `within` of p: that end exactly, else false. */
     bool lineEnd(const GP& p, F64 within, GP& end) const;
     void onTakeOut();
@@ -344,6 +346,7 @@ private:
     // controls
     LLTextBox *mHint = nullptr, *mSummary = nullptr, *mProblems = nullptr, *mStatus = nullptr, *mAskText = nullptr;
     LLRadioGroup* mMode = nullptr;
+    LLComboBox* mGaugeCombo = nullptr;
     LLButton *mUndoBtn = nullptr, *mFinishBtn = nullptr, *mStartOverBtn = nullptr, *mTopViewBtn = nullptr;
     LLButton *mAskYes = nullptr, *mAskNo = nullptr;
     LLComboBox *mSide = nullptr, *mStyle = nullptr;
@@ -380,6 +383,7 @@ private:
     LLButton *mShowBtn = nullptr, *mChangeBtn = nullptr, *mLayPartBtn = nullptr, *mRemoveBtn = nullptr;
 
     // the drawing
+    std::string mGauge = "standard";
     std::vector<Line> mLines;
     std::vector<Station> mStations;
     std::vector<Signal> mSignals;

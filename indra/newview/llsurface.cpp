@@ -1226,7 +1226,7 @@ void LLSurface::decompressDCTPatch(LLBitPack &bitpack, LLGroupHeader *gopp, bool
         // Dirty patch statistics, and flag that the patch has data.
         patchp->dirtyZ();
 
-        auto refreshNeighbor = [this](LLSurfacePatch* np, bool update_east, bool update_north, bool update_corner)
+        auto refreshNeighbor = [](LLSurfacePatch* np, bool update_east, bool update_north, bool update_corner)
         {
             if (!np || !np->getHasReceivedData())
             {

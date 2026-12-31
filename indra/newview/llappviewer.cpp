@@ -1348,6 +1348,15 @@ bool LLAppViewer::init()
         }
         LL_INFOS("RenderInit") << "Applied WolfNextGenGraphicsVersion=1 upgrade for quality level " << q << LL_ENDL;
     }
+    if (gSavedSettings.getS32("WolfNextGenGraphicsVersion") < 2)
+    {
+        gSavedSettings.setS32("WolfNextGenGraphicsVersion", 2);
+        const U32 q = gSavedSettings.getU32("RenderQualityPerformance");
+        if (q < 2) // Low (0), LowMid (1): featuretable sets RenderScreenSpaceReflections = 0
+        {
+            gSavedSettings.setBOOL("RenderScreenSpaceReflections", false);
+        }
+    }
     initWindow();
     LL_INFOS("InitInfo") << "Window is initialized." << LL_ENDL ;
     WolfSpanScreens::startup();    // <WolfViewer 2026-10-10/> spread across all screens again if it was

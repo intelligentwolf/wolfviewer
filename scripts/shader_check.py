@@ -406,10 +406,10 @@ def settings_scenarios():
     # plus common Graphics Preferences toggles combined with each preset (ticket 1126).
     preset_low = replace(d, name="preset-Low", shadow_detail=0, ssao=False, reflections_enabled=False,
                          probe_level=0, terrain_detail=-4, terrain_mapping=1, transparent_water=False,
-                         ssr=False, mirrors=False)
+                         ssr=False, mirrors=False, emissive=False)
     preset_lowmid = replace(d, name="preset-LowMid", shadow_detail=0, ssao=False, reflections_enabled=True,
                             probe_level=0, terrain_detail=-1, terrain_mapping=1, transparent_water=False,
-                            ssr=False, mirrors=False)
+                            ssr=False, mirrors=False, emissive=False)
     preset_mid = replace(d, name="preset-Mid", shadow_detail=0, ssao=False, reflections_enabled=True,
                          probe_level=1, terrain_detail=0, terrain_mapping=1, transparent_water=False,
                          ssr=False, mirrors=False)
@@ -424,7 +424,9 @@ def settings_scenarios():
                                    terrain_mapping=3, transparent_water=True, ssr=True, mirrors=False)
     presets = [
         preset_low,
+        replace(preset_low, name="preset-Low-hdr", emissive=True),
         preset_lowmid,
+        replace(preset_lowmid, name="preset-LowMid-hdr", emissive=True),
         preset_mid,
         preset_mid_mac,
         preset_midhigh_mac,
@@ -496,6 +498,16 @@ def settings_scenarios():
     ]
     for ch in singles:
         out.append(replace(d, name="one-" + "-".join(f"{k}={v}" for k, v in ch.items()), **ch))
+    # Guarantee full SPIR-V coverage across HDR/Emissive-off (Vintage/Low/LowMid) x SSR-on/off (Ticket #1573).
+    em_ssr_extra = []
+    for sc in out:
+        if sc.emissive:
+            em_ssr_extra.append(replace(sc, name=sc.name + "-em0", emissive=False))
+        if not sc.ssr:
+            em_ssr_extra.append(replace(sc, name=sc.name + "-ssr1", ssr=True))
+        if sc.emissive and not sc.ssr:
+            em_ssr_extra.append(replace(sc, name=sc.name + "-em0-ssr1", emissive=False, ssr=True))
+    out.extend(em_ssr_extra)
     # Deduplicate identical Settings value tuples while keeping the first name.
     deduped = []
     seen = set()

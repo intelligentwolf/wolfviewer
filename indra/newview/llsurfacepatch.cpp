@@ -475,65 +475,35 @@ void LLSurfacePatch::calcNormal</*PBR=*/false>(const U32 x, const U32 y, const U
     {
         for (j = 0; j < 2; j++)
         {
-            if (poffsets[i][j][0] < 0)
+            auto stepNeighbor = [&](S32& coord, U32 dir, S32 clamped)
             {
-                if (!ppatches[i][j]->getNeighborPatch(WEST))
+                LLSurfacePatch* np = ppatches[i][j]->getNeighborPatch(dir);
+                if (!np || !np->getHasReceivedData())
                 {
-                    poffsets[i][j][0] = 0;
+                    coord = clamped;
                 }
                 else
                 {
-// <FS:CR> Aurora Sim
-                    ppatches[i][j] = ppatches[i][j]->getNeighborPatch(WEST);
-                    poffsets[i][j][0] += patch_width;
+                    ppatches[i][j] = np;
+                    coord += (clamped == 0) ? (S32)patch_width : -(S32)patch_width;
                     poffsets[i][j][2] = ppatches[i][j]->mDataStride;   // <WolfViewer 2026-09-23/>
-// </FS:CR> Aurora Sim
                 }
+            };
+            if (poffsets[i][j][0] < 0)
+            {
+                stepNeighbor(poffsets[i][j][0], WEST, 0);
             }
             if (poffsets[i][j][1] < 0)
             {
-                if (!ppatches[i][j]->getNeighborPatch(SOUTH))
-                {
-                    poffsets[i][j][1] = 0;
-                }
-                else
-                {
-// <FS:CR> Aurora Sim
-                    ppatches[i][j] = ppatches[i][j]->getNeighborPatch(SOUTH);
-                    poffsets[i][j][1] += patch_width;
-                    poffsets[i][j][2] = ppatches[i][j]->mDataStride;   // <WolfViewer 2026-09-23/>
-// </FS>CR> Aurora Sim
-                }
+                stepNeighbor(poffsets[i][j][1], SOUTH, 0);
             }
             if (poffsets[i][j][0] >= (S32)patch_width)
             {
-                if (!ppatches[i][j]->getNeighborPatch(EAST))
-                {
-                    poffsets[i][j][0] = patch_width - 1;
-                }
-                else
-                {
-// <FS:CR> Aurora Sim
-                    ppatches[i][j] = ppatches[i][j]->getNeighborPatch(EAST);
-                    poffsets[i][j][0] -= patch_width;
-                    poffsets[i][j][2] = ppatches[i][j]->mDataStride;   // <WolfViewer 2026-09-23/>
-// </FS:CR> Aurora Sim
-                }
+                stepNeighbor(poffsets[i][j][0], EAST, patch_width - 1);
             }
             if (poffsets[i][j][1] >= (S32)patch_width)
             {
-                if (!ppatches[i][j]->getNeighborPatch(NORTH))
-                {
-                    poffsets[i][j][1] = patch_width - 1;
-                }
-                else
-                {
-// <FS:CR> Aurora Sim
-                    ppatches[i][j] = ppatches[i][j]->getNeighborPatch(NORTH);
-                    poffsets[i][j][1] -= patch_width;
-                    poffsets[i][j][2] = ppatches[i][j]->mDataStride;   // <WolfViewer 2026-09-23/>
-// </FS:CR> Aurora Sim
-                }
+                stepNeighbor(poffsets[i][j][1], NORTH, patch_width - 1);
             }
         }
     }
@@ -1070,7 +1040,7 @@ void LLSurfacePatch::updateEastEdge()
     F32 *west_surface, *east_surface;
 
     LLSurfacePatch* east = getNeighborPatch(EAST);
-    if (!east)
+    if (!east || !east->getHasReceivedData())
     {
         west_surface = mDataZ + grids_per_patch_edge;
         east_surface = mDataZ + grids_per_patch_edge - 1;
@@ -1106,7 +1076,7 @@ void LLSurfacePatch::updateNorthEdge()
     F32 *south_surface, *north_surface;
 
     LLSurfacePatch* north = getNeighborPatch(NORTH);
-    if (!north)
+    if (!north || !north->getHasReceivedData())
     {
         south_surface = mDataZ + grids_per_patch_edge*grids_per_edge;
         north_surface = mDataZ + (grids_per_patch_edge - 1) * grids_per_edge;
@@ -1190,7 +1160,10 @@ bool LLSurfacePatch::updateTexture()
 
         // <WolfViewer 2026-09-23/> neighborReady: a neighbour that has not been made yet but would
         // be (inside this region or a connected one) is waited for, as an empty one always was.
-        if (neighborReady(EAST) && neighborReady(WEST) && neighborReady(SOUTH) && neighborReady(NORTH))
+        // Wait at most 0.5s for neighbours arriving in the same stream burst, then build with
+        // safe edge clamping so far DrawDistance boundary patches do not spin forever.
+        const bool neighbors_ready = neighborReady(EAST) && neighborReady(WEST) && neighborReady(SOUTH) && neighborReady(NORTH);
+        if (neighbors_ready || (gFrameTime >= mLastUpdateTime + 500000ULL))
         {
             LLViewerRegion *regionp = getSurface()->getRegion();
             LLVector3d origin_region = getOriginGlobal() - getSurface()->getOriginGlobal();

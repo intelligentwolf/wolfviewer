@@ -250,6 +250,10 @@ private:
     S32 mLastScanMinI = -1, mLastScanMaxI = -1, mLastScanMinJ = -1, mLastScanMaxJ = -1;
 
     std::set<LLSurfacePatch *> mDirtyPatchList;
+    std::vector<LLSurfacePatch *> mDirtyPriorityQueue;
+    LLVector3 mDirtySortCamRegion;
+    LLTimer mDirtySortCooldown;
+    bool mDirtySortHoldoff = false;
 
 
     // The textures should never be directly initialized - use the setter methods!

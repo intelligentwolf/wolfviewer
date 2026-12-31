@@ -974,23 +974,96 @@ bool LLSurface::idleUpdate(F32 max_update_time)
         getRegion()->dirtyHeights();
     }
 
-    // Always call updateNormals() / updateVerticalStats()
-    //  every frame to avoid artifacts
-    for(std::set<LLSurfacePatch *>::iterator iter = mDirtyPatchList.begin();
-        iter != mDirtyPatchList.end(); )
+    S32 processed = 0;
+    if (mDirtyPatchList.size() <= 256)
     {
-        std::set<LLSurfacePatch *>::iterator curiter = iter++;
-        LLSurfacePatch *patchp = *curiter;
-        patchp->updateNormals<PBR>();
-        patchp->updateVerticalStats();
-        if (max_update_time == 0.f || update_timer.getElapsedTimeF32() < max_update_time)
+        mDirtyPriorityQueue.clear();
+        mDirtySortHoldoff = false;
+        for (std::set<LLSurfacePatch *>::iterator iter = mDirtyPatchList.begin();
+             iter != mDirtyPatchList.end(); )
         {
+            if (processed > 0 && max_update_time > 0.f && update_timer.getElapsedTimeF32() >= max_update_time)
+            {
+                break;
+            }
+            std::set<LLSurfacePatch *>::iterator curiter = iter++;
+            LLSurfacePatch *patchp = *curiter;
+            ++processed;
             if (patchp->updateTexture())
             {
+                patchp->updateNormals<PBR>();
+                patchp->updateVerticalStats();
                 did_update = true;
                 patchp->clearDirty();
                 mDirtyPatchList.erase(curiter);
             }
+        }
+    }
+    else if (!mDirtyPatchList.empty())
+    {
+        const LLVector3 cam_region = mRegionp
+            ? mRegionp->getPosRegionFromGlobal(gAgentCamera.getCameraPositionGlobal())
+            : LLVector3::zero;
+        const bool cam_moved = (cam_region - mDirtySortCamRegion).lengthSquared() > 64.f * 64.f;
+        const bool can_refill = !mDirtySortHoldoff || mDirtySortCooldown.getElapsedTimeF32() >= 0.25f;
+        if ((mDirtyPriorityQueue.empty() || cam_moved) && can_refill)
+        {
+            mDirtySortHoldoff = false;
+            mDirtySortCamRegion = cam_region;
+            mDirtyPriorityQueue.clear();
+
+            const F32 half_patch = 0.5f * mMetersPerGrid * (F32)mGridsPerPatchEdge;
+            std::vector<std::pair<F32, LLSurfacePatch*>> candidates;
+            candidates.reserve(mDirtyPatchList.size());
+            for (LLSurfacePatch* p : mDirtyPatchList)
+            {
+                const LLVector3& org = p->getOriginRegion();
+                const F32 dx = (org.mV[VX] + half_patch) - cam_region.mV[VX];
+                const F32 dy = (org.mV[VY] + half_patch) - cam_region.mV[VY];
+                candidates.emplace_back(dx * dx + dy * dy, p);
+            }
+            const size_t batch = llmin<size_t>(512, candidates.size());
+            std::nth_element(candidates.begin(), candidates.begin() + batch - 1, candidates.end(),
+                             [](const auto& a, const auto& b) { return a.first < b.first; });
+            std::sort(candidates.begin(), candidates.begin() + batch,
+                      [](const auto& a, const auto& b) { return a.first > b.first; });
+            mDirtyPriorityQueue.reserve(batch);
+            for (size_t i = 0; i < batch; ++i)
+            {
+                mDirtyPriorityQueue.push_back(candidates[i].second);
+            }
+        }
+
+        bool batch_erased = false;
+        while (!mDirtyPriorityQueue.empty())
+        {
+            if (processed > 0 && max_update_time > 0.f && update_timer.getElapsedTimeF32() >= max_update_time)
+            {
+                break;
+            }
+            LLSurfacePatch* patchp = mDirtyPriorityQueue.back();
+            mDirtyPriorityQueue.pop_back();
+            auto curiter = mDirtyPatchList.find(patchp);
+            if (curiter == mDirtyPatchList.end())
+            {
+                continue;
+            }
+            ++processed;
+            if (patchp->updateTexture())
+            {
+                patchp->updateNormals<PBR>();
+                patchp->updateVerticalStats();
+                did_update = true;
+                batch_erased = true;
+                mDirtySortHoldoff = false;
+                patchp->clearDirty();
+                mDirtyPatchList.erase(curiter);
+            }
+        }
+        if (mDirtyPriorityQueue.empty() && !batch_erased && !mDirtyPatchList.empty())
+        {
+            mDirtySortHoldoff = true;
+            mDirtySortCooldown.reset();
         }
     }
 
@@ -1145,26 +1218,44 @@ void LLSurface::decompressDCTPatch(LLBitPack &bitpack, LLGroupHeader *gopp, bool
         // </WolfViewer>
 
         // Update edges for neighbors.  Need to guarantee that this gets done before we generate vertical stats.
-        patchp->updateNorthEdge();
-        patchp->updateEastEdge();
-        if (patchp->getNeighborPatch(WEST))
-        {
-            patchp->getNeighborPatch(WEST)->updateEastEdge();
-        }
-        if (patchp->getNeighborPatch(SOUTHWEST))
-        {
-            patchp->getNeighborPatch(SOUTHWEST)->updateEastEdge();
-            patchp->getNeighborPatch(SOUTHWEST)->updateNorthEdge();
-        }
-        if (patchp->getNeighborPatch(SOUTH))
-        {
-            patchp->getNeighborPatch(SOUTH)->updateNorthEdge();
-        }
-
-        // Dirty patch statistics, and flag that the patch has data.
-        patchp->dirtyZ();
         const bool was_new = !patchp->getHasReceivedData();   // <FS:Wolf/>
         patchp->setHasReceivedData();
+        patchp->updateNorthEdge();
+        patchp->updateEastEdge();
+        patchp->updateNortheastCorner();
+        // Dirty patch statistics, and flag that the patch has data.
+        patchp->dirtyZ();
+
+        auto refreshNeighbor = [this](LLSurfacePatch* np, bool update_east, bool update_north, bool update_corner)
+        {
+            if (!np || !np->getHasReceivedData())
+            {
+                return;
+            }
+            if (update_east)
+            {
+                np->updateEastEdge();
+            }
+            if (update_north)
+            {
+                np->updateNorthEdge();
+            }
+            if (update_corner)
+            {
+                np->updateNortheastCorner();
+            }
+            // Rebuild neighbor border normals and VBO now that the shared boundary height changed.
+            np->dirty();
+        };
+
+        refreshNeighbor(patchp->getNeighborPatch(WEST), true, false, false);
+        refreshNeighbor(patchp->getNeighborPatch(SOUTHWEST), true, true, true);
+        refreshNeighbor(patchp->getNeighborPatch(SOUTH), false, true, false);
+        refreshNeighbor(patchp->getNeighborPatch(EAST), false, false, false);
+        refreshNeighbor(patchp->getNeighborPatch(NORTH), false, false, false);
+        refreshNeighbor(patchp->getNeighborPatch(NORTHEAST), false, false, false);
+        refreshNeighbor(patchp->getNeighborPatch(NORTHWEST), false, false, false);
+        refreshNeighbor(patchp->getNeighborPatch(SOUTHEAST), false, false, false);
         if (was_new)                                          // <FS:Wolf/>
         {
             noteTerrainDataArrived(patchp->getCenterRegion());
@@ -1380,7 +1471,7 @@ LLSurfacePatch *LLSurface::resolvePatchRegion(const F32 x, const F32 y) const
         LL_WARNS() << "No patches for current region!" << LL_ENDL;
         return nullptr;
     }
-    return getPatch(llclamp(i, 0, mPatchesPerEdge - 1), llclamp(j, 0, mPatchesPerEdge - 1));
+    return findPatch(llclamp(i, 0, mPatchesPerEdge - 1), llclamp(j, 0, mPatchesPerEdge - 1));
     // </WolfViewer>
 }
 
@@ -1507,6 +1598,8 @@ void LLSurface::destroyPatchData()
 {
     // Delete all of the cached patch data for these patches.
     // <WolfViewer 2026-09-23/> each patch was allocated on its own (createPatch)
+    mDirtyPatchList.clear();
+    mDirtyPriorityQueue.clear();
     for (LLSurfacePatch* patchp : mAllPatches)
     {
         delete patchp;

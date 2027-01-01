@@ -37,6 +37,7 @@
 #include "wolfgrid.h"
 #include "wolfregionweather.h"
 #include "wolfterrainpaint.h"
+#include "wolfwaterfield.h"
 #include "wolfweather.h"
 #include "wolfweathersound.h"
 
@@ -324,8 +325,19 @@ void WolfNatureSounds::assess(F64 now)
                 target[INSECTS] = full_gain(INSECTS) * climate * night * insect_weather() * calm * low * roof;
             }
 
-            // the water: lapping where it is still, surf as the waves grow
+            // [TICKET 1624] Ocean sounds only along open-sea shores (WolfWaterClearance::mOpen):
+            // enclosed inland lakes/rivers/ponds (mOpen == 0) and builders' water (wolfwater prims
+            // or painted ponds/rivers) stay silent instead of playing ocean/lake-shore wave loops.
             const bool shore = mHaveShore && mWaveSeeded && mWaveSamples >= WAVE_WARM_SAMPLES;
+            F32 open_sea = 0.f;
+            if (shore && WolfWaterClearance::instanceExists())
+            {
+                WolfWaterClearance::Sample clear_s;
+                if (WolfWaterClearance::instance().sample(mSeaPoint.mV[VX], mSeaPoint.mV[VY], clear_s))
+                {
+                    open_sea = llclamp(clear_s.mOpen, 0.f, 1.f);
+                }
+            }
             const F32 hs = shore ? mHs : 0.f;
             const F32 w_lap = 1.f - smooth(HS_LAP_TO_A, HS_LAP_TO_B, hs);
             const F32 w_medium_up = smooth(HS_MEDIUM_A, HS_MEDIUM_B, hs);
@@ -333,7 +345,7 @@ void WolfNatureSounds::assess(F64 now)
             const F32 w_small = (1.f - w_lap) * (1.f - w_medium_up);
             const F32 w_medium = w_medium_up * (1.f - w_big);
             F32 lap = 0.f;
-            if (shore)
+            if (shore && open_sea > 0.f)
             {
                 const F32 d = mShoreDist;
                 const F32 near_lap = 1.f - llclamp(d / LAP_RANGE_M, 0.f, 1.f);
@@ -341,13 +353,11 @@ void WolfNatureSounds::assess(F64 now)
                 const F32 range = SURF_RANGE_M + SURF_RANGE_MEDIUM_M * w_medium + SURF_RANGE_BIG_M * w_big;
                 const F32 near_surf = powf(1.f - llclamp(d / range, 0.f, 1.f), 1.5f);
                 // equal power across the tiers: the square roots of weights that sum to one
-                target[SURF_SMALL] = full_gain(SURF_SMALL) * sqrtf(w_small) * near_surf * roof;
-                target[SURF_MEDIUM] = full_gain(SURF_MEDIUM) * sqrtf(w_medium) * near_surf * roof;
-                target[SURF_BIG] = full_gain(SURF_BIG) * sqrtf(w_big) * near_surf * roof;
+                target[SURF_SMALL] = full_gain(SURF_SMALL) * sqrtf(w_small) * near_surf * open_sea * roof;
+                target[SURF_MEDIUM] = full_gain(SURF_MEDIUM) * sqrtf(w_medium) * near_surf * open_sea * roof;
+                target[SURF_BIG] = full_gain(SURF_BIG) * sqrtf(w_big) * near_surf * open_sea * roof;
             }
-            const F32 near_plane = 1.f - llclamp(plane_d / LAP_RANGE_M, 0.f, 1.f);
-            lap = llmax(lap, near_plane * near_plane);
-            target[LAPPING] = full_gain(LAPPING) * sqrtf(lap) * roof;
+            target[LAPPING] = full_gain(LAPPING) * sqrtf(lap) * open_sea * roof;
 
             if (now >= mNextLog)
             {

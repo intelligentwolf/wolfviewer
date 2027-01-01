@@ -40,8 +40,8 @@ class LLVOWater;
  *  WATER    every second, 16 bearings out to 90 m from the camera find the nearest shore (terrain below / above its
  *           region's water height). The drawn waves just off it (WolfBoatRock::drawnWaveHeight, the surface the water
  *           shader draws) are sampled ten times a second; their significant height Hs = 4 x RMS chooses the sound: lapping
- *           when the water is still, then small, medium and big surf as the waves grow. A builder's water (a wolfwater prim,
- *           a painted pond or river) is still water: lapping. Each fades with the distance to it.
+ *           when the water is still, then small, medium and big surf as the waves grow, gated by WolfWaterClearance::mOpen
+ *           so ocean sounds play only at open-sea shores (not inland lakes/rivers or wolfwater prims / painted ponds).
  *  LEVEL    every loop is a 2D stereo recording (as the rain, wolfweathersound.cpp) played as AMBIENT, so the Ambient
  *           volume governs it; gentle by design (the gains are in wolfnaturesounds.cpp). Under the water all of it is
  *           muted (the bubbles have the water); under a roof it is quieter.

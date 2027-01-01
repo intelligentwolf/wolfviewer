@@ -28,6 +28,7 @@
 #define _LLCORE_HTTP_SERVICE_H_
 
 
+#include <atomic>
 #include <vector>
 
 #include "linden_common.h"
@@ -130,7 +131,7 @@ public:
     /// Threading:  callable by any thread with above exceptions.
     static EState getState()
         {
-            return sState;
+            return sState.load();
         }
 
     /// Threading:  callable by any thread but uses @see getState() and
@@ -215,9 +216,10 @@ protected:
     static HttpService *                sInstance;
 
     // === shared data ===
-    static volatile EState              sState;
+    static std::atomic<EState>          sState;
     HttpRequestQueue *                  mRequestQueue;  // Refcounted
     LLAtomicU32                         mExitRequested;
+    LLAtomicU32                         mShuttingDown;
     LLCoreInt::HttpThread *             mThread;
 
     // === working-thread-only data ===

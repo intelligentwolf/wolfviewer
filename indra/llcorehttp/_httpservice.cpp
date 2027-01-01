@@ -65,11 +65,12 @@ const HttpService::OptionDescriptor HttpService::sOptionDesc[] =
     {   false,      false,      true,       false,      true    }       // PO_SSL_VERIFY_CALLBACK
 };
 HttpService * HttpService::sInstance(NULL);
-volatile HttpService::EState HttpService::sState(NOT_INITIALIZED);
+std::atomic<HttpService::EState> HttpService::sState(NOT_INITIALIZED);
 
 HttpService::HttpService()
     : mRequestQueue(NULL),
       mExitRequested(0U),
+      mShuttingDown(0U),
       mThread(NULL),
       mPolicy(NULL),
       mTransport(NULL),
@@ -81,28 +82,45 @@ HttpService::~HttpService()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
     mExitRequested = 1U;
-    if (RUNNING == sState)
+    if (RUNNING == sState.load() && mRequestQueue)
     {
         // Trying to kill the service object with a running thread
         // is a bit tricky.
-        if (mRequestQueue)
+        if (mRequestQueue->stopQueue())
         {
-            if (mRequestQueue->stopQueue())
-            {
-                // Give mRequestQueue a chance to finish
-                ms_sleep(10);
-            }
+            // Give mRequestQueue a chance to finish
+            ms_sleep(10);
+        }
+    }
+
+    if (mThread && mThread->joinable())
+    {
+        // Wait for the worker loop to exit and finish shutdown().
+        // If shutdown() is already running (e.g. curl_multi_cleanup() waiting
+        // on libcurl [TPOOL] resolver threads in Curl_thrdpool_destroy()), wait
+        // cleanly instead of calling TerminateThread(), which leaves dangling
+        // CONDITION_VARIABLE wait blocks on the killed thread's stack and crashes
+        // ntdll!RtlWakeConditionVariable when resolver threads exit (#1612).
+        bool joined = mThread->timedJoin(2000);
+        if (! joined && ! (mShuttingDown.CurrentValue() || STOPPED == sState.load()))
+        {
+            joined = mThread->timedJoin(8000);
         }
 
-        if (mThread)
+        if (! joined)
         {
-            if (! mThread->timedJoin(250))
+            if (mShuttingDown.CurrentValue() || STOPPED == sState.load())
             {
-                // Failed to join, expect problems ahead so do a hard termination.
+                LL_INFOS(LOG_CORE) << "Waiting for HttpService worker thread shutdown to complete." << LL_ENDL;
+                mThread->join();
+            }
+            else
+            {
+                // Failed to reach shutdown(); hard-spun / wedged worker thread.
                 LL_WARNS(LOG_CORE) << "Destroying HttpService with running thread.  Expect problems." << LL_NEWLINE
-                                    << "State: " << S32(sState)
-                                    << " Last policy: " << U32(mLastPolicy)
-                                    << LL_ENDL;
+                                   << "State: " << S32(sState.load())
+                                   << " Last policy: " << U32(mLastPolicy)
+                                   << LL_ENDL;
 
                 mThread->cancel();
             }
@@ -149,19 +167,10 @@ void HttpService::term()
     LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
     if (sInstance)
     {
-        if (RUNNING == sState && sInstance->mThread)
+        if (RUNNING == sState.load() && sInstance->mThread)
         {
-            // Unclean termination.  Thread appears to be running.  We'll
-            // try to give the worker thread a chance to cancel using the
-            // exit flag...
             sInstance->mExitRequested = 1U;
             sInstance->mRequestQueue->stopQueue();
-
-            // And a little sleep
-            for (int i(0); i < 10 && RUNNING == sState; ++i)
-            {
-                ms_sleep(100);
-            }
         }
 
         delete sInstance;
@@ -253,6 +262,7 @@ bool HttpService::cancel(HttpHandle handle)
 void HttpService::shutdown()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
+    mShuttingDown = 1U;
     // Disallow future enqueue of requests
     mRequestQueue->stopQueue();
 
@@ -330,6 +340,7 @@ void HttpService::threadRun(LLCoreInt::HttpThread * thread)
         }
     }
 
+    mShuttingDown = 1U;
     shutdown();
     sState = STOPPED;
 }

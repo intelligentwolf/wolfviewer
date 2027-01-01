@@ -369,12 +369,16 @@ void LLAppCoreHttp::cleanup()
     }
     else
     {
-        while (! mStopped && LLTimer::getTotalSeconds() < (mStopRequested + MAX_THREAD_WAIT_TIME))
+        while ((! mStopped || ! LLCore::HttpRequest::isServiceStopped())
+               && LLTimer::getTotalSeconds() < (mStopRequested + MAX_THREAD_WAIT_TIME))
         {
-            mRequest->update(200000);
+            if (! mStopped)
+            {
+                mRequest->update(200000);
+            }
             ms_sleep(50);
         }
-        if (! mStopped)
+        if (! mStopped || ! LLCore::HttpRequest::isServiceStopped())
         {
             LL_WARNS("Cleanup") << "Attempting to cleanup HTTP services with thread shutdown incomplete"
                                 << LL_ENDL;

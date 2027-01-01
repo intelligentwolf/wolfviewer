@@ -590,6 +590,9 @@ public:
     /// to have stopped a running worker thread before calling this.
     static HttpStatus destroyService();
 
+    /// Returns true once the HTTP service worker thread has finished shutdown().
+    static bool isServiceStopped();
+
     /// Called once after @see createService() to start the worker thread.
     /// Stopping the thread is achieved by requesting it via @see requestStopThread().
     /// May be called before or after requests are issued.

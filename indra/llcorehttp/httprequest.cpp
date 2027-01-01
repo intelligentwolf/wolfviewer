@@ -513,6 +513,12 @@ HttpStatus HttpRequest::destroyService()
 }
 
 
+bool HttpRequest::isServiceStopped()
+{
+    return ! has_inited || HttpService::isStopped();
+}
+
+
 HttpStatus HttpRequest::startThread()
 {
     HttpStatus status;

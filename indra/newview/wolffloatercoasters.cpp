@@ -77,6 +77,7 @@ namespace
     const LLUUID LEGACY_V2_BOX_ASSET("616504bb-0e0a-4f82-837f-c160d84acd8a"); // v2 mesh+PBR kit (no ride IDs / VCH clear)
     const LLUUID LEGACY_V3A_BOX_ASSET("a0eab864-b67e-496c-8efa-6e5763fb320c"); // v3 900m/10pt kit (pre-endless)
     const LLUUID LEGACY_V3B_BOX_ASSET("328fa83f-3f9d-429a-817f-57a094afd4f1"); // v3b/v4 pre-uturn/v5 kit
+    const LLUUID LEGACY_V5_BOX_ASSET("87b5b42b-1c89-49bd-b323-5fd9b9e9e304"); // v5 pre-vertical-drop kit (59 deg limit)
     const std::string KIT_FOLDER = "Roller Coasters and Waterslides";
     const std::set<LLUUID> V2_ROOT_MESH_IDS = {
         LLUUID("f996e35f-28c7-5c9b-a73e-bb94057dd11a"), // Wolf Ride Station
@@ -227,7 +228,7 @@ namespace
             if (!item || item->getIsLinkType() || item->getType() != LLAssetType::AT_OBJECT
                 || item->getInventoryType() != LLInventoryType::IT_OBJECT) return false;
             const LLUUID aid = item->getAssetUUID();
-            if (aid == LEGACY_V1_BOX_ASSET || aid == LEGACY_V2_BOX_ASSET || aid == LEGACY_V3A_BOX_ASSET || aid == LEGACY_V3B_BOX_ASSET) return false;
+            if (aid == LEGACY_V1_BOX_ASSET || aid == LEGACY_V2_BOX_ASSET || aid == LEGACY_V3A_BOX_ASSET || aid == LEGACY_V3B_BOX_ASSET || aid == LEGACY_V5_BOX_ASSET) return false;
             std::string d = item->getDescription();
             LLStringUtil::trimHead(d);
             LLStringUtil::toLower(d);
@@ -1490,7 +1491,7 @@ void WolfFloaterCoasters::onBoxLine(const LLUUID& source, const std::string& tex
         LLUUID id;
         if (!LLUUID::validate(f[2]) || !id.set(f[2]) || id != source) return;
         if (mWaitFor.notNull() && id != mWaitFor) return;
-        if (f.size() < 7 || f[4] != "v3" || f[5] != "v4" || f[6] != "v5")
+        if (f.size() < 8 || f[4] != "v3" || f[5] != "v4" || f[6] != "v5" || f[7] != "v6")
         {
             say("WRIDE|" + f[2].substr(0, 8) + "|bye");
             return;
@@ -1569,7 +1570,7 @@ void WolfFloaterCoasters::onBoxLine(const LLUUID& source, const std::string& tex
             mStatLenStr = f[5] + " m";
             mStatDropStr = llformat("%d m", drop);
             mStatSupStr = llformat("%d", sups);
-            const F32 v_cap = (mKindIdx == 1) ? 20.0f : (mKindIdx == 2 ? 13.5f : 16.0f);
+            const F32 v_cap = (mKindIdx == 1) ? 23.0f : (mKindIdx == 2 ? 13.5f : 18.0f);
             const F32 v_est = llmin(v_cap, sqrtf(2.f * 9.81f * llmax(1.f, (F32)drop)) * 0.85f);
             mStatSpeedStr = llformat("%.0f km/h", v_est * 3.6f);
             mPlanText = (f.size() >= 10 && !f[9].empty()) ? f[9] : std::string("Ready to build! Drag any waypoint to refine the curve.");

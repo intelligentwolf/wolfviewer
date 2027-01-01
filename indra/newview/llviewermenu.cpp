@@ -8247,7 +8247,7 @@ class LLWorldSetAway : public view_listener_t
         }
         else
         {
-            gAgent.setAFK();
+            gAgent.setAFK(true);
         }
         return true;
     }

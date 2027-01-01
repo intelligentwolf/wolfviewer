@@ -55,6 +55,47 @@
 
 #include "fsfloaterplacedetails.h"
 
+#ifdef OPENSIM
+namespace
+{
+    std::string strip_hg_gatekeeper(std::string gk)
+    {
+        LLStringUtil::trim(gk);
+        const size_t scheme_pos = gk.find("://");
+        if (scheme_pos != std::string::npos)
+        {
+            gk.erase(0, scheme_pos + 3);
+        }
+        while (!gk.empty() && gk.back() == '/')
+        {
+            gk.pop_back();
+        }
+        return gk;
+    }
+
+    std::string qualify_hg_region(const std::string& gatekeeper, const std::string& region)
+    {
+        if (gatekeeper.empty())
+        {
+            return region;
+        }
+        if (region.empty())
+        {
+            return gatekeeper;
+        }
+        const std::string gk_lower = utf8str_tolower(gatekeeper);
+        const std::string gk_stripped = utf8str_tolower(strip_hg_gatekeeper(gatekeeper));
+        const std::string reg_lower = utf8str_tolower(region);
+        if (reg_lower == gk_lower || reg_lower.rfind(gk_lower + ":", 0) == 0
+            || (!gk_stripped.empty() && (reg_lower == gk_stripped || reg_lower.rfind(gk_stripped + ":", 0) == 0)))
+        {
+            return region;
+        }
+        return gatekeeper + ":" + region;
+    }
+}
+#endif
+
 static LLURLDispatcherListener sURLDispatcherListener;
 
 class LLURLDispatcherImpl
@@ -255,9 +296,15 @@ bool LLURLDispatcherImpl::dispatchRegion(const LLSLURL& slurl, const std::string
             return true;
         }
     }
-    else if(!gatekeeper.empty())
+    else if (gatekeeper.empty() && slurl.getHypergrid()
+        && utf8str_tolower(strip_hg_gatekeeper(grid)) != utf8str_tolower(strip_hg_gatekeeper(current_grid)))
     {
-        oSLURL = LLSLURL(gatekeeper + ":" + slurl.getRegion(), slurl.getPosition(), true);
+        gatekeeper = LLGridManager::getInstance()->trimHypergrid(strip_hg_gatekeeper(grid));
+    }
+    if (!gatekeeper.empty())
+    {
+        const std::string target_region = qualify_hg_region(gatekeeper, slurl.getRegion());
+        oSLURL = LLSLURL(target_region, slurl.getPosition(), true);
     }
 
 #endif //OPENSIM
@@ -407,9 +454,15 @@ public:
                 return true;
             }
         }
-        else if (!gatekeeper.empty() && gatekeeper != LLGridManager::getInstance()->getGatekeeper())
+        else if (gatekeeper.empty() && slurl.getHypergrid()
+            && utf8str_tolower(strip_hg_gatekeeper(url_grid)) != utf8str_tolower(strip_hg_gatekeeper(current)))
         {
-            region_name = gatekeeper + ":" + region_name;
+            gatekeeper = LLGridManager::getInstance()->trimHypergrid(strip_hg_gatekeeper(url_grid));
+        }
+        if (!gatekeeper.empty()
+            && utf8str_tolower(strip_hg_gatekeeper(gatekeeper)) != utf8str_tolower(strip_hg_gatekeeper(LLGridManager::getInstance()->getGatekeeper())))
+        {
+            region_name = qualify_hg_region(gatekeeper, region_name);
         }
 
         dest = "hop://" + current + "/" + region_name;

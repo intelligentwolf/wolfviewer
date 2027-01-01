@@ -327,6 +327,15 @@ LLSLURL::LLSLURL(const std::string& slurl)
 
             if (path_array.size() == 0)
             {
+                if (slurl_uri.scheme() == LLSLURL::HOP_SCHEME && !mGrid.empty())
+                {
+                    // Allow root hop://host:port[/] destinations (grid's default landing region).
+                    mType = LOCATION;
+                    mHypergrid = true;
+                    mRegion.clear();
+                    mPosition = LLVector3(REGION_WIDTH_METERS / 2, REGION_WIDTH_METERS / 2, 0);
+                    return;
+                }
                 LL_DEBUGS("SLURL") << "It's a broken slurl" << LL_ENDL;
                 // um, we need a path...
                 return;

@@ -121,7 +121,7 @@ void LLViewerGesture::doTrigger( bool send_chat )
         // includes agent control settings. JC
         if (mAnimation == "enter_away_from_keyboard_state" || mAnimation == "away")
         {
-            gAgent.setAFK();
+            gAgent.setAFK(true);
         }
         else
         {

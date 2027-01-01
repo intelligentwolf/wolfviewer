@@ -87,6 +87,170 @@
 #include "lluictrl.h"   // <FS:Zi> Make navigation bar part of the UI
 #include "rlvhandler.h"
 
+#ifdef OPENSIM
+namespace
+{
+    std::string strip_hg_gatekeeper(std::string gk)
+    {
+        LLStringUtil::trim(gk);
+        const size_t scheme_pos = gk.find("://");
+        if (scheme_pos != std::string::npos)
+        {
+            gk.erase(0, scheme_pos + 3);
+        }
+        while (!gk.empty() && gk.back() == '/')
+        {
+            gk.pop_back();
+        }
+        return gk;
+    }
+
+    std::string qualify_hg_region(const std::string& gatekeeper, const std::string& region)
+    {
+        if (gatekeeper.empty())
+        {
+            return region;
+        }
+        if (region.empty())
+        {
+            return gatekeeper;
+        }
+        const std::string gk_lower = utf8str_tolower(gatekeeper);
+        const std::string gk_stripped = utf8str_tolower(strip_hg_gatekeeper(gatekeeper));
+        const std::string reg_lower = utf8str_tolower(region);
+        if (reg_lower == gk_lower || reg_lower.rfind(gk_lower + ":", 0) == 0
+            || (!gk_stripped.empty() && (reg_lower == gk_stripped || reg_lower.rfind(gk_stripped + ":", 0) == 0)))
+        {
+            return region;
+        }
+        return gatekeeper + ":" + region;
+    }
+
+    // Normalize pasted OpenSim Hypergrid addresses (http(s)://host:port[:Region][/x/y/z]
+    // or bare host:port[:Region|/Region][/x/y/z]) directly into a gatekeeper:region target.
+    // Leaves ordinary web URLs without an explicit numeric port untouched.
+    bool parse_pasted_hypergrid_address(const std::string& raw, std::string& out_region, LLVector3& out_coords)
+    {
+        std::string s = raw;
+        LLStringUtil::trim(s);
+        if (s.empty())
+        {
+            return false;
+        }
+
+        const std::string lower = utf8str_tolower(s);
+        if (lower.rfind("hop://", 0) == 0 || lower.rfind("secondlife://", 0) == 0 || lower.rfind("x-grid-location-info://", 0) == 0)
+        {
+            return false;
+        }
+        if (lower.rfind("http://", 0) == 0)
+        {
+            s.erase(0, 7);
+        }
+        else if (lower.rfind("https://", 0) == 0)
+        {
+            s.erase(0, 8);
+        }
+        else if (s.find("://") != std::string::npos)
+        {
+            return false;
+        }
+
+        // Split authority (host:port[:Region]) from slash path.
+        const size_t slash_pos = s.find('/');
+        std::string authority = (slash_pos == std::string::npos) ? s : s.substr(0, slash_pos);
+        std::string rest = (slash_pos == std::string::npos) ? std::string() : s.substr(slash_pos + 1);
+
+        const size_t colon1 = authority.find(':');
+        if (colon1 == std::string::npos || colon1 == 0)
+        {
+            return false;
+        }
+        std::string host = authority.substr(0, colon1);
+        if (host.find('.') == std::string::npos || host.find_first_of(" \t\r\n") != std::string::npos)
+        {
+            return false;
+        }
+
+        std::string after_host = authority.substr(colon1 + 1);
+        const size_t colon2 = after_host.find(':');
+        std::string port_str = (colon2 == std::string::npos) ? after_host : after_host.substr(0, colon2);
+        std::string region = (colon2 == std::string::npos) ? std::string() : after_host.substr(colon2 + 1);
+        if (port_str.empty() || port_str.size() > 5 || port_str.find_first_not_of("0123456789") != std::string::npos)
+        {
+            return false;
+        }
+        const S32 port = atoi(port_str.c_str());
+        if (port < 1 || port > 65535)
+        {
+            return false;
+        }
+
+        // Tokenize optional path segments (region/x/y/z or Region/x/y/z).
+        std::vector<std::string> segs;
+        size_t start = 0;
+        while (start < rest.size())
+        {
+            const size_t next = rest.find('/', start);
+            std::string tok = (next == std::string::npos) ? rest.substr(start) : rest.substr(start, next - start);
+            if (!tok.empty())
+            {
+                segs.push_back(LLURI::unescape(tok));
+            }
+            if (next == std::string::npos) break;
+            start = next + 1;
+        }
+
+        size_t coord_idx = 0;
+        if (!segs.empty() && utf8str_tolower(segs[0]) == "region")
+        {
+            segs.erase(segs.begin());
+        }
+        if (region.empty() && !segs.empty())
+        {
+            // Only consume first segment as region if it isn't purely a coordinate number.
+            const bool is_num = (segs[0].find_first_not_of("0123456789.") == std::string::npos);
+            if (!is_num)
+            {
+                region = segs[0];
+                coord_idx = 1;
+            }
+        }
+        else
+        {
+            region = LLURI::unescape(region);
+        }
+
+        out_coords.set(128.f, 128.f, 0.f);
+        if (segs.size() >= coord_idx + 2)
+        {
+            char* endp = nullptr;
+            const double cx = strtod(segs[coord_idx].c_str(), &endp);
+            const bool x_ok = (endp != segs[coord_idx].c_str() && *endp == '\0');
+            const double cy = strtod(segs[coord_idx + 1].c_str(), &endp);
+            const bool y_ok = (endp != segs[coord_idx + 1].c_str() && *endp == '\0');
+            if (x_ok && y_ok)
+            {
+                double cz = 0.0;
+                if (segs.size() >= coord_idx + 3)
+                {
+                    const double parsed_z = strtod(segs[coord_idx + 2].c_str(), &endp);
+                    if (endp != segs[coord_idx + 2].c_str() && *endp == '\0')
+                    {
+                        cz = parsed_z;
+                    }
+                }
+                out_coords.set((F32)cx, (F32)cy, (F32)cz);
+            }
+        }
+
+        const std::string gatekeeper = host + ":" + port_str;
+        out_region = region.empty() ? gatekeeper : (gatekeeper + ":" + region);
+        return true;
+    }
+}
+#endif // OPENSIM
+
 //-- LLTeleportHistoryMenuItem -----------------------------------------------
 
 /**
@@ -698,7 +862,8 @@ void LLNavigationBar::onLocationSelection()
         return;
     //get selected item from combobox item
     LLSD value = mCmbLocation->getSelectedValue();
-    if(value.isUndefined() && !mCmbLocation->getTextEntry()->isDirty())
+    const bool text_dirty = mCmbLocation->getTextEntry()->isDirty();
+    if(value.isUndefined() && !text_dirty)
     {
         // At this point we know that: there is no selected item in list and text field has NOT been changed
         // So there is no sense to try to change the location
@@ -710,8 +875,11 @@ void LLNavigationBar::onLocationSelection()
      * Note:
      * Only TYPED_REGION_SLURL item will be added into LLLocationHistory
      */
+    const bool matches_selected = !text_dirty
+        || (typed_location == mCmbLocation->getSelectedItemLabel())
+        || (value.has("slurl") && typed_location == value["slurl"].asString());
 
-    if(value.has("item_type"))
+    if(value.has("item_type") && matches_selected)
     {
 
         switch(value["item_type"].asInteger())
@@ -762,13 +930,19 @@ void LLNavigationBar::onLocationSelection()
                     std::string grid = slurl.getGrid();
                     std::string current_grid = LFSimFeatureHandler::instance().hyperGridURL();
                     std::string gatekeeper = LLGridManager::getInstance()->getGatekeeper(grid);
+                    if (gatekeeper.empty() && slurl.getHypergrid()
+                        && utf8str_tolower(strip_hg_gatekeeper(grid)) != utf8str_tolower(strip_hg_gatekeeper(current_grid)))
+                    {
+                        gatekeeper = LLGridManager::getInstance()->trimHypergrid(strip_hg_gatekeeper(grid));
+                    }
 
                     // Requesting region information from the server is only required when changing grid
                     if (slurl.isValid() && grid != current_grid)
                     {
                         if (!gatekeeper.empty())
                         {
-                            slurl = LLSLURL(gatekeeper + ":" + slurl.getRegion(), slurl.getPosition(), true);
+                            const std::string target_region = qualify_hg_region(gatekeeper, slurl.getRegion());
+                            slurl = LLSLURL(target_region, slurl.getPosition(), true);
                         }
 
                         LLWorldMapMessage::getInstance()->sendNamedRegionRequest(
@@ -798,6 +972,18 @@ void LLNavigationBar::onLocationSelection()
 
     std::string region_name;
     LLVector3 local_coords(128, 128, 0);
+#ifdef OPENSIM
+    if (LLGridManager::getInstance()->isInOpenSim()
+        && parse_pasted_hypergrid_address(typed_location, region_name, local_coords))
+    {
+        LLWorldMapMessage::url_callback_t cb = boost::bind(
+                &LLNavigationBar::onRegionNameResponse, this,
+                typed_location, region_name, local_coords, _1, _2, _3, _4);
+        mSaveToLocationHistory = true;
+        LLWorldMapMessage::getInstance()->sendNamedRegionRequest(region_name, cb, std::string("unused"), false);
+        return;
+    }
+#endif
     // Is the typed location a SLURL?
     LLSLURL slurl = LLSLURL(typed_location);
     if (slurl.getType() == LLSLURL::LOCATION)
@@ -838,6 +1024,11 @@ void LLNavigationBar::onLocationSelection()
     std::string grid = slurl.getGrid();
     std::string current_grid = LLGridManager::getInstance()->getGrid();
     std::string gatekeeper = LLGridManager::getInstance()->getGatekeeper(grid);
+    if (gatekeeper.empty() && slurl.getHypergrid()
+        && utf8str_tolower(strip_hg_gatekeeper(grid)) != utf8str_tolower(strip_hg_gatekeeper(current_grid)))
+    {
+        gatekeeper = LLGridManager::getInstance()->trimHypergrid(strip_hg_gatekeeper(grid));
+    }
 
     std::string current = LLGridManager::getInstance()->getGrid();
     if((grid != current )
@@ -859,7 +1050,7 @@ void LLNavigationBar::onLocationSelection()
     }
     else if(!gatekeeper.empty())
     {
-        region_name = gatekeeper + ":" + region_name;
+        region_name = qualify_hg_region(gatekeeper, region_name);
     }
 // </FS:AW hypergrid support >
 #endif // OPENSIM // <FS:AW optional opensim support>

@@ -10217,11 +10217,20 @@ bool LLPipeline::wolfApplyTAA(LLRenderTarget* src, LLRenderTarget* dst)
         gGL.getTexUnit(c_depth)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
     }
 
+    // Wire TAA's post-resolve RCAS sharpening directly to the user's Sharpness slider
+    // (skipping pre-TAA CAS avoids jitter shimmer, while keeping the slider effective)
+    // and lift base temporal alpha so swaying alpha-blended hair converges faster.
+    const F32 user_cas = wolf_cas_sharpness();
+    const F32 eff_rcas = (user_cas <= 0.0f)
+        ? 0.0f
+        : llclamp(0.45f + user_cas * 0.85f, sWolfTaaState.rcas_sharpness, 1.0f);
+    const F32 eff_blend_alpha = llclamp(sWolfTaaState.blend_alpha * 1.65f, 0.11f, 0.22f);
+
     gWolfTaaProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (GLfloat)hist_dst.getWidth(), (GLfloat)hist_dst.getHeight());
     gWolfTaaProgram.uniform2f(s_uTaaJitterUv, sWolfTaaState.jitter_uv[0], sWolfTaaState.jitter_uv[1]);
     gWolfTaaProgram.uniform4f(s_uTaaParams,
-        sWolfTaaState.blend_alpha,
-        sWolfTaaState.rcas_sharpness,
+        eff_blend_alpha,
+        eff_rcas,
         sWolfTaaState.history_valid ? 1.0f : 0.0f,
         0.0f);
     gWolfTaaProgram.uniformMatrix4fv(s_uTaaInvProj, 1, GL_FALSE, sWolfTaaState.cur_inv_proj_unjit);
@@ -10250,7 +10259,7 @@ bool LLPipeline::wolfApplyTAA(LLRenderTarget* src, LLRenderTarget* dst)
 
     gWolfTaaProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (GLfloat)dst->getWidth(), (GLfloat)dst->getHeight());
     gWolfTaaProgram.uniform2f(s_uTaaJitterUv, 0.0f, 0.0f);
-    gWolfTaaProgram.uniform4f(s_uTaaParams, sWolfTaaState.blend_alpha, sWolfTaaState.rcas_sharpness, 1.0f, 1.0f);
+    gWolfTaaProgram.uniform4f(s_uTaaParams, eff_blend_alpha, eff_rcas, 1.0f, 1.0f);
 
     mScreenTriangleVB->setBuffer();
     mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);

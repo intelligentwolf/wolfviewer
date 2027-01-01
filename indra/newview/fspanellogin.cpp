@@ -1477,6 +1477,89 @@ void FSPanelLogin::onGridListChangedForUserCombo()
 }
 // </FS:WolfViewer>
 
+namespace
+{
+    // Canonical key for deduplicating saved login credentials across case, separator,
+    // repeated whitespace, and grid alias variations (e.g. "Shy.Morrigan" vs "shy morrigan").
+    std::string normalizeLoginAgentKey(const std::string& raw_user,
+                                       const std::string& raw_grid,
+                                       std::string* display_user_out = nullptr,
+                                       std::string* canon_grid_out = nullptr)
+    {
+        std::string user = raw_user;
+        LLStringUtil::trim(user);
+        const size_t arobase = user.find('@');
+        if (arobase != std::string::npos)
+        {
+            user = user.substr(0, arobase);
+        }
+        LLStringUtil::trim(user);
+
+#ifdef OPENSIM
+        const bool allow_underscore_sep = LLGridManager::getInstance()->isInSecondLife();
+#else
+        const bool allow_underscore_sep = true;
+#endif
+        std::string clean_user;
+        clean_user.reserve(user.size());
+        bool prev_space = true;
+        for (char c : user)
+        {
+            const bool is_sep = (c == ' ' || c == '\t' || c == '.' || (allow_underscore_sep && c == '_'));
+            if (is_sep)
+            {
+                if (!prev_space)
+                {
+                    clean_user.push_back(' ');
+                    prev_space = true;
+                }
+            }
+            else
+            {
+                clean_user.push_back(c);
+                prev_space = false;
+            }
+        }
+        LLStringUtil::trim(clean_user);
+
+        std::string canon_grid = LLGridManager::getInstance()->getGrid(raw_grid);
+        if (canon_grid.empty())
+        {
+            canon_grid = utf8str_tolower(raw_grid);
+        }
+        if (display_user_out)
+        {
+            *display_user_out = clean_user;
+        }
+        if (canon_grid_out)
+        {
+            *canon_grid_out = canon_grid;
+        }
+        return utf8str_tolower(clean_user) + "@" + utf8str_tolower(canon_grid);
+    }
+
+    int scoreCredentialEntry(const std::string& credname,
+                             const std::string& grid_part,
+                             const std::string& current_creds,
+                             const std::string& user_login_info,
+                             const std::string& canon_grid)
+    {
+        int score = 0;
+        if (credname == current_creds) score += 8;
+        if (credname == user_login_info) score += 4;
+        if (LLPointer<LLCredential> cred = gSecAPIHandler->loadCredential(credname))
+        {
+            const LLSD auth = cred->getAuthenticator();
+            if (auth.isMap() && auth.has("secret") && !auth["secret"].asString().empty())
+            {
+                score += 2;
+            }
+        }
+        if (!canon_grid.empty() && grid_part == canon_grid) score += 1;
+        return score;
+    }
+}
+
 void FSPanelLogin::addUsersToCombo(bool show_server)
 {
     LLComboBox* combo = getChild<LLComboBox>("username_combo");
@@ -1489,9 +1572,18 @@ void FSPanelLogin::addUsersToCombo(bool show_server)
         current_creds = gSavedSettings.getString("UserLoginInfo");
     }
 
+    const std::string user_login_info = gSavedSettings.getString("UserLoginInfo");
     std::vector<std::string> logins = gSecAPIHandler->listCredentials();
-    LLUUID selectid;
     LLStringUtil::trim(current_creds);
+
+    struct ChosenCred
+    {
+        std::string display_name;
+        std::string credname;
+        int score;
+    };
+    std::map<std::string, ChosenCred> deduped;
+
     for (std::vector<std::string>::iterator login_choice = logins.begin();
          login_choice != logins.end();
          login_choice++)
@@ -1505,7 +1597,11 @@ void FSPanelLogin::addUsersToCombo(bool show_server)
         if (arobase != std::string::npos && arobase + 1 < gridname.length() && arobase > 1)
         {
             gridname = gridname.substr(arobase + 1, gridname.length() - arobase - 1);
-            name = name.substr(0,arobase);
+            std::string user_part = name.substr(0, arobase);
+            std::string clean_user;
+            std::string canon_grid;
+            const std::string key = normalizeLoginAgentKey(user_part, gridname, &clean_user, &canon_grid);
+            name = clean_user;
 
             const std::string grid_label = LLGridManager::getInstance()->getGridLabel(gridname);
 
@@ -1528,11 +1624,6 @@ void FSPanelLogin::addUsersToCombo(bool show_server)
             // "#if OPENSIM && !SINGLEGRID". An empty combo makes selectByValue() fail in
             // setFields(), which sets mPasswordModified and makes getFields() hash the
             // "Enter a password" filler instead of the saved authenticator.
-            //else if (!grid_label.empty() && show_server)
-            //{
-            //    name.append(" @ " + grid_label);
-            //    add_grid = true;
-            //}
             else if (!grid_label.empty())
             {
                 if (show_server)
@@ -1551,9 +1642,18 @@ void FSPanelLogin::addUsersToCombo(bool show_server)
 #endif // OPENSIM
             if (add_grid)
             {
-                combo->add(name,LLSD(credname));
+                const int score = scoreCredentialEntry(credname, gridname, current_creds, user_login_info, canon_grid);
+                auto it = deduped.find(key);
+                if (it == deduped.end() || score > it->second.score)
+                {
+                    deduped[key] = ChosenCred{ name, credname, score };
+                }
             }
         }
+    }
+    for (const auto& entry : deduped)
+    {
+        combo->add(entry.second.display_name, LLSD(entry.second.credname));
     }
     combo->sortByName();
     combo->selectByValue(LLSD(current_creds));
@@ -1579,30 +1679,70 @@ void FSPanelLogin::onRemoveCallback(const LLSD& notification, const LLSD& respon
         if (option == 0)
         {
             std::string credName = notification["payload"]["CredName"].asString();
-            if (credName == gSavedSettings.getString("UserLoginInfo"))
+            std::string target_key;
+            if (size_t at = credName.find('@'); at != std::string::npos && at + 1 < credName.length() && at > 1)
             {
-                gSavedSettings.getControl("UserLoginInfo")->resetToDefault();
+                target_key = normalizeLoginAgentKey(credName.substr(0, at), credName.substr(at + 1));
             }
 
-            LLPointer<LLCredential> credential = gSecAPIHandler->loadCredential(credName);
-
-            if (size_t arobase = credName.find("@"); arobase != std::string::npos && arobase + 1 < credName.length() && arobase > 1)
+            std::vector<std::string> to_remove;
+            to_remove.push_back(credName);
+            if (!target_key.empty())
             {
-                auto gridname = credName.substr(arobase + 1, credName.length() - arobase - 1);
-                std::string grid_id = LLGridManager::getInstance()->getGridId(gridname);
-                if (grid_id.empty())
+                for (std::string existing : gSecAPIHandler->listCredentials())
                 {
-                    grid_id = gridname;
-                }
-                gSecAPIHandler->removeFromProtectedMap("mfa_hash", grid_id, credential->userID()); // doesn't write
-                if (!gSecAPIHandler->syncProtectedMap())
-                {
-                    gSecAPIHandler->rollbackProtectedMap();
-                    WolfSecretStore::notifyCredentialSaveFailure();
+                    LLStringUtil::trim(existing);
+                    if (existing == credName) continue;
+                    const size_t at = existing.find('@');
+                    if (at != std::string::npos && at + 1 < existing.length() && at > 1)
+                    {
+                        if (normalizeLoginAgentKey(existing.substr(0, at), existing.substr(at + 1)) == target_key)
+                        {
+                            to_remove.push_back(existing);
+                        }
+                    }
                 }
             }
 
-            if (!gSecAPIHandler->deleteCredential(credential))
+            const std::string saved_user_login = gSavedSettings.getString("UserLoginInfo");
+            bool mfa_dirty = false;
+            bool delete_failed = false;
+            for (const std::string& remove_name : to_remove)
+            {
+                if (remove_name == saved_user_login)
+                {
+                    gSavedSettings.getControl("UserLoginInfo")->resetToDefault();
+                }
+
+                LLPointer<LLCredential> credential = gSecAPIHandler->loadCredential(remove_name);
+                if (credential.isNull())
+                {
+                    continue;
+                }
+
+                if (size_t arobase = remove_name.find('@'); arobase != std::string::npos && arobase + 1 < remove_name.length() && arobase > 1)
+                {
+                    auto gridname = remove_name.substr(arobase + 1, remove_name.length() - arobase - 1);
+                    std::string grid_id = LLGridManager::getInstance()->getGridId(gridname);
+                    if (grid_id.empty())
+                    {
+                        grid_id = gridname;
+                    }
+                    gSecAPIHandler->removeFromProtectedMap("mfa_hash", grid_id, credential->userID()); // doesn't write
+                    mfa_dirty = true;
+                }
+
+                if (!gSecAPIHandler->deleteCredential(credential))
+                {
+                    delete_failed = true;
+                }
+            }
+            if (mfa_dirty && !gSecAPIHandler->syncProtectedMap())
+            {
+                gSecAPIHandler->rollbackProtectedMap();
+                WolfSecretStore::notifyCredentialSaveFailure();
+            }
+            if (delete_failed)
             {
                 WolfSecretStore::notifyCredentialSaveFailure();
             }
@@ -1753,16 +1893,43 @@ void FSPanelLogin::updateServerCombo()
 std::string FSPanelLogin::credentialName()
 {
     std::string username = sInstance->getChild<LLUICtrl>("username_combo")->getValue().asString();
-    LLStringUtil::trim(username);
+    std::string clean_user;
+    std::string canon_grid;
+    const std::string target_key = normalizeLoginAgentKey(username, LLGridManager::getInstance()->getGrid(), &clean_user, &canon_grid);
 
-    size_t arobase = username.find("@");
-    if (arobase != std::string::npos && arobase + 1 < username.length())
+    if (!clean_user.empty())
     {
-        username = username.substr(0, arobase);
+        const std::vector<std::string> logins = gSecAPIHandler->listCredentials();
+        std::string matched;
+        for (std::string existing : logins)
+        {
+            LLStringUtil::trim(existing);
+            const size_t arobase = existing.find('@');
+            if (arobase == std::string::npos || arobase <= 1 || arobase + 1 >= existing.length())
+            {
+                continue;
+            }
+            const std::string existing_user = existing.substr(0, arobase);
+            const std::string existing_grid = existing.substr(arobase + 1);
+            if (normalizeLoginAgentKey(existing_user, existing_grid) == target_key)
+            {
+                if (existing_grid == canon_grid)
+                {
+                    return existing;
+                }
+                if (matched.empty())
+                {
+                    matched = existing;
+                }
+            }
+        }
+        if (!matched.empty())
+        {
+            return matched;
+        }
     }
-    LLStringUtil::trim(username);
 
-    return username + "@" + LLGridManager::getInstance()->getGrid();
+    return clean_user + "@" + canon_grid;
 }
 
 

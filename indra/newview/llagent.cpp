@@ -1827,12 +1827,17 @@ void LLAgent::resetControlFlags()
 //-----------------------------------------------------------------------------
 // setAFK()
 //-----------------------------------------------------------------------------
-void LLAgent::setAFK()
+void LLAgent::setAFK(bool manual)
 {
     if (gNonInteractive || !gAgent.getRegion())
     {
         // Don't set AFK if we're not talking to a region yet.
         return;
+    }
+
+    if (manual)
+    {
+        mManualAFK = true;
     }
 
     if (!(mControlFlags & AGENT_CONTROL_AWAY))
@@ -1859,6 +1864,7 @@ void LLAgent::setAFK()
 //-----------------------------------------------------------------------------
 void LLAgent::clearAFK()
 {
+    mManualAFK = false;
     gAwayTriggerTimer.reset();
 
     // Gods can sometimes get into away state (via gestures)

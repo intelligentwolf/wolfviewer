@@ -1546,10 +1546,10 @@ void LLViewerWindow::handleMouseMove(LLWindow *window,  LLCoordGL pos, MASK mask
 
     if (!gDisconnected)
     {
-        if (gAwayTimer.getElapsedTimeF32() > LLAgent::MIN_AFK_TIME)
-    {
-        gAgent.clearAFK();
-    }
+        if (gAwayTimer.getElapsedTimeF32() > LLAgent::MIN_AFK_TIME && !gAgent.isManualAFK() && gFocusMgr.getAppHasFocus())
+        {
+            gAgent.clearAFK();
+        }
         else
         {
             gAwayTriggerTimer.reset();
@@ -1701,7 +1701,11 @@ bool LLViewerWindow::handleTranslatedKeyDown(KEY key,  MASK mask, bool repeated)
     // Never affects event processing.
     gViewerInput.handleGlobalBindsKeyDown(key, mask);
 
-    if (gAwayTimer.getElapsedTimeF32() > LLAgent::MIN_AFK_TIME)
+    const bool is_manual_afk_ignored_key = gAgent.isManualAFK()
+        && (key == KEY_ALT || key == KEY_CONTROL || key == KEY_SHIFT
+            || key == KEY_CAPSLOCK || key == KEY_ESCAPE
+            || (key == KEY_TAB && (mask & MASK_ALT)));
+    if (gAwayTimer.getElapsedTimeF32() > LLAgent::MIN_AFK_TIME && !is_manual_afk_ignored_key)
     {
         gAgent.clearAFK();
     }
@@ -1759,7 +1763,10 @@ bool LLViewerWindow::handleActivate(LLWindow *window, bool activated)
     {
         mActive = true;
         send_agent_resume();
-        gAgent.clearAFK();
+        if (!gAgent.isManualAFK())
+        {
+            gAgent.clearAFK();
+        }
 
         // Unmute audio
         audio_update_volume();
@@ -1770,9 +1777,9 @@ bool LLViewerWindow::handleActivate(LLWindow *window, bool activated)
 
         // if the user has chosen to go Away automatically after some time, then go Away when minimizing
         static LLCachedControl<S32> afk_time(gSavedSettings, "AFKTimeout", 300);
-        if (afk_time())
+        if (afk_time() && !gAgent.getAFK())
         {
-            gAgent.setAFK();
+            gAgent.setAFK(false);
         }
 
         // SL-53351: Make sure we're not in mouselook when minimised, to prevent control issues

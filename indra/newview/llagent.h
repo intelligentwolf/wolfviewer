@@ -444,10 +444,13 @@ private:
     // AFK
     //--------------------------------------------------------------------
 public:
-    void            setAFK();
+    void            setAFK(bool manual = false);
     void            clearAFK();
     bool            getAFK() const;
+    bool            isManualAFK() const { return mManualAFK; }
     static const F32 MIN_AFK_TIME;
+private:
+    bool            mManualAFK{ false };
 
     //--------------------------------------------------------------------
     // Run

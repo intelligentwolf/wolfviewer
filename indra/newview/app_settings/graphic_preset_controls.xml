@@ -16,7 +16,6 @@
 		<string>RenderAttachedParticles</string>
 		<string>RenderAutoMaskAlphaDeferred</string>
 		<string>RenderAutoMaskAlphaNonDeferred</string>
-		<string>RenderAvatarComplexityMode</string>
 		<string>RenderAvatarLODFactor</string>
 		<string>RenderAvatarMaxComplexity</string>
 		<string>RenderAvatarMaxNonImpostors</string>

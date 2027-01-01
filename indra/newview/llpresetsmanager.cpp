@@ -526,6 +526,9 @@ void LLPresetsManager::loadPreset(const std::string& subdirectory, std::string n
 
     bool appearance_camera_movement = gSavedSettings.getBOOL("AppearanceCameraMovement");
     bool edit_camera_movement = gSavedSettings.getBOOL("EditCameraMovement");
+    // Preserve the user's World > Avatar Display choice (e.g. "Always show Friends")
+    // across graphic preset reloads, including existing Default.xml files on disk.
+    const S32 avatar_complexity_mode = gSavedSettings.getS32("RenderAvatarComplexityMode");
 
     mIsLoadingPreset = true; // <FS:Ansariel> Graphic preset controls independent from XUI
     mIgnoreChangedSignal = true;
@@ -535,6 +538,7 @@ void LLPresetsManager::loadPreset(const std::string& subdirectory, std::string n
         if(PRESETS_GRAPHIC == subdirectory)
         {
             gSavedSettings.setString("PresetGraphicActive", name);
+            gSavedSettings.setS32("RenderAvatarComplexityMode", avatar_complexity_mode);
 
             // <FS> [FIRE-35390] Old viewer presets have these as true and 0.7, whereas the equivalent on modern viewers is false and 1.0
             if (auto control = gSavedSettings.getControl("RenderSkyAutoAdjustLegacy"))

@@ -1021,6 +1021,26 @@ namespace
             && wc->struct_size >= offsetof(WolfCoreApi, taa_begin_frame) + sizeof(wc->taa_begin_frame)
             && wc->taa_begin_frame != nullptr;
     }
+
+    bool wolf_has_world_selection()
+    {
+        if (!LLSelectMgr::instanceExists())
+        {
+            return false;
+        }
+        LLSelectMgr* select_mgr = LLSelectMgr::getInstance();
+        LLObjectSelectionHandle sel = select_mgr->getSelection();
+        if (!sel->isEmpty() && sel->getSelectType() != SELECT_TYPE_HUD)
+        {
+            return true;
+        }
+        LLObjectSelectionHandle hl = select_mgr->getHighlightedObjects();
+        if (!hl->isEmpty() && hl->getSelectType() != SELECT_TYPE_HUD)
+        {
+            return true;
+        }
+        return false;
+    }
 }
 
 bool LLPipeline::allocateScreenBuffer(U32 resX, U32 resY)
@@ -1191,11 +1211,12 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
             const U32 eff_fsaa = (RenderFSAAType == 3 && !wolf_taa_available()) ? 2U : RenderFSAAType;
             if (eff_fsaa == 3)
             {
-                mFXAAMap.release();
-                mSMAABlendBuffer.release();
                 LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("TAABuffer");
                 if (!mWolfTaaHistory[0].allocate(resX, resY, GL_RGBA, false)) return false;
                 if (!mWolfTaaHistory[1].allocate(resX, resY, GL_RGBA, false)) return false;
+                // Keep SMAA scratch targets allocated so TAA can fall back seamlessly while world objects are selected (#1609).
+                if (!mFXAAMap.allocate(resX, resY, GL_RGBA)) return false;
+                if (!mSMAABlendBuffer.allocate(resX, resY, GL_RGBA, false)) return false;
             }
             else
             {
@@ -1207,6 +1228,10 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
                 {
                     LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("SMAABuffer"); // <FS:Beq/> improve Tracy scoping 
                     if (!mSMAABlendBuffer.allocate(resX, resY, GL_RGBA, false)) return false;
+                }
+                else
+                {
+                    mSMAABlendBuffer.release();
                 }
             }
         }
@@ -4674,7 +4699,9 @@ void LLPipeline::renderGeomDeferred(LLCamera& camera, bool do_occlusion)
             std::memcpy(taa_in.cur_modelview, gGLModelView, sizeof(taa_in.cur_modelview));
             taa_in.width = mRT->deferredScreen.getWidth();
             taa_in.height = mRT->deferredScreen.getHeight();
+            const bool world_selection_active = wolf_has_world_selection();
             taa_in.taa_enabled = (RenderFSAAType == 3
+                && !world_selection_active
                 && gWolfTaaProgram.isComplete()
                 && mWolfTaaHistory[0].isComplete()
                 && mWolfTaaHistory[1].isComplete()) ? 1u : 0u;
@@ -9989,14 +10016,18 @@ void LLPipeline::applyFXAA(LLRenderTarget* src, LLRenderTarget* dst)
 void LLPipeline::generateSMAABuffers(LLRenderTarget* src)
 {
     llassert(!gCubeSnapshot);
-    bool multisample = RenderFSAAType == 2 && gSMAAEdgeDetectProgram[0].isComplete() && mFXAAMap.isComplete() && mSMAABlendBuffer.isComplete();
+    static LLCachedControl<U32> aa_quality(gSavedSettings, "RenderFSAASamples", 0U);
+    U32 fsaa_quality = std::clamp(aa_quality(), 0U, 3U);
+    bool multisample = (RenderFSAAType == 2 || RenderFSAAType == 3)
+        && gSMAAEdgeDetectProgram[fsaa_quality].isComplete()
+        && gSMAABlendWeightsProgram[fsaa_quality].isComplete()
+        && mFXAAMap.isComplete()
+        && mSMAABlendBuffer.isComplete();
 
     // Present everything.
     if (multisample)
     {
         LL_PROFILE_GPU_ZONE("SMAA Edge");
-        static LLCachedControl<U32> aa_quality(gSavedSettings, "RenderFSAASamples", 0U);
-        U32 fsaa_quality = std::clamp(aa_quality(), 0U, 3U);
 
         S32 width = src->getWidth();
         S32 height = src->getHeight();
@@ -10108,13 +10139,17 @@ void LLPipeline::applySMAA(LLRenderTarget* src, LLRenderTarget* dst)
 {
     LL_PROFILE_GPU_ZONE("SMAA");
     llassert(!gCubeSnapshot);
-    bool multisample = (RenderFSAAType == 2 || RenderFSAAType == 3) && gSMAAEdgeDetectProgram[0].isComplete() && mFXAAMap.isComplete() && mSMAABlendBuffer.isComplete();
+    static LLCachedControl<U32> aa_quality(gSavedSettings, "RenderFSAASamples", 0U);
+    U32 fsaa_quality = std::clamp(aa_quality(), 0U, 3U);
+    bool multisample = (RenderFSAAType == 2 || RenderFSAAType == 3)
+        && gSMAAEdgeDetectProgram[fsaa_quality].isComplete()
+        && gSMAANeighborhoodBlendProgram[fsaa_quality].isComplete()
+        && mFXAAMap.isComplete()
+        && mSMAABlendBuffer.isComplete();
 
     // Present everything.
     if (multisample)
     {
-        static LLCachedControl<U32> aa_quality(gSavedSettings, "RenderFSAASamples", 0U);
-        U32 fsaa_quality = std::clamp(aa_quality(), 0U, 3U);
 
         S32 width = src->getWidth();
         S32 height = src->getHeight();
@@ -10951,6 +10986,15 @@ void LLPipeline::renderFinalize()
     {
         if (wolfApplyTAA(sourceBuffer, targetBuffer))
         {
+            std::swap(sourceBuffer, targetBuffer);
+        }
+        else if (!gCubeSnapshot
+            && mFXAAMap.isComplete() && mSMAABlendBuffer.isComplete()
+            && mFXAAMap.getWidth() == sourceBuffer->getWidth()
+            && mFXAAMap.getHeight() == sourceBuffer->getHeight())
+        {
+            generateSMAABuffers(sourceBuffer);
+            applySMAA(sourceBuffer, targetBuffer);
             std::swap(sourceBuffer, targetBuffer);
         }
     }

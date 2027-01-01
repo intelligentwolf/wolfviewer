@@ -1273,7 +1273,7 @@ void WolfFloaterBugReport::onSend()
     {
         fields["region"] = region->getName();
         fields["regionid"] = region->getRegionID().asString();
-        const LLVector3 pos = gAgent.getPositionAgent();
+        const LLVector3 pos = gAgent.getPositionRegion();
         fields["position"] = llformat("%d, %d, %d", (S32)ll_round(pos.mV[VX]), (S32)ll_round(pos.mV[VY]), (S32)ll_round(pos.mV[VZ]));
     }
 

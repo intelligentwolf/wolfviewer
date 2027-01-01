@@ -989,10 +989,10 @@ bool LLSurface::idleUpdate(F32 max_update_time)
             std::set<LLSurfacePatch *>::iterator curiter = iter++;
             LLSurfacePatch *patchp = *curiter;
             ++processed;
+            patchp->updateNormals<PBR>();
+            patchp->updateVerticalStats();
             if (patchp->updateTexture())
             {
-                patchp->updateNormals<PBR>();
-                patchp->updateVerticalStats();
                 did_update = true;
                 patchp->clearDirty();
                 mDirtyPatchList.erase(curiter);
@@ -1004,33 +1004,63 @@ bool LLSurface::idleUpdate(F32 max_update_time)
         const LLVector3 cam_region = mRegionp
             ? mRegionp->getPosRegionFromGlobal(gAgentCamera.getCameraPositionGlobal())
             : LLVector3::zero;
-        const bool cam_moved = (cam_region - mDirtySortCamRegion).lengthSquared() > 64.f * 64.f;
+        const bool cam_moved = (cam_region - mDirtySortCamRegion).lengthSquared() > 32.f * 32.f;
         const bool can_refill = !mDirtySortHoldoff || mDirtySortCooldown.getElapsedTimeF32() >= 0.25f;
-        if ((mDirtyPriorityQueue.empty() || cam_moved) && can_refill)
+        if (cam_moved || (mDirtyPriorityQueue.empty() && can_refill))
         {
             mDirtySortHoldoff = false;
             mDirtySortCamRegion = cam_region;
             mDirtyPriorityQueue.clear();
 
             const F32 half_patch = 0.5f * mMetersPerGrid * (F32)mGridsPerPatchEdge;
-            std::vector<std::pair<F32, LLSurfacePatch*>> candidates;
+            struct DirtyCandidate
+            {
+                U8 tier;
+                F32 dist_sq;
+                LLSurfacePatch* patchp;
+            };
+            auto patchTier = [](const LLSurfacePatch* p) -> U8
+            {
+                if (p->hasVObj())
+                {
+                    const bool ready_or_unbuilt = !p->mSTexUpdate || p->needsVerticalStats() || !p->isHeightsGenerated();
+                    if (p->getVisible())
+                    {
+                        return ready_or_unbuilt ? 0 : 1;
+                    }
+                    if (p->needsVerticalStats())
+                    {
+                        // In-range patch with uncomputed Z bounds: center Z may still be 0,
+                        // causing elevated terrain to fail frustum culling until vertical stats run.
+                        return 0;
+                    }
+                    return !p->mSTexUpdate ? 2 : 3;
+                }
+                // Out of draw range (no viewer object): updateTexture() immediately drains it.
+                return 2;
+            };
+            std::vector<DirtyCandidate> candidates;
             candidates.reserve(mDirtyPatchList.size());
             for (LLSurfacePatch* p : mDirtyPatchList)
             {
                 const LLVector3& org = p->getOriginRegion();
                 const F32 dx = (org.mV[VX] + half_patch) - cam_region.mV[VX];
                 const F32 dy = (org.mV[VY] + half_patch) - cam_region.mV[VY];
-                candidates.emplace_back(dx * dx + dy * dy, p);
+                candidates.push_back({ patchTier(p), dx * dx + dy * dy, p });
             }
             const size_t batch = llmin<size_t>(512, candidates.size());
             std::nth_element(candidates.begin(), candidates.begin() + batch - 1, candidates.end(),
-                             [](const auto& a, const auto& b) { return a.first < b.first; });
+                             [](const DirtyCandidate& a, const DirtyCandidate& b) {
+                                 return a.tier != b.tier ? a.tier < b.tier : a.dist_sq < b.dist_sq;
+                             });
             std::sort(candidates.begin(), candidates.begin() + batch,
-                      [](const auto& a, const auto& b) { return a.first > b.first; });
+                      [](const DirtyCandidate& a, const DirtyCandidate& b) {
+                          return a.tier != b.tier ? a.tier > b.tier : a.dist_sq > b.dist_sq;
+                      });
             mDirtyPriorityQueue.reserve(batch);
             for (size_t i = 0; i < batch; ++i)
             {
-                mDirtyPriorityQueue.push_back(candidates[i].second);
+                mDirtyPriorityQueue.push_back(candidates[i].patchp);
             }
         }
 
@@ -1049,10 +1079,10 @@ bool LLSurface::idleUpdate(F32 max_update_time)
                 continue;
             }
             ++processed;
+            patchp->updateNormals<PBR>();
+            patchp->updateVerticalStats();
             if (patchp->updateTexture())
             {
-                patchp->updateNormals<PBR>();
-                patchp->updateVerticalStats();
                 did_update = true;
                 batch_erased = true;
                 mDirtySortHoldoff = false;
@@ -1060,7 +1090,7 @@ bool LLSurface::idleUpdate(F32 max_update_time)
                 mDirtyPatchList.erase(curiter);
             }
         }
-        if (mDirtyPriorityQueue.empty() && !batch_erased && !mDirtyPatchList.empty())
+        if (processed > 0 && mDirtyPriorityQueue.empty() && !batch_erased && !mDirtyPatchList.empty())
         {
             mDirtySortHoldoff = true;
             mDirtySortCooldown.reset();

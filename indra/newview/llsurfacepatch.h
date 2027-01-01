@@ -174,6 +174,8 @@ public:
     void clearDirty()                           { mDirty = false; }
 
     bool isHeightsGenerated() const { return mHeightsGenerated; }
+    bool hasVObj() const { return mVObjp.notNull(); }
+    bool needsVerticalStats() const { return mDirtyZStats; }
 
     void clearVObj();
     void releaseVObj();   // <WolfViewer 2026-09-23/> kill the viewer object; ensureVObj makes another

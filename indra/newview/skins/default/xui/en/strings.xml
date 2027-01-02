@@ -2830,6 +2830,7 @@ name="Command_360_Capture_Label">360° Snapshot</string>
   <string name="Command_WolfSnow_Label">Snow</string>
   <!-- WolfViewer 2026-09-12: one Weather button in place of the Rain and Snow pair. -->
   <string name="Command_WolfWeather_Label">Weather</string>
+  <string name="Command_WolfWeatherReport_Label">Jimmy's Weather Report</string>
   <string name="Command_WolfRoleplay_Label">Roleplay</string>
   <!-- [WolfViewer 2026-10-14] Experiences welcome chooser -->
   <string name="Command_WolfExperiences_Label">Wolf Experiences</string>
@@ -2845,6 +2846,7 @@ name="Command_360_Capture_Label">360° Snapshot</string>
   <string name="Command_WolfHelm_Label">Captain's Helm</string>
   <string name="Command_WolfHelm_Tooltip">Captain's Helm: the wheel, sails, compass, wind and guns of the sailing ship you command (Wolf Territories)</string>
   <string name="Command_WolfWeather_Tooltip">Show or hide the weather — the region's, the parcel's, or your own</string>
+  <string name="Command_WolfWeatherReport_Tooltip">Jimmy's Weather Report: see the region's weather, forecast and sky status</string>
   <string name="Command_View_Label">Camera controls</string>
 <!-- Ansariel: Renamed for FS (FIRE-5019)
   <string name="Command_Voice_Label">Voice settings</string>-->

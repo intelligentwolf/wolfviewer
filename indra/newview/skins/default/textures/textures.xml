@@ -271,6 +271,7 @@ with the same filename but different name
   <texture name="Command_WolfHelm_Icon"  file_name="toolbar_icons/wolf_helm.png"  preload="true" />   <!-- [CAPTAIN'S HELM 2026-10-28] a tall ship -->
   <texture name="Command_WolfRain_Icon"        file_name="toolbar_icons/wolf_rain.png"        preload="true" />
   <texture name="Command_WolfSnow_Icon"        file_name="toolbar_icons/wolf_snow.png"        preload="true" />
+  <texture name="Command_WolfWeatherReport_Icon" file_name="toolbar_icons/wolf_weather_report.png" preload="true" />   <!-- [JIMMY WEATHER REPORT 2027-01-02] ticket 1639: sun and cloud -->
   <texture name="Command_WolfReadAloud_Icon"   file_name="toolbar_icons/wolf_readaloud.png"   preload="true" />
   <texture name="Command_WolfShareScreen_Icon" file_name="toolbar_icons/wolf_sharescreen.png" preload="true" />
   <!-- FS:Beq FIRE-20977 -->
